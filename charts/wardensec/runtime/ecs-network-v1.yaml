@@ -1,0 +1,1027 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Warden owned Fargate network. Deploy through an authorized installation plan.
+
+Parameters:
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+  Generation:
+    Type: String
+    AllowedPattern: "^[1-9][0-9]{0,8}$"
+  AuthorityGeneration:
+    Type: String
+    Description: The two-digit authority generation from the authorized hub configuration.
+    AllowedPattern: "^(0[1-9]|[1-9][0-9])$"
+  ZoneA:
+    Type: String
+    AllowedPattern: "^[a-z0-9-]+-az[1-9][0-9]*$"
+  ZoneB:
+    Type: String
+    AllowedPattern: "^[a-z0-9-]+-az[1-9][0-9]*$"
+  S3PrefixListId:
+    Type: String
+    Description: The regional AWS-managed com.amazonaws.<region>.s3 list, resolved before planning.
+    AllowedPattern: "^pl-[0-9a-f]{8,17}$"
+  ImageRepository:
+    Type: String
+    Description: Local ECR repository populated with the verified image before task launch.
+    AllowedPattern: "^wardensec(/[a-z0-9]+([._-][a-z0-9]+)*)*$"
+    MaxLength: 256
+  EdgeCognitoDomainPrefix:
+    Type: String
+    Description: The existing edge stack's Cognito prefix, bound from its output before enabling the console.
+    Default: ""
+    AllowedPattern: "^(|wardensec-edge-[0-9a-f]{8})$"
+
+Rules:
+  TwoZones:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ZoneA, !Ref ZoneB]]
+        AssertDescription: Choose two distinct regional Availability Zone IDs.
+  CommercialPartition:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Partition", aws]
+        AssertDescription: This network contract supports the commercial AWS partition.
+
+Conditions:
+  HasEdge: !Not [!Equals [!Ref EdgeCognitoDomainPrefix, ""]]
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.96.0.0/20
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  PrivateA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.0.0/24
+      AvailabilityZoneId: !Ref ZoneA
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  PrivateB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.1.0/24
+      AvailabilityZoneId: !Ref ZoneB
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  PrivateRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  PrivateAAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateA, RouteTableId: !Ref PrivateRoutes}
+  PrivateBAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateB, RouteTableId: !Ref PrivateRoutes}
+  # The existing edge stack owns the public subnets and their separate default route.
+  EdgeInternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  EdgeInternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref EdgeInternetGateway}
+
+  # Only the ALB key tunnel is placed here. Public addressing is assigned to its task explicitly.
+  AlbKeyProxyA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.2.128/26
+      AvailabilityZoneId: !Ref ZoneA
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  AlbKeyProxyB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.2.192/26
+      AvailabilityZoneId: !Ref ZoneB
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  AlbKeyProxyRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  AlbKeyProxyDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: EdgeInternetGatewayAttachment
+    Properties: {RouteTableId: !Ref AlbKeyProxyRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref EdgeInternetGateway}
+  AlbKeyProxyAAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref AlbKeyProxyA, RouteTableId: !Ref AlbKeyProxyRoutes}
+  AlbKeyProxyBAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref AlbKeyProxyB, RouteTableId: !Ref AlbKeyProxyRoutes}
+  AlbKeyProxyGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden ALB key tunnel
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        # The public key service has a DNS identity, and the tunnel also enforces the exact hostname.
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+
+  ScannerGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden Scanner
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  PreviewGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden Preview
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  LaneGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden Lane
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  ConsoleGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden Console
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  ProxyGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden Proxy
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  BootstrapEndpointsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden BootstrapEndpoints
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: "-1", CidrIp: 127.0.0.1/32}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  RuntimeEndpointsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden RuntimeEndpoints
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: "-1", CidrIp: 127.0.0.1/32}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  ProxyEndpointsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden ProxyEndpoints
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: "-1", CidrIp: 127.0.0.1/32}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+  ScannerToBootstrapEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ScannerGroup, DestinationSecurityGroupId: !Ref BootstrapEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  BootstrapEndpointsFromScanner:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref BootstrapEndpointsGroup, SourceSecurityGroupId: !Ref ScannerGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ScannerToRuntimeEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ScannerGroup, DestinationSecurityGroupId: !Ref RuntimeEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  RuntimeEndpointsFromScanner:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref RuntimeEndpointsGroup, SourceSecurityGroupId: !Ref ScannerGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ScannerToProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ScannerGroup, DestinationSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ProxyFromScanner:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyGroup, SourceSecurityGroupId: !Ref ScannerGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  PreviewToBootstrapEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref PreviewGroup, DestinationSecurityGroupId: !Ref BootstrapEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  BootstrapEndpointsFromPreview:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref BootstrapEndpointsGroup, SourceSecurityGroupId: !Ref PreviewGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  PreviewToRuntimeEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref PreviewGroup, DestinationSecurityGroupId: !Ref RuntimeEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  RuntimeEndpointsFromPreview:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref RuntimeEndpointsGroup, SourceSecurityGroupId: !Ref PreviewGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  PreviewToProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref PreviewGroup, DestinationSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ProxyFromPreview:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyGroup, SourceSecurityGroupId: !Ref PreviewGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  LaneToBootstrapEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref LaneGroup, DestinationSecurityGroupId: !Ref BootstrapEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  BootstrapEndpointsFromLane:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref BootstrapEndpointsGroup, SourceSecurityGroupId: !Ref LaneGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  LaneToRuntimeEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref LaneGroup, DestinationSecurityGroupId: !Ref RuntimeEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  RuntimeEndpointsFromLane:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref RuntimeEndpointsGroup, SourceSecurityGroupId: !Ref LaneGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  LaneToProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref LaneGroup, DestinationSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ProxyFromLane:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyGroup, SourceSecurityGroupId: !Ref LaneGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ConsoleToBootstrapEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ConsoleGroup, DestinationSecurityGroupId: !Ref BootstrapEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  BootstrapEndpointsFromConsole:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref BootstrapEndpointsGroup, SourceSecurityGroupId: !Ref ConsoleGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ConsoleToRuntimeEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ConsoleGroup, DestinationSecurityGroupId: !Ref RuntimeEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  RuntimeEndpointsFromConsole:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref RuntimeEndpointsGroup, SourceSecurityGroupId: !Ref ConsoleGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ConsoleToProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ConsoleGroup, DestinationSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ProxyFromConsole:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyGroup, SourceSecurityGroupId: !Ref ConsoleGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ConsoleToAlbKeyProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ConsoleGroup, DestinationSecurityGroupId: !Ref AlbKeyProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  AlbKeyProxyFromConsole:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref AlbKeyProxyGroup, SourceSecurityGroupId: !Ref ConsoleGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  BootstrapEndpointsFromAlbKeyProxy:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref BootstrapEndpointsGroup, SourceSecurityGroupId: !Ref AlbKeyProxyGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ProxyToBootstrapEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ProxyGroup, DestinationSecurityGroupId: !Ref BootstrapEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  BootstrapEndpointsFromProxy:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref BootstrapEndpointsGroup, SourceSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ProxyToProxyEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ProxyGroup, DestinationSecurityGroupId: !Ref ProxyEndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ProxyEndpointsFromProxy:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyEndpointsGroup, SourceSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+
+  EcrApi:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api"
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+      SecurityGroupIds: [!Ref BootstrapEndpointsGroup]
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: ecr:GetAuthorizationToken
+            Resource: "*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-execution"
+          - Effect: Allow
+            Principal: "*"
+            Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+            Resource: !Sub "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/${ImageRepository}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-execution"
+  EcrDocker:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.dkr"
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+      SecurityGroupIds: [!Ref BootstrapEndpointsGroup]
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: ecr:GetAuthorizationToken
+            Resource: "*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-execution"
+          - Effect: Allow
+            Principal: "*"
+            Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+            Resource: !Sub "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/${ImageRepository}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-execution"
+  Logs:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.logs"
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+      SecurityGroupIds: [!Ref BootstrapEndpointsGroup]
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: [logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/${InstallId}/g${Generation}:log-stream:*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-execution"
+          - Effect: Allow
+            Principal: "*"
+            Action: [logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger/${InstallId}:log-stream:*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+  Sts:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sts"
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+      SecurityGroupIds: [!Ref RuntimeEndpointsGroup]
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: sts:GetCallerIdentity
+            Resource: "*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-preview"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+  Secrets:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.secretsmanager"
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+      SecurityGroupIds: [!Ref RuntimeEndpointsGroup]
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner-??????"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-preview"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+  # The proxy subnet path reaches this regional service only. Its callers sign requests with their own roles.
+  EcsRead:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecs"
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+      SecurityGroupIds: [!Ref ProxyEndpointsGroup]
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: [ecs:ListClusters, ecs:ListServices, ecs:DescribeServices, ecs:ListTasks, ecs:DescribeTasks, ecs:DescribeTaskDefinition]
+            Resource: "*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+  S3:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRoutes, !Ref AlbKeyProxyRoutes]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # ECR supplies a presigned layer URL. The AWS-owned bucket and read action bound the exception.
+          - Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "arn:aws:s3:::prod-${AWS::Region}-starport-layer-bucket/*"
+          # StateStore keys stay installation-scoped across task revisions. Only the log profile has a nested scope.
+          - Sid: ScannerStateWrite
+            Effect: Allow
+            Principal: "*"
+            Action: [s3:GetObject, s3:PutObject]
+            Resource: !Split
+              - "\n"
+              - !Sub
+                - |-
+                  ${Root}runs/*
+                  ${Root}snapshots/*
+                  ${Root}findings/*
+                  ${Root}evidence/*
+                  ${Root}obs/*
+                  ${Root}agent/*
+                  ${Root}rules/upgrades/*
+                  ${Root}cases/current.json
+                  ${Root}live/snapshot.json
+                  ${Root}live/reach-v1/*.json
+                  ${Root}blast/sweep.json
+                  ${Root}runs-requested/*
+                  ${Root}aggregates/*
+                  ${Root}resolved/index.json
+                  ${Root}llm-cache/*
+                  ${Root}ledger/head.json
+                  ${Root}notify/*
+                  ${Root}posture/*
+                  ${Root}authority-lkg/current.json
+                  ${Root}vulns/*
+                  ${Root}cadence/state.json
+                  ${Root}dashboard/*
+                  ${Root}footprint/*
+                  ${Root}tick/*
+                  ${Root}tick-vulns/*
+                  ${Root}proposals/defend/*
+                  ${Root}proposals/cases/*
+                  ${Root}profiles/log/runs/*
+                  ${Root}profiles/log/snapshots/*
+                  ${Root}profiles/log/findings/*
+                  ${Root}profiles/log/evidence/*
+                  ${Root}profiles/log/agent/*
+                  ${Root}profiles/log/aggregates/*
+                  ${Root}profiles/log/resolved/index.json
+                  ${Root}profiles/log/ledger/head.json
+                  ${Root}profiles/log/cadence/state.json
+                  ${Root}profiles/log/cases/current.json
+                  ${Root}profiles/log/live/snapshot.json
+                  ${Root}profiles/log/notify/case-notices.json
+                  ${Root}profiles/log/dashboard/*
+                  ${Root}profiles/log/llm-cache/*
+                  ${Root}profiles/log/runs-requested/*
+                  ${Root}profiles/log/tick/*
+                  ${Root}profiles/log/tick-vulns/*
+                  ${Root}profiles/log/vulns/*
+                - Root: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: ScannerStateRead
+            Effect: Allow
+            Principal: "*"
+            Action: [s3:GetObject, s3:GetObjectVersion]
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/runs/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/snapshots/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/findings/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/evidence/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/aggregates/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/resolved/index.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/obs/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/profiles/log/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/runs/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/head.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/decisions/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/operators/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/events/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/defend/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/setup/a17-path.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: ScannerStateLockRead
+            Effect: Allow
+            Principal: "*"
+            Action: [s3:GetBucketVersioning, s3:GetBucketObjectLockConfiguration]
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: PreviewStateRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/snapshots/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/events/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/receipts/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/ledger/head.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/runs/preview-*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-preview"
+          - Sid: PreviewResultWrite
+            Effect: Allow
+            Principal: "*"
+            Action: s3:PutObject
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-preview"
+          - Sid: LaneStateWrite
+            Effect: Allow
+            Principal: "*"
+            Action: [s3:GetObject, s3:PutObject]
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/events/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/custom/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/receipts/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/rejects/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/window/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/latency/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/hits/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/proposals/defend/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+          - Sid: LaneStateRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/aggregates/current.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/authority-lkg/current.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/footprint/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+          - Sid: ConsoleStateRead
+            Effect: Allow
+            Principal: "*"
+            Action: [s3:GetObject, s3:GetObjectVersion]
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+          # The console bootstraps its intent key and posts requests. Defend write authority has no ECS binding.
+          - Sid: ConsoleStateWrite
+            Effect: Allow
+            Principal: "*"
+            Action: s3:PutObject
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/intent-key.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/runs/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/install-checks/*/slot-*.json"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+          - Sid: ScannerStateList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+              StringLike:
+                s3:prefix:
+                  - !Sub "wardensec/${InstallId}/runs/"
+                  - !Sub "wardensec/${InstallId}/profiles/log/runs/"
+                  - !Sub "wardensec/${InstallId}/console/runs/"
+                  - !Sub "wardensec/${InstallId}/console/runs/measure-"
+                  - !Sub "wardensec/${InstallId}/profiles/log/console/runs/"
+                  - !Sub "wardensec/${InstallId}/profiles/log/console/runs/measure-"
+                  - !Sub "wardensec/${InstallId}/runs-requested/"
+                  - !Sub "wardensec/${InstallId}/profiles/log/runs-requested/"
+                  - !Sub "wardensec/${InstallId}/obs/counters/full/"
+                  - !Sub "wardensec/${InstallId}/obs/counters/log/"
+                  - !Sub "wardensec/${InstallId}/events/*"
+                  - !Sub "wardensec/${InstallId}/lane/receipts/*"
+                  - !Sub "wardensec/${InstallId}/lane/rejects/*"
+                  - !Sub "wardensec/${InstallId}/lane/custom/*"
+                  - !Sub "wardensec/${InstallId}/tick/*"
+                  - !Sub "wardensec/${InstallId}/tick-vulns/*"
+                  - !Sub "wardensec/${InstallId}/footprint/"
+          - Sid: PreviewStateList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-preview"
+              StringLike:
+                s3:prefix:
+                  - !Sub "wardensec/${InstallId}/runs/"
+                  - !Sub "wardensec/${InstallId}/console/runs/preview-"
+                  - !Sub "wardensec/${InstallId}/events/*"
+                  - !Sub "wardensec/${InstallId}/lane/receipts/*"
+          - Sid: LaneStateList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+              StringLike:
+                s3:prefix:
+                  - !Sub "wardensec/${InstallId}/footprint/"
+          - Sid: ConsoleStateList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+              StringLike:
+                s3:prefix:
+                  - !Sub "wardensec/${InstallId}/runs/"
+                  - !Sub "wardensec/${InstallId}/profiles/log/runs/"
+                  - !Sub "wardensec/${InstallId}/console/runs/"
+                  - !Sub "wardensec/${InstallId}/console/runs/.install-checks/*/"
+                  - !Sub "wardensec/${InstallId}/console/install-checks/*/"
+                  - !Sub "wardensec/${InstallId}/lane/hits/*/"
+                  - !Sub "wardensec/${InstallId}/console/runs/preview-"
+                  - !Sub "wardensec/${InstallId}/obs/counters/full/"
+                  - !Sub "wardensec/${InstallId}/obs/counters/log/"
+                  - !Sub "wardensec/${InstallId}/events/*"
+                  - !Sub "wardensec/${InstallId}/lane/receipts/*"
+                  - !Sub "wardensec/${InstallId}/lane/rejects/*"
+                  - !Sub "wardensec/${InstallId}/lane/custom/*"
+                  - !Sub "wardensec/${InstallId}/lane/latency/*"
+                  - !Sub "wardensec/${InstallId}/tick/*"
+                  - !Sub "wardensec/${InstallId}/tick-vulns/*"
+                  - !Sub "wardensec/${InstallId}/footprint/"
+                  - !Sub "wardensec/${InstallId}/uninstall/"
+                  - !Sub "wardensec/${InstallId}/defend/*"
+          # The fold lists the whole dedicated ledger to detect unexpected keys and delete markers.
+          - Sid: ScannerAuthorityList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucketVersions
+            Resource: !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: LaneAuthorityList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucketVersions
+            Resource: !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+          - Sid: ConsoleAuthorityList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucketVersions
+            Resource: !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+          - Sid: ScannerAuthorityRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObjectVersion
+            Resource: !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}/r/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: LaneAuthorityRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObjectVersion
+            Resource: !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}/r/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-lane"
+          - Sid: ConsoleAuthorityRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObjectVersion
+            Resource: !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}/r/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+          - Sid: ScannerSpoolWrite
+            Effect: Allow
+            Principal: "*"
+            Action: s3:PutObject
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-spool-${AWS::AccountId}-${InstallId}/tails/*"
+              - !Sub "arn:aws:s3:::wardensec-spool-${AWS::AccountId}-${InstallId}/outbox/*"
+              - !Sub "arn:aws:s3:::wardensec-spool-${AWS::AccountId}-${InstallId}/exports/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: ScannerReleaseRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/sha256/*"
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/stock/*"
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/derived/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+          - Sid: ScannerReleaseList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-scanner"
+              StringEquals:
+                s3:prefix: gate/derived/
+          - Sid: ConsoleReleaseRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/sha256/*"
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/stock/*"
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/derived/*"
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/reconcile/*"
+              - !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/index/*"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+          - Sid: ConsoleReleaseList
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}"
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-${InstallId}-g${Generation}-console"
+              StringLike:
+                s3:prefix:
+                  - !Sub "stock/*"
+                  - !Sub "gate/derived/*"
+                  - !Sub "gate/reconcile/*"
+                  - !Sub "index/*"
+
+  ProxyNamespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      Name: !Sub "wardensec-${InstallId}-g${Generation}.internal"
+      Vpc: !Ref Vpc
+  ProxyDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      Name: egress
+      NamespaceId: !Ref ProxyNamespace
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords: [{Type: A, TTL: 10}]
+
+  AlbKeyProxyDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      Name: alb-keys
+      NamespaceId: !Ref ProxyNamespace
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords: [{Type: A, TTL: 10}]
+
+  AllowedDns:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      Domains:
+        - !Sub "api.ecr.${AWS::Region}.amazonaws.com"
+        - !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com"
+        - !Sub "logs.${AWS::Region}.amazonaws.com"
+        - !Sub "sts.${AWS::Region}.amazonaws.com"
+        - !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+        - !Sub "ecs.${AWS::Region}.amazonaws.com"
+        - !Sub "s3.${AWS::Region}.amazonaws.com"
+        - !Sub "prod-${AWS::Region}-starport-layer-bucket.s3.${AWS::Region}.amazonaws.com"
+        - !Sub "wardensec-state-${AWS::AccountId}-${InstallId}.s3.${AWS::Region}.amazonaws.com"
+        - !Sub "wardensec-authority-${AWS::AccountId}-${InstallId}-g${AuthorityGeneration}.s3.${AWS::Region}.amazonaws.com"
+        - !Sub "wardensec-release-${AWS::AccountId}-${InstallId}.s3.${AWS::Region}.amazonaws.com"
+        - !Sub "wardensec-spool-${AWS::AccountId}-${InstallId}.s3.${AWS::Region}.amazonaws.com"
+        - !Sub "egress.wardensec-${InstallId}-g${Generation}.internal"
+        - !Sub "alb-keys.wardensec-${InstallId}-g${Generation}.internal"
+        - !Sub "public-keys.auth.elb.${AWS::Region}.amazonaws.com"
+        - !If [HasEdge, !Sub "${EdgeCognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com", !Ref "AWS::NoValue"]
+  OtherDns:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      Domains: ["*"]
+  DnsFirewall:
+    Type: AWS::Route53Resolver::FirewallRuleGroup
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      FirewallRules:
+        - Action: ALLOW
+          Priority: 100
+          FirewallDomainListId: !Ref AllowedDns
+          FirewallDomainRedirectionAction: TRUST_REDIRECTION_DOMAIN
+        - Action: BLOCK
+          Priority: 200
+          BlockResponse: NXDOMAIN
+          FirewallDomainListId: !Ref OtherDns
+  DnsFirewallAssociation:
+    Type: AWS::Route53Resolver::FirewallRuleGroupAssociation
+    Properties:
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec.ai/generation", Value: !Ref Generation}
+      FirewallRuleGroupId: !Ref DnsFirewall
+      Priority: 101
+      VpcId: !Ref Vpc
+
+Outputs:
+  InstallId:
+    Value: !Ref InstallId
+  Generation:
+    Value: !Ref Generation
+  ImageRepository:
+    Value: !Ref ImageRepository
+  EdgeCognitoDomainPrefix:
+    Condition: HasEdge
+    Value: !Ref EdgeCognitoDomainPrefix
+  VpcId:
+    Value: !Ref Vpc
+  PrivateSubnetA:
+    Value: !Ref PrivateA
+  PrivateSubnetB:
+    Value: !Ref PrivateB
+  ZoneA:
+    Value: !Ref ZoneA
+  ZoneB:
+    Value: !Ref ZoneB
+  PrivateRouteTableId:
+    Value: !Ref PrivateRoutes
+  ConsoleSecurityGroupId:
+    Value: !Ref ConsoleGroup
+  LaneSecurityGroupId:
+    Value: !Ref LaneGroup
+  ScannerSecurityGroupId:
+    Value: !Ref ScannerGroup
+  PreviewSecurityGroupId:
+    Value: !Ref PreviewGroup
+  ProxySecurityGroupId:
+    Value: !Ref ProxyGroup
+  BootstrapEndpointsSecurityGroupId:
+    Value: !Ref BootstrapEndpointsGroup
+  RuntimeEndpointsSecurityGroupId:
+    Value: !Ref RuntimeEndpointsGroup
+  ProxyEndpointsSecurityGroupId:
+    Value: !Ref ProxyEndpointsGroup
+  S3PrefixListId:
+    Value: !Ref S3PrefixListId
+  EcrApiEndpointId:
+    Value: !Ref EcrApi
+  EcrDockerEndpointId:
+    Value: !Ref EcrDocker
+  LogsEndpointId:
+    Value: !Ref Logs
+  StsEndpointId:
+    Value: !Ref Sts
+  SecretsEndpointId:
+    Value: !Ref Secrets
+  EcsReadEndpointId:
+    Value: !Ref EcsRead
+  S3EndpointId:
+    Value: !Ref S3
+  ProxyHostname:
+    Value: !Sub "egress.wardensec-${InstallId}-g${Generation}.internal"
+  ProxyDiscoveryArn:
+    Value: !GetAtt ProxyDiscovery.Arn
+  AlbKeyProxySubnetA:
+    Value: !Ref AlbKeyProxyA
+  AlbKeyProxySubnetB:
+    Value: !Ref AlbKeyProxyB
+  AlbKeyProxyRouteTableId:
+    Value: !Ref AlbKeyProxyRoutes
+  AlbKeyProxySecurityGroupId:
+    Value: !Ref AlbKeyProxyGroup
+  AlbKeyProxyHostname:
+    Value: !Sub "alb-keys.wardensec-${InstallId}-g${Generation}.internal"
+  AlbKeyProxyDiscoveryArn:
+    Value: !GetAtt AlbKeyProxyDiscovery.Arn
+  DnsFirewallAssociationId:
+    Value: !GetAtt DnsFirewallAssociation.Id
+  InternetGatewayId:
+    Value: !Ref EdgeInternetGateway
+  EdgeSubnetCidrs:
+    Value: "10.96.2.0/26,10.96.2.64/26"
+  StatePrefix:
+    Value: !Sub "wardensec/${InstallId}/"
+  AuthorityGeneration:
+    Value: !Ref AuthorityGeneration
+  StateBucketName:
+    Value: !Sub "wardensec-state-${AWS::AccountId}-${InstallId}"

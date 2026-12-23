@@ -1,0 +1,350 @@
+{
+  "code_sha256": "22d40de793d361b9e27f1bd40d35d28e135261e7b5e77a1a774a6b91defc21fc",
+  "templates": [
+    {
+      "file": "T1-fresh-key.json",
+      "sha256": "50b4b02f5eced7063045eb87d72f76f0419a02f5d8c470728ea0c3d74771e6bf",
+      "template": {
+        "id": "T1-fresh-key",
+        "version": 1,
+        "title": "Fresh access key",
+        "sentence": "When a caller Warden has not seen do it before the past 24 hours makes an access key on another user, or makes three or more access keys within five minutes, deactivate each new key that nothing has used yet.",
+        "trigger": {
+          "events": [
+            {
+              "source": "iam.amazonaws.com",
+              "name": "CreateAccessKey"
+            }
+          ],
+          "where": null,
+          "clause": "minted_on_another",
+          "burst": {
+            "count": 3,
+            "window_s": 300
+          },
+          "creator": "unusual",
+          "unusual": null
+        },
+        "bind": {
+          "targets": [
+            {
+              "binder": "event.created_key",
+              "action": "aws.iam.access_key.deactivate"
+            }
+          ],
+          "origin_max": "never",
+          "fresh_s": null
+        },
+        "ceilings": {
+          "per_hour": 30,
+          "per_activation": 10,
+          "live": 30,
+          "box_s": 86400,
+          "rehearsal_min_s": 0,
+          "class_min": "standard"
+        },
+        "reach": "offspring"
+      }
+    },
+    {
+      "file": "T2-fresh-identity.json",
+      "sha256": "d6de8684bd7f21f50f2b227d9c9a881dc5b60d0552b5cea25f5cc302ca9fdeda",
+      "template": {
+        "id": "T2-fresh-identity",
+        "version": 1,
+        "title": "Fresh user or role",
+        "sentence": "When a caller Warden has not seen do it before the past 24 hours makes a user, a role or a console password, quarantine each new user or role that nothing has used yet. A console password added to an existing user waits for an approver. Calls AWS services make for themselves never count.",
+        "trigger": {
+          "events": [
+            {
+              "source": "iam.amazonaws.com",
+              "name": "CreateUser"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "CreateRole"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "CreateLoginProfile"
+            }
+          ],
+          "where": {
+            "not": {
+              "exists": "userIdentity.invokedBy"
+            }
+          },
+          "clause": null,
+          "burst": null,
+          "creator": "unusual",
+          "unusual": null
+        },
+        "bind": {
+          "targets": [
+            {
+              "binder": "event.created_user",
+              "action": "aws.iam.user.quarantine"
+            },
+            {
+              "binder": "event.created_role",
+              "action": "aws.iam.role.quarantine"
+            },
+            {
+              "binder": "event.created_login_profile",
+              "action": "aws.iam.user.quarantine"
+            }
+          ],
+          "origin_max": "never",
+          "fresh_s": 900
+        },
+        "ceilings": {
+          "per_hour": 30,
+          "per_activation": 10,
+          "live": 30,
+          "box_s": 43200,
+          "rehearsal_min_s": 0,
+          "class_min": "standard"
+        },
+        "reach": "offspring"
+      }
+    },
+    {
+      "file": "T3-escalation.json",
+      "sha256": "1b9d1bad2998bd8be3ffaee9b2a1ea95c387617772fae164e06f7151f123b91d",
+      "template": {
+        "id": "T3-escalation",
+        "version": 1,
+        "title": "Admin grant",
+        "sentence": "When a caller with no grant in 30 days, using a new network or without MFA, grants full admin or full IAM access: quarantine a grantee it made in the last 15 minutes, otherwise deactivate the caller's access key or attach Warden's deny policy to its role. If Warden cannot judge the grant, such as a group membership, policy version switch or role trust change, it waits for a person.",
+        "trigger": {
+          "events": [
+            {
+              "source": "iam.amazonaws.com",
+              "name": "AttachUserPolicy"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "AttachRolePolicy"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "AttachGroupPolicy"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "PutUserPolicy"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "PutRolePolicy"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "PutGroupPolicy"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "CreatePolicyVersion"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "AddUserToGroup"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "SetDefaultPolicyVersion"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "UpdateAssumeRolePolicy"
+            }
+          ],
+          "where": null,
+          "clause": "grant_admin_equivalent",
+          "burst": null,
+          "creator": "unusual",
+          "unusual": {
+            "history": "grant",
+            "signals": ["new_network", "human_without_mfa"],
+            "min": 1
+          }
+        },
+        "bind": {
+          "targets": [
+            {
+              "binder": "event.named_user",
+              "action": "aws.iam.user.quarantine"
+            },
+            {
+              "binder": "event.named_role",
+              "action": "aws.iam.role.quarantine"
+            },
+            {
+              "binder": "caller.access_key",
+              "action": "aws.iam.access_key.deactivate"
+            },
+            {
+              "binder": "caller.role",
+              "action": "aws.iam.role.fence"
+            }
+          ],
+          "origin_max": "listed",
+          "fresh_s": 900
+        },
+        "ceilings": {
+          "per_hour": 6,
+          "per_activation": 3,
+          "live": 6,
+          "box_s": 14400,
+          "rehearsal_min_s": 86400,
+          "class_min": "critical"
+        },
+        "reach": "caller"
+      }
+    },
+    {
+      "file": "T4-console-door.json",
+      "sha256": "e6d345b572e2dafbeaa9cb362d9a8b307de166d84f226cfabe980407d3e7e787",
+      "template": {
+        "id": "T4-console-door",
+        "version": 1,
+        "title": "Console door on another user",
+        "sentence": "When a caller that set no password or MFA device in 30 days, and also calls from a network it never used or as a person without MFA, sets one on another user: quarantine that user if that same caller made it in the last 15 minutes, otherwise stop the caller: deactivate its access key, or attach Warden's deny policy to its role.",
+        "trigger": {
+          "events": [
+            {
+              "source": "iam.amazonaws.com",
+              "name": "CreateLoginProfile"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "UpdateLoginProfile"
+            },
+            {
+              "source": "iam.amazonaws.com",
+              "name": "EnableMFADevice"
+            }
+          ],
+          "where": null,
+          "clause": "door_on_another_user",
+          "burst": null,
+          "creator": "unusual",
+          "unusual": {
+            "history": "door",
+            "signals": ["new_network", "human_without_mfa"],
+            "min": 1
+          }
+        },
+        "bind": {
+          "targets": [
+            {
+              "binder": "event.named_user",
+              "action": "aws.iam.user.quarantine"
+            },
+            {
+              "binder": "caller.access_key",
+              "action": "aws.iam.access_key.deactivate"
+            },
+            {
+              "binder": "caller.role",
+              "action": "aws.iam.role.fence"
+            }
+          ],
+          "origin_max": "listed",
+          "fresh_s": 900
+        },
+        "ceilings": {
+          "per_hour": 6,
+          "per_activation": 3,
+          "live": 6,
+          "box_s": 14400,
+          "rehearsal_min_s": 86400,
+          "class_min": "critical"
+        },
+        "reach": "caller"
+      }
+    },
+    {
+      "file": "T6-trail-tamper.json",
+      "sha256": "bce98fb3172abfdf6d1ef91ba27e50849a576e24263f3fbf7fd0d8fae8326b60",
+      "template": {
+        "id": "T6-trail-tamper",
+        "version": 1,
+        "title": "Audit trail tampered with",
+        "sentence": "When anyone but Warden's own roles stops, deletes or changes a trail Warden depends on, or puts, re-targets, strips, disables or deletes one of Warden's own rules, stop the caller: deactivate its access key, or attach Warden's deny policy to its role or user. A change CloudFormation makes for a stack is held for a person.",
+        "trigger": {
+          "events": [
+            {
+              "source": "cloudtrail.amazonaws.com",
+              "name": "StopLogging"
+            },
+            {
+              "source": "cloudtrail.amazonaws.com",
+              "name": "DeleteTrail"
+            },
+            {
+              "source": "cloudtrail.amazonaws.com",
+              "name": "UpdateTrail"
+            },
+            {
+              "source": "cloudtrail.amazonaws.com",
+              "name": "PutEventSelectors"
+            },
+            {
+              "source": "events.amazonaws.com",
+              "name": "PutRule"
+            },
+            {
+              "source": "events.amazonaws.com",
+              "name": "PutTargets"
+            },
+            {
+              "source": "events.amazonaws.com",
+              "name": "DeleteRule"
+            },
+            {
+              "source": "events.amazonaws.com",
+              "name": "DisableRule"
+            },
+            {
+              "source": "events.amazonaws.com",
+              "name": "RemoveTargets"
+            }
+          ],
+          "where": null,
+          "clause": "trail_tamper",
+          "burst": null,
+          "creator": "any",
+          "unusual": null
+        },
+        "bind": {
+          "targets": [
+            {
+              "binder": "caller.access_key",
+              "action": "aws.iam.access_key.deactivate"
+            },
+            {
+              "binder": "caller.role",
+              "action": "aws.iam.role.fence"
+            },
+            {
+              "binder": "caller.user",
+              "action": "aws.iam.user.fence"
+            }
+          ],
+          "origin_max": "listed",
+          "fresh_s": null
+        },
+        "ceilings": {
+          "per_hour": 6,
+          "per_activation": 3,
+          "live": 6,
+          "box_s": 14400,
+          "rehearsal_min_s": 86400,
+          "class_min": "critical"
+        },
+        "reach": "caller"
+      }
+    }
+  ]
+}

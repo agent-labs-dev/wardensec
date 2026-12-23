@@ -1,0 +1,37 @@
+{
+  "modelSummaries": [
+    {
+      "modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "modelName": "Claude Sonnet 4.5",
+      "providerName": "Anthropic",
+      "inputModalities": ["TEXT", "IMAGE"],
+      "outputModalities": ["TEXT"],
+      "responseStreamingSupported": true,
+      "customizationsSupported": [],
+      "inferenceTypesSupported": ["INFERENCE_PROFILE"],
+      "modelLifecycle": { "status": "ACTIVE" }
+    },
+    {
+      "modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/amazon.nova-pro-v1:0",
+      "modelId": "amazon.nova-pro-v1:0",
+      "modelName": "Nova Pro",
+      "providerName": "Amazon",
+      "inputModalities": ["TEXT", "IMAGE", "VIDEO"],
+      "outputModalities": ["TEXT"],
+      "responseStreamingSupported": true,
+      "customizationsSupported": [],
+      "inferenceTypesSupported": ["ON_DEMAND", "INFERENCE_PROFILE"],
+      "modelLifecycle": { "status": "ACTIVE" }
+    },
+    {
+      "modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/meta.llama3-70b-instruct-v1:0",
+      "modelId": "meta.llama3-70b-instruct-v1:0",
+      "providerName": "Meta",
+      "inputModalities": ["TEXT"],
+      "outputModalities": ["TEXT"],
+      "inferenceTypesSupported": ["ON_DEMAND"],
+      "modelLifecycle": { "status": "LEGACY" }
+    }
+  ]
+}

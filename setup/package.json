@@ -1,0 +1,55 @@
+{
+  "name": "wardensec-setup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The setup tree's own dependency set. Installed to /opt/wardensec/node_modules and resolvable only from /opt/wardensec/setup/*.js. The @aws-sdk/client-* list is exactly one package per service named in SETUP_ACTIONS (src/setup/actions.ts) and src/setup/mode.test.ts derives it from that constant rather than from this file.",
+  "license": "FSL-1.1-ALv2",
+  "wardenOpenCore": {
+    "core": "FSL-1.1-ALv2"
+  },
+  "author": "Agent Labs Inc.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.21.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-accessanalyzer": "3.1123.0",
+    "@aws-sdk/client-acm": "3.1123.0",
+    "@aws-sdk/client-cloudformation": "3.1123.0",
+    "@aws-sdk/client-cloudtrail": "3.1123.0",
+    "@aws-sdk/client-cloudwatch": "3.1123.0",
+    "@aws-sdk/client-cloudwatch-logs": "3.1123.0",
+    "@aws-sdk/client-cognito-identity-provider": "3.1123.0",
+    "@aws-sdk/client-ec2": "3.1123.0",
+    "@aws-sdk/client-ecr": "3.1123.0",
+    "@aws-sdk/client-eks": "3.1123.0",
+    "@aws-sdk/client-elastic-load-balancing-v2": "3.1123.0",
+    "@aws-sdk/client-iam": "3.1123.0",
+    "@aws-sdk/client-inspector2": "3.1123.0",
+    "@aws-sdk/client-lambda": "3.1123.0",
+    "@aws-sdk/client-organizations": "3.1123.0",
+    "@aws-sdk/client-route-53": "3.1123.0",
+    "@aws-sdk/client-route-53-domains": "3.1123.0",
+    "@aws-sdk/client-s3": "3.1123.0",
+    "@aws-sdk/client-secrets-manager": "3.1123.0",
+    "@aws-sdk/client-signer": "3.1123.0",
+    "@aws-sdk/client-sns": "3.1123.0",
+    "@aws-sdk/client-sts": "3.1123.0",
+    "@aws-sdk/client-wafv2": "3.1123.0",
+    "@smithy/node-http-handler": "4.11.3",
+    "bs58": "6.0.0",
+    "canonicalize": "4.0.0",
+    "https-proxy-agent": "9.1.0",
+    "yaml": "2.9.0",
+    "zod": "4.6.6"
+  },
+  "homepage": "https://wardensec.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agent-labs-dev/wardensec.git",
+    "directory": "setup"
+  },
+  "bugs": {
+    "url": "https://github.com/agent-labs-dev/wardensec/issues"
+  }
+}

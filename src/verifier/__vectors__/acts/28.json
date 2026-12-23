@@ -1,0 +1,28 @@
+{
+  "name": "signature: a key below the class floor",
+  "idea": "A synced key where the estate's signed floor asks for device-bound keys.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "policy": {
+    "assurance.key_floor.defend": "device_bound"
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "not_keeper"
+  }
+}

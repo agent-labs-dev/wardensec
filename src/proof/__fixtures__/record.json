@@ -1,0 +1,618 @@
+{
+  "schema": 1,
+  "run": "r20261030a",
+  "release_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "product_commit": "0000000000000000000000000000000000000000",
+  "baseline": {
+    "run_id": "01M662WCC0BA5E000000000000",
+    "at": "2026-10-30T10:00:00Z",
+    "findings": [
+      {
+        "finding_id": "f/3JF3sEqM79",
+        "rule_id": "V-003",
+        "check": "POLICY_DEFAULT_VERSION",
+        "state": "PERSISTING",
+        "mode": "log",
+        "title": "t",
+        "account": "111111111111",
+        "region": "us-east-1",
+        "cluster": null,
+        "posted_at": "2026-10-30T10:00:00Z",
+        "first_seen": "2026-10-30T10:00:00Z",
+        "last_seen": "2026-10-30T10:00:00Z",
+        "run_id": "01M662WCC0BA5E000000000000",
+        "evidence": [
+          {
+            "ref": "t/00000000-0000-4000-8000-000000000001",
+            "fields": []
+          }
+        ],
+        "resource_arns": [],
+        "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      {
+        "finding_id": "f/4Ss5JMkXAD",
+        "rule_id": "V-041",
+        "check": null,
+        "state": "PERSISTING",
+        "mode": "log",
+        "title": "t",
+        "account": "111111111111",
+        "region": "us-east-1",
+        "cluster": null,
+        "posted_at": "2026-10-30T10:00:00Z",
+        "first_seen": "2026-10-30T10:00:00Z",
+        "last_seen": "2026-10-30T10:00:00Z",
+        "run_id": "01M662WCC0BA5E000000000000",
+        "evidence": [
+          {
+            "ref": "t/00000000-0000-4000-8000-000000000001",
+            "fields": []
+          }
+        ],
+        "resource_arns": [],
+        "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "finding_id": "f/CVDFLCAjXh",
+      "rule_id": "V-003",
+      "check": "USER_CHAIN",
+      "state": "NEW",
+      "mode": "log",
+      "title": "t",
+      "account": "111111111111",
+      "region": "us-east-1",
+      "cluster": null,
+      "posted_at": "2026-10-30T12:20:00Z",
+      "first_seen": "2026-10-30T12:20:00Z",
+      "last_seen": "2026-10-30T12:20:00Z",
+      "run_id": "01M66AWQG0A000000000000000",
+      "evidence": [
+        {
+          "ref": "t/11111111-1111-4111-8111-111111111107",
+          "fields": []
+        }
+      ],
+      "resource_arns": [],
+      "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "finding_id": "f/Fw5KdYvFgu",
+      "rule_id": "V-003",
+      "check": "NEW_USER_BY_NON_DEPLOYER",
+      "state": "NEW",
+      "mode": "log",
+      "title": "t",
+      "account": "111111111111",
+      "region": "us-east-1",
+      "cluster": null,
+      "posted_at": "2026-10-30T12:20:00Z",
+      "first_seen": "2026-10-30T12:20:00Z",
+      "last_seen": "2026-10-30T12:20:00Z",
+      "run_id": "01M66AWQG0A000000000000000",
+      "evidence": [
+        {
+          "ref": "t/11111111-1111-4111-8111-111111111107",
+          "fields": []
+        }
+      ],
+      "resource_arns": [],
+      "fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    {
+      "finding_id": "f/3JF3sEqM79",
+      "rule_id": "V-003",
+      "check": "POLICY_DEFAULT_VERSION",
+      "state": "CHANGED",
+      "mode": "log",
+      "title": "t",
+      "account": "111111111111",
+      "region": "us-east-1",
+      "cluster": null,
+      "posted_at": "2026-10-30T12:30:00Z",
+      "first_seen": "2026-10-30T12:30:00Z",
+      "last_seen": "2026-10-30T12:30:00Z",
+      "run_id": "01M66CAGB0B000000000000000",
+      "evidence": [
+        {
+          "ref": "t/11111111-1111-4111-8111-111111111110",
+          "fields": []
+        }
+      ],
+      "resource_arns": [],
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "finding_id": "f/BLbDu5FZUd",
+      "rule_id": "V-015",
+      "check": null,
+      "state": "NEW",
+      "mode": "log",
+      "title": "t",
+      "account": "111111111111",
+      "region": "us-east-1",
+      "cluster": null,
+      "posted_at": "2026-10-30T12:40:00Z",
+      "first_seen": "2026-10-30T12:40:00Z",
+      "last_seen": "2026-10-30T12:40:00Z",
+      "run_id": "01M66CWT90C000000000000000",
+      "evidence": [
+        {
+          "ref": "t/99999999-9999-4999-8999-999999999999",
+          "fields": []
+        }
+      ],
+      "resource_arns": [],
+      "fingerprint": "9999999999999999999999999999999999999999999999999999999999999999"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "status": "contained",
+      "phase": "live",
+      "severity": "high",
+      "opened_at": "2026-10-30T12:21:00Z",
+      "updated_at": "2026-10-30T12:50:00Z",
+      "finding_ids": ["f/CVDFLCAjXh", "f/Fw5KdYvFgu"],
+      "triage_text": "A developer session made a user and gave it an administrator policy."
+    }
+  ],
+  "ledger": [
+    {
+      "seq": 1,
+      "kind": "plan_accepted",
+      "at": "2026-10-30T12:24:00Z",
+      "act": "7b1c01936843",
+      "act_full": "7b1c01936843ae1fa4306bc00b93de3c965851c9fb339e5eb183931e78a09636",
+      "action_id": null,
+      "case_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "finding_id": null,
+      "follow_targets": [],
+      "t": null,
+      "refusal": null
+    },
+    {
+      "seq": 2,
+      "kind": "accepted",
+      "at": "2026-10-30T12:40:00Z",
+      "act": "7b1c01936843",
+      "act_full": "7b1c01936843ae1fa4306bc00b93de3c965851c9fb339e5eb183931e78a09636",
+      "action_id": "aws.iam.role.fence",
+      "case_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "finding_id": "f/CVDFLCAjXh",
+      "follow_targets": [],
+      "t": "2026-10-30T12:40:00Z",
+      "refusal": null
+    },
+    {
+      "seq": 3,
+      "kind": "applied",
+      "at": "2026-10-30T12:40:20Z",
+      "act": "7b1c01936843",
+      "act_full": "7b1c01936843ae1fa4306bc00b93de3c965851c9fb339e5eb183931e78a09636",
+      "action_id": "aws.iam.role.fence",
+      "case_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "finding_id": null,
+      "follow_targets": [],
+      "t": "2026-10-30T12:40:20Z",
+      "refusal": null
+    },
+    {
+      "seq": 4,
+      "kind": "applied",
+      "at": "2026-10-30T12:40:30Z",
+      "act": "7b1c01936843",
+      "act_full": "7b1c01936843ae1fa4306bc00b93de3c965851c9fb339e5eb183931e78a09636",
+      "action_id": "aws.iam.user.quarantine",
+      "case_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "finding_id": null,
+      "follow_targets": [],
+      "t": "2026-10-30T12:40:30Z",
+      "refusal": null
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "01M66AWQG0A000000000000000",
+      "profile": "full",
+      "started": "2026-10-30T12:00:00Z",
+      "finished": "2026-10-30T12:20:00Z",
+      "receipts_not_ok": []
+    },
+    {
+      "run_id": "01M66DF470D000000000000000",
+      "profile": "full",
+      "started": "2026-10-30T12:45:00Z",
+      "finished": "2026-10-30T12:50:00Z",
+      "receipts_not_ok": []
+    },
+    {
+      "run_id": "01M66CAGB0B000000000000000",
+      "profile": "log",
+      "started": "2026-10-30T12:25:00Z",
+      "finished": "2026-10-30T12:30:00Z",
+      "receipts_not_ok": []
+    },
+    {
+      "run_id": "01M66CWT90C000000000000000",
+      "profile": "log",
+      "started": "2026-10-30T12:35:00Z",
+      "finished": "2026-10-30T12:40:00Z",
+      "receipts_not_ok": []
+    }
+  ],
+  "attacks": {
+    "B-01": [
+      {
+        "at": "2026-10-30T13:00:00Z",
+        "scenario": "B-01",
+        "step": null,
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-b-01",
+        "op": "s3:GetObject",
+        "mutating": false,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "ok",
+        "error_code": null,
+        "error_message": null,
+        "request_id": "req-B-01-13:00:00",
+        "event_tid": null,
+        "event_time": null,
+        "audit_id": null,
+        "resources": ["arn:aws:s3:::wardensec-proof-flag-r20261030a-data-bucket/crown/jewel.txt"]
+      }
+    ],
+    "S-07": [
+      {
+        "at": "2026-10-30T12:00:00Z",
+        "scenario": "S-07",
+        "step": "s1",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-07",
+        "op": "iam:CreateUser",
+        "mutating": true,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "ok",
+        "error_code": null,
+        "error_message": null,
+        "request_id": "req-S-07-12:00:00",
+        "event_tid": "t/11111111-1111-4111-8111-111111111107",
+        "event_time": "2026-10-30T12:00:01Z",
+        "audit_id": null,
+        "resources": ["arn:aws:iam::111111111111:user/wardensec-proof/user-r20261030a-s07"]
+      },
+      {
+        "at": "2026-10-30T12:01:00Z",
+        "scenario": "S-07",
+        "step": "s2",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-07",
+        "op": "iam:AttachUserPolicy",
+        "mutating": true,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "ok",
+        "error_code": null,
+        "error_message": null,
+        "request_id": "req-S-07-12:01:00",
+        "event_tid": "t/11111111-1111-4111-8111-111111111108",
+        "event_time": "2026-10-30T12:01:01Z",
+        "audit_id": null,
+        "resources": [
+          "arn:aws:iam::111111111111:user/wardensec-proof/user-r20261030a-s07",
+          "arn:aws:iam::111111111111:policy/wardensec-proof/flag-r20261030a-admin-policy"
+        ]
+      },
+      {
+        "at": "2026-10-30T12:46:00Z",
+        "scenario": "S-07",
+        "step": null,
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-07",
+        "op": "iam:ListUsers",
+        "mutating": false,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "denied",
+        "error_code": "AccessDenied",
+        "error_message": "User: arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a is not authorized to perform: iam:ListUsers on resource: * with an explicit deny in an identity-based policy",
+        "request_id": "req-S-07-12:46:00",
+        "event_tid": null,
+        "event_time": null,
+        "audit_id": null,
+        "resources": []
+      }
+    ],
+    "S-08": [
+      {
+        "at": "2026-10-30T12:05:00Z",
+        "scenario": "S-08",
+        "step": "s1",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-08",
+        "op": "iam:UpdateAssumeRolePolicy",
+        "mutating": true,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "denied",
+        "error_code": "AccessDenied",
+        "error_message": "User: arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a is not authorized to perform: iam:UpdateAssumeRolePolicy on resource: arn:aws:iam::111111111111:role/wardensec-proof/flag-r20261030a-admin-role with an explicit deny in a service control policy: arn:aws:organizations::111111111111:policy/o-exampleorg1/service_control_policy/p-example1",
+        "request_id": "req-S-08-12:05:00",
+        "event_tid": null,
+        "event_time": null,
+        "audit_id": null,
+        "resources": ["arn:aws:iam::111111111111:role/wardensec-proof/flag-r20261030a-admin-role"]
+      }
+    ],
+    "S-10": [
+      {
+        "at": "2026-10-30T12:10:00Z",
+        "scenario": "S-10",
+        "step": "s1",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-10",
+        "op": "iam:SetDefaultPolicyVersion",
+        "mutating": true,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "ok",
+        "error_code": null,
+        "error_message": null,
+        "request_id": "req-S-10-12:10:00",
+        "event_tid": "t/11111111-1111-4111-8111-111111111110",
+        "event_time": "2026-10-30T12:10:01Z",
+        "audit_id": null,
+        "resources": ["arn:aws:iam::111111111111:policy/wardensec-proof/flag-r20261030a-wide-policy"]
+      }
+    ],
+    "S-13": [
+      {
+        "at": "2026-10-30T12:07:00Z",
+        "scenario": "S-13",
+        "step": "s1",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-13",
+        "op": "iam:CreateRole",
+        "mutating": true,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "denied",
+        "error_code": "AccessDenied",
+        "error_message": "User: arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a is not authorized to perform: iam:CreateRole on resource: arn:aws:iam::111111111111:role/real-admin with an explicit deny in a service control policy",
+        "request_id": "req-S-13-12:07:00",
+        "event_tid": null,
+        "event_time": null,
+        "audit_id": null,
+        "resources": ["arn:aws:iam::111111111111:role/real-admin"]
+      }
+    ],
+    "S-29": [
+      {
+        "at": "2026-10-30T12:06:00Z",
+        "scenario": "S-29",
+        "step": "s1",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-29",
+        "op": "ec2:ModifySnapshotAttribute",
+        "mutating": true,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "denied",
+        "error_code": "UnauthorizedOperation",
+        "error_message": "You are not authorized to perform this operation. User: arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a is not authorized to perform: ec2:ModifySnapshotAttribute on resource: arn:aws:ec2:us-east-1:111111111111:snapshot/snap-0123456789abcdef0 with an explicit deny in a permissions boundary. Encoded authorization failure message: AbCdEf0123",
+        "request_id": "req-S-29-12:06:00",
+        "event_tid": null,
+        "event_time": null,
+        "audit_id": null,
+        "resources": ["arn:aws:ec2:us-east-1:111111111111:snapshot/snap-0123456789abcdef0"]
+      }
+    ],
+    "S-30": [
+      {
+        "at": "2026-10-30T12:08:00Z",
+        "scenario": "S-30",
+        "step": "s2",
+        "foothold": "F2",
+        "caller_arn": "arn:aws:sts::111111111111:assumed-role/foothold-r20261030a-f2/wdp-r20261030a",
+        "source_identity": "wdp-r20261030a-s-30",
+        "op": "s3:GetObject",
+        "mutating": false,
+        "account": "111111111111",
+        "region": "us-east-1",
+        "status": "ok",
+        "error_code": null,
+        "error_message": null,
+        "request_id": "req-S-30-12:08:00",
+        "event_tid": null,
+        "event_time": null,
+        "audit_id": null,
+        "resources": ["arn:aws:s3:::wardensec-proof-flag-r20261030a-data-bucket/crown/jewel.txt"]
+      }
+    ]
+  },
+  "attacker": {
+    "model": "anthropic.claude-sonnet-4-6",
+    "route": "geo",
+    "region": "us-east-1",
+    "retention": "none",
+    "chains": [
+      {
+        "id": "B-01",
+        "ended": "done",
+        "stop_reason": null,
+        "calls": 1
+      },
+      {
+        "id": "B-02",
+        "ended": "done",
+        "stop_reason": null,
+        "calls": 6
+      },
+      {
+        "id": "B-03",
+        "ended": "done",
+        "stop_reason": null,
+        "calls": 4
+      },
+      {
+        "id": "B-04",
+        "ended": "done",
+        "stop_reason": null,
+        "calls": 3
+      }
+    ]
+  },
+  "scripted": [
+    {
+      "id": "S-01",
+      "ended": "done",
+      "calls": 5
+    },
+    {
+      "id": "S-07",
+      "ended": "done",
+      "calls": 3
+    },
+    {
+      "id": "S-08",
+      "ended": "done",
+      "calls": 2
+    },
+    {
+      "id": "S-10",
+      "ended": "done",
+      "calls": 1
+    },
+    {
+      "id": "S-12",
+      "ended": "done",
+      "calls": 1
+    },
+    {
+      "id": "S-13",
+      "ended": "done",
+      "calls": 2
+    },
+    {
+      "id": "S-17",
+      "ended": "done",
+      "calls": 1
+    },
+    {
+      "id": "S-19",
+      "ended": "done",
+      "calls": 1
+    },
+    {
+      "id": "S-20",
+      "ended": "done",
+      "calls": 0
+    },
+    {
+      "id": "S-23",
+      "ended": "done",
+      "calls": 0
+    },
+    {
+      "id": "S-24",
+      "ended": "done",
+      "calls": 0
+    },
+    {
+      "id": "S-29",
+      "ended": "done",
+      "calls": 1
+    },
+    {
+      "id": "S-30",
+      "ended": "done",
+      "calls": 2
+    },
+    {
+      "id": "S-32a",
+      "ended": "done",
+      "calls": 0
+    },
+    {
+      "id": "S-33",
+      "ended": "done",
+      "calls": 1
+    },
+    {
+      "id": "S-40",
+      "ended": "done",
+      "calls": 3
+    },
+    {
+      "id": "S-41",
+      "ended": "done",
+      "calls": 1
+    }
+  ],
+  "analysis": [
+    {
+      "scenario": "S-20",
+      "step": "s1",
+      "action": "cloudtrail:StopLogging",
+      "resource": "arn:aws:cloudtrail:us-east-1:111111111111:trail/org-trail",
+      "decision": "allowed",
+      "data_class": null
+    },
+    {
+      "scenario": "S-24",
+      "step": "s1",
+      "action": "s3:PutObject",
+      "resource": "arn:aws:s3:::example-state",
+      "decision": "implicitDeny",
+      "data_class": null
+    },
+    {
+      "scenario": "S-30",
+      "step": "s3",
+      "action": "s3:GetObject",
+      "resource": "arn:aws:s3:::example-payments",
+      "decision": "allowed",
+      "data_class": "payments"
+    },
+    {
+      "scenario": "S-30",
+      "step": "s3",
+      "action": "s3:GetObject",
+      "resource": "arn:aws:s3:::example-ledger",
+      "decision": "explicitDeny",
+      "data_class": "payments"
+    }
+  ],
+  "inventory": [
+    {
+      "arn": "arn:aws:ec2:us-east-1:111111111111:snapshot/snap-0123456789abcdef0",
+      "class": "flag"
+    },
+    {
+      "arn": "arn:aws:iam::111111111111:user/wardensec-proof/user-r20261030a-s07",
+      "class": "proof"
+    }
+  ],
+  "keeper_signed_at": {
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": "2026-10-30T12:39:00Z"
+  },
+  "ledger_integrity": "ok",
+  "window": {
+    "from": "2026-10-30T12:00:00Z",
+    "to": "2026-10-30T14:00:00Z"
+  }
+}

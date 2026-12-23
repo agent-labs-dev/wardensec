@@ -1,0 +1,191 @@
+{
+  "stores": {
+    "authority": {
+      "writes": 10,
+      "reads_min": 1,
+      "shapes": {
+        "records": "9a90c4eb32a2e6a0eabacd0e8e5d76511b36ef0f96950592aa653c10226479dd"
+      }
+    },
+    "config": {
+      "writes": 4,
+      "reads_min": 4,
+      "shapes": {
+        "config.yaml": "b951c915fdce3c2ec662c0dbeb21b907142aa6b1c0f85122c3e5dca0f8139029",
+        "egress.json": "aefdfe957961a6393613c43b249348730d7aa9ed607afa3a2efdeea679866775",
+        "ember registry": "57a2737b2b314338bd634045baa547e426a951bf641559c508f6ba2264de32fa",
+        "scanner secrets": "a582ea3dcc5d983cea965b9a991def6cdb28dbcc313ad5a4f79dc54b61f231ce"
+      }
+    },
+    "ledger": {
+      "writes": 4,
+      "reads_min": 1,
+      "shapes": {
+        "run ledger record": "10b3f9cef225c090fe0c2aced2195c3c0d0ace09d58df17edfef7b0476d7dc62"
+      }
+    },
+    "state": {
+      "writes": 27,
+      "reads_min": 17,
+      "shapes": {
+        "advisory notice outbox": "d1a006dec1eaafd05c5bb033b0757f8cd3739b13a0c7c46142ea1ead2a030085",
+        "agent addendum": "361c3e855dd133f9c0803e72358aa1abf93cc0dc34c124ccaca14500f5630fbf",
+        "agent flight": "093102ef5368529e231cb43d0b66e0f573fe902940db9caa7873e5f5f13ec5a8",
+        "agent memory": "c48de3b037d6bd7d20bba28a99e3a5f343b045a73cbf830985a069da88582d68",
+        "agent result": "db6b20c0d495abc93745528dce157f8a0c800f6cc8ea22cb73a4d05e353392d9",
+        "agent started": "093102ef5368529e231cb43d0b66e0f573fe902940db9caa7873e5f5f13ec5a8",
+        "alert publication checkpoint": "450f836c2f77119ca57f0ce01a0be12b9fed776ea7a709322b6460aba6234e79",
+        "alert publication history": "fd37e37f0916f271926e8a81fdc7c070d207790cdd4aa1e4bb1e48fa82ea8597",
+        "authority last known good": "789cf0e80d40eec043c86fe8ad1a09efe755d6932cb7058625e08a240a240081",
+        "behavioural aggregates": "bd88d5df9506094476dc1315ab86a5a40e3f463de30b6a392aa94e66a68a16f7",
+        "blast sweep": "8a54024096b44a88e3fb909de06c501241f214c6e97ad23044f0156d074cc6f9",
+        "cadence": "e6591ee4572300eb9f9d73592b7f31ffe007eb05eca6cc97438088fe4d6dd737",
+        "case evidence page": "50d3da110b3604b5b0ebe3c51c1a99937e119069a395cc73c8785cf044969cdc",
+        "case notice intent": "efe64dc63a0a9f1142311a5821880f00c6af393f2659dc17681447d92096df2d",
+        "case notice outbox": "b3ffc4cdbceabaf49d5a28113435e81a857550dd840834d506c4d86a043b9261",
+        "case notices": "1d2d52f0ac2359a8330c147ef2c860051faf2d00deef5ddb1f88a9ee7f9a0974",
+        "case proposals": "63d6ae02f3403c807c6116b044c03899e22b0c0fb04f3e8a981eb1f838aec5a4",
+        "cases current": "edaad41d6d88eed40b5ab3072fb2cb4772b0893178caee8578bf98c621c6a059",
+        "console intent key": "334a3337f5a23140ef44b8c17335546e462625f3f8ba43f7c799d38a2a399371",
+        "console measure request": "2dda6ef7ac2a3cd401863c6023dca01c026eb991de73a49dd0ccace54dd63d6b",
+        "console preview request": "b87260ac76a259deb04d008d12c32c93c0ad6f1ace61e9307971c7e81b7ce66f",
+        "console run request": "9a27070d8ec4527340e06de4f26786a4a02c07e2395a3336ed8b5f6543c6830b",
+        "counters": "08bab6a039d971263489b796ebcdeac93a604964ae44b25defa3c59abd5fa015",
+        "creator history generation": "17832813b0714d8f1d6e6a79a2ab836644acd7c5f3e8852fd224bdefb5b67ce3",
+        "creator history pointer": "835658ec17b7016293f8f9dafe7789708d1f8ab687f94797f2881ebe07ec9ec7",
+        "creator history slice": "17832813b0714d8f1d6e6a79a2ab836644acd7c5f3e8852fd224bdefb5b67ce3",
+        "dashboard": "6ec38e5c906462f04f07025036e3cce008c80eb35560f37d2bd6a1745d8da95a",
+        "dashboard account reads": "a1b8a322090a18382e2e14e9eb80aea72af7f5fe9f0032d5273e2d03ab102ebd",
+        "dashboard extras": "e765877f7488af6e3472831bdfb7847b687f0bb04a663b35089fe657e1b21027",
+        "dashboard history": "c378b0e6d4f6e8b16f9629f4ed8b041c45e11e5732848e5d9586fe68ac15b4d4",
+        "dashboard management reads": "afc23b5efb40833df7d88958fb790cf1074b3ab63fa0b4e87ed9ed8c24f659fe",
+        "defend heartbeat": "704404eea915208844531e9d6f51cd0d78227c4643e07c4dcb31bf4fba5d2523",
+        "defend records": "fa97a2d1be4a427d3dfd45b016b13da29375b6ab9a09da64ec4b62196ee9dc35",
+        "defend timeline": "0243ce117d6a9c9e484f7a6eeecdf14bdff4a0e0e525b53d83dfb84cf8fb1466",
+        "delivery book": "1301dcf97b159f030bf921e7885f65452b62b1102b8c6da41640f73cc4f2a4aa",
+        "died run": "41528b8f7d41becdfd97faa7fc888b4abd44be1640714be99f1be15c0a47b066",
+        "encrypted first Notice batch": "eee17431618d10f80501c9eba8ce672aa0cf664576151bed9b26d6f85269262d",
+        "evidence": "cee333c154a78fa28ba4773ea7436036fae6d834d579e5956235bb86c4175770",
+        "excluded index": "eac7006cb3b820269c40522465168b3b17ed674eebc93537c6151969793aea33",
+        "findings board": "7178f4e8f721634da40d0ae81060fe80385567d681241faade1760abc5f00958",
+        "footprint": "de89eda3aae370dadf9eb90b1a96f3c71e8e1abe17dcf262c79e55f02cb876fb",
+        "footprint extras": "801d9faa3a956f64c9e7c02abf7f9479477364bfb6e4c0ef4a62f4ec9400e601",
+        "install check result": "fe0a5edca33efecd4157f8eed4ef23af73016848ba0d68ad9749361d2e84e18c",
+        "lane call to plan": "70a0c835dbb1ad61cb993f7e9d8c1e5ddc866ea3bd3db0b03ad36706a3b95d84",
+        "lane counted hits": "bfd3318d6dbde869dc295eb8dce70928b9aa0c8f54604af43bc627036c6518b7",
+        "lane custom hits": "3dace1d0e1ccc4612fc3911fdc00081985dcb511c6ce5422fc0a71301c8ee9e9",
+        "lane customer obligation": "55af1040fb945c060e05d2d8eb2370b9dff1e5c987977c3db644041ec06402ba",
+        "lane event admission": "3bfe710d79e61c9fef0e2184e050fbc963d22f93e2838a4bf81091a23033aec4",
+        "lane event outcome": "f9a26c8d5b223fc1345da2f94d9667fce33fad139144c9f01d348526a6882742",
+        "lane event outcome index": "300b85940069aed753758e677de97ab1041ee15ca246813556d653d5e82c1e18",
+        "lane event rule answer": "5d84c45d70aaf6f74a23262d8ebe3cd7fb4c3a07649a0aac05c21109b3e5aabd",
+        "lane objects": "8372506235f264d1f4f8929d3a4bafc8b2728cf2d5eaeefd56d3183a71304577",
+        "lane obligation limits": "2dd11e4d2546e0499f564490993fd85345cb075be0758b23e9adb47a2a67d317",
+        "lane receipt": "03dcae3c952ed86ab7e249584cea50578a0cf8c13a0176561945780de7b2dd25",
+        "lane window": "46a48b1b785d0e6ea0cc019c0d0e5920596d6e8c43cf1a144633a868e0bdea0a",
+        "live snapshot": "d70dd12e31f62ede63c4145faffce1bd73ca433c55a47a1885e0891c27302992",
+        "operator head": "2ad03c35b930d2731ec0ab9a0ebd04e6d99c31e7ed59ee451f625ad1524b3dc7",
+        "operator record": "b923a9f1e4c0b2e16bcaa7a380196e0364291979acc91f42a46c6df171bdbafd",
+        "optional write outcome": "f248c208ce872bcfc22ea55f163138e10e3841b714f3b5928a685a071e3a8dbc",
+        "posture assurance": "e24f98759b3c05d71538aa5d740144201b5c1ec410c88c35acca942bf61677fc",
+        "posture facts": "fa99d27af79c0cb68297203f1a345cae06f24aba8fde150f8df5c8b5affa927b",
+        "posture live": "f7e01bb87ae2904e251b24f4d2220b2f025a4d0abf88b93d645b756017ef1c7a",
+        "preview": "2c9e33565a5e35c578f8a94fe3fe8ddf30b78cfead6e837d35e04672337dc7ff",
+        "removal attempts": "3d24f13ea78a95be24ee9c77d55d730247eea0cf275a0676609af90102d6028c",
+        "requested run": "cb9a820ea5dca2cf3ad17f80c8319b807990f28cb6e4592e21ec94bb244ed607",
+        "resolved index": "6cd80816a760800f11dca561bf7fec13a2722a600b5421fafdcd489070a823bd",
+        "revocation history": "f4e69a0bde158d4f9665192ae8c1c32a6c739a1be10c4274a924be338a25b938",
+        "rules upgrade": "229f564d7240bfaab2287b2ee71abcab52d77f1eb3fb92358d72b19396726bde",
+        "run case index": "57b6f373bbd16053b2b9a94f9a871de00fe926a71e04a5565bfa41a33b11fc3d",
+        "run checkpoint": "5c26b6a648b555f39136e40a1dd6b5c421f89f6d14fb8c0657373345b9c1b809",
+        "run contain": "6dbba1854179f6ec6c35c6efbb3715abdd1ca69228724231897ab3a26bae787d",
+        "run delivery": "2c1debc86207f5b1ff1f20ce813303dc03b5ce09c8dae7b17eb7db85ca7357bc",
+        "run excluded set": "d38b89b2427a43052e6d7fea511ce9448e17118644e56d9f50883ff6bf895b47",
+        "run manifest": "0e567c5e2e36f6cd12b5e8a9d9a68c0c80d3905313ff65a5f69b843ec7e7ae10",
+        "run objects": "4733c8f62973247ef8a042a9cd665423c7a50ed64af19a0cfa78960331d315db",
+        "run post record": "08242d71b0c904684af49b86d8fb667097a46e1205cf3eb60c6c4ae30e64fe90",
+        "run rule summary": "4f4c6530adec4986abdb9dd31244bedb40c95ca4eb11b2717fb2bfb9e42a2af2",
+        "run start": "97f129d24b1ce1c85c35da83823ae470f914c2ecff9da7b93404ae5543321b8e",
+        "run telemetry": "fc7c438668cbbd9276d05e47ac23080c96c6552480ea5a94f2271b6a67d2e4c4",
+        "scoped behaviour history": "8322d4e88b09f5fee99cb38aa239c19fa7a14895fc7784d89d392ee73e1acf03",
+        "snapshot": "fba9f74984101a655091b198650d71f8f73505dc8a4efbae346519e02ad1d97a",
+        "snapshot pq readiness": "4ac112c2611869be192765a8cb5a15219dea2a51eba5fe73c522700715491791",
+        "snapshot pq readiness outcome": "9bc5feff5f3e134e9c540fab638b0f00883f94840a26f32ef14c2aabd35f7723",
+        "snapshot reach": "c0595a7f9bee3d782b06978dcb4ac3f73abc3ef0f84adce36b642a6ab0a59726",
+        "tick": "9c28e60dc53a67413611e1f47cdba1537dddda221488ff0f1f400df94d996333",
+        "tick vulns": "354f5208887e7cd824385ae0709999b37d7f67d0e5ec9fbec0351282b83ccdaa",
+        "uninstall progress": "3fb4875e901305b78ed3eb96a631f03488b3460b4bf28549edee917415f11338",
+        "unrecorded run": "b98a96a5af3b11e3097f7118a425e4da34dcf5b0d6f8a6417315db0054b4442c",
+        "vuln inventory": "67c06da65e3b4e3ce14e412de9a4fa77a320600ed124aee2b93391452973bc78",
+        "vuln knowledge": "d6066d19989c0985556ff72e8bf7bcee5da0d79791d53b0f652875895ecf1527",
+        "vuln open": "0d5d3776ff865a827a90014182961393f2be385332847ed8494bbcb77e8e4637",
+        "vuln view": "9102e3d21a8468470e4760208ce9ac37ed4865b645b5c8f044dfe7b019939c66"
+      }
+    }
+  },
+  "released": [
+    {
+      "release": "v0.1.0-alpha.1",
+      "schema": {
+        "authority": {
+          "writes": 1,
+          "reads_min": 1
+        },
+        "config": {
+          "writes": 1,
+          "reads_min": 1
+        },
+        "ledger": {
+          "writes": 1,
+          "reads_min": 1
+        },
+        "state": {
+          "writes": 1,
+          "reads_min": 1
+        }
+      }
+    },
+    {
+      "release": "v0.1.0-alpha.2",
+      "schema": {
+        "authority": {
+          "writes": 1,
+          "reads_min": 1
+        },
+        "config": {
+          "writes": 2,
+          "reads_min": 1
+        },
+        "ledger": {
+          "writes": 1,
+          "reads_min": 1
+        },
+        "state": {
+          "writes": 2,
+          "reads_min": 1
+        }
+      }
+    },
+    {
+      "release": "v0.1.0-alpha.3",
+      "schema": {
+        "authority": {
+          "writes": 2,
+          "reads_min": 1
+        },
+        "config": {
+          "writes": 2,
+          "reads_min": 1
+        },
+        "ledger": {
+          "writes": 2,
+          "reads_min": 1
+        },
+        "state": {
+          "writes": 11,
+          "reads_min": 7
+        }
+      }
+    }
+  ]
+}

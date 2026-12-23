@@ -1,0 +1,442 @@
+{
+  "name": "a supported cluster, a young AMI and an old image with nothing fixable: nothing",
+  "rule_id": "V-048",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "lambda",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/FKnQuwDpJG8C",
+        "ahash": "7fc70af5a7d784c2dc1f9f295fefd47f2b2064a3f75003731f4d5e2508ecbad0",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "eks.cluster",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EKS::Cluster",
+          "stable_id_h": "b058838c9cbf86b2e8f21617dbe00b51",
+          "handle": "res-773"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "arn_h": "b058838c9cbf86b2e8f21617dbe00b51",
+          "version": "1.29",
+          "status": "ACTIVE",
+          "upgradePolicy": {
+            "supportType": "STANDARD"
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#0690"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Dyb1vLr1wuon",
+        "ahash": "dd4a5de1cc55cbe3cdd41656b089e058cfea43ec83c67a51b1e91fbea5acf99e",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.image",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Image",
+          "stable_id_h": "2b0cfc5766bbadd24eb7a452e7d94563",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Public": false,
+          "State": "available",
+          "OwnerId": "123456789012",
+          "CreationDate": "2025-01-02T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7WCBn43YRznT",
+        "ahash": "32f6ca766f4ea93e912f323fd669703d6202c82c2fdd910e1f47cdba94aa006a",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.image",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Image",
+          "stable_id_h": "a6c814a5919e8e69491686f1fb2bf43f",
+          "handle": "res-220"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "digest": "sha256:abababababababababababababababababababababababababababababababab",
+          "registry_class": "public_other",
+          "pushed_at": "2026-01-02T00:00:00.000Z",
+          "running_in_h": [
+            "566b7e3e16d87a38f43606f701db9320"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.ref": "STR#0690",
+          "material.running_in[0]": "STR#0773"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "vulns": {
+      "items": [],
+      "code": [],
+      "cells": [
+        {
+          "cell": "vuln.inspector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ecr",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.images",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ssm",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.lambda",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.eks",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.data",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.cache",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.search",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ami",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.beanstalk",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.sbom",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.self",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        }
+      ],
+      "lifecycle": [
+        {
+          "eid": "e/FKnQuwDpJG8C",
+          "source": "aws",
+          "exposure": "inside",
+          "check": "EKS_SUPPORT",
+          "product": "eks",
+          "support_ends": "2027-06-01"
+        },
+        {
+          "eid": "e/Dyb1vLr1wuon",
+          "source": "aws",
+          "exposure": "inside",
+          "check": "AMI_OLD",
+          "product": "ami",
+          "since": "2026-08-01T00:00:00Z"
+        },
+        {
+          "eid": "e/7WCBn43YRznT",
+          "source": "aws",
+          "exposure": "inside",
+          "check": "IMAGE_STALE",
+          "product": "image",
+          "since": "2025-12-01T00:00:00Z",
+          "fixable_high": 0
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 0
+  }
+}

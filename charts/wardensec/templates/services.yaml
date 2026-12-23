@@ -1,0 +1,25 @@
+# Services for the console and the egress proxy deployed by egress.yaml.
+# The signer is a pinned function in the edge stack and has no Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: wardensec-console
+  namespace: wardensec
+  labels: {app: wardensec-console, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  type: ClusterIP
+  selector: {app: wardensec-console}
+  ports:
+    - {name: http, port: 8080, targetPort: http, protocol: TCP}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wardensec-egress
+  namespace: wardensec
+  labels: {app: wardensec-egress, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  type: ClusterIP
+  selector: {app: wardensec-egress}
+  ports:
+    - {name: proxy, port: 3128, targetPort: proxy, protocol: TCP}

@@ -1,0 +1,72 @@
+{
+  "ReceiveMessage: a page from the dead-letter queue with its receive count": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.ReceiveMessage",
+    "body": "{\"QueueUrl\":\"https://sqs.eu-west-1.amazonaws.com/111122223333/wardensec-witness-forward-dlq\",\"MessageSystemAttributeNames\":[\"ApproximateReceiveCount\",\"SentTimestamp\"],\"MaxNumberOfMessages\":10,\"VisibilityTimeout\":60,\"WaitTimeSeconds\":0}",
+    "extra": {}
+  },
+  "ReceiveMessage with nothing but the queue": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.ReceiveMessage",
+    "body": "{\"QueueUrl\":\"https://sqs.eu-west-1.amazonaws.com/111122223333/wardensec-witness-forward-dlq\"}",
+    "extra": {}
+  },
+  "DeleteMessage": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.DeleteMessage",
+    "body": "{\"QueueUrl\":\"https://sqs.eu-west-1.amazonaws.com/111122223333/wardensec-witness-forward-dlq\",\"ReceiptHandle\":\"AQEBwJnKyrHigUMZj6rYigCgxlaS3SLy0a+z/r==\"}",
+    "extra": {}
+  },
+  "SendMessage with a delay": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.SendMessage",
+    "body": "{\"QueueUrl\":\"https://sqs.eu-west-1.amazonaws.com/111122223333/wardensec-witness-forward-dlq\",\"MessageBody\":\"{\\\"detail-type\\\":\\\"AWS API Call via CloudTrail\\\",\\\"note\\\":\\\"é\\\"}\",\"DelaySeconds\":5}",
+    "extra": {}
+  },
+  "ChangeMessageVisibility": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.ChangeMessageVisibility",
+    "body": "{\"QueueUrl\":\"https://sqs.eu-west-1.amazonaws.com/111122223333/wardensec-witness-forward-dlq\",\"ReceiptHandle\":\"AQEBwJnKyrHigUMZj6rYigCgxlaS3SLy0a+z/r==\",\"VisibilityTimeout\":0}",
+    "extra": {}
+  },
+  "DeleteMessageBatch: two handles, ids by position": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.DeleteMessageBatch",
+    "body": "{\"QueueUrl\":\"https://sqs.eu-west-1.amazonaws.com/111122223333/wardensec-witness-forward-dlq\",\"Entries\":[{\"Id\":\"0\",\"ReceiptHandle\":\"AQEBwJnKyrHigUMZj6rYigCgxlaS3SLy0a+z/r==\"},{\"Id\":\"1\",\"ReceiptHandle\":\"AQEBwJnKyrHigUMZj6rYigCgxlaS3SLy0a+z/r==b\"}]}",
+    "extra": {}
+  },
+  "GetQueueUrl: one queue by name in its owner's account": {
+    "method": "POST",
+    "host": "sqs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "AmazonSQS.GetQueueUrl",
+    "body": "{\"QueueName\":\"wardensec-lane\",\"QueueOwnerAWSAccountId\":\"111122223333\"}",
+    "extra": {}
+  }
+}

@@ -1,0 +1,104 @@
+Third-party notices
+
+This product ships a few things that are not its own work. Each is listed here with where it came from, the licence
+that covers it, and how it is pinned. The build installs locked npm packages. Other data ships with the source.
+
+npm packages
+------------
+
+The two package-lock.json files pin the runtime and setup dependencies. The image keeps licence files provided
+by the packages under /app/node_modules/ and /opt/wardensec/node_modules/. For packages published without a
+licence file, the image includes the same project's licence from a sibling package in the same locked tree.
+
+  proxy-agent-negotiate (MIT) uses the proxy-agents licence from agent-base.
+  @aws-sdk/credential-provider-http, @aws-sdk/credential-provider-login and @aws-sdk/nested-clients
+  (Apache-2.0) use the AWS SDK for JavaScript licence from @aws-sdk/client-s3.
+
+Console typefaces
+-----------------
+
+The console draws its interface in three typefaces. They are served by the console itself at /a/<sha256>.woff2, under
+the console's own font-src 'self', so a page never asks a third party for a font. The signer serves no file: it embeds
+three of the same files (Newsreader 600, Inter 400, IBM Plex Mono 400) as base64 in
+src/signer/fontdata.ts, drawn as data: URIs under font-src data:; a test holds each to the hashes below.
+
+  File                                                    Face                    sha256
+  assets/fonts/newsreader-latin-600-normal.woff2          Newsreader 600          05c91a26d19a61eafe7ce8e0b77eff3fd279ce994dc89f432f4cd06784935e84
+  assets/fonts/inter-latin-400-normal.woff2               Inter 400               8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc
+  assets/fonts/inter-latin-600-normal.woff2               Inter 600               f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a
+  assets/fonts/ibm-plex-mono-latin-400-normal.woff2       IBM Plex Mono 400       08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7
+
+What they are. Latin-subset WOFF2 files, one per face and weight, upright only. A character outside the Latin subset
+is drawn by the next family in the stylesheet's stack.
+
+Where they came from. The files/ directories of the @fontsource/newsreader, @fontsource/inter and
+@fontsource/ibm-plex-mono packages, version 5.3.0, which republish the upstream projects' fonts unmodified as
+per-subset WOFF2 files. The files were copied, not installed: no package of them is in package.json or deps.allowlist.
+
+Licence. SIL Open Font License 1.1, for all three families. The licence texts, with each project's copyright notice,
+are assets/fonts/LICENSE-newsreader.txt, assets/fonts/LICENSE-inter.txt and
+assets/fonts/LICENSE-ibm-plex-mono.txt, copied verbatim. The licence asks that they travel with the fonts, so the build
+copies them into the image beside the files.
+
+How they are pinned. assets/fonts/SHA256SUMS lists the four hashes above in sha256sum format, and src/console/fonts.ts
+pins the same four in code. The console serves a file only when its bytes hash to the pinned value; a file that does
+not is answered 404 and the page falls back to the next family in the stack. src/console/html.test.ts holds the code,
+SHA256SUMS, this table and the files to each other.
+
+How they reach the image. tools/copy-assets.ts copies every file in FONT_ASSETS to dist/assets/fonts/, and the build
+fails if one is missing.
+
+Replacing one. Copy the new file in, run `shasum -a 256 *.woff2 > SHA256SUMS` in assets/fonts/, and update the hash in
+src/console/fonts.ts and in the table above. The tests fail until all four agree. The file's URL changes with its
+hash, so a browser that cached the old file never sees a stale one.
+
+Checked-in data
+---------------
+
+The repository also ships public data files, pinned in data/README.md with their sources and digests. Nothing
+listed here is fetched at run time.
+
+  data/threat-feeds/      Threat-intelligence lists, redistributed unmodified, each with its manifest
+                          (data/threat-feeds/manifest.json):
+                          - Tor Project bulk exit list (tor-exits.txt), published for this use.
+                          - Spamhaus DROP and DROPv6 (spamhaus-drop.txt, spamhaus-dropv6.txt),
+                            (c) 2026 The Spamhaus Project SLU. Both files retain their dates and copyright notices.
+                            See the Spamhaus DROP Lists Terms of Use before redistribution.
+                          - Feodo Tracker botnet blocklist (feodo-c2.txt), CC0.
+                          - Emerging Threats open compromised-hosts list (et-compromised.txt), ET Open (BSD).
+                            The copyright notice, conditions and disclaimer follow below.
+                          - CINS Army list (cins-army.txt), Sentinel IPS; free for any use.
+  data/public-suffix-list.dat
+                          The Public Suffix List, byte-identical to the file published at
+                          https://publicsuffix.org/list/public_suffix_list.dat; version and digest pinned
+                          in data/README.md.
+  data/ip-ranges.json     AWS's published IP address ranges, byte-identical to
+                          https://ip-ranges.amazonaws.com/ip-ranges.json; sync token and digest pinned
+                          in data/README.md.
+  data/asn-prefixes.bin   Prefix-to-ASN table built with tools/build-asn.ts from the iptoasn.com combined
+                          dataset (public domain dedication); source digest and build date are in the file header and
+                          in data/README.md. AS names and countries are dropped at build time.
+
+Emerging Threats Open (BSD) — data/threat-feeds/et-compromised.txt
+-----------------------------------------------------------------
+
+Copyright (c) 2003-2026, Emerging Threats
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+  disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+  following disclaimer in the documentation and/or other materials provided with the distribution.
+* Neither the name of Emerging Threats nor the names of its contributors may be used to endorse or promote
+  products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS AS IS AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY
+WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

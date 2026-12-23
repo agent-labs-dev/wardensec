@@ -1,0 +1,451 @@
+{
+  "name": "an operator deletes two backups, changes retention, removes an HSM and deletes the cluster",
+  "rule_id": "V-038",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "cloudhsm",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000001-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudhsm.amazonaws.com",
+        "event_name": "DeleteBackup",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "BackupId": "res-43"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000002-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:10:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudhsm.amazonaws.com",
+        "event_name": "DeleteBackup",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "BackupId": "res-43"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000003-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudhsm.amazonaws.com",
+        "event_name": "ModifyCluster",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ClusterId": "res-41"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000004-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudhsm.amazonaws.com",
+        "event_name": "DeleteHsm",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ClusterId": "res-41",
+          "HsmId": "res-42"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000005-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudhsm.amazonaws.com",
+        "event_name": "DeleteCluster",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ClusterId": "res-41"
+        },
+        "resources": []
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/BXMQ9TTR1D1y",
+        "ahash": "05d9c5fdf54bf3d97f89b4b37e4d709f79d43fa80965951e22cce4b10ea1d173",
+        "vhash": "9ef33d281c3f2fceebfc67e3ab538f34aa0cdd1a98cd40d2675d980912535dc0",
+        "kind": "cloudhsm.cluster",
+        "source": {
+          "api": "cloudhsm:DescribeClusters",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "0f2b2dbe357d34187910e02307e9c5d0642ad9abbb7daa42a0148f5c453986ac",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::CloudHSM::Cluster",
+          "stable_id_h": "532fa26dc300d65b7880280dccc4a754",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "532fa26dc300d65b7880280dccc4a754",
+          "state": "ACTIVE",
+          "hsmType": "hsm2m.medium",
+          "mode": "FIPS",
+          "networkType": "IPV4",
+          "hsmCount": 2,
+          "hsmActive": 2,
+          "backupRetentionDays": 90,
+          "fromBackup": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.clusterId": "STR#4001"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 4,
+    "codes": [
+      "BACKUP_DELETED",
+      "BACKUP_RETENTION_CHANGED",
+      "HSM_DELETED",
+      "CLUSTER_DELETED"
+    ],
+    "severities": {
+      "BACKUP_DELETED": "high",
+      "BACKUP_RETENTION_CHANGED": "high",
+      "HSM_DELETED": "critical",
+      "CLUSTER_DELETED": "critical"
+    },
+    "facts": [
+      {
+        "code": "BACKUP_DELETED",
+        "calls": 2,
+        "clusters": 1,
+        "hsms_active": 2
+      }
+    ],
+    "unobserved": false
+  }
+}

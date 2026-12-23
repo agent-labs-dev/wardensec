@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "sourceUrl": "https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-security-policies-list.html",
+  "dateRead": "2026-12-07",
+  "sha256": "259ff69e7e53f9e626775ab86b2d94601ee0359cd08a90cde400bc0c7e86a761",
+  "fixedPolicySource": {
+    "url": "https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-custom-domain-tls-version.html",
+    "dateRead": "2026-12-07",
+    "sha256": "3dd7c2230d3cfe3526169f2fe4398487c569540055b1ba5fcf284bbdcaffbcf8"
+  },
+  "regional": {
+    "SecurityPolicy_TLS13_1_3_2025_09": {
+      "protocols": ["TLS1.3"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"]
+      }
+    },
+    "SecurityPolicy_TLS13_1_3_FIPS_2025_09": {
+      "protocols": ["TLS1.3"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"]
+      }
+    },
+    "SecurityPolicy_TLS13_1_2_FIPS_PFS_PQ_2025_09": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384"
+        ]
+      }
+    },
+    "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384"
+        ]
+      }
+    },
+    "SecurityPolicy_TLS13_1_2_PQ_2025_09": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES256-SHA384",
+          "AES128-GCM-SHA256",
+          "AES128-SHA256",
+          "AES256-GCM-SHA384",
+          "AES256-SHA256"
+        ]
+      }
+    },
+    "SecurityPolicy_TLS13_1_2_2021_06": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES256-SHA384",
+          "AES128-GCM-SHA256",
+          "AES128-SHA256",
+          "AES256-GCM-SHA384",
+          "AES256-SHA256"
+        ]
+      }
+    },
+    "TLS_1_2": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES256-SHA384",
+          "AES128-GCM-SHA256",
+          "AES128-SHA256",
+          "AES256-GCM-SHA384",
+          "AES256-SHA256"
+        ]
+      }
+    },
+    "TLS_1_0": {
+      "protocols": ["TLS1.3", "TLS1.2", "TLS1.1", "TLS1.0"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.0-TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES128-SHA",
+          "ECDHE-RSA-AES128-SHA",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES256-SHA384",
+          "ECDHE-ECDSA-AES256-SHA",
+          "ECDHE-RSA-AES256-SHA",
+          "AES128-GCM-SHA256",
+          "AES128-SHA256",
+          "AES128-SHA",
+          "AES256-GCM-SHA384",
+          "AES256-SHA256",
+          "AES256-SHA"
+        ]
+      }
+    }
+  },
+  "edge": {
+    "SecurityPolicy_TLS13_2025_EDGE": {
+      "protocols": ["TLS1.3"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"]
+      }
+    },
+    "SecurityPolicy_TLS12_PFS_2025_EDGE": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-CHACHA20-POLY1305",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-CHACHA20-POLY1305"
+        ]
+      }
+    },
+    "SecurityPolicy_TLS12_2018_EDGE": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-CHACHA20-POLY1305",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-CHACHA20-POLY1305",
+          "ECDHE-RSA-AES256-SHA384",
+          "AES128-GCM-SHA256",
+          "AES256-GCM-SHA384",
+          "AES128-SHA256"
+        ]
+      }
+    },
+    "TLS_1_2": {
+      "protocols": ["TLS1.3", "TLS1.2"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-CHACHA20-POLY1305",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-CHACHA20-POLY1305",
+          "ECDHE-RSA-AES256-SHA384",
+          "AES128-GCM-SHA256",
+          "AES256-GCM-SHA384",
+          "AES128-SHA256"
+        ]
+      },
+      "customDomainsOnly": true
+    },
+    "TLS_1_0": {
+      "protocols": ["TLS1.3", "TLS1.2", "TLS1.1", "TLS1.0"],
+      "ciphers": {
+        "TLS1.3": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"],
+        "TLS1.0-TLS1.2": [
+          "ECDHE-ECDSA-AES128-GCM-SHA256",
+          "ECDHE-RSA-AES128-GCM-SHA256",
+          "ECDHE-ECDSA-AES128-SHA256",
+          "ECDHE-RSA-AES128-SHA256",
+          "ECDHE-ECDSA-AES128-SHA",
+          "ECDHE-RSA-AES128-SHA",
+          "ECDHE-ECDSA-AES256-GCM-SHA384",
+          "ECDHE-RSA-AES256-GCM-SHA384",
+          "ECDHE-ECDSA-AES256-SHA384",
+          "ECDHE-RSA-AES256-SHA384",
+          "ECDHE-ECDSA-AES256-SHA",
+          "ECDHE-RSA-AES256-SHA",
+          "AES256-SHA256",
+          "AES256-SHA"
+        ]
+      }
+    }
+  },
+  "hybridKeyExchange": [
+    "SecurityPolicy_TLS13_1_2_FIPS_PFS_PQ_2025_09",
+    "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09",
+    "SecurityPolicy_TLS13_1_2_PQ_2025_09"
+  ],
+  "httpAndWebSocketPolicy": "TLS_1_2"
+}

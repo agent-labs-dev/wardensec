@@ -1,0 +1,91 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OnlyTheVerifierBecomesTheActor",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"],
+      "Resource": ["arn:<P>:iam::*:role/Wardensec-Defend-Act", "arn:<P>:iam::*:role/Wardensec-Defend-K8s"],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+        }
+      }
+    },
+    {
+      "Sid": "DefendSourceIdentity",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["sts:SetSourceIdentity", "sts:AssumeRole*"],
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "sts:SourceIdentity": "wd-defend-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+        }
+      }
+    },
+    {
+      "Sid": "DefendSessionTags",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sts:TagSession",
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEqualsIgnoreCase": {
+          "aws:TagKeys": [
+            "wd-instance",
+            "wd-mode",
+            "wd-action",
+            "wd-act",
+            "wd-region",
+            "wd-target",
+            "wd-vpc",
+            "wd-asg",
+            "wd-cluster",
+            "wd-sg-1",
+            "wd-sg-2",
+            "wd-sg-3",
+            "wd-sg-4",
+            "wd-sg-5",
+            "wd-sg-6",
+            "wd-sg-7",
+            "wd-sg-8",
+            "wd-sg-9",
+            "wd-sg-10",
+            "wd-sg-11",
+            "wd-sg-12",
+            "wd-sg-13",
+            "wd-sg-14",
+            "wd-sg-15",
+            "wd-sg-16",
+            "wd-eksp-1",
+            "wd-eksp-2",
+            "wd-eksp-3",
+            "wd-eksp-4",
+            "wardensec-held",
+            "wardensec-key-held"
+          ]
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyTheHubBecomesStackSetExec",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sts:AssumeRole*",
+      "Resource": "arn:<P>:iam::*:role/AWSCloudFormationStackSetExecutionRole",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/AWSCloudFormationStackSetAdministrationRole"
+        }
+      }
+    }
+  ]
+}

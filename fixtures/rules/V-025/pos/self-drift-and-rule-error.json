@@ -1,0 +1,580 @@
+{
+  "name": "self-check drift, policy defects and engine feedback",
+  "rule_id": "V-025",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "identity-center",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ssm-parameters",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "secretsmanager",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "config",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "lambda",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "sqs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "sns",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ecr",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "backup",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cicd-identity",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ai-surface",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cognito",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudhsm",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "account-contacts",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "self": {
+      "signals": [
+        {
+          "code": "SELF_DRIFT",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "subject": "netpol"
+        },
+        {
+          "code": "NODE_NOT_DEDICATED",
+          "account": "123456789012",
+          "cluster": "reference-cluster"
+        },
+        {
+          "code": "CRD_GROUPS_UNREADABLE",
+          "account": "123456789012",
+          "cluster": "reference-cluster",
+          "subject": "group-a",
+          "security_relevant": true
+        },
+        {
+          "code": "CRD_GROUPS_UNREADABLE",
+          "account": "123456789012",
+          "cluster": "reference-cluster",
+          "subject": "group-b"
+        },
+        {
+          "code": "CRD_GROUPS_UNREADABLE",
+          "account": "123456789012",
+          "cluster": "reference-cluster",
+          "subject": "group-c"
+        },
+        {
+          "code": "CRD_GROUPS_UNREADABLE",
+          "account": "123456789012",
+          "cluster": "reference-cluster",
+          "subject": "group-d"
+        },
+        {
+          "code": "ADMISSION_MANAGERS_UNSET",
+          "account": "123456789012"
+        }
+      ],
+      "learning_families": [
+        {
+          "account": "123456789012",
+          "family": "key",
+          "days_observed": 3
+        }
+      ]
+    },
+    "policy": {
+      "invalid_suppressions": [
+        {
+          "index": 0,
+          "issues": [
+            {
+              "path": "expires",
+              "message": "expires at most 90 days after created"
+            }
+          ]
+        }
+      ]
+    },
+    "engine": {
+      "errors": [
+        {
+          "rule_id": "V-004",
+          "error": "RangeError"
+        }
+      ],
+      "rejected": [
+        {
+          "rule_id": "V-009",
+          "finding_id": "f/6Yt3Bn9Kq2",
+          "violations": [
+            {
+              "invariant": "I1",
+              "rule_id": "V-009",
+              "finding_id": "f/6Yt3Bn9Kq2",
+              "detail": "absence claimed"
+            }
+          ]
+        }
+      ],
+      "orphan_suppressions": [
+        "S-0042",
+        "S-0043",
+        "S-0044"
+      ],
+      "policy_delta": {
+        "config_changed": false,
+        "suppressions": {
+          "added": 1,
+          "removed": 0,
+          "changed": 0
+        },
+        "allowlists": {
+          "added": 0,
+          "removed": 0,
+          "changed": 0
+        },
+        "demotes_critical": true
+      }
+    }
+  },
+  "expect": {
+    "findings": 10,
+    "codes": [
+      "SELF_DRIFT",
+      "NODE_NOT_DEDICATED",
+      "CRD_GROUPS_UNREADABLE",
+      "CONFIG_INVALID",
+      "WARMUP",
+      "RULE_ERROR",
+      "SUPPRESSION_ORPHAN",
+      "POLICY_DEMOTES_CRITICAL"
+    ],
+    "severities": {
+      "SELF_DRIFT": "critical",
+      "NODE_NOT_DEDICATED": "medium",
+      "subject=group-a": "high",
+      "subject=crd_groups": "info",
+      "CONFIG_INVALID": "high",
+      "WARMUP": "info",
+      "RULE_ERROR": "high",
+      "SUPPRESSION_ORPHAN": "low",
+      "POLICY_DEMOTES_CRITICAL": "critical"
+    },
+    "facts": [
+      {
+        "code": "RULE_ERROR",
+        "subject": "V-004",
+        "error": "RangeError"
+      },
+      {
+        "code": "RULE_ERROR",
+        "subject": "V-009",
+        "invariant": "I1",
+        "rejected": 1
+      },
+      {
+        "code": "CONFIG_INVALID",
+        "subject": "suppressions.0"
+      },
+      {
+        "code": "CRD_GROUPS_UNREADABLE",
+        "subject": "crd_groups",
+        "groups": 3
+      },
+      {
+        "code": "SUPPRESSION_ORPHAN",
+        "subject": "suppressions",
+        "entries": 3
+      }
+    ],
+    "titles": [
+      "Configured CRD group unreadable",
+      "Configured CRD groups unreadable",
+      "Suppressions match no current finding"
+    ]
+  }
+}

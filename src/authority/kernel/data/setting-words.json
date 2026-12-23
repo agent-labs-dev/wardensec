@@ -1,0 +1,595 @@
+{
+  "version": 1,
+  "headlines": {
+    "rules.packs": "Extra check packs",
+    "rules.shadow_days": "Days a new check stays silent",
+    "vulns.ami_max_age_days": "Age at which a machine image in use is called old",
+    "vulns.image_max_age_days": "Age at which a running container image with fixable findings is called stale",
+    "rules.precision_bar": "How sure a new check must be before it alerts",
+    "rules.min_reviews": "Reviews before a new check is measured",
+    "rules.status": "Checks held silent or switched on",
+    "rules.custom": "Rules of your own",
+    "rules.vendor_pack": "Vendor rule pack",
+    "detectors.packs": "Extra detector packs",
+    "kubernetes.configmap_values": "How much of each cluster setting is read",
+    "guardduty.optional_protections": "Optional GuardDuty protections",
+    "guardduty.empty_region_exceptions": "GuardDuty exceptions for empty Regions",
+    "cognito.pools": "User pool settings you expect",
+    "revocations": "Revoked keys and identities to watch for",
+    "dns.providers": "DNS providers",
+    "digest.min_severity": "Lowest severity in the digest",
+    "agent.standing_rules": "Standing instructions for the agents",
+    "digest.timezone": "Time zone for the digest",
+    "digest.board_weekday": "Weekday the board digest goes out",
+    "digest.max_items": "Most items in one digest",
+    "digest.critical_reminder_days": "Days between reminders for critical findings",
+    "digest.high_reminder_days": "Days between reminders for high findings",
+    "digest.quiet_posts": "Skip the digest on quiet days",
+    "digest.dashboard": "Board link in the digest",
+    "notify.vuln_ids": "Whether a vulnerability notice names the advisory",
+    "llm.enabled": "Agents may read findings",
+    "intel.advisories.fetch": "How often advisories are fetched",
+    "intel.advisories.sbom_export": "Software lists from Inspector",
+    "intel.advisories.sbom_admin_account": "The account that administers Inspector",
+    "agents.models": "Models the agents may use",
+    "agents.model_target": "Signed investigation model targets",
+    "agents.allow_global_profile": "Whether agents may use the global model profile",
+    "agents.budget.day_usd": "Most the agents may spend in a day",
+    "agents.budget.attack_reserve_usd": "Daily spend held back for an attack",
+    "agents.budget.chat_day_usd": "Most chat may spend in a day",
+    "agents.max_cases": "Most cases the agents open at once",
+    "agents.max_gb_scanned_day": "Most data the agents may scan in a day",
+    "agents.proposals": "How the agents' proposals are handled",
+    "assets.classes": "What kinds of data matter most",
+    "assets.sensitive_buckets": "Buckets that hold sensitive data",
+    "assets.public_by_design": "Resources public on purpose",
+    "assets.signing_apis": "Signing services to watch closely",
+    "assets.embers": "Decoys that give an intruder away",
+    "network.org_egress_cidrs": "Your own outbound address ranges",
+    "allowlists.deployer_principals": "Identities that deploy",
+    "allowlists.known_external_accounts": "Outside accounts you trust",
+    "allowlists.intentionally_public_buckets": "Buckets public on purpose",
+    "allowlists.weak_imds_asgs": "Machine groups allowed the old metadata service",
+    "allowlists.image_registries": "Image registries you trust",
+    "allowlists.dormant_by_design": "Identities idle on purpose",
+    "allowlists.cluster_admins": "Cluster administrators you expect",
+    "allowlists.cdn_provider": "Your CDN",
+    "observe.endpoint": "Metrics page",
+    "observe.labels": "Detail in metric labels",
+    "observe.emf": "Metrics to CloudWatch",
+    "observe.otlp": "Metrics and traces to your collector",
+    "observe.log_level": "Log detail",
+    "observe.slo": "Service targets",
+    "observe.unit_prices": "Prices used for cost metrics",
+    "export.targets": "Where findings are exported",
+    "assurance.key_floor.authority": "Weakest passkey that may approve changes",
+    "assurance.key_floor.defend": "Weakest passkey that may approve Defend",
+    "assurance.key_floor.defend_critical": "Weakest passkey for the most dangerous Defend steps",
+    "assurance.enrol_min": "Weakest passkey an approver may add",
+    "assurance.second_path": "Second check for dangerous changes",
+    "assurance.second_path_classes": "Changes that need the second check",
+    "assurance.solo_locks": "Waiting periods while you are the only approver",
+    "assurance.unlocked_caps": "Changes allowed without a wait",
+    "assurance.critical_hold": "Hold before a critical Defend step",
+    "assurance.away_until": "Away until",
+    "scope.accounts": "AWS accounts Warden watches",
+    "scope.regions": "Regions Warden watches",
+    "scope.clusters": "Clusters Warden watches",
+    "kubernetes.crd_groups": "Extra cluster resource groups Warden reads",
+    "sensors.flowlogs": "Network flow logs Warden reads",
+    "sensors.eks_audit_gb_per_run": "Most cluster audit data read in one run",
+    "scan.interval_seconds": "How often the scheduled run starts",
+    "scan.anchor_utc": "Time of day the scheduled run is anchored to",
+    "scan.manual_min_gap_seconds": "Shortest wait between runs you start by hand",
+    "scan.manual_max_per_day": "Most runs you may start by hand in a day",
+    "scan.paused": "Whether the scheduled run is paused",
+    "budget.api_calls_per_account": "Most AWS calls per account in a run",
+    "budget.region_concurrency": "Regions read at the same time for inventory",
+    "budget.bytes_per_collector": "Most data one collector reads in a run",
+    "budget.insights_gb_per_run": "Log query ceiling for the cluster audit per run"
+  },
+  "formats": {
+    "rules.packs": {
+      "f": "list",
+      "table": "packs",
+      "capital": true
+    },
+    "rules.shadow_days": {
+      "f": "count",
+      "one": "day",
+      "many": "days"
+    },
+    "vulns.ami_max_age_days": {
+      "f": "count",
+      "one": "day",
+      "many": "days"
+    },
+    "vulns.image_max_age_days": {
+      "f": "count",
+      "one": "day",
+      "many": "days"
+    },
+    "rules.precision_bar": {
+      "f": "percent"
+    },
+    "rules.min_reviews": {
+      "f": "count",
+      "one": "review",
+      "many": "reviews"
+    },
+    "rules.status": {
+      "f": "rule_status"
+    },
+    "rules.custom": {
+      "f": "custom_rules"
+    },
+    "rules.vendor_pack": {
+      "f": "present",
+      "none": "No rule pack adopted",
+      "some": "A signed rule pack adopted"
+    },
+    "detectors.packs": {
+      "f": "list",
+      "table": "packs",
+      "capital": true
+    },
+    "kubernetes.configmap_values": {
+      "f": "words",
+      "table": "cluster_values"
+    },
+    "guardduty.optional_protections": {
+      "f": "words",
+      "table": "guardduty"
+    },
+    "guardduty.empty_region_exceptions": {
+      "f": "count_list",
+      "one": "Region exception",
+      "many": "Region exceptions"
+    },
+    "cognito.pools": {
+      "f": "cognito_pool"
+    },
+    "revocations": {
+      "f": "plain"
+    },
+    "dns.providers": {
+      "f": "plain"
+    },
+    "digest.min_severity": {
+      "f": "words",
+      "table": "severity_floor"
+    },
+    "agent.standing_rules": {
+      "f": "count_list",
+      "one": "instruction",
+      "many": "instructions"
+    },
+    "digest.timezone": {
+      "f": "words",
+      "table": "timezone"
+    },
+    "digest.board_weekday": {
+      "f": "words",
+      "table": "weekdays"
+    },
+    "digest.max_items": {
+      "f": "count",
+      "one": "item",
+      "many": "items"
+    },
+    "digest.critical_reminder_days": {
+      "f": "count",
+      "one": "day",
+      "many": "days",
+      "pre": "Every "
+    },
+    "digest.high_reminder_days": {
+      "f": "count",
+      "one": "day",
+      "many": "days",
+      "pre": "Every "
+    },
+    "digest.quiet_posts": {
+      "f": "on_off"
+    },
+    "digest.dashboard": {
+      "f": "on_off"
+    },
+    "notify.vuln_ids": {
+      "f": "on_off"
+    },
+    "llm.enabled": {
+      "f": "on_off"
+    },
+    "intel.advisories.fetch": {
+      "f": "words",
+      "table": "advisories_fetch"
+    },
+    "intel.advisories.sbom_export": {
+      "f": "on_off"
+    },
+    "intel.advisories.sbom_admin_account": {
+      "f": "empty_or_plain"
+    },
+    "agents.models": {
+      "f": "models"
+    },
+    "agents.model_target": {
+      "f": "present",
+      "some": "Review signed model targets"
+    },
+    "agents.allow_global_profile": {
+      "f": "yes_no"
+    },
+    "agents.budget.day_usd": {
+      "f": "cents",
+      "per": "a day"
+    },
+    "agents.budget.attack_reserve_usd": {
+      "f": "cents",
+      "per": "a day"
+    },
+    "agents.budget.chat_day_usd": {
+      "f": "cents",
+      "per": "a day"
+    },
+    "agents.max_cases": {
+      "f": "count",
+      "one": "case",
+      "many": "cases",
+      "post": " at once"
+    },
+    "agents.max_gb_scanned_day": {
+      "f": "gb",
+      "per": "a day"
+    },
+    "agents.proposals": {
+      "f": "list",
+      "table": "proposals",
+      "none": "Nothing",
+      "capital": true
+    },
+    "assets.classes": {
+      "f": "plain"
+    },
+    "assets.sensitive_buckets": {
+      "f": "plain"
+    },
+    "assets.public_by_design": {
+      "f": "plain"
+    },
+    "assets.signing_apis": {
+      "f": "plain"
+    },
+    "assets.embers": {
+      "f": "present",
+      "none": "None",
+      "some": "On"
+    },
+    "network.org_egress_cidrs": {
+      "f": "plain"
+    },
+    "allowlists.deployer_principals": {
+      "f": "plain"
+    },
+    "allowlists.known_external_accounts": {
+      "f": "plain"
+    },
+    "allowlists.intentionally_public_buckets": {
+      "f": "plain"
+    },
+    "allowlists.weak_imds_asgs": {
+      "f": "plain"
+    },
+    "allowlists.image_registries": {
+      "f": "plain"
+    },
+    "allowlists.dormant_by_design": {
+      "f": "plain"
+    },
+    "allowlists.cluster_admins": {
+      "f": "plain"
+    },
+    "allowlists.cdn_provider": {
+      "f": "words",
+      "table": "cdn"
+    },
+    "observe.endpoint": {
+      "f": "obs_endpoint"
+    },
+    "observe.labels": {
+      "f": "obs_labels"
+    },
+    "observe.emf": {
+      "f": "capital"
+    },
+    "observe.otlp": {
+      "f": "otlp"
+    },
+    "observe.log_level": {
+      "f": "words",
+      "table": "log_level"
+    },
+    "observe.slo": {
+      "f": "empty_or_plain",
+      "none": "Warden's targets"
+    },
+    "observe.unit_prices": {
+      "f": "empty_or_plain",
+      "none": "Warden's list prices"
+    },
+    "export.targets": {
+      "f": "export_targets",
+      "item": {
+        "f": "field",
+        "field": "id"
+      }
+    },
+    "assurance.key_floor.authority": {
+      "f": "words",
+      "table": "key_class"
+    },
+    "assurance.key_floor.defend": {
+      "f": "words",
+      "table": "key_class"
+    },
+    "assurance.key_floor.defend_critical": {
+      "f": "words",
+      "table": "key_class"
+    },
+    "assurance.enrol_min": {
+      "f": "words",
+      "table": "key_class"
+    },
+    "assurance.second_path": {
+      "f": "words",
+      "table": "second_path"
+    },
+    "assurance.second_path_classes": {
+      "f": "list",
+      "table": "second_path_classes",
+      "none": "Nothing",
+      "capital": true
+    },
+    "assurance.solo_locks": {
+      "f": "lock_waits",
+      "table": "lock_waits",
+      "none": "Warden's waiting periods"
+    },
+    "assurance.unlocked_caps": {
+      "f": "caps",
+      "table": "caps",
+      "none": "None"
+    },
+    "assurance.critical_hold": {
+      "f": "duration"
+    },
+    "assurance.away_until": {
+      "f": "when",
+      "none": "Not away",
+      "said": "Away until {t}"
+    },
+    "scope.accounts": {
+      "f": "scope",
+      "list": "accounts"
+    },
+    "scope.regions": {
+      "f": "scope",
+      "list": "regions"
+    },
+    "scope.clusters": {
+      "f": "scope",
+      "list": "clusters"
+    },
+    "kubernetes.crd_groups": {
+      "f": "list"
+    },
+    "sensors.flowlogs": {
+      "f": "flowlogs",
+      "per": "a run"
+    },
+    "sensors.eks_audit_gb_per_run": {
+      "f": "gb",
+      "pre": "At most ",
+      "per": "a run"
+    },
+    "scan.interval_seconds": {
+      "f": "interval",
+      "anchor": "scan.anchor_utc"
+    },
+    "scan.anchor_utc": {
+      "f": "suffix",
+      "post": " UTC"
+    },
+    "scan.manual_min_gap_seconds": {
+      "f": "duration"
+    },
+    "scan.manual_max_per_day": {
+      "f": "number",
+      "post": " a day"
+    },
+    "scan.paused": {
+      "f": "when",
+      "field": "until",
+      "none": "Not paused",
+      "said": "Paused until {t}"
+    },
+    "budget.api_calls_per_account": {
+      "f": "count",
+      "one": "call",
+      "many": "calls"
+    },
+    "budget.region_concurrency": {
+      "f": "count",
+      "one": "region",
+      "many": "regions",
+      "post": " at once"
+    },
+    "budget.bytes_per_collector": {
+      "f": "number",
+      "post": " MB"
+    },
+    "budget.insights_gb_per_run": {
+      "f": "gb",
+      "per": "a run"
+    }
+  },
+  "tables": {
+    "caps": {
+      "quiet_narrow": "Quieting one finding",
+      "defend_act": "Defend steps",
+      "bridge_renewal": "Renewing a bridge",
+      "authority": "Approvals"
+    },
+    "lock_waits": {
+      "quiet": "Changes that make it quieter",
+      "access": "Changes that let it reach or spend more",
+      "access.viewer": "Letting someone read the console",
+      "root": "Changes to how it is controlled",
+      "root.long": "The biggest changes to how it is controlled",
+      "credential.add": "Adding a passkey",
+      "keeper.confirm.census_raise": "Confirming a second approver",
+      "census.drop": "Removing an approver",
+      "defend.enable": "Turning Defend on",
+      "defend.settings": "Changing Defend's limits",
+      "defend.order": "A standing Defend order",
+      "defend.resume": "Resuming Defend",
+      "defend.resume.after_verifier_pause": "Resuming Defend after Warden paused it",
+      "defend.resume.after_recovery": "Resuming Defend after starting over",
+      "defend.disable": "Turning Defend off",
+      "install.decommission": "Taking Warden down",
+      "release.adopt.below_floor": "Adopting an older release",
+      "assurance.away_end": "Coming back early from away"
+    },
+    "weekdays": {
+      "mon": "Monday",
+      "tue": "Tuesday",
+      "wed": "Wednesday",
+      "thu": "Thursday",
+      "fri": "Friday",
+      "sat": "Saturday",
+      "sun": "Sunday"
+    },
+    "severity_floor": {
+      "medium": "Medium and above",
+      "high": "High and above",
+      "critical": "Critical only"
+    },
+    "key_class": {
+      "synced": "Any passkey",
+      "device_bound": "A passkey kept on one device",
+      "attested_hardware": "A hardware security key"
+    },
+    "second_path": {
+      "mail": "A confirmation by e-mail"
+    },
+    "second_path_classes": {
+      "defend_critical": "the most dangerous Defend steps",
+      "defend_authority": "Defend approvals",
+      "root": "changes to how Warden is controlled"
+    },
+    "cluster_values": {
+      "scan-values": "Names and values",
+      "names-only": "Names only",
+      "off": "Off"
+    },
+    "proposals": {
+      "suppress": "quieting a finding",
+      "harden": "hardening",
+      "lead": "leads to follow"
+    },
+    "obs_scope": {
+      "none": "Totals only",
+      "account": "By account",
+      "account_region": "By account and region"
+    },
+    "guardduty": {
+      "report": "Reported when off",
+      "ignore": "Not reported"
+    },
+    "log_level": {
+      "info": "Normal",
+      "debug": "Debug"
+    },
+    "timezone": {
+      "Etc/UTC": "UTC"
+    },
+    "cdn": {
+      "none": "None",
+      "cloudflare": "Cloudflare",
+      "cloudfront": "CloudFront",
+      "fastly": "Fastly"
+    },
+    "field": {
+      "sink": "destination",
+      "text_mode": "how text is sent",
+      "endpoint_sha256": "endpoint fingerprint"
+    },
+    "packs": {
+      "core": "core",
+      "crypto-signing": "crypto signing",
+      "cognito": "Cognito",
+      "edge": "edge",
+      "crypto": "crypto"
+    },
+    "advisories_fetch": {
+      "live": "Every 15 minutes",
+      "hourly": "Every hour",
+      "daily": "Every day",
+      "on_request": "Only when someone asks"
+    }
+  },
+  "words": {
+    "none": "None",
+    "yes": "Yes",
+    "no": "No",
+    "on": "On",
+    "off": "Off",
+    "entry": "entry",
+    "entries": "entries",
+    "more": "and {n} more",
+    "and": " and ",
+    "all_scope": "All {list}",
+    "only_scope": "Only {items}",
+    "except_scope": "All {list} except {items}",
+    "cap_day": "{n} a day",
+    "self_signup": "Self sign-up allowed",
+    "auth_flows": "Sign-in flows",
+    "tier_min": "Lowest tier",
+    "every_day": "Every day",
+    "every_hour": "Every hour",
+    "every_hours": "Every {n} hours",
+    "every": "Every {d}",
+    "at_anchor": "Every day at {anchor} UTC",
+    "from_anchor": "{every} from {anchor} UTC",
+    "when": "{hm} UTC on {day}",
+    "flowlogs_on": "On{where}, with a scan budget of {gb}",
+    "flowlogs_in": " in {regions}",
+    "gb": "{n} GB {per}",
+    "rule_status_none": "Every check as released",
+    "rule_shadow": "{rule} held silent",
+    "rule_on": "{rule} switched on",
+    "custom_rules_none": "None of your own",
+    "custom_rule_live": "{rule} live, {severity}",
+    "custom_rule_shadow": "{rule} in shadow, {severity}",
+    "models_none": "The default model for every role",
+    "model_off": "{role} is off",
+    "model_uses": "{role} uses {model}",
+    "endpoint_on": "On: {families} metrics{health}",
+    "endpoint_health": ", with a health page",
+    "endpoint_none": "no",
+    "by_rule": "by check",
+    "by_order": "by standing order",
+    "otlp_on": "Sends {signals} to your collector",
+    "export_to": "To {targets}",
+    "export_none": "Not exported",
+    "export_unnamed": "a target",
+    "field_is": "{field} is {value}",
+    "durations": [[86400, "day", "days"], [3600, "hour", "hours"], [60, "minute", "minutes"], [1, "second", "seconds"]],
+    "zero_minutes": "0 minutes",
+    "months_short": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "from_to": "{before} to {after}",
+    "before_label": "Before",
+    "exact_label": "Value (exact)"
+  }
+}

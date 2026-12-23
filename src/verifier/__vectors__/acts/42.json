@@ -1,0 +1,33 @@
+{
+  "name": "quorum: a solo critical act inside its hold",
+  "idea": "One keeper's critical act waits out the hold, so a stolen key is seen before it acts.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "a",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "held"
+  }
+}

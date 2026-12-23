@@ -1,0 +1,26 @@
+{
+  "name": "signature: a keeper not yet confirmed",
+  "idea": "An invited keeper who never confirmed cannot act.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "state": "pending_confirm",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "not_keeper"
+  }
+}

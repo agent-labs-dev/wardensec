@@ -1,0 +1,52 @@
+{
+  "AdminCreateUser, a door user with a verified address, Cognito mails the password": {
+    "method": "POST",
+    "host": "cognito-idp.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSCognitoIdentityProviderService.AdminCreateUser",
+    "body": "{\"UserPoolId\":\"eu-west-1_AbCdEf123\",\"Username\":\"wd-k_01J9Z3N0S2QX8R4V6T7W5Y1MB0\",\"UserAttributes\":[{\"Name\":\"email\",\"Value\":\"ada@example.com\"},{\"Name\":\"email_verified\",\"Value\":\"true\"}],\"DesiredDeliveryMediums\":[\"EMAIL\"]}",
+    "extra": {}
+  },
+  "AdminCreateUser RESEND, no address": {
+    "method": "POST",
+    "host": "cognito-idp.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSCognitoIdentityProviderService.AdminCreateUser",
+    "body": "{\"UserPoolId\":\"eu-west-1_AbCdEf123\",\"Username\":\"wd-owner\",\"MessageAction\":\"RESEND\",\"DesiredDeliveryMediums\":[\"EMAIL\"]}",
+    "extra": {}
+  },
+  "AdminGetUser": {
+    "method": "POST",
+    "host": "cognito-idp.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSCognitoIdentityProviderService.AdminGetUser",
+    "body": "{\"UserPoolId\":\"eu-west-1_AbCdEf123\",\"Username\":\"wd-owner\"}",
+    "extra": {}
+  },
+  "AdminDeleteUser": {
+    "method": "POST",
+    "host": "cognito-idp.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSCognitoIdentityProviderService.AdminDeleteUser",
+    "body": "{\"UserPoolId\":\"eu-west-1_AbCdEf123\",\"Username\":\"wd-p_0123456789abcdef0123456789abcdef\"}",
+    "extra": {}
+  },
+  "ListUsers, wd- users only, no attribute but sub, second page": {
+    "method": "POST",
+    "host": "cognito-idp.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSCognitoIdentityProviderService.ListUsers",
+    "body": "{\"UserPoolId\":\"eu-west-1_AbCdEf123\",\"AttributesToGet\":[\"sub\"],\"Filter\":\"username ^= \\\"wd-\\\"\",\"Limit\":60,\"PaginationToken\":\"tok/2=\"}",
+    "extra": {}
+  }
+}

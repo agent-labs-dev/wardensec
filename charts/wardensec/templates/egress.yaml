@@ -1,0 +1,69 @@
+# The egress proxy, the release image's `egress` entry point (src/egress/proxy.ts).
+# One image by digest, as every workload; no second image. CONNECT to the exact hosts of its allowlist on 443 and
+# nothing else. The allowlist is the gate's derivation, mounted by its hashed name and checked against the same address
+# before the proxy listens (PROXY_ALLOWLIST_DRIFT). It holds no Secret, no token and no AWS role: AWS APIs at home go
+# through the VPC endpoints (NO_PROXY), so this pod carries only what no endpoint serves. Service wardensec-egress,
+# PodDisruptionBudget wardensec-egress and NetworkPolicy wardensec-egress govern it. Two replicas; one with
+# footprint.size small.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wardensec-egress
+  namespace: wardensec
+  labels: {app: wardensec-egress, app.kubernetes.io/name: wardensec-egress, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+{{- if eq .Values.footprint.size "small" }}
+  replicas: 1
+{{- else }}
+  replicas: 2
+{{- end }}
+  revisionHistoryLimit: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  selector:
+    matchLabels: {app: wardensec-egress}
+  template:
+    metadata:
+      labels: {app: wardensec-egress, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+    spec:
+      serviceAccountName: wardensec-egress
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      terminationGracePeriodSeconds: 30
+      nodeSelector: {node-group: {{ .Values.nodes.group | quote }}}
+      tolerations: [{key: dedicated, value: {{ .Values.nodes.group | quote }}, effect: NoSchedule}]
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: wardensec-egress}}}
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: wardensec-egress}}}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: container
+          image: {{ .Values.image.ref | quote }}
+          args: ["--permission", "--allow-fs-read=/app", "--allow-fs-read=/etc/wardensec-egress",
+                 "--disallow-code-generation-from-strings", "--max-old-space-size=160", "/app/dist/main.js", "egress"]
+          env:
+            - {name: WARDEN_EGRESS_CONFIG_SHA16, value: {{ .Values.configMaps.egressConfig.sha16 | quote }}}
+          ports:
+            - {name: proxy, containerPort: 3128, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: proxy}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: proxy}
+            periodSeconds: 30
+          resources: {requests: {cpu: 50m, memory: 96Mi, ephemeral-storage: 16Mi}, limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 32Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, privileged: false, capabilities: {drop: [ALL]}, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          volumeMounts:
+            - {name: allowlist, mountPath: /etc/wardensec-egress, readOnly: true}
+            # The image declares /tmp a volume for ECS Fargate. This empty, read-only mount stands over it, so /tmp here
+            # stays as the read-only root left it: the proxy writes nothing.
+            - {name: tmp, mountPath: /tmp, readOnly: true}
+      volumes:
+        - name: allowlist
+          configMap: {name: wardensec-egress-config-{{ .Values.configMaps.egressConfig.sha16 }}}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}

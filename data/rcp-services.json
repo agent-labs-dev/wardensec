@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "source": "AWS Organizations User Guide, resource control policies: list of AWS services that support RCPs",
+  "written": "2026-10-22",
+  "services": ["kms", "s3", "secretsmanager", "sqs", "sts"]
+}

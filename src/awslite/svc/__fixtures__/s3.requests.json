@@ -1,0 +1,62 @@
+{
+  "GetObjectAttributes of one version: ETag, checksum, size and storage class": {
+    "method": "GET",
+    "host": "wardensec-witness-store-111122223333.s3.eu-west-1.amazonaws.com",
+    "path": "/ledger/runs/01JA6K1W9S3Q5T7V9X1Z3B5D7F.json",
+    "query": "attributes=&versionId=v0001.x_y-z",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {
+      "x-amz-object-attributes": "ETag, Checksum, ObjectSize, StorageClass"
+    }
+  },
+  "GetObjectAttributes of the current version, a key that needs encoding": {
+    "method": "GET",
+    "host": "wardensec-witness-store-111122223333.s3.eu-west-1.amazonaws.com",
+    "path": "/code/sha256/a%20b%2Bc.zip",
+    "query": "attributes=",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {
+      "x-amz-object-attributes": "ETag, Checksum, ObjectSize, StorageClass"
+    }
+  },
+  "PutObject with If-Match: a cursor swap": {
+    "method": "PUT",
+    "host": "wardensec-witness-store-111122223333.s3.eu-west-1.amazonaws.com",
+    "path": "/cursor/copy.json",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"run_id\":\"01JA6K1W9S3Q5T7V9X1Z3B5D7F\"}",
+    "extra": {
+      "x-amz-checksum-sha256": "+QQt/yWc5GUhi/UyfRBfm1mJY4wsA6pTN2NBFy+NK1c=",
+      "if-match": "\"0123456789abcdef0123456789abcdef\""
+    }
+  },
+  "PutObject with If-None-Match: a write-once key": {
+    "method": "PUT",
+    "host": "wardensec-witness-store-111122223333.s3.eu-west-1.amazonaws.com",
+    "path": "/ledger/runs/01JA6K1W9S3Q5T7V9X1Z3B5D7F.json",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"run_id\":\"01JA6K1W9S3Q5T7V9X1Z3B5D7F\"}",
+    "extra": {
+      "x-amz-checksum-sha256": "+QQt/yWc5GUhi/UyfRBfm1mJY4wsA6pTN2NBFy+NK1c=",
+      "if-none-match": "*"
+    }
+  },
+  "ListObjectVersions for one key's prefix": {
+    "method": "GET",
+    "host": "wardensec-witness-store-111122223333.s3.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "encoding-type=url&max-keys=1000&prefix=ledger%2Fruns%2F01JA6K1W9S3Q5T7V9X1Z3B5D7F.json&versions=",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  }
+}

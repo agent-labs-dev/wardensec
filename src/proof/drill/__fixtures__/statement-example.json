@@ -1,0 +1,132 @@
+{
+  "schema": "wd.proof/2",
+  "id": "q4m8x2k7",
+  "subject": {
+    "domain": "example.com"
+  },
+  "release": {
+    "version": "0.4.0-alpha.4",
+    "release_txt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "hosting": "eks",
+  "drill": {
+    "script": "stolen-key-swarm",
+    "version": 1,
+    "sha256": "0b5d2d00ad62dcd34137e60373ec0e8f9f359305ff8be656dfdbfe46a9720f40",
+    "sessions": 10,
+    "reads": 20,
+    "users": 10,
+    "keys": 10,
+    "roles": 5
+  },
+  "order": {
+    "record_sha256": "e2735a91521e965898f19c42dab5c6abb52bde8d369181d8b5ef748e69c3f0e9",
+    "not_before": "2026-10-06T14:02:00Z",
+    "expires": "2026-10-06T17:02:00Z"
+  },
+  "defend": {
+    "on": true,
+    "orders": [
+      {
+        "id": "T1-fresh-key",
+        "version": 1,
+        "sha256": "dba106b28bd12f6df56a47a0984d4e0648ed573211417957cd5cbe55a6e9f857",
+        "in_force_since": "2026-10-06T12:02:00Z"
+      },
+      {
+        "id": "T2-fresh-identity",
+        "version": 1,
+        "sha256": "2ff45a76fc27062e134667d722be6b33e9bd2d8446a5223dc90414a58ac0b1c7",
+        "in_force_since": "2026-10-06T12:03:00Z"
+      }
+    ],
+    "caller_plan": "not_signed"
+  },
+  "window": {
+    "first_move": "2026-10-06T14:17:00Z",
+    "last_move": "2026-10-06T14:17:48Z",
+    "ended": "2026-10-06T14:47:48Z"
+  },
+  "steps": [
+    {
+      "move": "read",
+      "made": 20,
+      "refused_by_your_controls": 0,
+      "seen": 20,
+      "first_seen_s": 40,
+      "worst_seen_s": 67,
+      "contained": null,
+      "median_contained_s": null,
+      "worst_contained_s": null,
+      "held_for_a_person": null,
+      "held_reasons": []
+    },
+    {
+      "move": "user",
+      "made": 10,
+      "refused_by_your_controls": 0,
+      "seen": 10,
+      "first_seen_s": 40,
+      "worst_seen_s": 40,
+      "contained": 9,
+      "median_contained_s": 90,
+      "worst_contained_s": 90,
+      "held_for_a_person": 1,
+      "held_reasons": ["budget"]
+    },
+    {
+      "move": "key",
+      "made": 10,
+      "refused_by_your_controls": 0,
+      "seen": 10,
+      "first_seen_s": 40,
+      "worst_seen_s": 40,
+      "contained": 10,
+      "median_contained_s": 90,
+      "worst_contained_s": 90,
+      "held_for_a_person": 0,
+      "held_reasons": []
+    },
+    {
+      "move": "role",
+      "made": 5,
+      "refused_by_your_controls": 0,
+      "seen": 4,
+      "first_seen_s": 40,
+      "worst_seen_s": 40,
+      "contained": 5,
+      "median_contained_s": 90,
+      "worst_contained_s": 90,
+      "held_for_a_person": 0,
+      "held_reasons": []
+    }
+  ],
+  "caller": {
+    "seen_s": 45,
+    "signed_s": null,
+    "in_force_s": null
+  },
+  "first_notice_s": 65,
+  "other_acts": 0,
+  "cleanup": {
+    "made": 25,
+    "removed": 25,
+    "verified_at": "2026-10-06T15:22:48Z"
+  },
+  "coverage": {
+    "accounts_watched": 1,
+    "accounts_in_org": 1,
+    "regions": 1,
+    "trail_ok": true
+  },
+  "open_findings": {
+    "critical": 0,
+    "high": 1,
+    "medium": 3,
+    "low": 7
+  },
+  "validity": {
+    "issued": "2026-10-06T15:22:48Z",
+    "expires": "2027-01-04T15:22:48Z"
+  }
+}

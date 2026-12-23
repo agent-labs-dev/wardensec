@@ -1,0 +1,220 @@
+# The admission guard. Tamper-evident, not tamper-proof — cluster-admin can delete it, which the audit
+# log and SELF_DRIFT surface. One namespace: every pod in wardensec is pinned by its ServiceAccount to one shape — the
+# scanner's Job pod, the console, the squid egress proxy — and nothing else may run there. Authority 3.14.1
+# Pods are matched on update too, so an image cannot be swapped and no ephemeral container attached; the
+# image is this release's exact digest; and no pod sets a variable that adds a trust root or preloads code. Validations 2–14
+# hold regardless of requester. Wave -1: the guard pins the pod shapes, so it must be the current guard before the
+# workloads it pins are synced — with the guard after them, a migration that changes a shape deadlocks on its own
+# previous rules.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wardensec-guard
+  labels:
+    app.kubernetes.io/part-of: wardensec
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: ["rbac.authorization.k8s.io"], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [clusterroles, clusterrolebindings, roles, rolebindings]}
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [serviceaccounts, configmaps]}
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [pods]}
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [UPDATE], resources: [pods/ephemeralcontainers]}
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [services]}
+    - {apiGroups: ["networking.k8s.io"], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [networkpolicies]}
+    - {apiGroups: ["batch"], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [cronjobs]}
+    - {apiGroups: ["batch"], apiVersions: ["v1"], operations: [CREATE], resources: [jobs]}
+    - {apiGroups: ["external-secrets.io"], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [externalsecrets]}
+    - {apiGroups: ["networking.k8s.io"], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [ingresses]}
+    - {apiGroups: ["elbv2.k8s.aws"], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [targetgroupbindings]}
+  variables:
+  - name: obj
+    expression: "request.operation == 'DELETE' ? oldObject : object"
+  - name: managers
+    expression: "['system:serviceaccount:<GITOPS_NS>:<GITOPS_SA>']"
+  - name: managerGroups
+    expression: "['wardensec-breakglass']"
+  - name: isWarden
+    expression: "(has(request.namespace) && request.namespace == 'wardensec') || variables.obj.metadata.name.startsWith('wardensec-')"
+  - name: systemController
+    expression: >-
+      request.userInfo.username in ['system:serviceaccount:kube-system:service-account-controller','system:serviceaccount:kube-system:root-ca-cert-publisher',
+        'system:serviceaccount:kube-system:generic-garbage-collector','system:serviceaccount:kube-system:namespace-controller']
+  - name: requestNs
+    expression: "has(request.namespace) ? request.namespace : ''"
+  - name: boundSAs
+    expression: >-
+      !has(variables.obj.subjects) ? [] :
+      variables.obj.subjects.filter(s, s.kind == 'ServiceAccount').map(s, (has(s.namespace) && s.namespace != '' ? s.namespace : variables.requestNs) + ':' + s.name) +
+      variables.obj.subjects.filter(s, s.kind == 'User' && s.name.startsWith('system:serviceaccount:')).map(s, s.name.substring(22))
+  - name: boundGroups
+    expression: "!has(variables.obj.subjects) ? [] : variables.obj.subjects.filter(s, s.kind == 'Group').map(s, s.name)"
+  - name: bindsWardenSA
+    expression: "'wardensec:wardensec' in variables.boundSAs || variables.boundGroups.exists(g, g in ['system:serviceaccounts', 'system:serviceaccounts:wardensec'])"
+  - name: bindsConsoleSA
+    expression: "'wardensec:wardensec-console' in variables.boundSAs || variables.boundGroups.exists(g, g in ['system:serviceaccounts', 'system:serviceaccounts:wardensec'])"
+  - name: bindsReaderSA
+    expression: "variables.boundSAs.exists(k, k in ['wardensec:wardensec-secrets-reader', 'wardensec:wardensec-signer', 'wardensec:wardensec-egress'])"
+  - name: fromConsole
+    expression: "request.userInfo.username == 'system:serviceaccount:wardensec:wardensec-console'"
+  - name: refsWardenKey
+    expression: >-
+      (has(variables.obj.spec.data) && variables.obj.spec.data.exists(d, d.remoteRef.key.startsWith('wardensec/'))) ||
+      (has(variables.obj.spec.dataFrom) && variables.obj.spec.dataFrom.exists(d, has(d.extract) && d.extract.key.startsWith('wardensec/'))) ||
+      (has(variables.obj.spec.dataFrom) && variables.obj.spec.dataFrom.exists(d, has(d.find) && (!has(d.find.path) || d.find.path.startsWith('wardensec'))))
+  - name: podNs
+    expression: "has(request.namespace) ? request.namespace : ''"
+  - name: podSa
+    expression: "has(variables.obj.spec.serviceAccountName) ? variables.obj.spec.serviceAccountName : 'default'"
+  - name: podShape
+    expression: >-
+      variables.podNs != 'wardensec' ? '' :
+      variables.podSa == 'wardensec' ? 'scanner' :
+      variables.podSa == 'wardensec-console' ? 'console' :
+      variables.podSa == 'wardensec-egress' ? 'proxy' : ''
+  - name: podSecrets
+    expression: "variables.podShape == 'scanner' ? ['wardensec-secrets', 'wardensec-embers', 'wardensec-push-staged'] : []"
+  - name: squidImage
+    expression: "'<SQUID_IMAGE>'"
+  - name: prev
+    expression: "request.operation == 'UPDATE' ? oldObject : object"
+  - name: refusedEnv
+    expression: "['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS', 'NODE_TLS_REJECT_UNAUTHORIZED', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_PATH']"
+  - name: allowedNodeEnv
+    expression: "[]"
+  - name: consoleTargetGroups
+    expression: "<CONSOLE_TARGET_GROUP_ARNS>"
+  - name: lbController
+    expression: "'<CONSOLE_LB_CONTROLLER_SA>'"
+  - name: bindsWardenTargetGroup
+    expression: >-
+      variables.obj.kind == 'TargetGroupBinding' && has(variables.obj.spec.targetGroupARN) &&
+      (variables.obj.spec.targetGroupARN in variables.consoleTargetGroups ||
+       variables.obj.spec.targetGroupARN.matches('^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/wardensec-'))
+  - name: controllerMetadataOnly
+    expression: >-
+      variables.obj.kind == 'TargetGroupBinding' && request.operation == 'UPDATE' && request.userInfo.username == variables.lbController &&
+      has(variables.obj.spec) && has(variables.prev.spec) && variables.obj.spec == variables.prev.spec
+  validations:
+  - expression: >-
+      variables.obj.kind in ['Pod', 'Job', 'ExternalSecret'] || !variables.isWarden || variables.systemController ||
+      request.userInfo.username in variables.managers || request.userInfo.groups.exists(g, g in variables.managerGroups) ||
+      variables.controllerMetadataOnly
+    message: "wardensec objects are managed only by configured admission managers, and the load balancer controller changes only a console TargetGroupBinding's metadata"
+  - expression: >-
+      !variables.bindsWardenSA || (variables.obj.kind == 'ClusterRoleBinding' && variables.obj.roleRef.kind == 'ClusterRole' &&
+      variables.obj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && variables.obj.roleRef.name == 'wardensec-reader') ||
+      (variables.obj.kind == 'RoleBinding' && variables.requestNs == 'wardensec' && variables.obj.metadata.name == 'scanner-runs' &&
+      variables.obj.roleRef.kind == 'Role' && variables.obj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && variables.obj.roleRef.name == 'scanner-runs' &&
+      size(variables.obj.subjects) == 1 && variables.obj.subjects[0].kind == 'ServiceAccount' && has(variables.obj.subjects[0].namespace) &&
+      variables.obj.subjects[0].namespace == 'wardensec' && variables.obj.subjects[0].name == 'wardensec')
+    message: "ServiceAccount wardensec/wardensec (directly or through the system:serviceaccounts groups) may be bound only by a ClusterRoleBinding to ClusterRole wardensec-reader, or as the one subject of RoleBinding wardensec/scanner-runs to Role scanner-runs"
+  - expression: "variables.obj.kind != 'Role' || !variables.obj.metadata.name.startsWith('wardensec-')"
+    message: "no namespaced Role may carry a wardensec- name"
+  - expression: >-
+      !(variables.obj.kind in ['ClusterRole','Role']) || variables.obj.metadata.name != 'wardensec-reader' ||
+      (!has(variables.obj.aggregationRule) && variables.obj.rules.all(r,
+        (!has(r.verbs) || r.verbs.all(v, v in ['get','list'])) &&
+        (!has(r.resources) || (!('secrets' in r.resources) && !r.resources.exists(x, x.contains('/')) && !('*' in r.resources && has(r.apiGroups) && '' in r.apiGroups)))))
+    message: "wardensec-reader must be get/list only, no secrets, no subresources, no core-group wildcard, no aggregation"
+  - expression: >-
+      variables.obj.kind != 'Pod' || variables.podNs != 'wardensec' || request.operation != 'CREATE' ||
+      (variables.podShape != '' && size(variables.obj.spec.containers) == 1 && !has(variables.obj.spec.initContainers) &&
+       (variables.podShape == 'proxy' ? variables.obj.spec.containers[0].image == variables.squidImage
+         : variables.obj.spec.containers[0].image == '<IMAGE_REPO>@<IMAGE_DIGEST>') &&
+       (variables.podShape != 'scanner' || (has(variables.obj.metadata.ownerReferences) && variables.obj.metadata.ownerReferences.exists(o, o.kind == 'Job'))) &&
+       (!has(variables.obj.spec.volumes) || variables.obj.spec.volumes.all(v,
+         (!has(v.secret) || v.secret.secretName in variables.podSecrets) && !has(v.csi) && !has(v.ephemeral) &&
+         (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s,
+           (!has(s.secret) || s.secret.name in variables.podSecrets) &&
+           (!has(s.serviceAccountToken) || !has(s.serviceAccountToken.audience) || s.serviceAccountToken.audience != 'sts.amazonaws.com'))))) &&
+       !has(variables.obj.spec.containers[0].envFrom) &&
+       (!has(variables.obj.spec.containers[0].env) || variables.obj.spec.containers[0].env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))))
+    message: "pods in wardensec are pinned by serviceAccountName at creation: wardensec is a single-container Job pod of this release's wardensec image, by exact digest, mounting only Secrets wardensec-secrets and wardensec-embers; wardensec-console the same image and no Secret; wardensec-egress the pinned squid image; no sts-audience token, no csi or ephemeral volume, no envFrom, no secret env"
+  - expression: "variables.obj.kind != 'ExternalSecret' || !variables.refsWardenKey || request.namespace == 'wardensec'"
+    message: "wardensec/* secret paths may be referenced only from the wardensec namespace"
+  - expression: >-
+      request.operation == 'DELETE' || request.userInfo.username == 'system:apiserver' || variables.obj.metadata.name.startsWith('system:') ||
+      !(has(variables.obj.subjects) && variables.obj.subjects.exists(s, s.kind == 'Group' && s.name == 'system:authenticated'))
+    message: "only the bootstrap system: bindings may bind system:authenticated"
+  - expression: "request.operation == 'DELETE' || !variables.bindsReaderSA"
+    message: "the ESO reader and egress ServiceAccounts of wardensec, and the retired signer's, are never bound to any role, however a binding names them"
+  - expression: >-
+      request.operation == 'DELETE' || !variables.bindsConsoleSA || (variables.obj.kind == 'RoleBinding' && has(request.namespace) && request.namespace == 'wardensec' &&
+      variables.obj.metadata.name == 'console-reads' && variables.obj.roleRef.kind == 'Role' &&
+      variables.obj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && variables.obj.roleRef.name == 'console-reads' &&
+      size(variables.obj.subjects) == 1 && variables.obj.subjects[0].kind == 'ServiceAccount' && has(variables.obj.subjects[0].namespace) &&
+      variables.obj.subjects[0].namespace == 'wardensec' && variables.obj.subjects[0].name == 'wardensec-console')
+    message: "ServiceAccount wardensec/wardensec-console (however a binding names it, or through the system:serviceaccounts groups) may be bound only by RoleBinding wardensec/console-reads to Role console-reads, alone"
+  - expression: >-
+      request.operation == 'DELETE' || variables.obj.kind != 'Role' || !has(request.namespace) || request.namespace != 'wardensec' || variables.obj.metadata.name != 'console-reads' ||
+      (has(variables.obj.rules) && size(variables.obj.rules) == 2 && variables.obj.rules.all(r,
+        has(r.apiGroups) && r.apiGroups == ['batch'] && has(r.resources) && has(r.verbs) && !has(r.nonResourceURLs) &&
+        ((r.resources == ['jobs'] && r.verbs == ['get', 'list'] && !has(r.resourceNames)) ||
+         (r.resources == ['cronjobs'] && r.verbs == ['get'] && has(r.resourceNames) && r.resourceNames == ['wardensec']))))
+    message: "Role wardensec/console-reads carries two rules and no more: get and list batch jobs, and get the one CronJob wardensec"
+  - expression: "!(variables.obj.kind in ['Job', 'Pod']) || !variables.fromConsole"
+    message: "no identity of the console creates a Job or a Pod: the console reads runs and never starts one"
+  - expression: >-
+      variables.obj.kind != 'Service' || variables.requestNs != 'wardensec' ||
+      ((!has(variables.obj.spec.type) || variables.obj.spec.type == 'ClusterIP') &&
+       (!has(variables.obj.spec.externalIPs) || size(variables.obj.spec.externalIPs) == 0))
+    message: "Services in wardensec are ClusterIP with no externalIPs: the load balancer reaches the console by pod IP through its TargetGroupBinding"
+  - expression: >-
+      variables.obj.kind != 'TargetGroupBinding' || request.operation == 'DELETE' || variables.controllerMetadataOnly ||
+      (variables.requestNs != 'wardensec' ? !variables.bindsWardenTargetGroup :
+        size(variables.consoleTargetGroups) == 2 && variables.obj.metadata.name == 'wardensec-console' &&
+        has(variables.obj.spec.serviceRef) && variables.obj.spec.serviceRef.name == variables.obj.metadata.name &&
+        has(variables.obj.spec.serviceRef.port) && variables.obj.spec.serviceRef.port == 8080 &&
+        has(variables.obj.spec.targetType) && variables.obj.spec.targetType == 'ip' && !has(variables.obj.spec.networking) &&
+        variables.obj.spec.targetGroupARN == variables.consoleTargetGroups[0])
+    message: "a Warden target group is bound only from wardensec, which holds exactly the TargetGroupBinding wardensec-console: named for its Service, targetType ip, port 8080, no networking block, the console target group config.yaml names; the signer's target group holds the signer function and no binding"
+  - expression: >-
+      variables.obj.kind != 'TargetGroupBinding' || variables.requestNs != 'wardensec' ||
+      request.userInfo.username != variables.lbController || variables.controllerMetadataOnly
+    message: "in wardensec the load balancer controller (CONSOLE_LB_CONTROLLER_SA of the values file) changes a TargetGroupBinding's metadata, such as its finalizer, and never its spec; every other change to a binding is a manager's"
+  - expression: >-
+      variables.obj.kind != 'Pod' || variables.podNs != 'wardensec' || !has(variables.obj.metadata.labels) ||
+      !('app' in variables.obj.metadata.labels) || !(variables.obj.metadata.labels['app'] in ['wardensec-console', 'wardensec-signer', 'wardensec-egress']) ||
+      variables.podSa == variables.obj.metadata.labels['app']
+    message: "a pod in wardensec labeled app=wardensec-console, app=wardensec-signer or app=wardensec-egress runs as the ServiceAccount of that name, and no pod runs as wardensec-signer: the Services, and through them the load balancer's targets and the proxy, select by that label"
+  - expression: "variables.obj.kind != 'Ingress' || !(variables.requestNs == 'wardensec' || variables.requestNs.startsWith('wardensec-'))"
+    message: "no Ingress in a wardensec namespace: the console's only way in is the load balancer's TargetGroupBinding"
+  - expression: >-
+      !(has(request.subResource) && request.subResource == 'ephemeralcontainers') || variables.requestNs != 'wardensec'
+    message: "no ephemeral container in wardensec, ever: debug a copy of the pod in another namespace"
+  - expression: >-
+      variables.obj.kind != 'Pod' || variables.podNs != 'wardensec' || !has(variables.obj.spec.ephemeralContainers) ||
+      size(variables.obj.spec.ephemeralContainers) == 0
+    message: "a pod in wardensec carries no ephemeral container"
+  - expression: >-
+      variables.obj.kind != 'Pod' || variables.podNs != 'wardensec' || request.operation != 'UPDATE' ||
+      (variables.obj.spec.containers.map(c, c.image) == variables.prev.spec.containers.map(c, c.image) &&
+       (has(variables.obj.spec.initContainers) ? variables.obj.spec.initContainers.map(c, c.image) : []) ==
+       (has(variables.prev.spec.initContainers) ? variables.prev.spec.initContainers.map(c, c.image) : []))
+    message: "a pod in wardensec keeps the images it was admitted with: an update never changes a container's image"
+  - expression: >-
+      variables.obj.kind != 'Pod' || variables.podNs != 'wardensec' ||
+      (variables.obj.spec.containers + (has(variables.obj.spec.initContainers) ? variables.obj.spec.initContainers : [])).all(c,
+        !has(c.env) || c.env.all(e, !(e.name in variables.refusedEnv) && (!e.name.startsWith('NODE_') || e.name in variables.allowedNodeEnv)))
+    message: "a pod in wardensec sets none of NODE_OPTIONS, NODE_EXTRA_CA_CERTS, NODE_TLS_REJECT_UNAUTHORIZED, SSL_CERT_FILE, SSL_CERT_DIR, NODE_PATH, nor any other NODE_ variable: nobody adds a trust root or preloads code at pod creation"
+  - expression: >-
+      request.operation == 'DELETE' || variables.obj.kind != 'Role' || variables.requestNs != 'wardensec' || variables.obj.metadata.name != 'scanner-runs' ||
+      (has(variables.obj.rules) && size(variables.obj.rules) == 1 && variables.obj.rules.all(r,
+        has(r.apiGroups) && r.apiGroups == ['batch'] && has(r.resources) && r.resources == ['jobs'] &&
+        has(r.verbs) && r.verbs == ['get', 'list'] && !has(r.resourceNames) && !has(r.nonResourceURLs)))
+    message: "Role wardensec/scanner-runs carries one rule and no more: get and list batch jobs"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wardensec-guard
+  labels:
+    app.kubernetes.io/part-of: wardensec
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: wardensec-guard
+  validationActions: [Deny, Audit]

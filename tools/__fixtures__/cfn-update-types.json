@@ -1,0 +1,98 @@
+{
+  "source": "https://d1uauaxba7bl26.cloudfront.net/latest/gzip/CloudFormationResourceSpecification.json",
+  "version": "273.0.0",
+  "types": {
+    "AWS::CloudFormation::StackSet": {
+      "TemplateBody": "Mutable"
+    },
+    "AWS::CloudWatch::Alarm": {
+      "AlarmDescription": "Mutable",
+      "Tags": "Mutable"
+    },
+    "AWS::Cognito::UserPoolUser": {
+      "MessageAction": "Immutable"
+    },
+    "AWS::EC2::SecurityGroup": {
+      "SecurityGroupEgress": "Mutable"
+    },
+    "AWS::EC2::VPCEndpoint": {
+      "SecurityGroupIds": "Mutable"
+    },
+    "AWS::ECS::TaskDefinition": {
+      "ContainerDefinitions": "Immutable",
+      "ExecutionRoleArn": "Immutable"
+    },
+    "AWS::ElasticLoadBalancingV2::Listener": {
+      "ListenerAttributes": "Mutable",
+      "DefaultActions": "Mutable"
+    },
+    "AWS::ElasticLoadBalancingV2::TargetGroup": {
+      "TargetGroupAttributes": "Mutable"
+    },
+    "AWS::Events::EventBusPolicy": {
+      "Statement": "Mutable"
+    },
+    "AWS::Events::EventBus": {
+      "Tags": "Mutable"
+    },
+    "AWS::Events::Rule": {
+      "Description": "Mutable",
+      "EventPattern": "Mutable",
+      "Targets": "Mutable"
+    },
+    "AWS::IAM::ManagedPolicy": {
+      "PolicyDocument": "Mutable"
+    },
+    "AWS::IAM::Role": {
+      "AssumeRolePolicyDocument": "Mutable",
+      "Policies": "Mutable",
+      "RoleName": "Immutable",
+      "Tags": "Mutable",
+      "Description": "Mutable"
+    },
+    "AWS::Lambda::Function": {
+      "Environment": "Mutable",
+      "MemorySize": "Mutable",
+      "Tags": "Mutable",
+      "VpcConfig": "Mutable"
+    },
+    "AWS::Lambda::Version": {
+      "Description": "Immutable"
+    },
+    "AWS::KMS::Key": {
+      "KeyPolicy": "Mutable",
+      "KeySpec": "Mutable",
+      "KeyUsage": "Mutable"
+    },
+    "AWS::Logs::LogGroup": {
+      "KmsKeyId": "Mutable",
+      "Tags": "Mutable",
+      "DeletionProtectionEnabled": "Mutable"
+    },
+    "AWS::S3::Bucket": {
+      "BucketEncryption": "Mutable",
+      "LifecycleConfiguration": "Mutable"
+    },
+    "AWS::S3::BucketPolicy": {
+      "PolicyDocument": "Mutable"
+    },
+    "AWS::SecretsManager::ResourcePolicy": {
+      "ResourcePolicy": "Mutable"
+    },
+    "AWS::SNS::Topic": {
+      "Tags": "Mutable"
+    },
+    "AWS::SQS::QueuePolicy": {
+      "PolicyDocument": "Mutable"
+    },
+    "AWS::Scheduler::ScheduleGroup": {
+      "Tags": "Mutable"
+    },
+    "AWS::Cognito::UserPool": {
+      "AdminCreateUserConfig": "Mutable"
+    },
+    "AWS::ElasticLoadBalancingV2::ListenerRule": {
+      "Actions": "Mutable"
+    }
+  }
+}

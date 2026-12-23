@@ -1,0 +1,541 @@
+{
+  "name": "four customer accounts created by hand from an unknown network, each given a permanent password: one HIGH row",
+  "rule_id": "V-020a",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "packs": [
+        "core",
+        "cognito"
+      ]
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000001-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "messageAction": "SUPPRESS"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000002-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:31:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "messageAction": "SUPPRESS"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000003-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:32:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "messageAction": "SUPPRESS"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000004-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:33:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "messageAction": "SUPPRESS"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000005-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:35:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminSetUserPassword",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "permanent": true
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000006-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:36:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminSetUserPassword",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "permanent": true
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000007-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:37:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminSetUserPassword",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "permanent": true
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000008-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:38:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminSetUserPassword",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "permanent": true
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000009-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminAddUserToGroup",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "390c5a42e4c186d1a57de52277c746b6",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "aws_sdk_python",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5"
+        },
+        "resources": []
+      }
+    ]
+  },
+  "expect": {
+    "findings": 1,
+    "severities": {
+      "code=ADMIN_CREATED": "high"
+    },
+    "titles": [
+      "User pool accounts created outside sign-up"
+    ],
+    "facts": [
+      {
+        "code": "ADMIN_CREATED",
+        "users": 4,
+        "passwords_set": 4,
+        "groups_added": 1,
+        "ip_class": "unknown",
+        "pools": 1,
+        "events": 9,
+        "events_cited": 9
+      }
+    ]
+  }
+}

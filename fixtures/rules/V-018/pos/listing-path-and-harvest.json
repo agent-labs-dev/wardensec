@@ -1,0 +1,1542 @@
+{
+  "name": "a principal that never listed lists the stores, walks a path with decryption and reads instance data",
+  "rule_id": "V-018",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "aggregates": {
+      "fingerprint_key_id": "0123456789abcdef",
+      "warm_days": 10,
+      "daily": {
+        "2026-08-29": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-08-30": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-08-31": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-01": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-02": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-03": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-04": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-05": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-06": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-07": {
+          "principal_event": {
+            "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+            "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+            "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+            "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {
+            "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+          },
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|ember_probe": 1,
+            "123456789012|us-east-1|secret_recon": 1,
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        }
+      }
+    },
+    "events": [
+      {
+        "tid": "t/00000021-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:15:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000022-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:16:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000023-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:17:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000024-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:18:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000025-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:19:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000026-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000027-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ssm.amazonaws.com",
+        "event_name": "GetParametersByPath",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "withDecryption": true
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000028-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:36:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "GetPasswordData",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000029-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:37:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "GetPasswordData",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000030-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:38:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "GetPasswordData",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000031-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:39:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "GetPasswordData",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000032-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "GetPasswordData",
+        "read_only": true,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "aa8d5296b0e0df4fc16936db6ff8b676"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000033-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:15:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000034-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:16:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000035-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:17:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000036-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:18:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000037-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:19:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000038-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "secretsmanager.amazonaws.com",
+        "event_name": "ListSecrets",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000039-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ssm.amazonaws.com",
+        "event_name": "GetParametersByPath",
+        "read_only": true,
+        "principal": {
+          "arn_h": "33d874f4902791752b46a739efa5e3ed",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false,
+          "access_key_h": "33d874f4902791752b46a739efa5e3ed"
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "withDecryption": true
+        },
+        "resources": []
+      }
+    ],
+    "scoped_history": {
+      "123456789012|us-east-1": {
+        "fingerprint_key_id": "0123456789abcdef",
+        "warm_days": 10,
+        "daily": {
+          "2026-08-29": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-08-30": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-08-31": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-01": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-02": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-03": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-04": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-05": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-06": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-07": {
+            "principal_event": {
+              "c18170b69f20e5f05f48b2805bd00c6e|GetSecretValue": 4,
+              "c18170b69f20e5f05f48b2805bd00c6e|Decrypt": 30,
+              "33d874f4902791752b46a739efa5e3ed|ListSecrets": 3,
+              "33d874f4902791752b46a739efa5e3ed|GetParametersByPath": 2
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {
+              "c18170b69f20e5f05f48b2805bd00c6e|482719946b63b1096d3d2855138e5c6e": 4
+            },
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|ember_probe": 1,
+              "123456789012|us-east-1|secret_recon": 1,
+              "123456789012|us-east-1|sign": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "findings": 3,
+    "titles": [
+      "Secret or parameter stores listed repeatedly by a principal that never listed them",
+      "Parameter path read with decryption by a principal that never did",
+      "Instance passwords or launch data read in a burst"
+    ],
+    "facts": [
+      {
+        "code": "STORE_LISTING_NEW",
+        "calls": 6,
+        "baseline_days": 10
+      },
+      {
+        "code": "PARAMETER_PATH_DECRYPT",
+        "calls": 1,
+        "learning": false
+      },
+      {
+        "code": "INSTANCE_SECRET_HARVEST",
+        "calls": 5
+      }
+    ]
+  }
+}

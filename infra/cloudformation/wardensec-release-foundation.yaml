@@ -1,0 +1,192 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Warden fresh deployment journal and protected release objects.
+
+Parameters:
+  InstallId: {Type: String, AllowedPattern: "^[a-z2-7]{8}$"}
+  SetupCustodianArn: {Type: String, AllowedPattern: '^arn:aws:iam::[0-9]{12}:(role|user)/[A-Za-z0-9+=,.@_/-]{1,512}$'}
+  GateZipSha256: {Type: String, AllowedPattern: "^[0-9a-f]{64}$"}
+  GateTemplateSha256: {Type: String, AllowedPattern: "^[0-9a-f]{64}$"}
+  ReleaseCustodyStage: {Type: String, Default: admit, AllowedValues: [admit, sealed, stocked, drain]}
+
+Rules:
+  PartitionSupported:
+    Assertions:
+      - Assert: {Fn::Contains: [[aws], !Ref "AWS::Partition"]}
+        AssertDescription: Warden requires the commercial AWS partition.
+
+Conditions:
+  Sealed: !Not [!Equals [!Ref ReleaseCustodyStage, admit]]
+  HasBootstrap: !Equals [!Ref ReleaseCustodyStage, sealed]
+  Drain: !Equals [!Ref ReleaseCustodyStage, drain]
+
+Resources:
+  ReleaseBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub "wardensec-release-${AWS::AccountId}-${InstallId}"
+      VersioningConfiguration: {Status: Enabled}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  ReleaseBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReleaseBucket
+      PolicyDocument: !If
+        - Sealed
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: DenyInsecureTransport
+              Effect: Deny
+              Principal: "*"
+              Action: "s3:*"
+              Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"]
+              Condition: {Bool: {"aws:SecureTransport": "false"}}
+            # releases/<release>/<zip> is where the hub loads the notary's, the checks function's and the advisory
+            # fetch function's code by object version; A03 puts each zip there, add-only like everything else.
+            - Sid: SixPrefixesOnly
+              Effect: Deny
+              Principal: "*"
+              Action: "s3:PutObject"
+              NotResource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/stock/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/releases/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/index/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*"]
+            - Sid: StockByInstaller
+              Effect: Deny
+              Principal: "*"
+              Action: "s3:PutObject"
+              Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/stock/*",
+                !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/releases/*"]
+              Condition:
+                ArnNotEquals:
+                  "aws:PrincipalArn":
+                    - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"
+                    - !If [HasBootstrap, !Ref SetupCustodianArn, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"]
+            - !If
+              - HasBootstrap
+              - {Sid: BootstrapPutsTheGateFilesOnly, Effect: Deny, Principal: "*", Action: "s3:PutObject", NotResource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/${GateZipSha256}", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/${GateTemplateSha256}", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/window-receipts/*"], Condition: {ArnEquals: {"aws:PrincipalArn": !Ref SetupCustodianArn}}}
+              - !Ref AWS::NoValue
+            - {Sid: IndexByGate, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/index/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}}}
+            # SixPrefixesOnly rejects keys outside this list and gate/. The one shared prefix inside gate/ has
+            # its own separately enumerated writers and write-once condition below.
+            - Sid: GatePrefixByGate
+              Effect: Deny
+              Principal: "*"
+              Action: s3:PutObject
+              NotResource:
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/stock/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/releases/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/index/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/window-receipts/*"
+              Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}}
+            - Sid: OnlyGateRecordsOriginalCreates
+              Effect: Deny
+              Principal: "*"
+              Action: "s3:PutObject"
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+              Condition:
+                ArnNotEquals:
+                  "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+            - Sid: OriginalCreatesAreWriteOnce
+              Effect: Deny
+              Principal: "*"
+              Action: "s3:PutObject"
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+              Condition:
+                StringNotEqualsIfExists:
+                  "s3:if-none-match": "*"
+            - Sid: ProtectOriginalCreateVersions
+              Effect: Deny
+              Principal: "*"
+              Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+              Condition:
+                ArnNotEquals:
+                  "aws:PrincipalArn":
+                    - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire"
+                    - !If [Drain, !Ref SetupCustodianArn, !Ref AWS::NoValue]
+            # The address behind each door, written once by the notary after its record lands,
+            # read by the install gate alone, which proves it against the record's email_hmac before it makes the user.
+            - {Sid: DoorByNotary, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Authority-Notary"}}}
+            - {Sid: DoorReadByGate, Effect: Deny, Principal: "*", Action: ["s3:GetObject", "s3:GetObjectVersion"], Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}}}
+            # The window, cluster, regional retry and close records can be replaced by ETag. Other keys remain write-once.
+            - {Sid: NeverOverwrite, Effect: Deny, Principal: "*", Action: "s3:PutObject", NotResource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/cluster.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/regional-audit-last-attempt/*", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/observations/bootstrap-close.json"], Condition: {"Null": {"s3:if-none-match": "true"}}}
+            - {Sid: ClusterRecordConditional, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/cluster.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/regional-audit-last-attempt/*", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/observations/bootstrap-close.json"], Condition: {"Null": {"s3:if-none-match": "true", "s3:if-match": "true"}}}
+            - Sid: WindowReceiptsWriteOnce
+              Effect: Deny
+              Principal: "*"
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/window-receipts/*"
+              Condition: {StringNotEqualsIfExists: {"s3:if-none-match": "*"}}
+            - Sid: WindowReceiptWriters
+              Effect: Deny
+              Principal: "*"
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/window-receipts/*"
+              Condition:
+                ArnNotEquals:
+                  "aws:PrincipalArn":
+                    - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+                    - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Applier"
+                    - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire"
+                    - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"
+                    - !Ref SetupCustodianArn
+            - Sid: ProtectWindowReceiptVersions
+              Effect: Deny
+              Principal: "*"
+              Action: [s3:DeleteObject, s3:DeleteObjectVersion]
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/window-receipts/*"
+              Condition: !If [Drain, {ArnNotEquals: {"aws:PrincipalArn": !Ref SetupCustodianArn}}, !Ref AWS::NoValue]
+            - !If
+              - Drain
+              - {Sid: DrainForbidsNewObjects, Effect: Deny, Principal: "*", Action: s3:PutObject, Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"}
+              - !Ref AWS::NoValue
+            - Sid: OnlyFoundationAdministratorManages
+              Effect: Deny
+              Principal: "*"
+              Action: ["s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:PutLifecycleConfiguration",
+                "s3:PutBucketVersioning", "s3:PutReplicationConfiguration", "s3:PutBucketNotification",
+                "s3:PutEncryptionConfiguration", "s3:PutBucketOwnershipControls", "s3:DeleteBucket"]
+              Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"]
+              Condition: {ArnNotEquals: {"aws:PrincipalArn": !Ref SetupCustodianArn}}
+            # Every object, the fence writer's zip among them: a member account's fence writer runs the copy this
+            # install's signing profile signed, from the hub's signed-code bucket (wardensec-hub.yaml SignedCodeBucket),
+            # and the signing job reads this zip in this account, so nothing outside it reads here.
+            - Sid: ReadersInAccount
+              Effect: Deny
+              Principal: "*"
+              Action: ["s3:GetObject", "s3:GetObjectVersion"]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"
+              Condition:
+                StringNotEquals:
+                  "aws:PrincipalAccount": !Ref AWS::AccountId
+        - Version: "2012-10-17"
+          Statement:
+            - {Sid: DenyInsecureTransport, Effect: Deny, Principal: "*", Action: "s3:*", Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"], Condition: {Bool: {"aws:SecureTransport": "false"}}}
+            - {Sid: AdmissionByAdministrator, Effect: Deny, Principal: "*", Action: "s3:*", Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"], Condition: {ArnNotEquals: {"aws:PrincipalArn": !Ref SetupCustodianArn}}}
+            - {Sid: AdmissionKeyOnly, Effect: Deny, Principal: "*", Action: s3:PutObject, NotResource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json"}
+            - {Sid: ConditionalAdmissionOnly, Effect: Deny, Principal: "*", Action: s3:PutObject, Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", Condition: {"Null": {"s3:if-none-match": "true", "s3:if-match": "true"}}}
+            - {Sid: RetainAdmissionHistory, Effect: Deny, Principal: "*", Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json"}
+
+Outputs:
+  DeployWindowProtocol: {Value: "3"}
+  ReleaseBucketName: {Value: !Ref ReleaseBucket}

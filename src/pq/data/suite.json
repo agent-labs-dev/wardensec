@@ -1,0 +1,441 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "comment": "Advisory p. 6, Table I.",
+      "uses": ["symmetric"],
+      "algorithms": ["AES"],
+      "class": "target",
+      "construction": "classical",
+      "parameters": ["256"]
+    },
+    {
+      "comment": "Advisory p. 6, Table I.",
+      "uses": ["key-establishment"],
+      "algorithms": ["ML-KEM"],
+      "class": "target",
+      "construction": "pure",
+      "parameters": ["1024"]
+    },
+    {
+      "comment": "Advisory p. 6, Table I.",
+      "uses": ["signature", "firmware-signing", "software-signing"],
+      "algorithms": ["ML-DSA"],
+      "class": "target",
+      "construction": "pure",
+      "parameters": ["87"]
+    },
+    {
+      "comment": "Advisory p. 6, Table I.",
+      "uses": ["hash"],
+      "algorithms": ["SHA"],
+      "class": "target",
+      "construction": "classical",
+      "parameters": ["384", "512"]
+    },
+    {
+      "comment": "Advisory p. 6, Table I.",
+      "uses": ["firmware-signing", "software-signing"],
+      "algorithms": ["LMS", "XMSS"],
+      "class": "target",
+      "construction": "pure",
+      "parametersByAlgorithm": {
+        "LMS": [
+          "LMS_SHA256_M24_H10+LMOTS_SHA256_N24_W1",
+          "LMS_SHA256_M24_H10+LMOTS_SHA256_N24_W2",
+          "LMS_SHA256_M24_H10+LMOTS_SHA256_N24_W4",
+          "LMS_SHA256_M24_H10+LMOTS_SHA256_N24_W8",
+          "LMS_SHA256_M24_H15+LMOTS_SHA256_N24_W1",
+          "LMS_SHA256_M24_H15+LMOTS_SHA256_N24_W2",
+          "LMS_SHA256_M24_H15+LMOTS_SHA256_N24_W4",
+          "LMS_SHA256_M24_H15+LMOTS_SHA256_N24_W8",
+          "LMS_SHA256_M24_H20+LMOTS_SHA256_N24_W1",
+          "LMS_SHA256_M24_H20+LMOTS_SHA256_N24_W2",
+          "LMS_SHA256_M24_H20+LMOTS_SHA256_N24_W4",
+          "LMS_SHA256_M24_H20+LMOTS_SHA256_N24_W8",
+          "LMS_SHA256_M24_H25+LMOTS_SHA256_N24_W1",
+          "LMS_SHA256_M24_H25+LMOTS_SHA256_N24_W2",
+          "LMS_SHA256_M24_H25+LMOTS_SHA256_N24_W4",
+          "LMS_SHA256_M24_H25+LMOTS_SHA256_N24_W8",
+          "LMS_SHA256_M24_H5+LMOTS_SHA256_N24_W1",
+          "LMS_SHA256_M24_H5+LMOTS_SHA256_N24_W2",
+          "LMS_SHA256_M24_H5+LMOTS_SHA256_N24_W4",
+          "LMS_SHA256_M24_H5+LMOTS_SHA256_N24_W8",
+          "LMS_SHA256_M32_H10+LMOTS_SHA256_N32_W1",
+          "LMS_SHA256_M32_H10+LMOTS_SHA256_N32_W2",
+          "LMS_SHA256_M32_H10+LMOTS_SHA256_N32_W4",
+          "LMS_SHA256_M32_H10+LMOTS_SHA256_N32_W8",
+          "LMS_SHA256_M32_H15+LMOTS_SHA256_N32_W1",
+          "LMS_SHA256_M32_H15+LMOTS_SHA256_N32_W2",
+          "LMS_SHA256_M32_H15+LMOTS_SHA256_N32_W4",
+          "LMS_SHA256_M32_H15+LMOTS_SHA256_N32_W8",
+          "LMS_SHA256_M32_H20+LMOTS_SHA256_N32_W1",
+          "LMS_SHA256_M32_H20+LMOTS_SHA256_N32_W2",
+          "LMS_SHA256_M32_H20+LMOTS_SHA256_N32_W4",
+          "LMS_SHA256_M32_H20+LMOTS_SHA256_N32_W8",
+          "LMS_SHA256_M32_H25+LMOTS_SHA256_N32_W1",
+          "LMS_SHA256_M32_H25+LMOTS_SHA256_N32_W2",
+          "LMS_SHA256_M32_H25+LMOTS_SHA256_N32_W4",
+          "LMS_SHA256_M32_H25+LMOTS_SHA256_N32_W8",
+          "LMS_SHA256_M32_H5+LMOTS_SHA256_N32_W1",
+          "LMS_SHA256_M32_H5+LMOTS_SHA256_N32_W2",
+          "LMS_SHA256_M32_H5+LMOTS_SHA256_N32_W4",
+          "LMS_SHA256_M32_H5+LMOTS_SHA256_N32_W8",
+          "LMS_SHAKE_M24_H10+LMOTS_SHAKE_N24_W1",
+          "LMS_SHAKE_M24_H10+LMOTS_SHAKE_N24_W2",
+          "LMS_SHAKE_M24_H10+LMOTS_SHAKE_N24_W4",
+          "LMS_SHAKE_M24_H10+LMOTS_SHAKE_N24_W8",
+          "LMS_SHAKE_M24_H15+LMOTS_SHAKE_N24_W1",
+          "LMS_SHAKE_M24_H15+LMOTS_SHAKE_N24_W2",
+          "LMS_SHAKE_M24_H15+LMOTS_SHAKE_N24_W4",
+          "LMS_SHAKE_M24_H15+LMOTS_SHAKE_N24_W8",
+          "LMS_SHAKE_M24_H20+LMOTS_SHAKE_N24_W1",
+          "LMS_SHAKE_M24_H20+LMOTS_SHAKE_N24_W2",
+          "LMS_SHAKE_M24_H20+LMOTS_SHAKE_N24_W4",
+          "LMS_SHAKE_M24_H20+LMOTS_SHAKE_N24_W8",
+          "LMS_SHAKE_M24_H25+LMOTS_SHAKE_N24_W1",
+          "LMS_SHAKE_M24_H25+LMOTS_SHAKE_N24_W2",
+          "LMS_SHAKE_M24_H25+LMOTS_SHAKE_N24_W4",
+          "LMS_SHAKE_M24_H25+LMOTS_SHAKE_N24_W8",
+          "LMS_SHAKE_M24_H5+LMOTS_SHAKE_N24_W1",
+          "LMS_SHAKE_M24_H5+LMOTS_SHAKE_N24_W2",
+          "LMS_SHAKE_M24_H5+LMOTS_SHAKE_N24_W4",
+          "LMS_SHAKE_M24_H5+LMOTS_SHAKE_N24_W8",
+          "LMS_SHAKE_M32_H10+LMOTS_SHAKE_N32_W1",
+          "LMS_SHAKE_M32_H10+LMOTS_SHAKE_N32_W2",
+          "LMS_SHAKE_M32_H10+LMOTS_SHAKE_N32_W4",
+          "LMS_SHAKE_M32_H10+LMOTS_SHAKE_N32_W8",
+          "LMS_SHAKE_M32_H15+LMOTS_SHAKE_N32_W1",
+          "LMS_SHAKE_M32_H15+LMOTS_SHAKE_N32_W2",
+          "LMS_SHAKE_M32_H15+LMOTS_SHAKE_N32_W4",
+          "LMS_SHAKE_M32_H15+LMOTS_SHAKE_N32_W8",
+          "LMS_SHAKE_M32_H20+LMOTS_SHAKE_N32_W1",
+          "LMS_SHAKE_M32_H20+LMOTS_SHAKE_N32_W2",
+          "LMS_SHAKE_M32_H20+LMOTS_SHAKE_N32_W4",
+          "LMS_SHAKE_M32_H20+LMOTS_SHAKE_N32_W8",
+          "LMS_SHAKE_M32_H25+LMOTS_SHAKE_N32_W1",
+          "LMS_SHAKE_M32_H25+LMOTS_SHAKE_N32_W2",
+          "LMS_SHAKE_M32_H25+LMOTS_SHAKE_N32_W4",
+          "LMS_SHAKE_M32_H25+LMOTS_SHAKE_N32_W8",
+          "LMS_SHAKE_M32_H5+LMOTS_SHAKE_N32_W1",
+          "LMS_SHAKE_M32_H5+LMOTS_SHAKE_N32_W2",
+          "LMS_SHAKE_M32_H5+LMOTS_SHAKE_N32_W4",
+          "LMS_SHAKE_M32_H5+LMOTS_SHAKE_N32_W8"
+        ],
+        "XMSS": [
+          "XMSS-SHA2_10_192",
+          "XMSS-SHA2_10_256",
+          "XMSS-SHA2_16_192",
+          "XMSS-SHA2_16_256",
+          "XMSS-SHA2_20_192",
+          "XMSS-SHA2_20_256",
+          "XMSS-SHAKE256_10_192",
+          "XMSS-SHAKE256_10_256",
+          "XMSS-SHAKE256_16_192",
+          "XMSS-SHAKE256_16_256",
+          "XMSS-SHAKE256_20_192",
+          "XMSS-SHAKE256_20_256",
+          "XMSSMT-SHA2_20/2_192",
+          "XMSSMT-SHA2_20/2_256",
+          "XMSSMT-SHA2_20/4_192",
+          "XMSSMT-SHA2_20/4_256",
+          "XMSSMT-SHA2_40/2_192",
+          "XMSSMT-SHA2_40/2_256",
+          "XMSSMT-SHA2_40/4_192",
+          "XMSSMT-SHA2_40/4_256",
+          "XMSSMT-SHA2_40/8_192",
+          "XMSSMT-SHA2_40/8_256",
+          "XMSSMT-SHA2_60/12_192",
+          "XMSSMT-SHA2_60/12_256",
+          "XMSSMT-SHA2_60/3_192",
+          "XMSSMT-SHA2_60/3_256",
+          "XMSSMT-SHA2_60/6_192",
+          "XMSSMT-SHA2_60/6_256",
+          "XMSSMT-SHAKE256_20/2_192",
+          "XMSSMT-SHAKE256_20/2_256",
+          "XMSSMT-SHAKE256_20/4_192",
+          "XMSSMT-SHAKE256_20/4_256",
+          "XMSSMT-SHAKE256_40/2_192",
+          "XMSSMT-SHAKE256_40/2_256",
+          "XMSSMT-SHAKE256_40/4_192",
+          "XMSSMT-SHAKE256_40/4_256",
+          "XMSSMT-SHAKE256_40/8_192",
+          "XMSSMT-SHAKE256_40/8_256",
+          "XMSSMT-SHAKE256_60/12_192",
+          "XMSSMT-SHAKE256_60/12_256",
+          "XMSSMT-SHAKE256_60/3_192",
+          "XMSSMT-SHAKE256_60/3_256",
+          "XMSSMT-SHAKE256_60/6_192",
+          "XMSSMT-SHAKE256_60/6_256"
+        ]
+      },
+      "recommendedParameterFamily": "LMS SHA-256/192"
+    },
+    {
+      "comment": "Advisory p. 6, Table I.",
+      "uses": ["hash"],
+      "algorithms": ["SHA3"],
+      "class": "target",
+      "construction": "classical",
+      "parameters": ["384", "512"],
+      "application": "internal-hardware"
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["symmetric"],
+      "algorithms": ["AES"],
+      "class": "interim",
+      "construction": "classical",
+      "parameters": ["256"]
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["key-establishment"],
+      "algorithms": ["ECDH"],
+      "class": "interim",
+      "construction": "classical",
+      "parameters": ["P-384"]
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["signature"],
+      "algorithms": ["ECDSA"],
+      "class": "interim",
+      "construction": "classical",
+      "parameters": ["P-384"]
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["hash"],
+      "algorithms": ["SHA"],
+      "class": "interim",
+      "construction": "classical",
+      "parameters": ["384"]
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["key-establishment"],
+      "algorithms": ["DH"],
+      "class": "interim",
+      "construction": "classical",
+      "profile": "RFC3526",
+      "registeredModp": true
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["key-establishment"],
+      "algorithms": ["RSA"],
+      "class": "interim",
+      "construction": "classical",
+      "minimumBits": 3072
+    },
+    {
+      "comment": "Advisory p. 7, Table II.",
+      "uses": ["signature"],
+      "algorithms": ["RSA"],
+      "class": "interim",
+      "construction": "classical",
+      "minimumBits": 3072
+    },
+    {
+      "comment": "Advisory p. 1, Action 1.",
+      "uses": ["signature", "firmware-signing", "software-signing"],
+      "algorithms": ["DSA"],
+      "class": "flagged",
+      "construction": "classical",
+      "anyParameter": true
+    },
+    {
+      "comment": "Advisory p. 1, Action 1.",
+      "uses": ["key-establishment"],
+      "algorithms": ["ECDH"],
+      "class": "flagged",
+      "construction": "classical",
+      "otherThan": ["P-384", "P-521"]
+    },
+    {
+      "comment": "Advisory p. 1, Action 1.",
+      "uses": ["signature", "firmware-signing", "software-signing"],
+      "algorithms": ["ECDSA"],
+      "class": "flagged",
+      "construction": "classical",
+      "otherThan": ["P-384", "P-521"]
+    },
+    {
+      "comment": "Advisory p. 1, Action 1.",
+      "uses": ["signature", "firmware-signing", "software-signing"],
+      "algorithms": ["EdDSA", "Ed25519", "Ed448"],
+      "class": "flagged",
+      "construction": "classical",
+      "anyParameter": true
+    },
+    {
+      "comment": "Advisory p. 1, Action 1 (examples on p. 2).",
+      "uses": ["key-establishment"],
+      "algorithms": ["DH"],
+      "class": "flagged",
+      "construction": "classical",
+      "parameters": ["IKE group 22", "IKE group 23", "IKE group 24"],
+      "parameterProfile": "deprecated"
+    },
+    {
+      "comment": "Advisory p. 1, Action 1.",
+      "uses": ["key-establishment", "signature", "firmware-signing", "software-signing"],
+      "algorithms": ["pairing-based"],
+      "class": "flagged",
+      "construction": "classical",
+      "recognisedPairing": true
+    },
+    {
+      "comment": "Advisory p. 6, comparison with Table I.",
+      "uses": ["key-establishment"],
+      "algorithms": ["ML-KEM"],
+      "class": "below-target",
+      "construction": "pure",
+      "parameters": ["512", "768"]
+    },
+    {
+      "comment": "Advisory p. 6, comparison with Table I.",
+      "uses": ["signature", "firmware-signing", "software-signing"],
+      "algorithms": ["ML-DSA"],
+      "class": "below-target",
+      "construction": "pure",
+      "parameters": ["44", "65"]
+    },
+    {
+      "comment": "Advisory p. 7, comparison with Table II.",
+      "uses": ["key-establishment"],
+      "algorithms": ["ECDH"],
+      "class": "not-listed",
+      "construction": "classical",
+      "parameters": ["P-521"]
+    },
+    {
+      "comment": "Advisory p. 7, comparison with Table II.",
+      "uses": ["signature", "firmware-signing", "software-signing"],
+      "algorithms": ["ECDSA"],
+      "class": "not-listed",
+      "construction": "classical",
+      "parameters": ["P-521"]
+    },
+    {
+      "comment": "Advisory p. 6, comparison with Table I.",
+      "uses": ["hash"],
+      "algorithms": ["SHA"],
+      "class": "not-listed",
+      "construction": "classical",
+      "parameters": ["256"]
+    },
+    {
+      "comment": "Advisory p. 7, comparison with Table II.",
+      "uses": ["key-establishment", "signature"],
+      "algorithms": ["RSA"],
+      "class": "not-listed",
+      "construction": "classical",
+      "maximumBits": 3071
+    },
+    {
+      "comment": "Advisory p. 7, comparison with Table II.",
+      "uses": ["key-establishment"],
+      "algorithms": ["DH"],
+      "class": "not-listed",
+      "construction": "classical",
+      "maximumBits": 3071,
+      "profile": "RFC3526"
+    },
+    {
+      "comment": "Advisory p. 6, comparison with Table I.",
+      "uses": ["symmetric"],
+      "algorithms": ["AES"],
+      "class": "not-listed",
+      "construction": "classical",
+      "parameters": ["128", "192"]
+    },
+    {
+      "comment": "Advisory p. 6, comparison with Table I.",
+      "uses": ["hash"],
+      "algorithms": ["SHA3"],
+      "class": "not-listed",
+      "construction": "classical",
+      "parameters": ["384", "512"],
+      "application": "general"
+    },
+    {
+      "comment": "RFC 7919 Appendix A, distinct from the advisory Table II profile on p. 7.",
+      "uses": ["key-establishment"],
+      "algorithms": ["DH"],
+      "class": "not-listed",
+      "construction": "classical",
+      "parameters": ["ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192"]
+    }
+  ],
+  "curves": [
+    {
+      "citation": "FIPS 186-4 and SP 800-186",
+      "names": ["P-192", "P-224", "P-256", "P-384", "P-521"]
+    },
+    {
+      "citation": "RFC 7748",
+      "names": ["X25519", "X448"]
+    },
+    {
+      "citation": "TLS Supported Groups registry entries 22\u201328.",
+      "names": [
+        "secp256k1",
+        "secp256r1",
+        "secp384r1",
+        "secp521r1",
+        "brainpoolP256r1",
+        "brainpoolP384r1",
+        "brainpoolP512r1"
+      ]
+    },
+    {
+      "citation": "RFC 5639, section 3",
+      "names": [
+        "brainpoolP160r1",
+        "brainpoolP160t1",
+        "brainpoolP192r1",
+        "brainpoolP192t1",
+        "brainpoolP224r1",
+        "brainpoolP224t1",
+        "brainpoolP256r1",
+        "brainpoolP256t1",
+        "brainpoolP320r1",
+        "brainpoolP320t1",
+        "brainpoolP384r1",
+        "brainpoolP384t1",
+        "brainpoolP512r1",
+        "brainpoolP512t1"
+      ]
+    }
+  ],
+  "pairing": [
+    {
+      "citation": "Pairing-Friendly Curves, draft revision 16.",
+      "names": ["BLS12-381", "BN462"]
+    }
+  ],
+  "modp": [
+    {
+      "id": 15,
+      "bits": "3072",
+      "citation": "RFC 3526 section 4, group 15."
+    },
+    {
+      "id": 16,
+      "bits": "4096",
+      "citation": "RFC 3526 section 5, group 16."
+    },
+    {
+      "id": 17,
+      "bits": "6144",
+      "citation": "RFC 3526 section 6, group 17."
+    },
+    {
+      "id": 18,
+      "bits": "8192",
+      "citation": "RFC 3526 section 7, group 18."
+    }
+  ]
+}

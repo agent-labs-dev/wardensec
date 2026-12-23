@@ -1,0 +1,4 @@
+2026-01-02T00:00:00Z removal record
+13:00Z removal executed
+2026-01-02T13:07:00Z uninstall exited
+2026-01-02T13:09:00Z inventory readback

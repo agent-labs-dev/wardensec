@@ -1,0 +1,210 @@
+{
+  "bootstrap_stacks": [
+    "wardensec-base",
+    "wardensec-base-sign-in",
+    "wardensec-boundaries",
+    "wardensec-base-deploy",
+    "wardensec-release",
+    "wardensec-applier",
+    "wardensec-gate"
+  ],
+  "acts": [
+    {
+      "id": "A00",
+      "title": "Preflight",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "P0"
+    },
+    {
+      "id": "A01",
+      "title": "The release",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R0"
+    },
+    {
+      "id": "A02",
+      "title": "Base and gate",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R0b"
+    },
+    {
+      "id": "A03",
+      "title": "Load",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R0c"
+    },
+    {
+      "id": "A04",
+      "title": "What Warden may do",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R3"
+    },
+    {
+      "id": "A05",
+      "title": "Cluster readiness",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R9"
+    },
+    {
+      "id": "A05e",
+      "title": "Warden's ECS network",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R9"
+    },
+    {
+      "id": "A06",
+      "title": "The hub",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R5"
+    },
+    {
+      "id": "A06b",
+      "title": "A new setup code",
+      "kind": "stack",
+      "optional": true,
+      "verified_by": "R5"
+    },
+    {
+      "id": "A06c",
+      "title": "The install service learns the hub",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R0d"
+    },
+    {
+      "id": "A07",
+      "title": "The global watchers",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R6"
+    },
+    {
+      "id": "A07b",
+      "title": "The accounts to read",
+      "kind": "handoff",
+      "optional": true,
+      "verified_by": "R7"
+    },
+    {
+      "id": "A08",
+      "title": "Your address",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R1"
+    },
+    {
+      "id": "A09",
+      "title": "Delegate your domain",
+      "kind": "handoff",
+      "optional": false,
+      "verified_by": "R1"
+    },
+    {
+      "id": "A10",
+      "title": "The console endpoint",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R1"
+    },
+    {
+      "id": "A10b",
+      "title": "Protect the console load balancer",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R0e"
+    },
+    {
+      "id": "A11",
+      "title": "Deploy the scanner",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R11"
+    },
+    {
+      "id": "A11b",
+      "title": "Slack notifications",
+      "kind": "handoff",
+      "optional": true,
+      "verified_by": "R10"
+    },
+    {
+      "id": "A11e",
+      "title": "Start Warden on ECS",
+      "kind": "stack",
+      "optional": false,
+      "verified_by": "R11"
+    },
+    {
+      "id": "A11e close",
+      "title": "Close the install service's bootstrap window",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R11"
+    },
+    {
+      "id": "A13",
+      "title": "First signature",
+      "kind": "handoff",
+      "optional": true,
+      "verified_by": "R12"
+    },
+    {
+      "id": "A15",
+      "title": "Organization",
+      "kind": "handoff",
+      "optional": true,
+      "verified_by": "R8"
+    },
+    {
+      "id": "A16",
+      "title": "The first run",
+      "kind": "local",
+      "optional": false,
+      "verified_by": "R13"
+    },
+    {
+      "id": "A17",
+      "title": "Verifier and containment",
+      "kind": "stack",
+      "optional": true,
+      "verified_by": "R3"
+    },
+    {
+      "id": "A17b",
+      "title": "Defend's executor",
+      "kind": "local",
+      "optional": true,
+      "verified_by": "R3"
+    },
+    {
+      "id": "A17c",
+      "title": "Defend in each cluster",
+      "kind": "local",
+      "optional": true,
+      "verified_by": "R3"
+    },
+    {
+      "id": "A18",
+      "title": "A new approver set",
+      "kind": "stack",
+      "optional": true,
+      "verified_by": "R5"
+    }
+  ],
+  "kubernetes": {
+    "min": "1.32",
+    "max": "1.37",
+    "sentence": "every version EKS currently supports"
+  },
+  "preflight_needs": {
+    "CONTROLLER_SERVICE_ACCOUNT": "The AWS Load Balancer Controller needs one verified IRSA service account and IAM role for embedded EKS. Choose ECS hosting if the controller uses Pod Identity."
+  }
+}

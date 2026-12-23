@@ -1,0 +1,1560 @@
+{
+  "schema": 1,
+  "publication": {
+    "source": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial.",
+    "npm": {
+      "repository": "agent-labs-dev/wardensec",
+      "licence_sha256": "41d288403b1a6e486e7cf21be6f99c4740db5fd04bb9956b86137b090959ec39"
+    },
+    "core": {
+      "licence": "FSL-1.1-ALv2",
+      "future_licence": "Apache-2.0",
+      "future_licence_years": 2,
+      "draft": "LICENSE"
+    },
+    "defend": {
+      "directory": "ee/",
+      "licence": "LicenseRef-Warden-Commercial",
+      "draft": "LICENSE-EE"
+    },
+    "licensor": "Agent Labs Inc.",
+    "governing_law": "California",
+    "venue": "courts located in California",
+    "contributions": "Outside contributions require a signed agreement allowing relicensing. No such agreement is in place and outside contributions are closed.",
+    "early_access": "Early-access statements describe current facts and make no promises.",
+    "advisory_feed": {
+      "client": "src/advisories/fetch/handler.ts",
+      "operator": "infra/vendor/",
+      "dependency": "The advisory client in the core uses Warden's vendor-hosted feed for signed advisory updates."
+    }
+  },
+  "paths": {
+    "open": [
+      ".agents/",
+      ".claude/",
+      ".dockerignore",
+      ".gitattributes",
+      ".github/",
+      ".gitignore",
+      ".gitleaks.toml",
+      ".npmrc",
+      "CONTRIBUTING.md",
+      "Dockerfile",
+      "LICENSE",
+      "NOTICE",
+      "README.md",
+      "SECURITY.md",
+      "assets/",
+      "biome.json",
+      "charts/",
+      "data/",
+      "deps.allowlist",
+      "docs/",
+      "fixtures/",
+      "infra/cloudformation/",
+      "infra/org/",
+      "launcher/",
+      "models.lock",
+      "package.json",
+      "policies/",
+      "runbooks/",
+      "setup/",
+      "src/admission/",
+      "src/advisories/",
+      "src/agent/",
+      "src/analytics/",
+      "src/applier/",
+      "src/authority/",
+      "src/aws/",
+      "src/awslite/",
+      "src/baseline/",
+      "src/calibrate/",
+      "src/chart/",
+      "src/checks/",
+      "src/cli/",
+      "src/cluster/",
+      "src/collectors/",
+      "src/config/",
+      "src/console/",
+      "src/correlate/",
+      "src/defend/case-input.ts",
+      "src/defend/creation-history-contract.ts",
+      "src/defend/display-words.ts",
+      "src/defend/plan-words.test.ts",
+      "src/defend/plan-words.ts",
+      "src/defend/who-can-change.test.ts",
+      "src/defend/who-can-change.ts",
+      "src/defend/words.test.ts",
+      "src/defend/words.ts",
+      "src/diff/",
+      "src/egress/",
+      "src/embers/",
+      "src/fieldpolicy/",
+      "src/footprint/",
+      "src/gate/",
+      "src/graph/",
+      "src/install/",
+      "src/intel/",
+      "src/json/",
+      "src/lane/",
+      "src/launch/",
+      "src/license/",
+      "src/llm/",
+      "src/log.test.ts",
+      "src/log.ts",
+      "src/main.ts",
+      "src/model/",
+      "src/net/",
+      "src/normalise/",
+      "src/notary/",
+      "src/notify/",
+      "src/obs/",
+      "src/plane/",
+      "src/policy/",
+      "src/posture/",
+      "src/pq/",
+      "src/preview/",
+      "src/proof/",
+      "src/quarantine/",
+      "src/redact/",
+      "src/release/",
+      "src/render/",
+      "src/replay/",
+      "src/rules/",
+      "src/run/",
+      "src/runtime/",
+      "src/selfcheck/",
+      "src/selfplay/",
+      "src/setup/",
+      "src/signer/",
+      "src/sink/",
+      "src/state/",
+      "src/testing/",
+      "src/time/",
+      "src/trial/",
+      "src/verifier/act-facts.ts",
+      "src/verifier/actions/table.ts",
+      "src/verifier/heartbeat.ts",
+      "src/verifier/parse.ts",
+      "src/verifier/plan/challenge.ts",
+      "src/verifier/plan/records.ts",
+      "src/verifier/plan/timeline.ts",
+      "src/verifier/removal.ts",
+      "src/version.ts",
+      "src/vulns/",
+      "src/witness/",
+      "techniques.json",
+      "tools/",
+      "trust/developers.txt",
+      "tsconfig.build.json",
+      "tsconfig.json",
+      "tsconfig.setup.json",
+      "tsconfig.test.json",
+      "vitest.config.ts",
+      "vitest.wall-time.config.ts"
+    ],
+    "defend": [
+      "LICENSE-EE",
+      "ee/",
+      "infra/cloudformation/wardensec-defend-cluster.yaml",
+      "infra/cloudformation/wardensec-defend.yaml",
+      "infra/cloudformation/wardensec-member-defend.yaml",
+      "infra/cloudformation/wardensec-member-fence-admin.yaml",
+      "infra/org/rcp-wardensec-defend.json",
+      "infra/org/scp-wardensec-defend-hold.json",
+      "infra/org/scp-wardensec-defend-hub.json",
+      "runbooks/R-defend-audit.md",
+      "runbooks/R-defend-contain.md",
+      "runbooks/R-defend-path.md",
+      "runbooks/R-defend-selfcheck.md",
+      "runbooks/R-defend-verifier.md",
+      "src/cli/__fixtures__/defend-ledger.ts",
+      "src/cli/defend-confirm.test.ts",
+      "src/cli/defend-confirm.ts",
+      "src/cli/defend-judge.ts",
+      "src/cli/defend-store.ts",
+      "src/cli/defend-undo-print.ts",
+      "src/cli/defend-undo.test.ts",
+      "src/cli/defend-undo.ts",
+      "src/cli/verify-defend.test.ts",
+      "src/cli/verify-defend.ts",
+      "src/console/authority/defend-forms.test.ts",
+      "src/console/authority/defend-forms.ts",
+      "src/console/authority/night-watch-form.test.ts",
+      "src/console/defend-deployment.test.ts",
+      "src/console/defend-deployment.ts",
+      "src/console/defend-first-due.test.ts",
+      "src/console/defend-first-due.ts",
+      "src/console/pages/defend-act.ts",
+      "src/console/pages/defend-chosen.test.ts",
+      "src/console/pages/defend-in-force.test.ts",
+      "src/console/pages/defend-orders.ts",
+      "src/console/pages/defend-review.ts",
+      "src/console/pages/defend-view.test.ts",
+      "src/console/pages/defend.test.ts",
+      "src/console/pages/defend.ts",
+      "src/console/pages/settings/defend-managed.test.ts",
+      "src/console/pages/settings/defend-rehearsal.test.ts",
+      "src/console/pages/settings/defend-rehearsal.ts",
+      "src/console/pages/settings/defend-templates.test.ts",
+      "src/console/pages/settings/defend-templates.ts",
+      "src/console/pages/settings/defend.test.ts",
+      "src/console/pages/settings/defend.ts",
+      "src/console/routes/defend-deploying.e2e.test.ts",
+      "src/console/routes/defend-first-run.e2e.test.ts",
+      "src/console/routes/defend-orders.test.ts",
+      "src/console/routes/defend-plan.test.ts",
+      "src/console/routes/defend-practice.test.ts",
+      "src/console/routes/defend-practice.ts",
+      "src/console/routes/defend-report.e2e.test.ts",
+      "src/console/routes/defend-status.ts",
+      "src/console/routes/defend-templates.test.ts",
+      "src/console/routes/defend.test.ts",
+      "src/console/routes/defend.ts",
+      "src/console/words/defend-page.ts",
+      "src/console/words/defend-setup.ts",
+      "src/console/words/orders.ts",
+      "src/defend/",
+      "src/fence-writer/",
+      "src/gate/defend-create-failure.ts",
+      "src/gate/defend-deployment-review.test.ts",
+      "src/gate/defend-deployment-review.ts",
+      "src/gate/defend-deployment.ts",
+      "src/gate/defend-draft-params.ts",
+      "src/gate/defend-estate.test.ts",
+      "src/gate/defend-estate.ts",
+      "src/gate/defend-foundation.ts",
+      "src/gate/defend-observation.test.ts",
+      "src/gate/defend-observation.ts",
+      "src/gate/derived/defend-targets.test.ts",
+      "src/gate/derived/defend-targets.ts",
+      "src/gate/derived/defend.test.ts",
+      "src/gate/derived/defend.ts",
+      "src/install/checks/probes/defend.ts",
+      "src/notify/defend-notice.ts",
+      "src/notify/night-watch.test.ts",
+      "src/notify/night-watch.ts",
+      "src/replay/defend-churn.replay.test.ts",
+      "src/replay/defend-plan.e2e.test.ts",
+      "src/replay/defend-plan.ts",
+      "src/replay/defend.ts",
+      "src/replay/night-watch.replay.test.ts",
+      "src/replay/scenarios/defend-churn.ts",
+      "src/replay/scenarios/defend-fence-mismatch.ts",
+      "src/replay/scenarios/defend-plan-forged.ts",
+      "src/replay/scenarios/defend-plan-partial.ts",
+      "src/replay/scenarios/defend-plan-swarm.test.ts",
+      "src/replay/scenarios/defend-plan-swarm.ts",
+      "src/replay/scenarios/night-watch.ts",
+      "src/rules/selfcodes/defend.ts",
+      "src/run/defend-checks.test.ts",
+      "src/run/defend-checks.ts",
+      "src/run/defend-deploying.test.ts",
+      "src/run/defend-own.ts",
+      "src/run/defend-trail.test.ts",
+      "src/run/defend-trail.ts",
+      "src/run/e2e.defend-own.test.ts",
+      "src/run/e2e.defend-wiring.test.ts",
+      "src/run/e2e.defend.test.ts",
+      "src/run/standing-inventory.test.ts",
+      "src/run/standing-inventory.ts",
+      "src/run/telemetry-defend.test.ts",
+      "src/selfcheck/defend-deploying.ts",
+      "src/selfcheck/defend-reads.ts",
+      "src/selfcheck/defend.test.ts",
+      "src/selfcheck/defend.ts",
+      "src/setup/a17-readback-owed.test.ts",
+      "src/setup/a17-settle.test.ts",
+      "src/setup/a17-walk.test.ts",
+      "src/setup/a17-walk.ts",
+      "src/setup/defend-act.ts",
+      "src/setup/defend-bell.admit.test.ts",
+      "src/setup/defend-bell.test.ts",
+      "src/setup/defend-bell.ts",
+      "src/setup/defend-on.test.ts",
+      "src/setup/defend-on.ts",
+      "src/setup/defend-staged.ts",
+      "src/setup/defend-undo.test.ts",
+      "src/setup/defend.ts",
+      "src/setup/resolve-defend.signer.test.ts",
+      "src/setup/resolve-defend.ts",
+      "src/standing/",
+      "src/testing/defend-authority.ts",
+      "src/verifier/",
+      "tools/acts/a17.ts",
+      "tools/acts/a17b.ts",
+      "tools/acts/a17c.ts",
+      "tools/bench/contain-baseline.json",
+      "tools/bench/contain.test.ts",
+      "tools/bench/contain.ts",
+      "tools/capabilities/defend.ts",
+      "tools/fence-writer-imports.test.ts",
+      "tools/gen-defend-spoke.ts",
+      "tools/release/contain-ratchet.test.ts",
+      "tools/release/contain-ratchet.ts",
+      "tools/verifier-imports.test.ts",
+      "tools/verifier-size.test.ts"
+    ],
+    "vendor": [
+      ".github/workflows/npm-publish.yml",
+      ".github/workflows/release-build.yml",
+      ".github/workflows/sandbox-build-reusable.yml",
+      "docs/release-ceremony.md",
+      "infra/vendor/",
+      "tools/feed-delegation.test.ts",
+      "tools/feed-delegation.ts",
+      "tools/open-core-export.test.ts",
+      "tools/open-core-export.ts",
+      "tools/refresh-advisories.ts",
+      "tools/release/ceremony.sh",
+      "tools/release/ceremony.test.ts",
+      "tools/release/feed-cosigner-genesis.test.ts",
+      "tools/release/index-append.test.ts",
+      "tools/release/index.ts",
+      "tools/release/__fixtures__/kms-delegations.json",
+      "tools/release/__fixtures__/offline-builders.ts",
+      "tools/release/kms-builder-receipts.ts",
+      "tools/release/kms-builder-receipts.test.ts",
+      "tools/release/kms-hybrid.test.ts",
+      "tools/release/kms-hybrid.ts",
+      "tools/release/kms-renew-feed-delegation.ts",
+      "tools/release/kms-sign-all.ts",
+      "tools/release/kms-sign-tag.sh",
+      "tools/release/publish.test.ts",
+      "tools/release/publish.ts",
+      "tools/release/root-make.test.ts",
+      "tools/release/root-make.ts",
+      "tools/release/root-next.test.ts",
+      "tools/release/root-next.ts",
+      "tools/release/sign-agent.test.ts",
+      "tools/release/sign-agent.ts",
+      "tools/release/sign-kms.test.ts",
+      "tools/release/sign-kms.ts",
+      "tools/release/upload.test.ts",
+      "tools/release/upload.ts",
+      "tools/vendor-feed.test.ts",
+      "tools/vendor-scp.test.ts",
+      "tools/vendor/"
+    ],
+    "generated": [
+      "data/public-suffix-list.dat",
+      "data/site/",
+      "docs/SETUPROWS.md",
+      "docs/reference/",
+      "launcher/npm/package-lock.json",
+      "package-lock.json",
+      "setup/package-lock.json",
+      "src/footprint/configured-prices.generated.ts",
+      "src/footprint/install-policy-docs.generated.json",
+      "src/footprint/regional-prices.generated.json",
+      "src/model/stack-execution.generated.ts",
+      "src/normalise/confusables.generated.ts",
+      "src/quarantine/vocab.generated.ts",
+      "src/setup/acts.json",
+      "src/setup/capabilities.json",
+      "src/setup/cloudformation-change-members.gen.ts",
+      "src/setup/public-suffix-list.dat",
+      "tools/test-durations.gen.json"
+    ]
+  },
+  "export": {
+    "repository": "agent-labs-dev/wardensec",
+    "exclude": [
+      ".agents/",
+      ".claude/",
+      "src/advisories/fetch/handler.test.ts",
+      "src/install/checks/probes/",
+      "tools/check-advisories.test.ts",
+      "tools/ci-affected.test.ts",
+      "tools/ci-tier-gate.test.ts",
+      "tools/comment-gates.ts",
+      "tools/comment-proof.ts",
+      "tools/comment-ratio.baseline.json",
+      "tools/comment-ratio.test.ts",
+      "tools/comment-scan.ts",
+      "tools/compat/",
+      "tools/crypto-sites.test.ts",
+      "tools/crypto-sites.ts",
+      "tools/crypto-sites.tsv",
+      "tools/dead-path-readers.test.ts",
+      "tools/dead-paths.ts",
+      "tools/demo-export.test.ts",
+      "tools/demo-guard.ts",
+      "tools/deploy-tag-timing.proofs.json",
+      "tools/edge-template.test.ts",
+      "tools/hashed-needles.ts",
+      "tools/hygiene.ts",
+      "tools/hygiene/",
+      "tools/install-doc.test.ts",
+      "tools/kind-vap-matrix.test.ts",
+      "tools/no-estate-values.test.ts",
+      "tools/no-old-name.test.ts",
+      "tools/open-core-commercial.draft.txt",
+      "tools/open-core-fsl.draft.txt",
+      "tools/probe-sheet.test.ts",
+      "tools/release-preflight.test.ts",
+      "tools/release/__fixtures__/bucket.ts",
+      "tools/release/__fixtures__/feed-cosigner-account.ts",
+      "tools/release/__fixtures__/feed-cosigner-genesis.ts",
+      "tools/release/__fixtures__/feed-cosigner.ts",
+      "tools/release/feed-cosigner-check-witness.test.ts",
+      "tools/release/feed-cosigner-check.test.ts",
+      "tools/release/feed-cosigner-check.ts",
+      "tools/release/feed-cosigner-stage.test.ts",
+      "tools/release/feed-cosigner-stage.ts",
+      "tools/release/release-name.test.ts",
+      "tools/release/shipped-clean.test.ts",
+      "tools/ux-budget.ts",
+      "tools/ux-measure-markdown.ts",
+      "tools/ux-measure.test.ts",
+      "tools/ux-measure.ts",
+      "tools/ux-removal-fixture.ts",
+      ".github/",
+      "data/claims.json",
+      "docs/design-history.md",
+      "runbooks/R-release-transition.md",
+      "tools/claims-check.test.ts",
+      "tools/claims-check.ts",
+      "tools/release/shipped-markers.ts",
+      "tools/test-durations.gen.json",
+      "tools/wall-time-tests.json",
+      "vitest.wall-time.config.ts",
+      "tools/comment-citations.test.ts",
+      "tools/comment-proof.test.ts",
+      "tools/comment-scan.test.ts",
+      "tools/demo-export.ts",
+      "tools/demo-guard.test.ts",
+      "tools/gen-index.test.ts",
+      "tools/hygiene.test.ts",
+      "tools/prepush.test.ts",
+      "tools/prepush.ts",
+      "tools/release/build.test.ts",
+      "tools/release/feed-cosigner-config.test.ts",
+      "tools/release/feed-cosigner-inputs.test.ts",
+      "tools/release/feed-cosigner-update.test.ts",
+      "tools/release/notices.test.ts",
+      "tools/release/feed-cosigner-inputs.ts",
+      "tools/release/rehearsal-ci-actions.ts",
+      "tools/release/rehearsal-ci-archive.ts",
+      "tools/release/rehearsal-ci-record.ts",
+      "tools/release/rehearsal-ci.test.ts",
+      "tools/release/rehearsal-ci.ts",
+      "tools/release/rehearsal.ts",
+      "tools/release/rehearsal.test.ts",
+      "tools/test-budgets.test.ts",
+      "tools/wall-time-rule.test.ts",
+      "tools/workflow-lint.test.ts",
+      "tools/release/build-rig.ts",
+      "tools/release/source.ts"
+    ]
+  },
+  "shared_assets": {
+    "Dockerfile": "The image build assembles setup and Watch as well as release tooling and Defend artifacts.",
+    "infra/cloudformation/wardensec-hub.yaml": "The hub template installs Watch services and declares optional Defend integration points.",
+    "infra/cloudformation/wardensec-edge.yaml": "The edge template deploys common signing services and includes Defend integration points.",
+    "infra/cloudformation/wardensec-member.yaml": "The member template serves Watch and declares the attachment points for Defend.",
+    "infra/cloudformation/wardensec-cluster.yaml": "The cluster template serves Watch and declares optional Defend wiring.",
+    "infra/cloudformation/wardensec-gate.yaml": "The gate serves both initial Watch installation and later changes to Defend.",
+    "tools/acts.test.ts": "Loads action specifications enumerated by the combined install registry. The check includes commercial inputs.",
+    "tools/hot-files.test.ts": "Loads the registered self codes, capability areas and install actions for the source-size check. The check includes commercial inputs.",
+    "tools/obs-contract.test.ts": "Loads the subsystem contracts from the tree and modules named by telemetry tests. The check includes commercial inputs."
+  },
+  "seams": {
+    "fixtures/setup/stopped-estate.ts": {
+      "reason": "The stopped-install fixture exercises the shared setup flow and Defend activation.",
+      "targets": ["src/setup/a17-walk.ts"]
+    },
+    "src/agent/jobs/custom-findings.test.ts": {
+      "reason": "The repository test exercises this integration. The cross-feature investigation test uses the installed Defend authority fixture.",
+      "targets": ["src/verifier/standing/derive.ts", "src/verifier/standing/night-watch.ts"]
+    },
+    "src/agent/jobs/investigate.test.ts": {
+      "reason": "The repository test exercises this integration. The cross-feature investigation test uses the installed Defend authority fixture.",
+      "targets": ["src/verifier/testing/case-input.ts"]
+    },
+    "src/applier/defend-stage.test.ts": {
+      "reason": "The repository test exercises this integration. The deployment applier reads the shared shutdown state through a helper currently under Defend.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/authority/kernel/defend-on.test.ts": {
+      "reason": "The repository test exercises this integration. The shared authority fold and its consumers read the Defend records on the same signed ledger.",
+      "targets": ["src/console/pages/settings/defend.ts", "src/verifier/authority.ts"]
+    },
+    "src/authority/kernel/kinds/defend.test.ts": {
+      "reason": "The repository test exercises this integration. The shared authority fold and its consumers read the Defend records on the same signed ledger.",
+      "targets": ["src/testing/defend-authority.ts"]
+    },
+    "src/authority/kernel/kinds/order.test.ts": {
+      "reason": "The repository test exercises this integration. The shared authority fold and its consumers read the Defend records on the same signed ledger.",
+      "targets": ["src/testing/defend-authority.ts", "src/verifier/authority.ts"]
+    },
+    "src/authority/project.test.ts": {
+      "reason": "The repository test exercises this integration. The shared authority fold and its consumers read the Defend records on the same signed ledger.",
+      "targets": ["src/testing/defend-authority.ts"]
+    },
+    "src/cli/commands.ts": {
+      "reason": "The shared CLI currently registers or reads Defend commands, evidence and verdicts directly.",
+      "targets": ["src/cli/defend-undo.ts"]
+    },
+    "src/cli/lane.ts": {
+      "reason": "The shared CLI currently registers or reads Defend commands, evidence and verdicts directly.",
+      "targets": ["src/defend/audit.ts"]
+    },
+    "src/cli/verify.test.ts": {
+      "reason": "The repository test exercises this integration. The shared CLI currently registers or reads Defend commands, evidence and verdicts directly.",
+      "targets": [
+        "src/cli/__fixtures__/defend-ledger.ts",
+        "src/cli/verify-defend.ts",
+        "src/testing/defend-authority.ts",
+        "src/verifier/authority.ts"
+      ]
+    },
+    "src/cli/verify.ts": {
+      "reason": "The shared CLI currently registers or reads Defend commands, evidence and verdicts directly.",
+      "targets": ["src/cli/verify-defend.ts"]
+    },
+    "src/console/__fixtures__/demo-plans.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/console/__fixtures__/demo-single.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/routes/defend.ts",
+        "src/defend/contain.ts",
+        "src/verifier/challenge.ts",
+        "src/verifier/testing/judge.ts"
+      ]
+    },
+    "src/console/authority/managed-order-form.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/authority/defend-forms.ts",
+        "src/standing/template-reader.ts",
+        "src/testing/defend-authority.ts",
+        "src/verifier/standing/managed.ts",
+        "src/verifier/standing/templates.ts"
+      ]
+    },
+    "src/console/authority/managed-order-form.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/verifier/standing/templates.ts"]
+    },
+    "src/console/authority/routes.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/pages/settings/defend-rehearsal.ts",
+        "src/console/pages/settings/defend-templates.ts",
+        "src/console/pages/settings/defend.ts",
+        "src/testing/defend-authority.ts",
+        "src/verifier/authority.ts"
+      ]
+    },
+    "src/console/authority/routes.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/authority/defend-forms.ts",
+        "src/console/defend-deployment.ts",
+        "src/console/pages/settings/defend-templates.ts"
+      ]
+    },
+    "src/console/command.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/cli/defend-store.ts", "src/console/defend-deployment.ts", "src/verifier/store.ts"]
+    },
+    "src/console/model/alert-delivery.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/settings/defend.ts"]
+    },
+    "src/console/model/case-response.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/model/creator-history.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/defend/creation-history-status.ts",
+        "src/verifier/intake/event-index.ts",
+        "src/verifier/standing/night-baseline.ts",
+        "src/verifier/standing/templates.ts"
+      ]
+    },
+    "src/console/model/live.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/model/singles-held.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/pages/defend-review.ts",
+        "src/console/pages/defend.ts",
+        "src/console/pages/settings/defend.ts",
+        "src/console/words/defend-page.ts"
+      ]
+    },
+    "src/console/model/verdict-read.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/verifier/authority.ts"]
+    },
+    "src/console/model/verdict.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/now.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/words/defend-setup.ts"]
+    },
+    "src/console/pages/act-words.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/defend.ts", "src/console/words/defend-page.ts", "src/testing/defend-authority.ts"]
+    },
+    "src/console/pages/case-response.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/routes/defend.ts", "src/defend/contain.ts", "src/testing/defend-authority.ts"]
+    },
+    "src/console/pages/case-response.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/routes/defend.ts", "src/defend/contain.ts"]
+    },
+    "src/console/pages/case.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/defend-review.ts", "src/console/words/defend-page.ts"]
+    },
+    "src/console/pages/cases.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/console/words/defend-page.ts"]
+    },
+    "src/console/pages/contested.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/defend.ts", "src/defend/act-state-words.ts"]
+    },
+    "src/console/pages/genesis.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/pages/health-summary.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/pages/health.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/defend-deployment.ts",
+        "src/console/words/defend-page.ts",
+        "src/console/words/defend-setup.ts"
+      ]
+    },
+    "src/console/pages/install.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/settings/defend.ts", "src/gate/defend-create-failure.ts"]
+    },
+    "src/console/pages/ledger.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/pages/needs.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/pages/now.contained.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/defend.ts"]
+    },
+    "src/console/pages/now.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/defend-review.ts", "src/console/words/defend-page.ts"]
+    },
+    "src/console/pages/onboarding.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/authority/defend-forms.ts", "src/console/pages/settings/defend.ts"]
+    },
+    "src/console/pages/ops-ten-second.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/defend.ts"]
+    },
+    "src/console/pages/plan.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/testing/defend-authority.ts"]
+    },
+    "src/console/pages/plan.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/console/routes/defend.ts"]
+    },
+    "src/console/pages/rail.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/testing/defend-authority.ts"]
+    },
+    "src/console/pages/reach.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/pages/defend-orders.ts",
+        "src/console/pages/defend.ts",
+        "src/testing/defend-authority.ts"
+      ]
+    },
+    "src/console/pages/settings.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/settings/defend.ts", "src/testing/defend-authority.ts"]
+    },
+    "src/console/pages/settings/index.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/console/defend-deployment.ts",
+        "src/console/pages/settings/defend.ts",
+        "src/console/routes/defend.ts",
+        "src/gate/defend-create-failure.ts",
+        "src/verifier/authority.ts"
+      ]
+    },
+    "src/console/pages/uninstall.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/pages/settings/defend.ts"]
+    },
+    "src/console/plan/sign.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/verifier/authority.ts", "src/verifier/challenge.ts", "src/verifier/judge/quorum.ts"]
+    },
+    "src/console/plan/words.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/verifier/actions/fence.ts",
+        "src/verifier/testing/case-input.ts",
+        "src/verifier/testing/response-plan.ts"
+      ]
+    },
+    "src/console/readers.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/defend/contain-read.ts"]
+    },
+    "src/console/readers.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-first-due.ts", "src/defend/contain-read.ts", "src/defend/contain.ts"]
+    },
+    "src/console/routes/cases.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/console/routes/defend.ts"]
+    },
+    "src/console/routes/index.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/routes/defend-practice.ts", "src/console/routes/defend.ts"]
+    },
+    "src/console/routes/live.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/verifier/authority.ts"]
+    },
+    "src/console/routes/now-first-hour.e2e.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-first-due.ts"]
+    },
+    "src/console/routes/now.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/console/routes/defend.ts"]
+    },
+    "src/console/routes/read.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/routes/defend.ts"]
+    },
+    "src/console/routes/uninstall.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/routes/defend.ts"]
+    },
+    "src/console/server.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
+    "src/console/signing-need.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/verifier/judge/quorum.ts", "src/verifier/judge/suggest.ts"]
+    },
+    "src/console/types.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": [
+        "src/defend/contain.ts",
+        "src/defend/integrity.ts",
+        "src/gate/defend-create-failure.ts",
+        "src/gate/defend-deployment.ts"
+      ]
+    },
+    "src/console/words/alerts.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/words/defend-page.ts"]
+    },
+    "src/console/words/class-lines.test.ts": {
+      "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/verifier/actions/family.ts", "src/verifier/judge/actor-acts.ts"]
+    },
+    "src/console/words/contain.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/defend/contain-slow.ts"]
+    },
+    "src/console/words/settings.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/words/defend-setup.ts", "src/console/words/orders.ts"]
+    },
+    "src/defend/case-input.ts": {
+      "reason": "The shared plan words and contracts are colocated with Defend implementation and fixtures.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/defend/plan-words.ts": {
+      "reason": "The shared plan words and contracts are colocated with Defend implementation and fixtures.",
+      "targets": ["src/verifier/echo.ts", "src/verifier/judge/actor-acts.ts", "src/verifier/judge/quorum.ts"]
+    },
+    "src/defend/who-can-change.test.ts": {
+      "reason": "The repository test exercises this integration. The shared plan words and contracts are colocated with Defend implementation and fixtures.",
+      "targets": ["src/defend/path-simulation.ts"]
+    },
+    "src/defend/who-can-change.ts": {
+      "reason": "The shared plan words and contracts are colocated with Defend implementation and fixtures.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/defend/words.ts": {
+      "reason": "The shared plan words and contracts are colocated with Defend implementation and fixtures.",
+      "targets": ["src/verifier/echo.ts"]
+    },
+    "src/footprint/plan-holds.test.ts": {
+      "reason": "The repository test exercises this integration. The shared footprint shows the cost or resources of optional Defend components.",
+      "targets": ["src/verifier/testing/plan-world.ts"]
+    },
+    "src/footprint/plan-holds.ts": {
+      "reason": "The shared footprint shows the cost or resources of optional Defend components.",
+      "targets": ["src/verifier/ledger.ts", "src/verifier/store.ts"]
+    },
+    "src/footprint/uninstall-plan.test.ts": {
+      "reason": "The repository test exercises this integration. The shared footprint shows the cost or resources of optional Defend components.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/footprint/uninstall-plan.ts": {
+      "reason": "The shared footprint shows the cost or resources of optional Defend components.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/footprint/who-can-change.ts": {
+      "reason": "The shared footprint shows the cost or resources of optional Defend components.",
+      "targets": ["src/defend/path-simulation.ts"]
+    },
+    "src/gate/code-pin.test.ts": {
+      "reason": "The repository test exercises this integration. The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "src/gate/code-pin.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "src/gate/consent.test.ts": {
+      "reason": "The repository test exercises this integration. The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/console/routes/defend.ts"]
+    },
+    "src/gate/effective.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/gate/derived/defend-targets.ts", "src/gate/derived/defend.ts"]
+    },
+    "src/gate/handler.test.ts": {
+      "reason": "The repository test exercises this integration. The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/gate/defend-estate.ts"]
+    },
+    "src/gate/handler.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/gate/defend-estate.ts"]
+    },
+    "src/gate/head-wiring.test.ts": {
+      "reason": "The repository test exercises this integration. The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/verifier/plan-refs.ts"]
+    },
+    "src/gate/head-wiring.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": [
+        "src/gate/defend-create-failure.ts",
+        "src/gate/defend-deployment-review.ts",
+        "src/gate/defend-draft-params.ts",
+        "src/gate/defend-estate.ts",
+        "src/gate/defend-foundation.ts",
+        "src/gate/defend-observation.ts",
+        "src/gate/derived/defend.ts",
+        "src/verifier/actions/fence.ts"
+      ]
+    },
+    "src/gate/journal.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/gate/defend-create-failure.ts", "src/gate/defend-deployment.ts"]
+    },
+    "src/gate/main.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "src/gate/reconcile.ts": {
+      "reason": "The installation gate shares its routing, grants and deployment inventory with Defend.",
+      "targets": [
+        "src/gate/defend-create-failure.ts",
+        "src/gate/defend-deployment.ts",
+        "src/gate/derived/defend-targets.ts",
+        "src/gate/derived/defend.ts"
+      ]
+    },
+    "src/install/defend-network.ts": {
+      "reason": "The shared installation checks account for optional Defend infrastructure.",
+      "targets": ["src/defend/cluster-scope.ts"]
+    },
+    "src/install/fence-policy.ts": {
+      "reason": "The shared installation checks account for optional Defend infrastructure.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/intel/planreq.property.test.ts": {
+      "reason": "The repository test exercises this integration. Watch investigation builds plan advice using contracts still colocated with Defend.",
+      "targets": ["src/verifier/testing/case-input.ts"]
+    },
+    "src/intel/planreq.test.ts": {
+      "reason": "The repository test exercises this integration. Watch investigation builds plan advice using contracts still colocated with Defend.",
+      "targets": ["src/verifier/testing/case-input.ts"]
+    },
+    "src/lane/obs.test.ts": {
+      "reason": "The repository test exercises this integration. Watch measures follow-up and plan latency against wire formats still colocated with Defend.",
+      "targets": ["src/verifier/testing/plan-world.ts"]
+    },
+    "src/lane/proposal-discovery.test.ts": {
+      "reason": "The repository test exercises this integration. Watch measures follow-up and plan latency against wire formats still colocated with Defend.",
+      "targets": ["src/verifier/main.ts"]
+    },
+    "src/notary/handler.test.ts": {
+      "reason": "The repository test exercises this integration. The combined product tests and shared helpers still reach Defend directly.",
+      "targets": ["src/verifier/ports.ts"]
+    },
+    "src/obs/oracle.test.ts": {
+      "reason": "The repository test exercises this integration. The shared telemetry contract includes the optional Defend subsystem.",
+      "targets": ["src/defend/integrity.ts", "src/replay/defend.ts", "src/verifier/ledger.ts"]
+    },
+    "src/obs/telemetry.ts": {
+      "reason": "The shared telemetry contract includes the optional Defend subsystem.",
+      "targets": ["src/defend/integrity.ts"]
+    },
+    "src/proof/__fixtures__/record-stores.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/verifier/challenge.ts", "src/verifier/ledger.ts", "src/verifier/store.ts"]
+    },
+    "src/proof/drill/__fixtures__/drill-world.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": [
+        "src/verifier/authority.ts",
+        "src/verifier/challenge.ts",
+        "src/verifier/ledger.ts",
+        "src/verifier/standing/firing-act.ts"
+      ]
+    },
+    "src/proof/drill/aws.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/cli/defend-store.ts", "src/verifier/ledger.ts", "src/verifier/store.ts"]
+    },
+    "src/proof/drill/ledger.test.ts": {
+      "reason": "The repository test exercises this integration. Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/verifier/ledger.ts"]
+    },
+    "src/proof/drill/ledger.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/verifier/ledger.ts"]
+    },
+    "src/proof/drill/run.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/verifier/actions/held-docs.ts"]
+    },
+    "src/proof/record-s3.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/cli/defend-store.ts"]
+    },
+    "src/proof/record.test.ts": {
+      "reason": "The repository test exercises this integration. Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/verifier/store.ts"]
+    },
+    "src/proof/record.ts": {
+      "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
+      "targets": ["src/verifier/ledger.ts", "src/verifier/store.ts"]
+    },
+    "src/replay/__fixtures__/agents-world.ts": {
+      "reason": "The shared replay harness loads Defend evidence or fixtures directly.",
+      "targets": ["src/verifier/testing/case-input.ts"]
+    },
+    "src/replay/replay.test.ts": {
+      "reason": "The repository test exercises this integration. The shared replay harness loads Defend evidence or fixtures directly.",
+      "targets": ["src/replay/defend.ts"]
+    },
+    "src/rules/clauses/LR-04.differential.test.ts": {
+      "reason": "The repository test exercises this integration. The shared rule catalogue registers Defend findings alongside Watch findings.",
+      "targets": [
+        "src/verifier/intake/authentic.ts",
+        "src/verifier/intake/event-index.ts",
+        "src/verifier/intake/index.ts",
+        "src/verifier/intake/testing.ts",
+        "src/verifier/standing/accept.ts",
+        "src/verifier/standing/firing.ts",
+        "src/verifier/standing/rewitness.ts"
+      ]
+    },
+    "src/rules/core/V-003.role-context.test.ts": {
+      "reason": "The repository test exercises this integration. The shared rule catalogue registers Defend findings alongside Watch findings.",
+      "targets": ["src/defend/contain.ts"]
+    },
+    "src/rules/core/V-043.defend.test.ts": {
+      "reason": "The repository test exercises this integration. The shared rule catalogue registers Defend findings alongside Watch findings.",
+      "targets": [
+        "src/cli/__fixtures__/defend-ledger.ts",
+        "src/defend/__fixtures__/signed-plan.ts",
+        "src/defend/own-acts.ts",
+        "src/run/defend-own.ts"
+      ]
+    },
+    "src/rules/selfcodes.test.ts": {
+      "reason": "The repository test exercises this integration. The shared rule catalogue registers Defend findings alongside Watch findings.",
+      "targets": ["src/defend/audit.ts", "src/selfcheck/defend.ts"]
+    },
+    "src/rules/selfcodes/defend.test.ts": {
+      "reason": "The repository test exercises this integration. The shared rule catalogue registers Defend findings alongside Watch findings.",
+      "targets": ["src/defend/contain-slow.ts", "src/rules/selfcodes/defend.ts"]
+    },
+    "src/rules/selfcodes/index.ts": {
+      "reason": "The shared rule catalogue registers Defend findings alongside Watch findings.",
+      "targets": ["src/rules/selfcodes/defend.ts"]
+    },
+    "src/run/analyse.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/run/defend-checks.ts", "src/run/defend-own.ts"]
+    },
+    "src/run/carried.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/console/pages/defend-review.ts"]
+    },
+    "src/run/case-targets.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/defend/contain.ts", "src/verifier/judge/protect.ts"]
+    },
+    "src/run/composition.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/defend/integrity.ts", "src/run/defend-checks.ts"]
+    },
+    "src/run/defend-preview.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": [
+        "src/verifier/judge/actor-acts.ts",
+        "src/verifier/judge/limits.ts",
+        "src/verifier/judge/plan-parts.ts",
+        "src/verifier/judge/plan.ts",
+        "src/verifier/judge/protect.ts",
+        "src/verifier/judge/response-plan.ts"
+      ]
+    },
+    "src/run/e2e.lane-fast.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/console/pages/defend-review.ts", "src/defend/contain.ts"]
+    },
+    "src/run/e2e.service-role-context.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/defend/contain.ts"]
+    },
+    "src/run/lifecycle.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/run/defend-trail.ts"]
+    },
+    "src/run/live-snapshot.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/verifier/plan/at-rest.ts", "src/verifier/plan/rebuild.ts"]
+    },
+    "src/run/posture-live.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/run/defend-checks.ts", "src/selfcheck/defend.ts"]
+    },
+    "src/run/push.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/notify/defend-notice.ts"]
+    },
+    "src/run/steps/cases.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/verifier/inputs.ts", "src/verifier/testing/case-input.ts"]
+    },
+    "src/run/steps/cases.tiers.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/verifier/testing/case-input.ts"]
+    },
+    "src/run/steps/collect_aws.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/run/defend-checks.ts"]
+    },
+    "src/run/steps/common.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/run/defend-trail.ts"]
+    },
+    "src/run/steps/investigate.ts": {
+      "reason": "The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/run/defend-own.ts"]
+    },
+    "src/run/steps/persist_post.ts": {
+      "reason": "The full scan projects signed standing-order identities and resource holds into its manifest.",
+      "targets": ["src/run/standing-inventory.ts"]
+    },
+    "src/run/steps/registry.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": ["src/defend/obs.contract.ts"]
+    },
+    "src/run/steps/selfcheck.test.ts": {
+      "reason": "The repository test exercises this integration. The shared scanner currently composes optional Defend reads, preview, or notice wiring directly.",
+      "targets": [
+        "src/cli/defend-store.ts",
+        "src/defend/integrity.ts",
+        "src/run/defend-checks.ts",
+        "src/selfcheck/defend-reads.ts",
+        "src/verifier/ledger.ts",
+        "src/verifier/store.ts",
+        "src/verifier/trail-confirm.ts"
+      ]
+    },
+    "src/selfcheck/creator-history.test.ts": {
+      "reason": "The repository test exercises this integration. The shared self-check reports the health of Defend when present.",
+      "targets": ["src/defend/creation-history-status.ts"]
+    },
+    "src/selfcheck/creator-history.ts": {
+      "reason": "The shared self-check reports the health of Defend when present.",
+      "targets": ["src/verifier/store.ts"]
+    },
+    "src/setup/alert-checkpoint.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/cli/defend-confirm.ts"]
+    },
+    "src/setup/alert-routes.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/cli/defend-confirm.ts"]
+    },
+    "src/setup/alert-routes.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/cli/defend-confirm.ts"]
+    },
+    "src/setup/alerts-confirm.dispatch.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/defend.ts"]
+    },
+    "src/setup/card.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/defend-on.ts"]
+    },
+    "src/setup/closing.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/defend-on.ts"]
+    },
+    "src/setup/dispatch.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": [
+        "src/cli/defend-confirm.ts",
+        "src/setup/a17-walk.ts",
+        "src/setup/defend-bell.ts",
+        "src/setup/defend-on.ts",
+        "src/setup/defend-staged.ts",
+        "src/setup/defend.ts",
+        "src/setup/resolve-defend.ts",
+        "src/verifier/inputs.ts"
+      ]
+    },
+    "src/setup/edge-switch.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/a17-walk.ts"]
+    },
+    "src/setup/gate-transition.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "src/setup/main.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/defend.ts"]
+    },
+    "src/setup/org/handoff-entry.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/a17-walk.ts"]
+    },
+    "src/setup/preflight.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/resolve-defend.ts"]
+    },
+    "src/setup/refresh.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/gate/defend-deployment.ts"]
+    },
+    "src/setup/resolve.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/resolve-defend.ts"]
+    },
+    "src/setup/uninstall-entry.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/a17-walk.ts", "src/verifier/store.ts"]
+    },
+    "src/setup/uninstall-gate.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/verifier/store.ts"]
+    },
+    "src/setup/uninstall/ecs-stopped.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/a17-walk.ts"]
+    },
+    "src/setup/uninstall/stopped-read.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/a17-walk.ts"]
+    },
+    "src/setup/uninstall/stopped.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/a17-walk.ts"]
+    },
+    "src/setup/upgrade-observe.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "src/setup/upgrade.test.ts": {
+      "reason": "The repository test exercises this integration. The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "src/setup/walk.ts": {
+      "reason": "The installer currently composes Watch setup and Defend activation directly.",
+      "targets": ["src/setup/defend-bell.ts"]
+    },
+    "src/signer/__fixtures__/draft-form-cases.ts": {
+      "reason": "The shared signer renders or verifies Defend plans through their current implementation modules.",
+      "targets": ["src/testing/defend-authority.ts"]
+    },
+    "src/signer/page.test.ts": {
+      "reason": "The repository test exercises this integration. The shared signer renders or verifies Defend plans through their current implementation modules.",
+      "targets": ["src/verifier/challenge.ts", "src/verifier/testing/judge.ts"]
+    },
+    "src/signer/plan-page.test.ts": {
+      "reason": "The repository test exercises this integration. The shared signer renders or verifies Defend plans through their current implementation modules.",
+      "targets": ["src/verifier/testing/case-input.ts", "src/verifier/testing/response-plan.ts"]
+    },
+    "src/testing/verifier-world.ts": {
+      "reason": "The combined product tests and shared helpers still reach Defend directly.",
+      "targets": [
+        "src/fence-writer/index.ts",
+        "src/testing/defend-authority.ts",
+        "src/verifier/actions/held-docs.ts",
+        "src/verifier/hands/transport.ts",
+        "src/verifier/intake/index.ts",
+        "src/verifier/main.ts",
+        "src/verifier/ports.ts",
+        "src/verifier/session-policy.ts",
+        "src/verifier/steps-acts.ts",
+        "src/verifier/steps-hold.ts",
+        "src/verifier/steps.ts",
+        "src/verifier/sweep.ts",
+        "src/verifier/testing/fake-aws.ts",
+        "src/verifier/testing/session-gate.ts",
+        "src/verifier/tick.ts"
+      ]
+    },
+    "src/verifier/act-facts.ts": {
+      "reason": "A shared verification contract currently reaches types or helpers colocated with Defend execution.",
+      "targets": ["src/verifier/ledger.ts"]
+    },
+    "src/verifier/parse.ts": {
+      "reason": "A shared verification contract currently reaches types or helpers colocated with Defend execution.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "src/verifier/plan/timeline.ts": {
+      "reason": "A shared verification contract currently reaches types or helpers colocated with Defend execution.",
+      "targets": ["src/verifier/ledger.ts", "src/verifier/plan/outcomes.ts"]
+    },
+    "tools/acts-cost.test.ts": {
+      "reason": "The install action catalogue currently enumerates Watch and Defend from the same registry.",
+      "targets": ["src/setup/defend-act.ts"]
+    },
+    "tools/acts.test.ts": {
+      "reason": "The install action catalogue currently enumerates Watch and Defend from the same registry.",
+      "targets": [
+        "src/defend/drill.ts",
+        "src/setup/a17-walk.ts",
+        "src/setup/defend-act.ts",
+        "src/setup/resolve-defend.ts",
+        "tools/acts/a17.ts"
+      ]
+    },
+    "tools/acts/index.ts": {
+      "reason": "The install action catalogue currently enumerates Watch and Defend from the same registry.",
+      "targets": ["tools/acts/a17.ts", "tools/acts/a17b.ts", "tools/acts/a17c.ts"]
+    },
+    "tools/bench/swarm.test.ts": {
+      "reason": "The combined benchmark uses Defend fixtures or exercises Defend alongside Watch.",
+      "targets": ["src/verifier/judge/limits.ts", "src/verifier/main.ts", "src/verifier/standing/templates.ts"]
+    },
+    "tools/bench/swarm.ts": {
+      "reason": "The combined benchmark uses Defend fixtures or exercises Defend alongside Watch.",
+      "targets": [
+        "src/replay/defend-plan.ts",
+        "src/standing/template-reader.ts",
+        "src/verifier/intake/authentic.ts",
+        "src/verifier/intake/event-index.ts",
+        "src/verifier/intake/index.ts",
+        "src/verifier/intake/testing.ts",
+        "src/verifier/judge/limits.ts",
+        "src/verifier/ledger.ts",
+        "src/verifier/license.ts",
+        "src/verifier/reconcile.ts",
+        "src/verifier/standing/accept.ts",
+        "src/verifier/standing/creator-history.ts",
+        "src/verifier/standing/derive.ts",
+        "src/verifier/standing/firing-history.ts",
+        "src/verifier/standing/key-owner.ts",
+        "src/verifier/standing/managed.ts",
+        "src/verifier/standing/night-baseline.ts",
+        "src/verifier/standing/step.ts",
+        "src/verifier/standing/templates.ts",
+        "src/verifier/standing/trigger.ts",
+        "src/verifier/steps.ts",
+        "src/verifier/testing/judge.ts"
+      ]
+    },
+    "tools/bench/watch-console.bench.test.ts": {
+      "reason": "The combined benchmark uses Defend fixtures or exercises Defend alongside Watch.",
+      "targets": ["src/console/routes/defend.ts"]
+    },
+    "tools/capabilities.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["tools/capabilities/defend.ts"]
+    },
+    "tools/capabilities/index.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["tools/capabilities/defend.ts"]
+    },
+    "tools/check-ip-ranges.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/verifier/actions/ipset.ts",
+        "src/verifier/data/aws-ranges.json",
+        "src/verifier/data/shared-egress.json",
+        "src/verifier/steps.ts"
+      ]
+    },
+    "tools/check-ip-ranges.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/actions/ipset.ts", "src/verifier/steps.ts"]
+    },
+    "tools/console-fresh.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/console/defend-first-due.ts",
+        "src/console/pages/settings/defend.ts",
+        "src/defend/integrity.ts",
+        "src/verifier/tick.ts"
+      ]
+    },
+    "tools/console-local.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/console/words/defend-setup.ts", "src/verifier/judge/actor-acts.ts"]
+    },
+    "tools/console-local.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/console/routes/defend.ts",
+        "src/testing/defend-authority.ts",
+        "src/verifier/store.ts",
+        "src/verifier/store/slots.ts"
+      ]
+    },
+    "tools/defend-iam.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/modes.ts"]
+    },
+    "tools/defend-policy.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/verifier/actions/perimeter.ts",
+        "src/verifier/challenge.ts",
+        "src/verifier/inputs.ts",
+        "src/verifier/ports.ts",
+        "src/verifier/session-policy.ts",
+        "src/verifier/tags.ts"
+      ]
+    },
+    "tools/defend-policy.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/verifier/actions/fence.ts",
+        "src/verifier/actions/perimeter.ts",
+        "src/verifier/modes.ts",
+        "src/verifier/tags.ts"
+      ]
+    },
+    "tools/defend-scp.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/tags.ts"]
+    },
+    "tools/defend-spoke-template.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/fence-writer/index.ts",
+        "src/gate/derived/defend.ts",
+        "src/verifier/actions/fence.ts",
+        "src/verifier/actions/held-docs.ts",
+        "src/verifier/actions/perimeter.ts",
+        "src/verifier/session-policy.ts",
+        "src/verifier/tags.ts",
+        "tools/gen-defend-spoke.ts"
+      ]
+    },
+    "tools/defend-template.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/gate/derived/defend.ts", "src/verifier/confirm.ts", "src/verifier/inputs.ts"]
+    },
+    "tools/drill.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/authority.ts"]
+    },
+    "tools/fence-policy-custody.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/actions/fence.ts"]
+    },
+    "tools/forward-pattern.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/standing/derive.ts"]
+    },
+    "tools/forward-pattern.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/standing/templates.ts"]
+    },
+    "tools/foundation-keys.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/gate/defend-foundation.ts"]
+    },
+    "tools/gen-standing-templates.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/standing/template-reader.ts"]
+    },
+    "tools/lambda-grants.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/fence-writer/index.ts", "src/verifier/actions/fence.ts"]
+    },
+    "tools/lambda-requests.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/inputs.ts"]
+    },
+    "tools/mail-render.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/notify/defend-notice.ts"]
+    },
+    "tools/obs-contract.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/console/pages/defend.ts", "src/defend/obs.contract.ts"]
+    },
+    "tools/order-wake.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/standing/template-reader.ts",
+        "src/verifier/main.ts",
+        "src/verifier/standing/step.ts",
+        "src/verifier/sweep.ts"
+      ]
+    },
+    "tools/perimeter-policy.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/actions/perimeter.ts"]
+    },
+    "tools/policy-docs.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/intake/event-index.ts"]
+    },
+    "tools/policy-names.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/tags.ts"]
+    },
+    "tools/release/__fixtures__/tree.ts": {
+      "reason": "The combined release builder and verification fixtures assemble or check Defend alongside Watch.",
+      "targets": ["src/verifier/judge/limits.ts", "tools/release/contain-ratchet.ts"]
+    },
+    "tools/release/assemble.ts": {
+      "reason": "The combined release builder and verification fixtures assemble or check Defend alongside Watch.",
+      "targets": ["tools/release/contain-ratchet.ts"]
+    },
+    "tools/release/build.ts": {
+      "reason": "The combined release builder and verification fixtures assemble or check Defend alongside Watch.",
+      "targets": ["tools/bench/contain.ts"]
+    },
+    "tools/release/swarm-gate.ts": {
+      "reason": "The combined release builder and verification fixtures assemble or check Defend alongside Watch.",
+      "targets": ["src/verifier/judge/limits.ts"]
+    },
+    "tools/setup-cmd.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": [
+        "src/cli/__fixtures__/defend-ledger.ts",
+        "src/cli/defend-undo-print.ts",
+        "src/setup/defend.ts",
+        "src/verifier/judge/quorum.ts"
+      ]
+    },
+    "tools/shared-egress.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["src/verifier/actions/ipset.ts"]
+    },
+    "tools/swarm/aws.ts": {
+      "reason": "The swarm rig validates the combined Watch and Defend outcome.",
+      "targets": ["src/cli/defend-store.ts", "src/verifier/ledger.ts", "src/verifier/store.ts"]
+    },
+    "tools/swarm/measure.test.ts": {
+      "reason": "The swarm rig validates the combined Watch and Defend outcome.",
+      "targets": ["src/verifier/actions/held-docs.ts"]
+    },
+    "tools/swarm/run.test.ts": {
+      "reason": "The swarm rig validates the combined Watch and Defend outcome.",
+      "targets": ["src/verifier/actions/held-docs.ts"]
+    },
+    "tools/swarm/run.ts": {
+      "reason": "The swarm rig validates the combined Watch and Defend outcome.",
+      "targets": ["src/verifier/actions/held-docs.ts"]
+    },
+    "tools/template-ascii.test.ts": {
+      "reason": "The combined build or policy check validates Defend alongside Watch.",
+      "targets": ["tools/gen-defend-spoke.ts"]
+    }
+  },
+  "computed_loads": {
+    "src/install/__fixtures__/real-sdk.ts": {
+      "expressions": ["import(pathToFileURL(at.file).href)"],
+      "reason": "Resolves the installed package through the real SDK test fixture."
+    },
+    "src/install/aws-call.test.ts": {
+      "expressions": ["import(spec.pkg)"],
+      "reason": "Loads each SDK package named in the AWS client registry."
+    },
+    "src/install/aws-call.ts": {
+      "expressions": ["import(pkg)"],
+      "reason": "Loads an SDK package selected by the AWS client registry."
+    },
+    "src/run/steps/registry.test.ts": {
+      "expressions": ["import(/* @vite-ignore */ pathToFileURL(path).href)"],
+      "reason": "Loads the scanner steps enumerated by the steps registry."
+    },
+    "src/setup/credentials.ts": {
+      "expressions": ["import(pkg)"],
+      "reason": "Loads the installed SDK credential provider."
+    },
+    "src/setup/gate-client.ts": {
+      "expressions": ["import(pkg)"],
+      "reason": "Loads the installed SDK credential provider for the install gate."
+    },
+    "tools/acts.test.ts": {
+      "expressions": ["import(/* @vite-ignore */ file)"],
+      "reason": "Loads action specifications enumerated by the combined install registry."
+    },
+    "tools/console-layout.test.ts": {
+      "expressions": ["require(id)"],
+      "reason": "Loads Playwright from an installed test dependency."
+    },
+    "tools/copy-assets.test.ts": {
+      "expressions": ["import(pathToFileURL(copied).href)"],
+      "reason": "Loads the offline proof verifier from the test copy of its shipped file."
+    },
+    "tools/hot-files.test.ts": {
+      "expressions": ["import(/* @vite-ignore */ pathToFileURL(join(ROOT, rel)).href)"],
+      "reason": "Loads the registered self codes, capability areas and install actions for the source-size check."
+    },
+    "tools/obs-contract.test.ts": {
+      "expressions": ["import(pathToFileURL(p).href)", "import(pathToFileURL(p).href)"],
+      "reason": "Loads the subsystem contracts from the tree and modules named by telemetry tests."
+    },
+    "tools/render-checks.test.ts": {
+      "expressions": ["require(id)"],
+      "reason": "Loads Playwright from an installed test dependency."
+    },
+    "tools/selfplay/selfplay.test.ts": {
+      "expressions": ["import(new URL(file, url).href)"],
+      "reason": "Loads the self-play fixture modules enumerated by the test."
+    }
+  }
+}

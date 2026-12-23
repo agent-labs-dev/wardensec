@@ -1,0 +1,214 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`warden run, twelve days on one environment > run 1: BOOTSTRAP renders the BASELINE digest with the coverage line first, exit 0, manifest and ledger chained from the first signature 1`] = `
+"First run: the picture the environment starts from
+*5 standing findings* · 0 critical, 3 high, 2 medium · read from 213 evidence records
+None of this is new activity: it is what the environment already looked like. From tomorrow these re-appear only on reminder days, and the behavioral rules are still learning what normal looks like here.
+*What needs a look*
+🟠 *HIGH* — a high or critical GuardDuty finding is open to look at — acct-N, us-east-1 · f/E97iLEdgSb
+🟠 *HIGH* — a high or critical GuardDuty finding is open to look at — acct-N, us-east-1 · f/H1QGTpAJ1E
+*Where to read them:* the run bundle below carries all 2, each with its evidence and its fix.
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and every planned scope reported. There is 1 finding awaiting a re-check.
+run 01M1ZSM5R0JRFHGSHWX37JA5V5 · COMPLETE · 2026-09-08 06:00Z · chain 000000→67306a · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M1ZSM5R0JRFHGSHWX37JA5V5.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — 2 findings, 1 kind.*
+*Accounts*
+1 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+31 of 31 finished
+*Self-checks*
+435 passed · 21 n/a (C1b: warming; C1h: bootstrap; C2: bootstrap; C8: window_collector)
+*Open board*
+0 critical · 2 high
+1 finding could not be re-checked, so none of them were marked fixed: a scope Warden cannot read is not the same as a clean one."
+`;
+
+exports[`warden run, twelve days on one environment > run 2: the same environment is a quiet day: PERSISTING findings, C4 and C8 PASS, chain extended 1`] = `
+"Nothing new today
+Nothing new since the last run. Still open: 0 critical, 2 high.
+1 finding could not be re-checked this run, so none of them were marked fixed; a scope Warden cannot read is not the same as a clean one.
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and every planned scope reported. There is 1 finding awaiting a re-check.
+run 01M22C4K9RDNHKGZHDA9E3P7PR · COMPLETE · 2026-09-09 06:02Z · chain 67306a→9c69ef · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M22C4K9RDNHKGZHDA9E3P7PR.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination"
+`;
+
+exports[`warden run, twelve days on one environment > run 3: an inline AKIA in a pod env that matches an Active IAM key is a V-001 CRITICAL NEW item; the never-post gate passes 1`] = `
+"1 critical finding needs a look
+*1 new today* · open: 1 critical, 2 high · 1 unchecked
+*What needs a look*
+🔴 *CRITICAL* — an active IAM access key sits inline in workload configuration — acct-D, cluster ‹reference-cluster› · f/BHaZ5tX1Vn
+*Where to read it:* the run bundle below carries it, with its evidence and its fix.
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and every planned scope reported. There is 1 finding awaiting a re-check.
+run 01M24YN1TRGG5X89SRXWTP1R7X · COMPLETE · 2026-09-10 06:04Z · chain 9c69ef→bbbc15 · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M24YN1TRGG5X89SRXWTP1R7X.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — 1 finding, 1 kind.*
+*Accounts*
+1 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+31 of 31 finished
+*Self-checks*
+608 passed · 20 n/a (C1b: warming; C8: window_collector)
+*Open board*
+1 critical · 2 high
+1 finding could not be re-checked, so none of them were marked fixed: a scope Warden cannot read is not the same as a clean one."
+`;
+
+exports[`warden run, twelve days on one environment > run 4: the iam collector denied is PARTIAL coverage, exit 2, the V-001 finding UNOBSERVED rather than RESOLVED 1`] = `
+"Nothing new, but part of the environment was unread
+*0 new today* · open: 0 critical, 2 high · 4 unchecked
+*Still the oldest thing open*
+🔴 *CRITICAL* — an active IAM access key sits inline in workload configuration — acct-Z · open 1 day, not re-checked
+
+Warden set out to read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1). 1 collector did not report; it is named in this thread with its cause. 1 read needs a config change (in the thread).
+run 01M27H5GBR719HF2WZE95AQ4KM · PARTIAL · 2026-09-11 06:06Z · chain bbbc15→1d2cfa · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M27H5GBR719HF2WZE95AQ4KM.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — nothing new to detail.*
+*Accounts*
+0 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+30 of 31 finished
+*Self-checks*
+598 passed · 29 n/a (C1b: warming; C4: receipt_not_ok; C8: window_collector ×18, receipt_not_ok ×1)
+*Open board*
+0 critical · 2 high
+4 findings could not be re-checked, so none of them were marked fixed: a scope Warden cannot read is not the same as a clean one.
+*What failed, and what to do*
+iam — read access denied (GetAccountAuthorizationDetails AccessDeniedException): acct-Z — Warden's role is denied iam:GetAccountAuthorizationDetails: redeploy the hub stack in acct-Z (R-14)
+Warden files one coverage finding per read that did not happen: 2 this run, on the weekly board and in the run bundle. They are the same fact as the lines above, counted once each, and they are not repeated one by one in this channel.
+Still open and critical: an active IAM access key sits inline in workload configuration (acct-Z, 1 day, unobserved)"
+`;
+
+exports[`warden run, twelve days on one environment > run 6: the key planted again within the window is REOPENED above NEW, with the days since RESOLVED 1`] = `
+"1 critical finding needs a look
+*0 new today* · 1 back · open: 1 critical, 2 high · 1 unchecked
+*What needs a look*
+🔴 *CRITICAL* — an active IAM access key sits inline in workload configuration — acct-R, cluster ‹reference-cluster› · f/BHaZ5tX1Vn
+*Where to read it:* the run bundle below carries it, with its evidence and its fix.
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and every planned scope reported. There is 1 finding awaiting a re-check.
+run 01M2CP6DDR3D3P8FJM6JYGFYWX · COMPLETE · 2026-09-13 06:10Z · chain cf1da3→013364 · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M2CP6DDR3D3P8FJM6JYGFYWX.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — 1 finding, 1 kind.*
+*Accounts*
+1 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+31 of 31 finished
+*Self-checks*
+608 passed · 20 n/a (C1b: warming; C8: window_collector)
+*Open board*
+1 critical · 2 high
+1 finding could not be re-checked, so none of them were marked fixed: a scope Warden cannot read is not the same as a clean one."
+`;
+
+exports[`warden run, twelve days on one environment > run 9: the successor labels its digest re-posted (unconfirmed delivery) and the chain continues from run 8 1`] = `
+"Nothing new today
+Nothing new since the last run. Still open: 1 critical, 2 high — the oldest critical has been sitting 3 days.
+1 finding could not be re-checked this run, so none of them were marked fixed; a scope Warden cannot read is not the same as a clean one.
+*Still the oldest thing open*
+🔴 *CRITICAL* — an active IAM access key sits inline in workload configuration — acct-F · open 3 days
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and every planned scope reported. There is 1 finding awaiting a re-check.
+run 01M2MDQS0R64A9KPS0C6V297TF · COMPLETE · 2026-09-16 06:16Z · chain 2d67bf→f698ee · re-posted (unconfirmed delivery) · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M2MDQS0R64A9KPS0C6V297TF.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — nothing new to detail.*
+*Accounts*
+1 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+31 of 31 finished
+*Self-checks*
+608 passed · 20 n/a (C1b: baseline_idle; C8: window_collector)
+*Open board*
+1 critical · 2 high
+1 finding could not be re-checked, so none of them were marked fixed: a scope Warden cannot read is not the same as a clean one.
+Still open and critical: an active IAM access key sits inline in workload configuration (acct-F, 3 days)"
+`;
+
+exports[`warden run, twelve days on one environment > run 11: the week-3 plant day: one planted case per week-3 rule, every one a NEW item, CRITICAL before HIGH, the never-post gate passes, coverage 13/13 1`] = `
+"22 findings need a look: 8 critical, 14 high
+*25 new today* · open: 9 critical, 16 high
+*What needs a look*
+🔴 *CRITICAL* ×1, 🟠 *HIGH* ×2 — someone granted or widened cluster access
+🔴 *CRITICAL* ×2 — a replaced IAM access key is still in use — acct-Z
+🔴 *CRITICAL* ×1 — a database backup is shared outside the organization — acct-Z, us-east-1
+🔴 *CRITICAL* ×1 — a new IAM role was created — acct-Z
+*+10 more kinds (15 findings)* — every one is in the console and in the run bundle.
+*Where to read them:* the run bundle below carries all 22, each with its evidence and its fix.
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and nothing was left unread.
+run 01M2SJRP2R21TDMMRJZKFMA3D5 · COMPLETE · 2026-09-18 06:20Z · chain 51522e→2ecc31 · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M2SJRP2R21TDMMRJZKFMA3D5.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — 22 findings, 14 kinds.*
+*Accounts*
+1 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+31 of 31 finished
+*Self-checks*
+608 passed · 20 n/a (C1b: baseline_idle; C8: window_collector)
+*Open board*
+9 critical · 16 high
+Every planned read finished, so a scope with no finding in it is a scope that is clean.
+Still open and critical: an active IAM access key sits inline in workload configuration (acct-Z, 5 days)
+Policy changed: the configuration changed · suppressions unchanged"
+`;
+
+exports[`warden run, twelve days on one environment > run 15: a key whose own policy refuses DescribeKey is a declared member on an OK kms receipt, keyed as the differ knows it, and holds nothing else 1`] = `
+"Nothing new today
+Nothing new since the last run. Still open: 4 critical, 13 high — the oldest critical has been sitting 9 days.
+Fixed since the last run — no longer true: Warden could not read its own pods to check the last run's image (acct-E)
+*Still the oldest thing open*
+🔴 *CRITICAL* — an active IAM access key sits inline in workload configuration — acct-E · open 9 days
+
+Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and the only reads not made are the ones it declares by design (kms: 1 of 3 keys; on the weekly board).
+run 01M33WTKTCVAZ5D4B3TGR9JPG1 · COMPLETE · 2026-09-22 06:28Z · chain 3e3a76→85c4ac · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M33WTKTCVAZ5D4B3TGR9JPG1.json.gz|run bundle> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/dashboard/index.html|board> · <https://signin.aws.amazon.com/switchrole?account=123456789012&roleName=wardensec-analyst&displayName=wardensec-analyst|switch role>
+image sha256:bbbb… · rules v0.2.0 · policy bc490b · no push destination
+---
+*The run — nothing new to detail.*
+*Accounts*
+1 of 1 read
+*Regions*
+17 of 17 verified
+*Clusters*
+1 of 1 watched from AWS · Warden runs inside 1 of 1
+*Collectors*
+31 of 31 finished
+*Self-checks*
+608 passed · 20 n/a (C1b: baseline_idle; C8: window_collector)
+*Open board*
+4 critical · 13 high
+Every planned read finished, so a scope with no finding in it is a scope that is clean. The 1 read Warden declares it does not make is the one exception, stated apart.
+Fixed since the last run — no longer true: Warden could not read its own pods to check the last run's image (acct-E)
+Still open and critical: an active IAM access key sits inline in workload configuration (acct-E, 9 days) · a replaced IAM access key is still in use (acct-E, 4 days) · a database backup is shared outside the organization (acct-E, 4 days) · an outside account can assume a role with no shared secret (acct-E, 4 days)"
+`;

@@ -1,0 +1,62 @@
+{
+  "DescribeCluster": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/wardensec-hub",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "ListPodIdentityAssociations in a namespace, for one service account, second page": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/wardensec-hub/pod-identity-associations",
+    "query": "namespace=wardensec&nextToken=t%2F2%2B%3D&serviceAccount=wardensec-reader",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "DescribePodIdentityAssociation": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/wardensec-hub/pod-identity-associations/a-abcdefghij1234567",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "ListAccessEntries": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/wardensec-hub/access-entries",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "DescribeAccessEntry: the principal ARN encoded as one path label": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/wardensec-hub/access-entries/arn%3Aaws%3Aiam%3A%3A111122223333%3Arole%2FWardensec-Witness-Reader",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "ListAssociatedAccessPolicies": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/wardensec-hub/access-entries/arn%3Aaws%3Aiam%3A%3A111122223333%3Arole%2FWardensec-Witness-Reader/access-policies",
+    "query": "nextToken=p2",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  }
+}

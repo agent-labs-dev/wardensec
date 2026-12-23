@@ -1,0 +1,182 @@
+{
+  "query: sts GetCallerIdentity": {
+    "method": "POST",
+    "host": "sts.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetCallerIdentity&Version=2011-06-15"
+  },
+  "query: sts AssumeRole with policy arns, tags that need encoding and a source identity": {
+    "method": "POST",
+    "host": "sts.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2FWardensec-Witness-Reader&RoleSessionName=wd-witness-01&PolicyArns.member.1.arn=arn%3Aaws%3Aiam%3A%3Aaws%3Apolicy%2FReadOnlyAccess&DurationSeconds=900&Tags.member.1.Key=a%20b&Tags.member.1.Value=c%2Ad%27%28%21%29~&SourceIdentity=wd-witness-01"
+  },
+  "query: an empty list is sent as an empty value, a list of strings by member": {
+    "method": "POST",
+    "host": "sts.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A1%3Arole%2FR&RoleSessionName=s&Tags=&TransitiveTagKeys.member.1=k"
+  },
+  "query: sns Publish with text in any script, a new line and a tilde": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=Publish&Version=2010-03-31&Message=h%C3%A9llo%20%E2%98%83%20%F0%9D%84%9E%0A%20line~%20%26%20%3D%20%2B%20%25&TopicArn=arn%3Aaws%3Asns%3Aeu-west-1%3A123456789012%3Awardensec-witness&Subject=S"
+  },
+  "query: iam ListRoles on the global endpoint": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListRoles&Version=2010-05-08&PathPrefix=%2Fwd%2F&MaxItems=100"
+  },
+  "query: iam GetAccountAuthorizationDetails with a list of strings": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetAccountAuthorizationDetails&Version=2010-05-08&Filter.member.1=Role&Filter.member.2=LocalManagedPolicy"
+  },
+  "ec2 query: DescribeInstances with filters (lists numbered without .member)": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeInstances&Version=2016-11-15&Filter.1.Name=tag%3Ax&Filter.1.Value.1=a&Filter.1.Value.2=b&MaxResults=5"
+  },
+  "ec2 query: an empty list is left out": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeInstances&Version=2016-11-15&InstanceId.1=i-1"
+  },
+  "ec2 query: a time with milliseconds and a false boolean": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeSpotPriceHistory&Version=2016-11-15&DryRun=false&StartTime=2023-09-29T15%3A06%3A40.123Z"
+  },
+  "ec2 query: a time on a whole second": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeSpotPriceHistory&Version=2016-11-15&StartTime=2023-09-29T15%3A06%3A40Z"
+  },
+  "json 1.1: cloudtrail LookupEvents with times in fractional seconds": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.LookupEvents",
+    "body": "{\"LookupAttributes\":[{\"AttributeKey\":\"EventId\",\"AttributeValue\":\"e1\"}],\"StartTime\":1696000000.123,\"EndTime\":1696003600,\"MaxResults\":50}"
+  },
+  "json 1.1: kms Sign with bytes as base64": {
+    "method": "POST",
+    "host": "kms.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "TrentService.Sign",
+    "body": "{\"KeyId\":\"alias/k\",\"Message\":\"AQID/w==\",\"SigningAlgorithm\":\"ECDSA_SHA_256\",\"MessageType\":\"DIGEST\"}"
+  },
+  "json 1.1: logs DescribeLogGroups with no input sends {}": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.DescribeLogGroups",
+    "body": "{}"
+  },
+  "json 1.1: organizations ListParents on its global endpoint": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListParents",
+    "body": "{\"ChildId\":\"123456789012\"}"
+  },
+  "json 1.1: events PutEvents with a nested entry and a whole-second time": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.PutEvents",
+    "body": "{\"Entries\":[{\"Time\":1696000000,\"Source\":\"wd\",\"DetailType\":\"beat\",\"Detail\":\"{\\\"a\\\":1}\"}]}"
+  },
+  "json 1.0: cloudwatch GetMetricStatistics": {
+    "method": "POST",
+    "host": "monitoring.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "GraniteServiceVersion20100801.GetMetricStatistics",
+    "body": "{\"Namespace\":\"Wardensec\",\"MetricName\":\"Beat\",\"StartTime\":1696000000.123,\"EndTime\":1696003600,\"Period\":60,\"Dimensions\":[{\"Name\":\"a\",\"Value\":\"b\"}],\"Statistics\":[\"Sum\"]}"
+  },
+  "rest-json: eks DescribeCluster encodes a label once, slash included": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters/prod%20a%2Fb",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": ""
+  },
+  "rest-json: eks ListClusters with query parameters": {
+    "method": "GET",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/clusters",
+    "query": "maxResults=10&nextToken=t%2B%2F%3D",
+    "contentType": null,
+    "target": null,
+    "body": ""
+  },
+  "rest-json: eks TagResource with a map body, insertion order kept": {
+    "method": "POST",
+    "host": "eks.eu-west-1.amazonaws.com",
+    "path": "/tags/arn%3Aaws%3Aeks%3Aeu-west-1%3A1%3Acluster%2Fx",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"tags\":{\"b\":\"2\",\"a\":\"1\"}}"
+  },
+  "rest-json: account GetAlternateContact posts a JSON body": {
+    "method": "POST",
+    "host": "account.us-east-1.amazonaws.com",
+    "path": "/getAlternateContact",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"AlternateContactType\":\"SECURITY\"}"
+  }
+}

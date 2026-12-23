@@ -1,0 +1,264 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Administrator-owned member Defend policy, signing configuration and StackSet execution authority.
+Parameters:
+  HubAccountId:
+    Type: String
+    AllowedPattern: "^[0-9]{12}$"
+    Description: The Warden hub account.
+  HubRegion:
+    Type: String
+    AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+    Description: The Warden home Region, where the signed code is stored.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The hub installation identifier.
+  SigningProfileVersionArn:
+    Type: String
+    AllowedPattern: "^arn:aws:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[A-Za-z0-9_]+/[A-Za-z0-9]+$"
+    Description: The verified hub signing profile version.
+Conditions:
+  MemberAccount: !Not [!Equals [!Ref HubAccountId, !Ref "AWS::AccountId"]]
+Rules:
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+
+Resources:
+  FenceDenyPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: MemberAccount
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ManagedPolicyName: !Sub "Wardensec-Defend-Fence-${InstallId}"
+      Path: /wardensec/
+      Description: Warden's fixed deny policy for a session cutoff
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Deny, Action: "*", Resource: "*"}
+  FenceSigningConfig:
+    Type: AWS::Lambda::CodeSigningConfig
+    Condition: MemberAccount
+    Properties:
+      Description: Accept only the hub's approved session cutoff writer
+      AllowedPublishers:
+        SigningProfileVersionArns: [!Ref SigningProfileVersionArn]
+      CodeSigningPolicies: {UntrustedArtifactOnDeployment: Enforce}
+  # BEGIN child boundaries (tools/gen-defend-spoke.ts)
+  MemberActBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: MemberAccount
+    Properties:
+      ManagedPolicyName: "Wardensec-Boundary-Defend-MemberAct"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"DefendActions","Effect":"Allow","Action":["autoscaling:DescribeAutoScalingGroups","autoscaling:DescribeAutoScalingInstances","autoscaling:EnterStandby","autoscaling:ExitStandby","cloudtrail:LookupEvents","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DeleteTags","ec2:DescribeAddresses","ec2:DescribeImageAttribute","ec2:DescribeImages","ec2:DescribeInstances","ec2:DescribeNatGateways","ec2:DescribeNetworkInterfaces","ec2:DescribeSecurityGroupRules","ec2:DescribeSecurityGroups","ec2:DescribeSnapshotAttribute","ec2:DescribeSnapshots","ec2:DescribeTags","ec2:ModifyImageAttribute","ec2:ModifyInstanceMetadataOptions","ec2:ModifyNetworkInterfaceAttribute","ec2:ModifySecurityGroupRules","ec2:ModifySnapshotAttribute","ec2:RevokeSecurityGroupEgress","ecs:DescribeTasks","eks:AssociateAccessPolicy","eks:DescribeAccessEntry","eks:DescribeAddon","eks:DescribeCluster","eks:DescribeNodegroup","eks:DisassociateAccessPolicy","eks:ListAccessEntries","eks:ListAssociatedAccessPolicies","eks:TagResource","eks:UntagResource","eks:UpdateAccessEntry","elasticloadbalancing:DescribeListeners","elasticloadbalancing:DescribeSSLPolicies","elasticloadbalancing:DescribeTags","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","elasticloadbalancing:ModifyListener","iam:AttachRolePolicy","iam:AttachUserPolicy","iam:DeleteRolePermissionsBoundary","iam:DeleteUserPermissionsBoundary","iam:DetachRolePolicy","iam:DetachUserPolicy","iam:GetAccessKeyLastUsed","iam:GetLoginProfile","iam:GetPolicy","iam:GetPolicyVersion","iam:GetRole","iam:GetUser","iam:ListAccessKeys","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies","iam:ListInstanceProfilesForRole","iam:ListRoleTags","iam:ListUserTags","iam:PutRolePermissionsBoundary","iam:PutUserPermissionsBoundary","iam:TagRole","iam:TagUser","iam:UntagRole","iam:UntagUser","iam:UpdateAccessKey","lambda:InvokeFunction","s3:GetBucketPolicyStatus","s3:GetBucketPublicAccessBlock","s3:PutBucketPublicAccessBlock","wafv2:GetIPSet","wafv2:GetWebACL","wafv2:ListWebACLs","wafv2:UpdateIPSet"],"Resource":"*"}]}'
+  MemberK8sBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: MemberAccount
+    Properties:
+      ManagedPolicyName: "Wardensec-Boundary-Defend-MemberK8s"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"DefendK8sCeiling","Effect":"Allow","Action":["eks:DescribeCluster","ec2:DescribeNetworkInterfaces"],"Resource":"*"}]}'
+  MemberWriterBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: MemberAccount
+    Properties:
+      ManagedPolicyName: "Wardensec-Boundary-Defend-MemberWriter"
+      PolicyDocument: !Sub ['{"Version":"2012-10-17","Statement":[{"Sid":"Fence","Effect":"Allow","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:AttachUserPolicy","iam:DetachUserPolicy"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/*"],"Condition":{"ArnEquals":{"iam:PolicyARN":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-${InstanceName}"}}},{"Sid":"FenceReadDocument","Effect":"Allow","Action":["iam:GetPolicy","iam:GetPolicyVersion"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-${InstanceName}"},{"Sid":"HoldRead","Effect":"Allow","Action":["iam:GetRole","iam:GetUser","iam:ListRoleTags","iam:ListUserTags","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/*"]},{"Sid":"Log","Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],"Resource":"arn:${AWS::Partition}:logs:${HubRegion}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-fence-writer:*"},{"Sid":"DecryptOwnEnvironment","Effect":"Allow","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:ViaService":"lambda.${HubRegion}.amazonaws.com"}}}]}', {InstanceName: !Ref InstallId}]
+  # END child boundaries
+  ExecutionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: MemberAccount
+    Properties:
+      ManagedPolicyName: "Wardensec-Boundary-MemberExec"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PreserveAdministratorCustody
+            Effect: Deny
+            Action: ["iam:*", "cloudformation:*"]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-*"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-MemberExec"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-MemberExec"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-Member*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-fence-admin-*/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stackset/wardensec-member-fence-admin-*:*"
+          - Sid: MemberDeploymentActions
+            Effect: Allow
+            Resource: "*"
+            Action: ["cloudformation:CreateStack","cloudformation:DeleteStack","cloudformation:DescribeStackEvents","cloudformation:DescribeStackResources","cloudformation:DescribeStacks","cloudformation:GetTemplate","cloudformation:GetTemplateSummary","cloudformation:UpdateStack","iam:AttachRolePolicy","iam:CreatePolicy","iam:CreatePolicyVersion","iam:CreateRole","iam:DeletePolicy","iam:DeletePolicyVersion","iam:DeleteRole","iam:DeleteRolePolicy","iam:DetachRolePolicy","iam:GetPolicy","iam:GetPolicyVersion","iam:GetRole","iam:GetRolePolicy","iam:ListAttachedRolePolicies","iam:ListEntitiesForPolicy","iam:ListPolicyVersions","iam:ListRolePolicies","iam:ListRoleTags","iam:PassRole","iam:PutRolePermissionsBoundary","iam:PutRolePolicy","iam:TagPolicy","iam:TagRole","iam:UntagPolicy","iam:UntagRole","iam:UpdateAssumeRolePolicy","iam:UpdateRole","iam:UpdateRoleDescription","lambda:CreateAlias","lambda:CreateFunction","lambda:DeleteAlias","lambda:DeleteFunction","lambda:GetAlias","lambda:GetCodeSigningConfig","lambda:GetFunction","lambda:GetFunctionCodeSigningConfig","lambda:GetFunctionConfiguration","lambda:GetFunctionRecursionConfig","lambda:GetFunctionScalingConfig","lambda:GetProvisionedConcurrencyConfig","lambda:GetRuntimeManagementConfig","lambda:ListTags","lambda:ListVersionsByFunction","lambda:PublishVersion","lambda:PutFunctionCodeSigningConfig","lambda:PutRuntimeManagementConfig","lambda:TagResource","lambda:UntagResource","lambda:UpdateAlias","lambda:UpdateFunctionCode","lambda:UpdateFunctionConfiguration","logs:CreateLogGroup","logs:DeleteLogGroup","logs:DeleteRetentionPolicy","logs:DescribeLogGroups","logs:ListTagsForResource","logs:PutRetentionPolicy","logs:TagResource","logs:UntagResource","s3:GetObjectVersion","wafv2:CreateIPSet","wafv2:DeleteIPSet","wafv2:GetIPSet","wafv2:ListTagsForResource","wafv2:TagResource","wafv2:UntagResource","wafv2:UpdateIPSet"]
+  MemberExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: MemberAccount
+    Properties:
+      RoleName: "Wardensec-MemberExec"
+      PermissionsBoundary: !Ref ExecutionBoundary
+      Policies:
+        - PolicyName: MemberDefendDeployment
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PreserveAdministratorCustody
+                Effect: Deny
+                Action: ["iam:*", "cloudformation:*"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-*"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-MemberExec"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-MemberExec"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-Member*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-fence-admin-*/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stackset/wardensec-member-fence-admin-*:*"
+              - Sid: MemberDefendInstances
+                Effect: Allow
+                Action: ["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack",
+                         "cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents",
+                         "cloudformation:DescribeStackResources", "cloudformation:GetTemplate", "cloudformation:GetTemplateSummary"]
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/StackSet-wardensec-member-defend-*/*"
+              - Sid: ReadTemplatesAndLogGroup
+                Effect: Allow
+                Action: ["cloudformation:GetTemplateSummary", "logs:DescribeLogGroups"]
+                Resource: "*"
+              - Sid: CreateBoundedAct
+                Effect: Allow
+                Action: ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Act"
+                Condition: {ArnEquals: {"iam:PermissionsBoundary": !Ref MemberActBoundary}}
+              - Sid: CreateBoundedKubernetesRole
+                Effect: Allow
+                Action: ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-K8s"
+                Condition: {ArnEquals: {"iam:PermissionsBoundary": !Ref MemberK8sBoundary}}
+              - Sid: CreateBoundedWriter
+                Effect: Allow
+                Action: ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-FenceWriter"
+                Condition: {ArnEquals: {"iam:PermissionsBoundary": !Ref MemberWriterBoundary}}
+              - Sid: DefendRoles
+                Effect: Allow
+                Action: ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies",
+                         "iam:ListRoleTags", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:DeleteRole",
+                         "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Act"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-K8s"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-FenceWriter"
+              - Sid: AttachActDocuments
+                Effect: Allow
+                Action: ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Act"
+                Condition:
+                  ArnEquals:
+                    "iam:PolicyARN":
+                      - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Guard-Act"
+                      - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-1"
+                      - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-2"
+                      - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-3"
+                      - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-4"
+                      - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-5"
+              - Sid: DefendDocuments
+                Effect: Allow
+                Action: ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:GetPolicy", "iam:GetPolicyVersion",
+                         "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:ListEntitiesForPolicy",
+                         "iam:ListPolicyVersions", "iam:TagPolicy", "iam:UntagPolicy"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Guard-Act"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-1"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-2"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-3"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-4"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-5"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAll"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAllBoundary"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Perimeter"
+              - Sid: RetireLegacyChildBoundaries
+                Effect: Allow
+                Action: ["iam:GetPolicy", "iam:ListPolicyVersions", "iam:ListEntitiesForPolicy",
+                         "iam:DeletePolicyVersion", "iam:DeletePolicy"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-Act"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-K8s"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-FenceWriter"
+              - Sid: PassOnlyTheWriter
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-FenceWriter"
+                Condition: {StringEquals: {"iam:PassedToService": lambda.amazonaws.com}}
+              - Sid: SignedWriterZip
+                Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-templates-${HubAccountId}-${HubRegion}-${InstallId}/member-code/????????????????????????????????????????????????????????????????"
+              - Sid: ReadSigningConfig
+                Effect: Allow
+                Action: lambda:GetCodeSigningConfig
+                Resource: !GetAtt FenceSigningConfig.CodeSigningConfigArn
+              - Sid: WriterLifecycle
+                Effect: Allow
+                Action: ["lambda:GetFunction", "lambda:GetFunctionConfiguration",
+                         "lambda:GetFunctionCodeSigningConfig", "lambda:GetFunctionRecursionConfig",
+                         "lambda:GetRuntimeManagementConfig", "lambda:GetFunctionScalingConfig",
+                         "lambda:UpdateFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:DeleteFunction",
+                         "lambda:PublishVersion", "lambda:ListVersionsByFunction", "lambda:PutRuntimeManagementConfig",
+                         "lambda:CreateAlias", "lambda:GetAlias", "lambda:UpdateAlias", "lambda:DeleteAlias",
+                         "lambda:GetProvisionedConcurrencyConfig", "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer"
+                  - !Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer:*"
+              - Sid: WriterSigning
+                Effect: Allow
+                Action: ["lambda:CreateFunction", "lambda:PutFunctionCodeSigningConfig"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer"
+                  - !GetAtt FenceSigningConfig.CodeSigningConfigArn
+                Condition: {ArnEquals: {"lambda:CodeSigningConfigArn": !GetAtt FenceSigningConfig.CodeSigningConfigArn}}
+              - Sid: WriterLogs
+                Effect: Allow
+                Action: ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy",
+                         "logs:DeleteLogGroup", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-fence-writer"
+                  - !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-fence-writer:*"
+              - Sid: BlockSets
+                Effect: Allow
+                Action: ["wafv2:CreateIPSet", "wafv2:GetIPSet", "wafv2:UpdateIPSet", "wafv2:DeleteIPSet",
+                         "wafv2:TagResource", "wafv2:UntagResource", "wafv2:ListTagsForResource"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:regional/ipset/wardensec-block-v4/*"
+                  - !Sub "arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:regional/ipset/wardensec-block-v6/*"
+                  - !Sub "arn:${AWS::Partition}:wafv2:us-east-1:${AWS::AccountId}:global/ipset/wardensec-block-v4/*"
+                  - !Sub "arn:${AWS::Partition}:wafv2:us-east-1:${AWS::AccountId}:global/ipset/wardensec-block-v6/*"
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: {AWS: "*"}
+            Action: sts:AssumeRole
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-MemberAdmin"
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-MemberAdmin"
+            Condition:
+              StringEquals:
+                "aws:PrincipalTag/wardensec:install": !Ref InstallId
+Outputs:
+  FencePolicyArn:
+    Condition: MemberAccount
+    Value: !Ref FenceDenyPolicy
+    Export:
+      Name: !Sub "wardensec-member-fence-admin-policy-arn-${InstallId}"
+  FenceSigningConfigArn:
+    Condition: MemberAccount
+    Value: !GetAtt FenceSigningConfig.CodeSigningConfigArn
+    Export:
+      Name: !Sub "wardensec-member-fence-admin-signing-config-arn-${InstallId}"
+  ExecutionRoleArn:
+    Condition: MemberAccount
+    Value: !GetAtt MemberExecutionRole.Arn

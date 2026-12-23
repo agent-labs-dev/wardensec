@@ -1,0 +1,37 @@
+{
+  "name": "quorum: a standard renewal of a critical act",
+  "idea": "A renewal needs at least the class of the act it renews.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "set": [
+      [["intent"], "renew"],
+      [["act_ref"], "7777777777777777777777777777777777777777777777777777777777777777"],
+      [["plan", "intent"], "renew"]
+    ]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "live_act": {
+      "cls": "critical",
+      "started": "2026-10-09T11:30:00Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "class_mismatch"
+  }
+}

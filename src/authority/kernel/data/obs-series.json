@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "families": {
+    "liveness": {
+      "series": 198,
+      "ceiling": 200
+    },
+    "process": {
+      "series": 12,
+      "ceiling": 40
+    },
+    "detail": {
+      "series": 2080,
+      "ceiling": 2150
+    },
+    "estate": {
+      "series": 200,
+      "ceiling": 300
+    },
+    "defend": {
+      "series": 238,
+      "ceiling": 250
+    }
+  },
+  "caps": {
+    "accounts": 10000,
+    "regions": 35,
+    "clusters": 10000,
+    "rules": 10000,
+    "orders": 10000
+  },
+  "opt_ins": {
+    "scope_account": {
+      "ceiling": 6000,
+      "terms": [
+        {
+          "family": "detail",
+          "coef": 1,
+          "per": ["accounts"]
+        }
+      ]
+    },
+    "scope_account_region": {
+      "ceiling": 20000,
+      "terms": [
+        {
+          "family": "detail",
+          "coef": 1,
+          "per": ["accounts", "regions"]
+        }
+      ]
+    },
+    "rules": {
+      "ceiling": 1500,
+      "terms": [
+        {
+          "family": "estate",
+          "coef": 1,
+          "per": ["rules"]
+        }
+      ]
+    },
+    "orders": {
+      "ceiling": 200,
+      "terms": [
+        {
+          "family": "defend",
+          "coef": -2,
+          "per": []
+        },
+        {
+          "family": "defend",
+          "coef": 2,
+          "per": ["orders"]
+        }
+      ]
+    }
+  }
+}

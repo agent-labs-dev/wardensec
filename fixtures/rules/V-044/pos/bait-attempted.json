@@ -1,0 +1,330 @@
+{
+  "name": "a refused write, an outside caller and a failed sign-in carried bait: one INFO row for the day",
+  "rule_id": "V-044",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000003-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "iam.amazonaws.com",
+        "event_name": "TagRole",
+        "read_only": false,
+        "principal": {
+          "arn_h": "e478f17d9d32bb787b1d37f888c1b9cb",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [],
+        "error_code": "AccessDenied",
+        "bait": [
+          "requestParameters.tags"
+        ]
+      },
+      {
+        "tid": "t/00000004-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "iam.amazonaws.com",
+        "event_name": "TagUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "13af5e5cb2f5cc3bf9c76281931f9872",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "999999999999",
+          "in_org": false,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [],
+        "bait": [
+          "userAgent"
+        ]
+      },
+      {
+        "tid": "t/00000005-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "signin.amazonaws.com",
+        "event_name": "ConsoleLogin",
+        "read_only": false,
+        "principal": {
+          "arn_h": "e478f17d9d32bb787b1d37f888c1b9cb",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ConsoleLogin": "Failure"
+        },
+        "resources": [],
+        "bait": [
+          "userIdentity.userName"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "findings": 1,
+    "severities": {
+      "BAIT_ATTEMPTED": "info"
+    },
+    "titles": [
+      "Refused or outside calls carried text planted to steer an AI reviewer"
+    ],
+    "facts": [
+      {
+        "code": "BAIT_ATTEMPTED",
+        "events": 3,
+        "refused": 1,
+        "outside": 1
+      }
+    ]
+  }
+}

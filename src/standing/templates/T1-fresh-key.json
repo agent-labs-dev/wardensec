@@ -1,0 +1,24 @@
+{
+  "id": "T1-fresh-key",
+  "version": 1,
+  "title": "Fresh access key",
+  "sentence": "When a caller Warden has not seen do it before the past 24 hours makes an access key on another user, or makes three or more access keys within five minutes, deactivate each new key that nothing has used yet.",
+  "trigger": {
+    "events": [{ "source": "iam.amazonaws.com", "name": "CreateAccessKey" }],
+    "clause": "minted_on_another",
+    "burst": { "count": 3, "window_s": 300 },
+    "creator": "unusual"
+  },
+  "bind": {
+    "targets": [{ "binder": "event.created_key", "action": "aws.iam.access_key.deactivate" }],
+    "origin_max": "never"
+  },
+  "ceilings": {
+    "per_hour": 30,
+    "per_activation": 10,
+    "live": 30,
+    "box_s": 86400,
+    "rehearsal_min_s": 0,
+    "class_min": "standard"
+  }
+}

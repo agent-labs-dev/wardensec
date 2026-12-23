@@ -1,0 +1,2837 @@
+{
+  "v": 1,
+  "release": "fixture-release",
+  "instance": "wardensec",
+  "read": {
+    "gate_inventory": [
+      {
+        "action": "ec2:DescribeInstances",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:DescribeManagedPrefixLists",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:DescribeNatGateways",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:DescribeNetworkInterfaces",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:DescribeRouteTables",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:DescribeSubnets",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:DescribeVpcEndpoints",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "ec2:GetManagedPrefixListEntries",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "iam:ListRoles",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "iam:ListUsers",
+        "resources": ["*"],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "iam:SimulatePrincipalPolicy",
+        "resources": [
+          "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*",
+          "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/*"
+        ],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "sns:ListSubscriptionsByTopic",
+        "resources": [
+          "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-defend-confirm",
+          "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+        ],
+        "role": "wardensec/IAM"
+      },
+      {
+        "action": "sts:AssumeRole",
+        "resources": ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec/IAM"],
+        "role": "Wardensec-Gate"
+      }
+    ],
+    "aws_roles": [
+      {
+        "role": "Wardensec-Advisories-Fetch",
+        "accounts": "hub",
+        "inline_sha256": "9528fcb1529c3f112cf528a5e729240a76b6f52b6e61b834933d5040407fdf1f",
+        "actions": [
+          "kms:Decrypt",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "s3:GetObject",
+          "s3:GetObjectAttributes",
+          "s3:ListBucket",
+          "s3:PutObject"
+        ]
+      },
+      {
+        "role": "Wardensec-Agent-Invoke",
+        "accounts": "hub",
+        "inline_sha256": "e87a0db8f3cd878bd46e98ceb43b9e591bf93e530c609091c0a4755380a1d1e0",
+        "actions": ["bedrock:InvokeModel"]
+      },
+      {
+        "role": "Wardensec-Authority-Notary",
+        "accounts": "hub",
+        "inline_sha256": "ab41d98f139d7f904324aa4bbe3a2ee8cbc15cf0be811d76ef189958299b9b10",
+        "actions": [
+          "iam:ListRoleTags",
+          "kms:Decrypt",
+          "logs:CreateLogStream",
+          "logs:DescribeLogStreams",
+          "logs:GetLogEvents",
+          "logs:PutLogEvents",
+          "s3:GetObject",
+          "s3:GetObjectVersion",
+          "s3:ListBucket",
+          "s3:ListBucketVersions",
+          "s3:PutObject"
+        ]
+      },
+      {
+        "role": "Wardensec-Checks",
+        "accounts": "hub",
+        "inline_sha256": "d340abaea57c97f4c0130ff04d21dfb94eae6ce30493b3ad59626b36f57dfc73",
+        "actions": [
+          "bedrock:ListFoundationModels",
+          "bedrock:ListInferenceProfiles",
+          "cloudformation:DescribeStacks",
+          "ec2:AssignPrivateIpAddresses",
+          "ec2:CreateNetworkInterface",
+          "ec2:DeleteNetworkInterface",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSubnets",
+          "ec2:UnassignPrivateIpAddresses",
+          "eks:DescribeCluster",
+          "kms:Decrypt",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "organizations:DescribeOrganization",
+          "organizations:ListAWSServiceAccessForOrganization",
+          "s3:GetObject",
+          "s3:PutObject",
+          "sns:GetSubscriptionAttributes",
+          "sns:ListSubscriptionsByTopic",
+          "sts:AssumeRole"
+        ]
+      },
+      {
+        "role": "Wardensec-Console",
+        "accounts": "hub",
+        "inline_sha256": "d6886681139a1072db24f794a16540930da512fa3f923fa24724771ea83dc0e3",
+        "actions": [
+          "cloudformation:DescribeStackEvents",
+          "cloudformation:DescribeStackInstance",
+          "cloudformation:DescribeStackSet",
+          "cloudformation:DescribeStacks",
+          "cloudformation:ListStackInstances",
+          "cloudwatch:DescribeAlarms",
+          "iam:ListRoleTags",
+          "kms:Decrypt",
+          "lambda:InvokeFunction",
+          "logs:DescribeLogStreams",
+          "logs:GetLogEvents",
+          "s3:GetObject",
+          "s3:GetObjectVersion",
+          "s3:ListBucket",
+          "s3:ListBucketVersions",
+          "s3:PutObject",
+          "scheduler:GetSchedule",
+          "secretsmanager:GetSecretValue",
+          "sns:GetTopicAttributes"
+        ]
+      },
+      {
+        "role": "Wardensec-Defend-Act",
+        "managed": [
+          "Wardensec-Defend-Actions-1",
+          "Wardensec-Defend-Actions-2",
+          "Wardensec-Defend-Actions-3",
+          "Wardensec-Defend-Actions-4",
+          "Wardensec-Defend-Actions-5",
+          "Wardensec-Defend-Guard-Act"
+        ],
+        "inline_sha256": "8538fcf0f48d697009f54fbffe6f7b7e9e0d47e25146670ad0c63ca8a8aaa794"
+      },
+      {
+        "role": "Wardensec-Defend-FenceWriter",
+        "inline_sha256": "1027ca188abec78a7d4b925903c18ac8252867035dc8b66fe657a7c459fd7027",
+        "actions": [
+          "iam:AttachRolePolicy",
+          "iam:AttachUserPolicy",
+          "iam:DetachRolePolicy",
+          "iam:DetachUserPolicy",
+          "iam:GetPolicy",
+          "iam:GetPolicyVersion",
+          "iam:GetRole",
+          "iam:GetUser",
+          "iam:ListAttachedRolePolicies",
+          "iam:ListAttachedUserPolicies",
+          "iam:ListRoleTags",
+          "iam:ListUserTags",
+          "kms:Decrypt",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+      },
+      {
+        "role": "Wardensec-Defend-K8s",
+        "inline_sha256": "b28257592dc62785b0112a82981718547ae6a064c24a7532b392bbd3e8202507",
+        "actions": ["ec2:DescribeNetworkInterfaces", "eks:DescribeCluster"]
+      },
+      {
+        "role": "Wardensec-Defend-Verifier",
+        "accounts": "hub",
+        "inline_sha256": "6f9c4ce00f7e29f7ba2c1846981628ffffe9ac113175620b822397caee370081",
+        "actions": [
+          "ec2:AssignPrivateIpAddresses",
+          "ec2:CreateNetworkInterface",
+          "ec2:DeleteNetworkInterface",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSubnets",
+          "ec2:UnassignPrivateIpAddresses",
+          "iam:ListRoleTags",
+          "kms:Decrypt",
+          "kms:GenerateMac",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "organizations:DescribeOrganization",
+          "organizations:ListParents",
+          "organizations:ListPoliciesForTarget",
+          "s3:GetObject",
+          "s3:GetObjectVersion",
+          "s3:ListBucket",
+          "s3:ListBucketVersions",
+          "s3:PutObject",
+          "sns:Publish",
+          "sqs:DeleteMessage",
+          "sqs:ReceiveMessage",
+          "sts:AssumeRole",
+          "sts:SetSourceIdentity",
+          "sts:TagSession"
+        ]
+      },
+      {
+        "role": "Wardensec-Hub-ReadOnly",
+        "accounts": "hub",
+        "managed": [
+          "SecurityAudit",
+          "ViewOnlyAccess",
+          "Wardensec-Deny-DataPlane",
+          "Wardensec-Deny-Secrets",
+          "Wardensec-ReadExtras",
+          "Wardensec-ReadExtras-Ledger"
+        ],
+        "inline_sha256": "7391185d26b58051decae58c5fd0e4a7ad03ab9704417d7c1c5b2506ea4e7b39",
+        "actions": [
+          "ce:GetCostAndUsage",
+          "events:PutEvents",
+          "s3:GetObject",
+          "s3:PutObject",
+          "securityhub:BatchImportFindings"
+        ]
+      },
+      {
+        "role": "Wardensec-Model-hunt-000000000000000000000000000000000000000",
+        "accounts": "hub",
+        "inline_sha256": "d289b1788fe412555837dde7a37c8b07439d392fae546551d31483d04a05a94e",
+        "actions": ["bedrock:InvokeModel"]
+      },
+      {
+        "role": "Wardensec-Model-lead-000000000000000000000000000000000000000",
+        "accounts": "hub",
+        "inline_sha256": "d44a8b6608b681d82cc1d324317002a378018ad98b4fd36cffaae4c50d95d024",
+        "actions": ["bedrock:InvokeModel"]
+      },
+      {
+        "role": "Wardensec-Model-refuter-000000000000000000000000000000000000000",
+        "accounts": "hub",
+        "inline_sha256": "6fe587516d9f538e182e50dab96029224def1394063af093ffca6ca7b9262b32",
+        "actions": ["bedrock:InvokeModel"]
+      },
+      {
+        "role": "Wardensec-Model-triage-000000000000000000000000000000000000000",
+        "accounts": "hub",
+        "inline_sha256": "0025e0f73756bcc7896b8984043ed1404c4e64d01465c3a4c3bb07a3ad37ea05",
+        "actions": ["bedrock:InvokeModel"]
+      },
+      {
+        "role": "Wardensec-Sbom-Export",
+        "accounts": "hub",
+        "inline_sha256": "781ab024de6a6f4ffd840cb0fb6dab723cd7a241fa37526f038cffb5939d548c",
+        "actions": [
+          "inspector2:CreateSbomExport",
+          "inspector2:GetSbomExport",
+          "kms:Decrypt",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "s3:GetObject",
+          "s3:PutObject",
+          "sts:AssumeRole"
+        ]
+      },
+      {
+        "role": "Wardensec-Sbom-Export",
+        "inline_sha256": "a630efd4dfb81fdbed14e80e166abf3b5baa245cd7c05c4c64899dc85977d473",
+        "actions": ["inspector2:CreateSbomExport", "inspector2:GetSbomExport"]
+      },
+      {
+        "role": "Wardensec-Spoke-ReadOnly",
+        "accounts": "hub",
+        "managed": [
+          "SecurityAudit",
+          "ViewOnlyAccess",
+          "Wardensec-Deny-DataPlane",
+          "Wardensec-Deny-Secrets",
+          "Wardensec-ReadExtras"
+        ]
+      },
+      {
+        "role": "Wardensec-Spoke-ReadOnly",
+        "managed": ["SecurityAudit", "ViewOnlyAccess"]
+      },
+      {
+        "role": "Wardensec-Trail-Forward",
+        "inline_sha256": "8030287a5abd94d44b4890cb536b96bd01f7de69bd77ed4594c2f20e8bc43b41",
+        "actions": ["events:PutEvents"]
+      },
+      {
+        "role": "Wardensec-Validate",
+        "accounts": "hub",
+        "managed": ["Wardensec-Deny-Secrets"],
+        "inline_sha256": "77dbf51e53191422978f68dce5f727937270fc52775ce1f6ca4900767bda730e",
+        "actions": ["iam:GetAccountSummary"]
+      },
+      {
+        "role": "wardensec-node",
+        "accounts": "hub",
+        "managed": ["AmazonEC2ContainerRegistryPullOnly", "AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy"]
+      },
+      {
+        "role": "wardensec-secrets-reader",
+        "accounts": "hub",
+        "inline_sha256": "26cf484992169753927921afb4efa622048ad72c2ae0e246b18344aa441233d0",
+        "actions": ["kms:Decrypt", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+      },
+      {
+        "role": "wardensec-signer",
+        "accounts": "hub",
+        "inline_sha256": "710c4a426475f42d5a0354c5418ad1b0482228119105d20b8d46245f0e32116f",
+        "actions": ["kms:Decrypt", "logs:CreateLogStream", "logs:PutLogEvents", "s3:GetObject"]
+      }
+    ],
+    "kubernetes": {
+      "wardensec-gate": [
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-defend-guard get",
+        "clusterroles,clusterrolebindings wardensec-defend get",
+        "namespaces wardensec get,list,patch,update",
+        "validatingadmissionpolicies wardensec-guard,wardensec-guard-connect,wardensec-images,wardensec-namespace get,list",
+        "validatingadmissionpolicybindings wardensec-guard,wardensec-guard-connect,wardensec-images,wardensec-namespace get,list",
+        "clusterroles wardensec-gate,wardensec-retire,wardensec-installer-read,wardensec-reader get,list",
+        "clusterrolebindings wardensec-gate,wardensec-breakglass,wardensec-retire,wardensec-installer-read,wardensec-reader get,list",
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-guard-shared get,list",
+        "services kubernetes get",
+        "endpointslices kubernetes get"
+      ],
+      "wardensec/gate": [
+        "pods list",
+        "replicasets list",
+        "jobs list",
+        "configmaps,serviceaccounts,services,resourcequotas get,list,create,patch,update",
+        "deployments get,list,create,patch,update",
+        "cronjobs get,list,create,patch,update",
+        "poddisruptionbudgets get,list,create,patch,update",
+        "networkpolicies get,list,create,patch,update",
+        "roles,rolebindings get,list",
+        "externalsecrets,secretstores get,list,create,patch,update",
+        "targetgroupbindings get,list,create,patch,update"
+      ],
+      "wardensec-retire": [
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-defend-guard get,delete",
+        "clusterroles,clusterrolebindings wardensec-defend get,delete",
+        "namespaces wardensec get",
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-guard,wardensec-guard-connect,wardensec-images get",
+        "clusterroles wardensec-gate,wardensec-installer-read,wardensec-reader get",
+        "clusterrolebindings wardensec-gate,wardensec-breakglass,wardensec-installer-read,wardensec-reader get"
+      ],
+      "wardensec/retire": [
+        "configmaps,serviceaccounts,services,resourcequotas get,list,delete",
+        "deployments get,list,delete",
+        "replicasets list",
+        "deployments/scale wardensec-console,wardensec-egress,wardensec-lane,wardensec-preview patch",
+        "cronjobs wardensec,wardensec-preview patch",
+        "pods list",
+        "jobs list",
+        "cronjobs get,list,delete",
+        "poddisruptionbudgets get,list,delete",
+        "networkpolicies get,list,delete",
+        "roles,rolebindings get,list,delete",
+        "externalsecrets,secretstores get,list,delete",
+        "targetgroupbindings get,list,delete",
+        "securitygrouppolicies list"
+      ],
+      "wardensec-installer-read": [
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-defend-guard get",
+        "clusterroles,clusterrolebindings wardensec-defend get",
+        "namespaces wardensec get,list",
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-guard-shared get,list",
+        "validatingadmissionpolicies,validatingadmissionpolicybindings wardensec-guard,wardensec-guard-connect,wardensec-images,wardensec-namespace get,list",
+        "clusterroles wardensec-gate,wardensec-retire,wardensec-installer-read,wardensec-reader get,list",
+        "clusterrolebindings wardensec-gate,wardensec-breakglass,wardensec-retire,wardensec-installer-read,wardensec-reader get,list"
+      ],
+      "wardensec/installer-read": [
+        "configmaps,serviceaccounts,services,resourcequotas get,list",
+        "pods get,list",
+        "pods/log get",
+        "deployments get,list",
+        "jobs get,list",
+        "cronjobs get,list",
+        "poddisruptionbudgets get,list",
+        "networkpolicies get,list",
+        "roles,rolebindings get,list",
+        "externalsecrets,secretstores get,list",
+        "targetgroupbindings get,list"
+      ],
+      "wardensec/scanner-runs": ["jobs get,list", "leases create", "leases wardensec-lane get,update"],
+      "wardensec-reader": [
+        "namespaces,nodes,pods,services,endpoints,serviceaccounts,configmaps get,list",
+        "deployments,statefulsets,daemonsets,replicasets get,list",
+        "cronjobs,jobs get,list",
+        "ingresses,networkpolicies get,list",
+        "clusterroles,clusterrolebindings,roles,rolebindings get,list",
+        "validatingadmissionpolicies,validatingadmissionpolicybindings,validatingwebhookconfigurations,mutatingwebhookconfigurations get,list",
+        "externalsecrets get,list",
+        "targetgroupbindings get,list",
+        "/metrics,/version,/readyz,/livez,/apis,/apis/*,/api,/api/* get"
+      ],
+      "wardensec/console-reads": ["jobs get,list", "cronjobs wardensec get"]
+    },
+    "aws_actions": [
+      "account:GetAlternateContact",
+      "account:GetRegionOptStatus",
+      "account:ListRegions",
+      "apigateway:GET",
+      "backup:GetBackupVaultAccessPolicy",
+      "backup:ListBackupVaults",
+      "bedrock:GetModelInvocationLoggingConfiguration",
+      "cloudformation:ListStackResources",
+      "cloudformation:ListStacks",
+      "cloudfront:GetDistribution",
+      "cloudfront:GetOriginAccessControl",
+      "cloudfront:GetVpcOrigin",
+      "cloudfront:ListConnectionGroups",
+      "cloudfront:ListDistributionTenants",
+      "cloudfront:ListDistributions",
+      "cloudhsm:DescribeClusters",
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:GetMetricStream",
+      "cloudwatch:ListMetricStreams",
+      "codebuild:BatchGetProjects",
+      "codebuild:ListProjects",
+      "codebuild:ListSourceCredentials",
+      "cognito-idp:DescribeUserPool",
+      "cognito-idp:DescribeUserPoolClient",
+      "cognito-idp:ListUserPoolClients",
+      "cognito-idp:ListUserPools",
+      "config:DescribeConfigurationRecorderStatus",
+      "config:DescribeConfigurationRecorders",
+      "config:DescribeDeliveryChannels",
+      "ec2:DescribeImages",
+      "ec2:DescribeInternetGateways",
+      "ec2:DescribeNetworkAcls",
+      "ec2:DescribeRouteTables",
+      "ec2:DescribeVpcBlockPublicAccessOptions",
+      "ec2:GetInstanceMetadataDefaults",
+      "ec2:GetSnapshotBlockPublicAccessState",
+      "ecr:DescribeImageScanFindings",
+      "ecr:DescribeImages",
+      "ecr:DescribePullThroughCacheRules",
+      "ecr:DescribeRegistry",
+      "ecr:DescribeRepositories",
+      "ecr:GetRegistryScanningConfiguration",
+      "ecr:GetRepositoryPolicy",
+      "ecs:DescribeTasks",
+      "ecs:ListClusters",
+      "ecs:ListTasks",
+      "eks:DescribeAddonVersions",
+      "eks:DescribeClusterVersions",
+      "eks:DescribeInsight",
+      "eks:ListInsights",
+      "elasticache:DescribeCacheClusters",
+      "elasticache:DescribeReplicationGroups",
+      "elasticache:DescribeServerlessCaches",
+      "elasticache:DescribeServiceUpdates",
+      "elasticache:DescribeUpdateActions",
+      "elasticbeanstalk:DescribeEnvironments",
+      "elasticbeanstalk:DescribePlatformVersion",
+      "elasticloadbalancing:DescribeListenerCertificates",
+      "elasticloadbalancing:DescribeListeners",
+      "elasticloadbalancing:DescribeLoadBalancerPolicies",
+      "elasticloadbalancing:DescribeLoadBalancers",
+      "elasticloadbalancing:DescribeSSLPolicies",
+      "elasticloadbalancing:DescribeTags",
+      "elasticloadbalancing:DescribeTargetGroupAttributes",
+      "elasticloadbalancing:DescribeTargetGroups",
+      "elasticloadbalancing:DescribeTargetHealth",
+      "es:DescribeDomains",
+      "es:ListDomainNames",
+      "events:ListRules",
+      "events:ListTargetsByRule",
+      "guardduty:DescribePublishingDestination",
+      "iam:GenerateCredentialReport",
+      "iam:GetAccessKeyLastUsed",
+      "iam:GetAccountAuthorizationDetails",
+      "iam:GetAccountPasswordPolicy",
+      "iam:GetAccountSummary",
+      "iam:GetCredentialReport",
+      "iam:GetOpenIDConnectProvider",
+      "iam:GetSAMLProvider",
+      "iam:ListAccessKeys",
+      "iam:ListInstanceProfiles",
+      "iam:ListOpenIDConnectProviders",
+      "iam:ListPolicyVersions",
+      "iam:ListSAMLProviders",
+      "iam:ListVirtualMFADevices",
+      "inspector2:BatchGetAccountStatus",
+      "inspector2:GetConfiguration",
+      "inspector2:GetDelegatedAdminAccount",
+      "inspector2:ListCoverage",
+      "inspector2:ListCoverageStatistics",
+      "inspector2:ListFilters",
+      "inspector2:ListFindingAggregations",
+      "inspector2:ListFindings",
+      "kafka:ListClustersV2",
+      "kafka:ListKafkaVersions",
+      "lambda:GetPolicy",
+      "lambda:GetRuntimeManagementConfig",
+      "lambda:ListFunctionUrlConfigs",
+      "lambda:ListFunctions",
+      "logs:DescribeMetricFilters",
+      "memorydb:DescribeClusters",
+      "memorydb:DescribeServiceUpdates",
+      "mq:DescribeBroker",
+      "mq:DescribeBrokerEngineTypes",
+      "mq:ListBrokers",
+      "oam:GetLink",
+      "oam:ListLinks",
+      "organizations:DescribeOrganization",
+      "organizations:DescribePolicy",
+      "organizations:ListAWSServiceAccessForOrganization",
+      "organizations:ListAccounts",
+      "organizations:ListDelegatedAdministrators",
+      "organizations:ListParents",
+      "organizations:ListPolicies",
+      "organizations:ListRoots",
+      "organizations:ListTargetsForPolicy",
+      "rds:DescribeDBEngineVersions",
+      "rds:DescribeDBMajorEngineVersions",
+      "rds:DescribePendingMaintenanceActions",
+      "rolesanywhere:ListProfiles",
+      "rolesanywhere:ListTrustAnchors",
+      "secretsmanager:GetResourcePolicy",
+      "secretsmanager:ListSecrets",
+      "sns:GetTopicAttributes",
+      "sns:ListSubscriptionsByTopic",
+      "sns:ListTopics",
+      "sqs:GetQueueAttributes",
+      "sqs:ListQueues",
+      "ssm:DescribeInstanceInformation",
+      "ssm:DescribeInstancePatchStates",
+      "ssm:DescribeInstancePatches",
+      "ssm:DescribeParameters",
+      "ssm:GetInventory",
+      "sso:DescribePermissionSet",
+      "sso:GetInlinePolicyForPermissionSet",
+      "sso:ListAccountAssignments",
+      "sso:ListAccountsForProvisionedPermissionSet",
+      "sso:ListCustomerManagedPolicyReferencesInPermissionSet",
+      "sso:ListInstances",
+      "sso:ListManagedPoliciesInPermissionSet",
+      "sso:ListPermissionSets",
+      "tag:GetResources"
+    ]
+  },
+  "write": [
+    {
+      "who": "advisories",
+      "where": "s3://wardensec-advisories-000000000000-aaaaaaaa/*"
+    },
+    {
+      "who": "authority",
+      "where": "s3://wardensec-authority-000000000000-aaaaaaaa-g*/r/*"
+    },
+    {
+      "who": "authority",
+      "where": "s3://wardensec-release-000000000000-aaaaaaaa/door/*"
+    },
+    {
+      "who": "checks",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/checks/*"
+    },
+    {
+      "who": "console",
+      "where": "lambda:wardensec-advisories:live"
+    },
+    {
+      "who": "console",
+      "where": "lambda:wardensec-authority-notary:live"
+    },
+    {
+      "who": "console",
+      "where": "lambda:wardensec-checks:live"
+    },
+    {
+      "who": "console",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/console/defend/*"
+    },
+    {
+      "who": "console",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/console/install-checks/*/slot-*.json"
+    },
+    {
+      "who": "console",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/console/intent-key.json"
+    },
+    {
+      "who": "console",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/console/runs/*"
+    },
+    {
+      "who": "defend-act",
+      "where": "each Defend account: the actions of DEFEND_ACTIONS, under Wardensec-Defend-Act, only from the enclave"
+    },
+    {
+      "who": "defend-k8s",
+      "where": "each Defend cluster: the ClusterRole wardensec-defend, as the group wardensec-defend"
+    },
+    {
+      "who": "fence-writer",
+      "where": "each Defend account: attaches and detaches only the fixed Warden deny policy, under Wardensec-Defend-FenceWriter"
+    },
+    {
+      "who": "gate",
+      "where": "cloudformation:stackset/wardensec-member-defend"
+    },
+    {
+      "who": "gate",
+      "where": "cognito-idp:wardensec-edge/wd-*"
+    },
+    {
+      "who": "gate",
+      "where": "s3://wardensec-release-000000000000-aaaaaaaa/gate/*"
+    },
+    {
+      "who": "gate",
+      "where": "secretsmanager:wardensec/<InstallId>/push-staged"
+    },
+    {
+      "who": "gate",
+      "where": "sns:wardensec-defend-confirm"
+    },
+    {
+      "who": "sbom",
+      "where": "s3://wardensec-advisories-000000000000-aaaaaaaa/sbom/report-state.json"
+    },
+    {
+      "who": "scanner",
+      "where": "events:us-east-1:000000000000:event-bus/default (opt-in)"
+    },
+    {
+      "who": "scanner",
+      "where": "logs:/wardensec/ledger/aaaaaaaa"
+    },
+    {
+      "who": "scanner",
+      "where": "s3://wardensec-advisories-000000000000-aaaaaaaa-n/r"
+    },
+    {
+      "who": "scanner",
+      "where": "s3://wardensec-spool-000000000000-wardensec/exports/*"
+    },
+    {
+      "who": "scanner",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/*"
+    },
+    {
+      "who": "scanner",
+      "where": "securityhub:us-east-1:000000000000:product/000000000000/default (opt-in)"
+    },
+    {
+      "who": "scanner",
+      "where": "sqs:us-east-1:000000000000:wardensec-lane"
+    },
+    {
+      "who": "scanner",
+      "where": "sqs:us-east-1:000000000000:wardensec-lane-priority"
+    },
+    {
+      "who": "verifier",
+      "where": "logs:/wardensec/ledger-defend"
+    },
+    {
+      "who": "verifier",
+      "where": "s3://wardensec-state-000000000000-aaaaaaaa/wardensec/wardensec/defend/*"
+    },
+    {
+      "who": "verifier",
+      "where": "sns:wardensec-pager"
+    }
+  ],
+  "dial": {
+    "scanner_proxy": [
+      "000000000000.s3-control.us-east-1.amazonaws.com",
+      "access-analyzer.ap-southeast-2.amazonaws.com",
+      "access-analyzer.eu-west-1.amazonaws.com",
+      "account.us-east-1.amazonaws.com",
+      "acm.ap-southeast-2.amazonaws.com",
+      "acm.eu-west-1.amazonaws.com",
+      "acm.us-east-1.amazonaws.com",
+      "api.ecr.ap-southeast-2.amazonaws.com",
+      "api.ecr.eu-west-1.amazonaws.com",
+      "api.ecr.us-east-1.amazonaws.com",
+      "apigateway.ap-southeast-2.amazonaws.com",
+      "apigateway.eu-west-1.amazonaws.com",
+      "apigateway.us-east-1.amazonaws.com",
+      "backup.ap-southeast-2.amazonaws.com",
+      "backup.eu-west-1.amazonaws.com",
+      "backup.us-east-1.amazonaws.com",
+      "bedrock.us-east-1.amazonaws.com",
+      "ce.us-east-1.amazonaws.com",
+      "cloudformation.ap-southeast-2.amazonaws.com",
+      "cloudformation.eu-west-1.amazonaws.com",
+      "cloudformation.us-east-1.amazonaws.com",
+      "cloudfront.amazonaws.com",
+      "cloudhsmv2.ap-southeast-2.amazonaws.com",
+      "cloudhsmv2.eu-west-1.amazonaws.com",
+      "cloudhsmv2.us-east-1.amazonaws.com",
+      "cloudtrail.ap-southeast-2.amazonaws.com",
+      "cloudtrail.eu-west-1.amazonaws.com",
+      "codebuild.ap-southeast-2.amazonaws.com",
+      "codebuild.eu-west-1.amazonaws.com",
+      "codebuild.us-east-1.amazonaws.com",
+      "cognito-idp.ap-southeast-2.amazonaws.com",
+      "cognito-idp.eu-west-1.amazonaws.com",
+      "cognito-idp.us-east-1.amazonaws.com",
+      "config.ap-southeast-2.amazonaws.com",
+      "config.eu-west-1.amazonaws.com",
+      "config.us-east-1.amazonaws.com",
+      "ec2.ap-southeast-2.amazonaws.com",
+      "ec2.eu-west-1.amazonaws.com",
+      "ecs.ap-southeast-2.amazonaws.com",
+      "ecs.eu-west-1.amazonaws.com",
+      "ecs.us-east-1.amazonaws.com",
+      "eks.ap-southeast-2.amazonaws.com",
+      "eks.eu-west-1.amazonaws.com",
+      "elasticache.ap-southeast-2.amazonaws.com",
+      "elasticache.eu-west-1.amazonaws.com",
+      "elasticache.us-east-1.amazonaws.com",
+      "elasticbeanstalk.ap-southeast-2.amazonaws.com",
+      "elasticbeanstalk.eu-west-1.amazonaws.com",
+      "elasticbeanstalk.us-east-1.amazonaws.com",
+      "elasticloadbalancing.ap-southeast-2.amazonaws.com",
+      "elasticloadbalancing.eu-west-1.amazonaws.com",
+      "elasticloadbalancing.us-east-1.amazonaws.com",
+      "es.ap-southeast-2.amazonaws.com",
+      "es.eu-west-1.amazonaws.com",
+      "es.us-east-1.amazonaws.com",
+      "events.ap-southeast-2.amazonaws.com",
+      "events.eu-west-1.amazonaws.com",
+      "guardduty.ap-southeast-2.amazonaws.com",
+      "guardduty.eu-west-1.amazonaws.com",
+      "iam.amazonaws.com",
+      "inspector2.ap-southeast-2.amazonaws.com",
+      "inspector2.eu-west-1.amazonaws.com",
+      "inspector2.us-east-1.amazonaws.com",
+      "kafka.ap-southeast-2.amazonaws.com",
+      "kafka.eu-west-1.amazonaws.com",
+      "kafka.us-east-1.amazonaws.com",
+      "kms.ap-southeast-2.amazonaws.com",
+      "kms.eu-west-1.amazonaws.com",
+      "lambda.ap-southeast-2.amazonaws.com",
+      "lambda.eu-west-1.amazonaws.com",
+      "lambda.us-east-1.amazonaws.com",
+      "logs.ap-southeast-2.amazonaws.com",
+      "logs.eu-west-1.amazonaws.com",
+      "memory-db.ap-southeast-2.amazonaws.com",
+      "memory-db.eu-west-1.amazonaws.com",
+      "memory-db.us-east-1.amazonaws.com",
+      "monitoring.ap-southeast-2.amazonaws.com",
+      "monitoring.eu-west-1.amazonaws.com",
+      "mq.ap-southeast-2.amazonaws.com",
+      "mq.eu-west-1.amazonaws.com",
+      "mq.us-east-1.amazonaws.com",
+      "oam.us-east-1.amazonaws.com",
+      "organizations.us-east-1.amazonaws.com",
+      "rds.ap-southeast-2.amazonaws.com",
+      "rds.eu-west-1.amazonaws.com",
+      "rolesanywhere.ap-southeast-2.amazonaws.com",
+      "rolesanywhere.eu-west-1.amazonaws.com",
+      "rolesanywhere.us-east-1.amazonaws.com",
+      "secretsmanager.ap-southeast-2.amazonaws.com",
+      "secretsmanager.eu-west-1.amazonaws.com",
+      "securityhub.us-east-1.amazonaws.com",
+      "sns.ap-southeast-2.amazonaws.com",
+      "sns.eu-west-1.amazonaws.com",
+      "sqs.ap-southeast-2.amazonaws.com",
+      "sqs.eu-west-1.amazonaws.com",
+      "sqs.us-east-1.amazonaws.com",
+      "ssm.ap-southeast-2.amazonaws.com",
+      "ssm.eu-west-1.amazonaws.com",
+      "ssm.us-east-1.amazonaws.com",
+      "sso.ap-southeast-2.amazonaws.com",
+      "sso.eu-west-1.amazonaws.com",
+      "sso.us-east-1.amazonaws.com",
+      "sts.ap-southeast-2.amazonaws.com",
+      "sts.eu-west-1.amazonaws.com",
+      "tagging.ap-southeast-2.amazonaws.com",
+      "tagging.eu-west-1.amazonaws.com",
+      "tagging.us-east-1.amazonaws.com"
+    ],
+    "sink": [],
+    "console_proxy": ["public-keys.auth.elb.us-east-1.amazonaws.com"],
+    "install_responder": []
+  },
+  "receive": [
+    {
+      "host": "console.wardensec.example.com",
+      "auth": "alb-cognito",
+      "to": "wardensec-console:8080"
+    },
+    {
+      "host": "sign.wardensec.example.com",
+      "auth": "alb-cognito",
+      "to": "lambda:wardensec-signer:live"
+    }
+  ],
+  "secrets": [
+    {
+      "name": "wardensec/aaaaaaaa/embers",
+      "keys": ["*"],
+      "readers": ["wardensec-secrets-reader"]
+    },
+    {
+      "name": "wardensec/aaaaaaaa/push-staged",
+      "keys": ["notify_address", "webhook_signing_key"],
+      "readers": ["wardensec-secrets-reader"]
+    },
+    {
+      "name": "wardensec/aaaaaaaa/scanner",
+      "keys": ["*"],
+      "readers": ["wardensec-secrets-reader"]
+    }
+  ],
+  "plan": [
+    {
+      "template": "address",
+      "template_sha256": "8d35160b1f3ed69405a0c24a361970cc47bf1d724c471de221b16d1edb50588a",
+      "creates": [
+        {
+          "type": "AWS::CloudFormation::WaitConditionHandle",
+          "count": 1,
+          "note": "holds the delegation outputs without creating another hosted zone."
+        }
+      ],
+      "modifies": [],
+      "retains": [],
+      "actions": [],
+      "cost": [],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [
+        "Publishing this zone's four name servers at your registrar is the point of no return, not this launch. A delegation that points at a zone you later delete is an invitation to take the name over, which is why the zone is kept when this stack is deleted rather than removed with it."
+      ],
+      "failure": [
+        {
+          "when": "the launch fails",
+          "leaves": [
+            "the zone, when the domain is served elsewhere and this stack got as far as creating one, because the zone is kept on delete rather than removed with the stack"
+          ],
+          "recovery": "Delete this stack and run the act again. The zone is yours either way: reuse it by answering that the domain is served here rather than elsewhere, or delete it yourself first. Warden will not delete it."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "delete anything",
+        "put anything of yours on the internet",
+        "read the contents of your buckets, your logs or your secrets",
+        "leave anything behind when you delete this stack",
+        "create anything that costs money"
+      ]
+    },
+    {
+      "template": "cluster",
+      "template_sha256": "6f4728e67a41458b0f0103aec15f0d1388ba48ade93bfd7d276c7d756bf34490",
+      "creates": [
+        {
+          "type": "AWS::EC2::LaunchTemplate",
+          "count": 1,
+          "note": "the node's own settings, which exist only because the IMDSv2 hop limit is a launch-template property: tokens required, hop limit 1, and two encrypted gp3 volumes."
+        },
+        {
+          "type": "AWS::EKS::AccessEntry",
+          "count": 1,
+          "note": "with Defend only: maps Defend's Kubernetes role into this cluster as the group wardensec-defend, with no access policy. What that group may do is the chart's role and admission policy, nothing more."
+        },
+        {
+          "type": "AWS::EKS::Addon",
+          "count": 1,
+          "note": "the EKS Pod Identity agent, only when you do not say it is already installed. It is what turns the hub's Pod Identity associations into credentials a pod can use. It is kept when this stack is deleted, because other workloads on this cluster may already depend on it."
+        },
+        {
+          "type": "AWS::EKS::Nodegroup",
+          "count": 1,
+          "note": "dedicated nodes for Warden's pods, labeled and tainted, in the private subnets read from your route tables before you approve. Deleting this stack removes the node group."
+        },
+        {
+          "type": "AWS::IAM::OIDCProvider",
+          "count": 1,
+          "note": "the cluster's own OIDC issuer, registered as an identity provider in this account, only when you do not name one that is already there. It is kept when this stack is deleted: every IRSA role in the cluster trusts it, including roles Warden did not make."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 1,
+          "note": "the node group's, created only when you do not pass one of your own, and it carries exactly three AWS-managed policies - AmazonEKSWorkerNodePolicy, AmazonEKS_CNI_Policy and AmazonEC2ContainerRegistryPullOnly. The CNI policy lets a node delete its own network interfaces, which is why this act does not claim it deletes nothing. It carries no SSM agent policy and it is NOT under the hub's permissions boundary: that boundary is shaped for read-only collector roles and a node under it could not pull an image or manage an ENI."
+        }
+      ],
+      "modifies": [],
+      "retains": [
+        {
+          "type": "AWS::EKS::Addon",
+          "count": 1,
+          "note": "the EKS Pod Identity agent, only when you do not say it is already installed. It is what turns the hub's Pod Identity associations into credentials a pod can use. It is kept when this stack is deleted, because other workloads on this cluster may already depend on it."
+        },
+        {
+          "type": "AWS::IAM::OIDCProvider",
+          "count": 1,
+          "note": "the cluster's own OIDC issuer, registered as an identity provider in this account, only when you do not name one that is already there. It is kept when this stack is deleted: every IRSA role in the cluster trusts it, including roles Warden did not make."
+        }
+      ],
+      "actions": [
+        "ec2:CreateLaunchTemplate",
+        "ec2:CreateLaunchTemplateVersion",
+        "ec2:CreateTags",
+        "ec2:DeleteLaunchTemplate",
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:DescribeLaunchTemplates",
+        "ec2:ModifyLaunchTemplate",
+        "eks:CreateAccessEntry",
+        "eks:CreateAddon",
+        "eks:CreateNodegroup",
+        "eks:DeleteAccessEntry",
+        "eks:DeleteAddon",
+        "eks:DeleteNodegroup",
+        "eks:DescribeAccessEntry",
+        "eks:DescribeAddon",
+        "eks:DescribeNodegroup",
+        "eks:TagResource",
+        "eks:UpdateAccessEntry",
+        "eks:UpdateAddon",
+        "eks:UpdateNodegroupConfig",
+        "eks:UpdateNodegroupVersion",
+        "iam:AttachRolePolicy",
+        "iam:CreateOpenIDConnectProvider",
+        "iam:CreateRole",
+        "iam:DeleteOpenIDConnectProvider",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetOpenIDConnectProvider",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagOpenIDConnectProvider",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateOpenIDConnectProviderThumbprint",
+        "iam:UpdateRole"
+      ],
+      "cost": [
+        {
+          "line": "the Pod Identity agent",
+          "unit": "EKS add-on",
+          "charge": "none",
+          "count": 1,
+          "derived": true,
+          "note": "EKS charges nothing for the add-on; it is a DaemonSet on nodes you are already paying for."
+        },
+        {
+          "line": "the IAM identity provider",
+          "unit": "OIDC provider",
+          "charge": "none",
+          "count": 1,
+          "derived": true,
+          "note": "IAM charges nothing for an OIDC provider."
+        },
+        {
+          "line": "the node's own settings",
+          "unit": "launch template",
+          "charge": "none",
+          "count": 1,
+          "derived": true,
+          "note": "EC2 charges nothing for a launch template."
+        },
+        {
+          "line": "the dedicated nodes and disks",
+          "unit": "node with disks",
+          "charge": "fixed",
+          "count": 2,
+          "derived": true
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "the cluster is refused",
+          "leaves": ["nothing - the cluster is read before this stack is planned, so a refusal strands nothing"],
+          "recovery": "The refusal names what it read and the command that changes it. Fix it and run the act again."
+        },
+        {
+          "when": "the launch fails after the node group has been created",
+          "leaves": [
+            "the IAM OIDC provider, when this stack created one, because every IRSA role in the cluster trusts it",
+            "the Pod Identity agent add-on, because other workloads on this cluster may already depend on it"
+          ],
+          "recovery": "Delete this stack and launch again; it will find both and finish without creating them. To remove them yourself: aws iam delete-open-id-connect-provider --open-id-connect-provider-arn <arn>, and aws eks delete-addon --cluster-name <cluster> --addon-name eks-pod-identity-agent. Warden runs neither."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your AWS organization",
+        "put anything of yours on the internet",
+        "read the contents of your buckets, your logs or your secrets",
+        "make a choice you cannot undo"
+      ]
+    },
+    {
+      "template": "edge",
+      "template_sha256": "b8a066ec3b0742151ec828ab7ece10727825e626ed51c2ebf25cd461d5ef19c3",
+      "creates": [
+        {
+          "type": "AWS::CertificateManager::Certificate",
+          "count": 1,
+          "note": "the certificate for both addresses, validated through DNS in the zone you named. Public certificates from AWS are free."
+        },
+        {
+          "type": "AWS::CloudWatch::Alarm",
+          "count": 5,
+          "note": "five: the console and the signing page each losing every healthy target or gaining an unhealthy one, and the certificate approaching expiry. The signer is healthy when the load balancer's own check of the function passes."
+        },
+        {
+          "type": "AWS::Cognito::UserPoolUser",
+          "count": 1,
+          "note": "the first person, at the e-mail you typed: the door account. Cognito mails it a temporary password, and the first sign-in sets a new one and enrols an authenticator app."
+        },
+        {
+          "type": "AWS::EC2::Route",
+          "count": 1,
+          "note": "the route out, through the internet gateway your VPC already has."
+        },
+        {
+          "type": "AWS::EC2::RouteTable",
+          "count": 1,
+          "note": "one route table for those two ranges."
+        },
+        {
+          "type": "AWS::EC2::SecurityGroup",
+          "count": 1,
+          "note": "one group in front of the load balancer, admitting 443 and the redirect on 80. The signer function has no network of its own to guard."
+        },
+        {
+          "type": "AWS::EC2::Subnet",
+          "count": 2,
+          "note": "two small private ranges inside the VPC you already have, for the load balancer and nothing else. They come out of the address space you gave, which is why the launch link asks you for two free ranges."
+        },
+        {
+          "type": "AWS::EC2::SubnetRouteTableAssociation",
+          "count": 2,
+          "note": "attaches that table to each of the two new ranges."
+        },
+        {
+          "type": "AWS::ElasticLoadBalancingV2::Listener",
+          "count": 2,
+          "note": "443, and a redirect on 80 so nobody reaches Warden in the clear."
+        },
+        {
+          "type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+          "count": 7,
+          "note": "routes for the console, signing page, sign-out and sign-in recovery. Everything else gets a 404."
+        },
+        {
+          "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+          "count": 1,
+          "note": "the front door. It is the only thing here the internet can reach, and it signs every person in before it forwards anything. Its verified post-create update enables deletion protection; the uninstall plan turns it off as one of its listed steps."
+        },
+        {
+          "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+          "count": 2,
+          "note": "one for the console, one for the signing page (the signer function)."
+        },
+        {
+          "type": "AWS::Events::Rule",
+          "count": 9,
+          "note": "the watchers on this front door: the load balancer, the firewall, the certificate, the security groups, the routes, the user pool, who registered an authenticator, and any change to the signer function."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 1,
+          "note": "one: the signer's, which may write its own log group and nothing else."
+        },
+        {
+          "type": "AWS::Lambda::Alias",
+          "count": 1,
+          "note": "live, the one name the load balancer calls the signer by, pointing at that version."
+        },
+        {
+          "type": "AWS::Lambda::Function",
+          "count": 1,
+          "note": "the signer: the page that shows a keeper every decision in words and asks their passkey to sign it, from this release's zip. It is the only function in this stack."
+        },
+        {
+          "type": "AWS::Lambda::Permission",
+          "count": 1,
+          "note": "lets the load balancer call the signer, and nothing else call it."
+        },
+        {
+          "type": "AWS::Lambda::Version",
+          "count": 1,
+          "note": "the signer's code as published from this release, which nothing can change afterwards."
+        },
+        {
+          "type": "AWS::Logs::LogGroup",
+          "count": 1,
+          "note": "two of them, for the signer and the firewall."
+        },
+        {
+          "type": "AWS::S3::Bucket",
+          "count": 1,
+          "note": "where the load balancer writes its access and connection logs."
+        },
+        {
+          "type": "AWS::S3::BucketPolicy",
+          "count": 1,
+          "note": "lets the load balancer write there, refuses anything unencrypted, and refuses deletes."
+        },
+        {
+          "type": "AWS::SNS::Subscription",
+          "count": 1,
+          "note": "the address the alerts reach. It delivers nothing until a human opens the mail and confirms it. The click is the control, not a chore."
+        },
+        {
+          "type": "AWS::SNS::Topic",
+          "count": 1,
+          "note": "the topic the change alerts go to."
+        },
+        {
+          "type": "AWS::SNS::TopicPolicy",
+          "count": 1,
+          "note": "the one statement that lets EventBridge and CloudWatch publish to it."
+        },
+        {
+          "type": "AWS::WAFv2::WebACLAssociation",
+          "count": 1,
+          "note": "attaches that firewall to the load balancer, and to the hosted sign-in page."
+        }
+      ],
+      "modifies": [
+        {
+          "type": "AWS::EC2::SecurityGroupIngress",
+          "count": 1,
+          "note": "one rule added to the console security group created by the Warden runtime, admitting port 8080 from the load balancer's group only, for the console. It is the single change here to something you already had."
+        },
+        {
+          "type": "AWS::Route53::RecordSet",
+          "count": 4,
+          "note": "four records in the zone you named: the two addresses, and a CAA record on each of them saying only Amazon may issue a certificate for that name. Nothing is written at the top of the zone."
+        }
+      ],
+      "retains": [
+        {
+          "type": "AWS::S3::Bucket",
+          "count": 1,
+          "note": "where the load balancer writes its access and connection logs."
+        },
+        {
+          "type": "AWS::WAFv2::WebACLAssociation",
+          "count": 1,
+          "note": "attaches that firewall to the load balancer, and to the hosted sign-in page."
+        }
+      ],
+      "actions": [
+        "acm:AddTagsToCertificate",
+        "acm:DeleteCertificate",
+        "acm:DescribeCertificate",
+        "acm:RequestCertificate",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:TagResource",
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminDeleteUser",
+        "cognito-idp:AdminGetUser",
+        "ec2:AssociateRouteTable",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateRoute",
+        "ec2:CreateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateSubnet",
+        "ec2:CreateTags",
+        "ec2:DeleteRoute",
+        "ec2:DeleteRouteTable",
+        "ec2:DeleteSecurityGroup",
+        "ec2:DeleteSubnet",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DisassociateRouteTable",
+        "ec2:RevokeSecurityGroupIngress",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:CreateListener",
+        "elasticloadbalancing:CreateLoadBalancer",
+        "elasticloadbalancing:CreateRule",
+        "elasticloadbalancing:CreateTargetGroup",
+        "elasticloadbalancing:DeleteListener",
+        "elasticloadbalancing:DeleteLoadBalancer",
+        "elasticloadbalancing:DeleteRule",
+        "elasticloadbalancing:DeleteTargetGroup",
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:DescribeLoadBalancerAttributes",
+        "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeRules",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:ModifyListener",
+        "elasticloadbalancing:ModifyLoadBalancerAttributes",
+        "elasticloadbalancing:ModifyRule",
+        "elasticloadbalancing:ModifyTargetGroupAttributes",
+        "elasticloadbalancing:RegisterTargets",
+        "elasticloadbalancing:SetSecurityGroups",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "iam:AttachRolePolicy",
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "lambda:AddPermission",
+        "lambda:CreateAlias",
+        "lambda:CreateFunction",
+        "lambda:DeleteAlias",
+        "lambda:DeleteFunction",
+        "lambda:DeleteFunctionCodeSigningConfig",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetAlias",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetPolicy",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionCodeSigningConfig",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:RemovePermission",
+        "lambda:TagResource",
+        "lambda:UpdateAlias",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "logs:AssociateKmsKey",
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:DescribeLogGroups",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "route53:ChangeResourceRecordSets",
+        "route53:GetChange",
+        "route53:ListResourceRecordSets",
+        "s3:CreateBucket",
+        "s3:DeleteBucket",
+        "s3:DeleteBucketPolicy",
+        "s3:GetBucketLocation",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketLogging",
+        "s3:PutBucketObjectLockConfiguration",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketTagging",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetSubscriptionAttributes",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe",
+        "sns:TagResource",
+        "sns:Unsubscribe",
+        "wafv2:AssociateWebACL",
+        "wafv2:DisassociateWebACL",
+        "wafv2:GetWebACLForResource"
+      ],
+      "cost": [
+        {
+          "line": "the front door",
+          "unit": "load balancer",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "Load balancer capacity usage is billed separately."
+        },
+        {
+          "line": "the alarms",
+          "unit": "alarm",
+          "charge": "fixed",
+          "count": 5,
+          "derived": true
+        },
+        {
+          "line": "sign-in",
+          "unit": "person who signs in during the month",
+          "charge": "usage",
+          "count": 0,
+          "derived": false,
+          "note": "Cognito Essentials bills per active user. The template cannot know the number of users."
+        },
+        {
+          "line": "the load balancer's own logs",
+          "unit": "bucket",
+          "charge": "usage",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for data retained in the bucket. Set a lifecycle rule if traffic warrants it."
+        },
+        {
+          "line": "the signer log group",
+          "unit": "log group",
+          "charge": "usage",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for log ingestion and retention, including blocked requests."
+        },
+        {
+          "line": "the certificate, the DNS records, the alert topic and the signer function",
+          "unit": "item",
+          "charge": "usage",
+          "count": 0,
+          "derived": false,
+          "note": "AWS public certificates are free. DNS and Lambda usage are billed separately."
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [
+        "The signing page's address becomes permanent at the first decision anybody signs. Changing it afterwards stops every decision already recorded from applying, for good, which is why the parameter that changes it is spelled out rather than merely typed."
+      ],
+      "failure": [
+        {
+          "when": "it reports CREATE_FAILED and rolls back",
+          "leaves": [
+            "the load balancer's log bucket, which is kept rather than removed",
+            "the user pool, when it was created before the failure, which is kept rather than removed"
+          ],
+          "recovery": "Read the first failure in the events rather than the last. `warden setup` read the zone, its delegation and the cluster network before this card, so a failure here is usually a range taken since, a name already taken, or a delegation that stopped answering. Run the act again: setup shows what the failed create kept, removes the user pool and the log bucket when it can prove they are this create's and unused, and deletes the empty stack. Its load balancer is created with deletion protection off so rollback can remove it."
+        },
+        {
+          "when": "it reaches ROLLBACK_COMPLETE or ROLLBACK_FAILED",
+          "leaves": ["the stack itself, in a state that cannot be relaunched under the same name"],
+          "recovery": "Check the recorded create and retained resources, then retry the failed create through setup."
+        }
+      ],
+      "blockers": [
+        {
+          "resource": "Alb",
+          "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+          "why": "CloudFormation enables deletion protection after creation and must turn it off before deletion.",
+          "at_create": false,
+          "once_finished": true,
+          "retained": false,
+          "fills": "ALB_ARN",
+          "find": [
+            "aws cloudformation describe-stack-resources --region ${REGION} --stack-name ${STACK_NAME} \\",
+            "  --logical-resource-id Alb --query 'StackResources[0].PhysicalResourceId' --output text"
+          ],
+          "command": ["warden uninstall"],
+          "note": "The removal checks the recorded load balancer and firewall, changes only deletion protection through the stack, and reads it back."
+        }
+      ],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "delete anything"
+      ]
+    },
+    {
+      "template": "hub",
+      "template_sha256": "7d3bc8d608a7cb62ed378fb37d6d6405d451223ba9b616853db53a6f077fafef",
+      "creates": [
+        {
+          "type": "AWS::AccessAnalyzer::Analyzer",
+          "count": 1,
+          "note": "an unused-access analyzer, only if you ask for one and you do not already have one. This is the line most likely to cost real money, and it is priced per IAM role and user in the account."
+        },
+        {
+          "type": "AWS::CloudWatch::Alarm",
+          "count": 22,
+          "note": "the alarms, including the dead-man alarms that fire when Warden stops running (the log profile's only when that profile is on). Silence is the failure mode this product most has to notice about itself."
+        },
+        {
+          "type": "AWS::CloudWatch::Dashboard",
+          "count": 1,
+          "note": "a dashboard, wardensec-health, that answers \"is anything running at all\" when the console is the thing that is down. It shows run counts, coverage and the alarms, never what a run found, and you can leave it out."
+        },
+        {
+          "type": "AWS::EC2::SecurityGroup",
+          "count": 2,
+          "note": "one group for the private endpoints, admitting the cluster and nothing else, and one for the checks function, which admits nothing and lets it reach HTTPS and the two public DNS resolvers."
+        },
+        {
+          "type": "AWS::EC2::VPCEndpoint",
+          "kind": "Gateway",
+          "count": 1,
+          "note": "the S3 route, made only on route tables whose subnets held nothing but Warden's own nodes, functions and endpoints when setup read them, and otherwise not made at all, so Warden reuses the S3 path your VPC already gives its nodes. Its policy limits Warden's own roles and leaves every other caller your estate signs for as no route would; an unsigned request through it reaches only AWS's own regional buckets. It is a route table entry rather than a network interface, and is free."
+        },
+        {
+          "type": "AWS::EC2::VPCEndpoint",
+          "kind": "Interface",
+          "count": 18,
+          "note": "private routes to the AWS APIs Warden uses. EKS setup uses the shared VPC's existing endpoints and policies. The optional Bedrock endpoint leaves private DNS off."
+        },
+        {
+          "type": "AWS::Events::Rule",
+          "count": 34,
+          "note": "this account's forwarders to the trail bus (ten management reads only when selected); the trail-bus rules that fill the lane queues; watchers on what this stack created (on EKS the Pod Identity associations, on ECS its tasks and roles, the secrets' policies, the endpoints, the authority bucket's configuration, the notary function, code signing); and on the install itself: the Warden stacks, the release store, the cluster's access entries, its audit log's filters and the gate's functions. If somebody other than the deploy role changes one, the pager rings, and every installer session is announced. Three more watch the trail bus and page at the call: every StackSet call in this account, anyone but CloudFormation assuming its StackSets administration role, and anyone but the install gate or retire operating a Warden stack. One more is a schedule, not a watcher: every five minutes it asks the notary to copy any record a keeper dropped in the Witness's mailbox into the authority ledger."
+        },
+        {
+          "type": "AWS::IAM::ManagedPolicy",
+          "count": 6,
+          "note": "the read ceiling, the three denies and the scanner's read grants, its ledger reads among them (the ledger key through CloudWatch Logs, the undo ledger's versions), and, once the release names the notary's code, the notary's own ceiling, once it names the checks function's code, that function's own ceiling, and, once you choose models for the agents, the model-invoke role's ceiling, and the forward role's ceiling, which puts events on the trail bus and does nothing else. When Warden runs on ECS, one more lets its tasks read the start config the install service wrote for them, and nothing else of the release store. They are the shape of what Warden may ever do in this account. Where there is an organization, its guard policy pins them by name so nobody widens one quietly; a single account has no organization policy that can bind them, and the install says so rather than pretending otherwise."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 14,
+          "note": "the scanner's own role, this account's spoke role that only the scanner may assume, the roles that read the two secrets, the role that validates a release, and, if you asked for the console, the console's. The scanner writes exports to its spool. With a separate grant and a signed target for each destination, it can also send findings to the hub account's default Security Hub product or default EventBridge bus. The console's role may hand a record to the authority's notary, which keeps it only if it is valid. The notary's role is the one writer of authority records, and it can write nothing else. Fixed rules run by default. Each signed investigation lane uses a revision-specific role and private Bedrock endpoint. Model findings are advisory. The checks function's role reads what the console's Check buttons ask about and writes its own claim markers. It has no model-invocation grant. The forward role lets EventBridge carry this account's own CloudTrail writes onto the trail bus."
+        },
+        {
+          "type": "AWS::Lambda::Alias",
+          "count": 4,
+          "note": "the name callers reach each function by, pointed at that version."
+        },
+        {
+          "type": "AWS::Lambda::CodeSigningConfig",
+          "count": 1,
+          "note": "the rule Defend's verifier carries: Lambda refuses any code for it that this profile did not sign."
+        },
+        {
+          "type": "AWS::Lambda::Function",
+          "count": 4,
+          "note": "the authority notary, from this release's zip: it writes a keeper's signed record into the authority bucket only if the record would be accepted, and refuses everything else. It runs one call at a time. And the checks function behind the console's Check buttons: it takes one check name and only reads, at most once a minute per check. And, once the release names its code, the advisory fetch function, outside any VPC: it reads the signed advisory feed from wardensec.ai/feed, and only from there, and writes what verifies to its own bucket, at the cadence your policy chose."
+        },
+        {
+          "type": "AWS::Lambda::Permission",
+          "count": 7,
+          "note": "who may hand the notary a record: the operator role, the console's role if you asked for the console, and the five-minute schedule; the console's role may run a check."
+        },
+        {
+          "type": "AWS::Lambda::Version",
+          "count": 3,
+          "note": "the notary's and the checks function's code as published, which cannot change once it is."
+        },
+        {
+          "type": "AWS::Logs::LogGroup",
+          "count": 5,
+          "note": "the decision ledger, kept for 400 days, the DNS query log, and the notary's and the checks function's own logs."
+        },
+        {
+          "type": "AWS::Logs::MetricFilter",
+          "count": 18,
+          "note": "the patterns that turn a line in a log into a number an alarm can watch, and, when your cluster sends its audit log, four on that log: who changed Warden's admission objects or its namespace, and whether the log is still arriving."
+        },
+        {
+          "type": "AWS::S3::Bucket",
+          "count": 6,
+          "note": "where the findings live, and where the keepers' authority records live, both with Object Lock on. Once written, a finding or a record cannot be altered or removed until its retention passes - by Warden, by you, or by anyone who takes this account. A third bucket, the spool, holds run tails and anything Warden exports, with no lock: each prefix expires after the days you chose, and nobody can delete from it sooner. A fourth holds Defend's verifier code as your account's own signing profile signed it."
+        },
+        {
+          "type": "AWS::S3::BucketPolicy",
+          "count": 6,
+          "note": "the statements that keep every principal but Warden out of those buckets, keep Warden out of everything else, and let only the notary write an authority record, once, with no lock or key of its own. A run's records are written once, and no one, you included, can hide one by deleting it. If you name a Witness account, the Witness may add its own checkpoints and nothing else. The checks function may add its own claim markers, once each, and nothing else. The spool is written once, by the scanner alone, and each of its readers reads only its own prefix."
+        },
+        {
+          "type": "AWS::SNS::Subscription",
+          "count": 15,
+          "note": "the addresses the pager and the notices reach. Nothing is delivered until a human opens the mail and confirms it."
+        },
+        {
+          "type": "AWS::SNS::Topic",
+          "count": 1,
+          "note": "the pager topic for this region, and the notice topic, which carries what can wait for the next working day."
+        },
+        {
+          "type": "AWS::SNS::TopicPolicy",
+          "count": 1,
+          "note": "the one statement on each topic that lets AWS publish to it: CloudWatch and EventBridge to the pager, CloudWatch alone to the notices."
+        },
+        {
+          "type": "AWS::SQS::Queue",
+          "count": 2,
+          "note": "the two lane queues the scanner drains every few minutes, encrypted and kept four days: one for every event, and a priority one for the closed list of names that matter most, drained first."
+        },
+        {
+          "type": "AWS::SQS::QueuePolicy",
+          "count": 2,
+          "note": "only the trail bus's own rule may send to each lane queue, and only the scanner may take a message off it."
+        },
+        {
+          "type": "AWS::SecretsManager::ResourcePolicy",
+          "count": 4,
+          "note": "the statement on each secret that names the one role allowed to read it and denies every other principal, including this account's own administrator."
+        },
+        {
+          "type": "AWS::SecretsManager::Secret",
+          "count": 4,
+          "note": "four secrets: the scanner's fingerprint key and the people key, which AWS generates here and nobody is shown; the decoys' identifiers, which warden embers create writes; and the push step's staged values, which only the install gate writes. CloudFormation never carries a value."
+        },
+        {
+          "type": "AWS::Signer::SigningProfile",
+          "count": 1,
+          "note": "a code-signing profile in your own account. Setup signs Defend's verifier code with it after checking that code against the signed release; no vendor account is trusted to sign anything."
+        }
+      ],
+      "modifies": [],
+      "retains": [
+        {
+          "type": "AWS::Logs::LogGroup",
+          "count": 1,
+          "note": "the decision ledger, kept for 400 days, the DNS query log, and the notary's and the checks function's own logs."
+        },
+        {
+          "type": "AWS::S3::Bucket",
+          "count": 6,
+          "note": "where the findings live, and where the keepers' authority records live, both with Object Lock on. Once written, a finding or a record cannot be altered or removed until its retention passes - by Warden, by you, or by anyone who takes this account. A third bucket, the spool, holds run tails and anything Warden exports, with no lock: each prefix expires after the days you chose, and nobody can delete from it sooner. A fourth holds Defend's verifier code as your account's own signing profile signed it."
+        }
+      ],
+      "actions": [
+        "access-analyzer:CreateAnalyzer",
+        "access-analyzer:DeleteAnalyzer",
+        "access-analyzer:GetAnalyzer",
+        "access-analyzer:TagResource",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:DeleteDashboards",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:GetDashboard",
+        "cloudwatch:PutDashboard",
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:TagResource",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateTags",
+        "ec2:CreateVpcEndpoint",
+        "ec2:DeleteSecurityGroup",
+        "ec2:DeleteVpcEndpoints",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:ModifyVpcEndpoint",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "iam:AttachRolePolicy",
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:CreateRole",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListPolicyVersions",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagPolicy",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "lambda:AddPermission",
+        "lambda:CreateAlias",
+        "lambda:CreateCodeSigningConfig",
+        "lambda:CreateFunction",
+        "lambda:DeleteAlias",
+        "lambda:DeleteCodeSigningConfig",
+        "lambda:DeleteFunction",
+        "lambda:DeleteFunctionCodeSigningConfig",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetAlias",
+        "lambda:GetCodeSigningConfig",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetPolicy",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionCodeSigningConfig",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:RemovePermission",
+        "lambda:TagResource",
+        "lambda:UpdateAlias",
+        "lambda:UpdateCodeSigningConfig",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "logs:AssociateKmsKey",
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:DeleteMetricFilter",
+        "logs:DescribeLogGroups",
+        "logs:DescribeMetricFilters",
+        "logs:PutMetricFilter",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "s3:CreateBucket",
+        "s3:DeleteBucket",
+        "s3:DeleteBucketPolicy",
+        "s3:GetBucketLocation",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketLogging",
+        "s3:PutBucketObjectLockConfiguration",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketTagging",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "secretsmanager:CreateSecret",
+        "secretsmanager:DeleteResourcePolicy",
+        "secretsmanager:DeleteSecret",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:GetResourcePolicy",
+        "secretsmanager:PutResourcePolicy",
+        "secretsmanager:TagResource",
+        "secretsmanager:UpdateSecret",
+        "signer:CancelSigningProfile",
+        "signer:GetSigningProfile",
+        "signer:PutSigningProfile",
+        "signer:TagResource",
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetSubscriptionAttributes",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe",
+        "sns:TagResource",
+        "sns:Unsubscribe",
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue"
+      ],
+      "cost": [
+        {
+          "line": "private routes to the AWS APIs",
+          "unit": "interface endpoint in two zones",
+          "charge": "fixed",
+          "count": 16,
+          "derived": true,
+          "note": "Endpoints span two zones. The IAM, Organizations and Account endpoints exist only in the global Region. Data is billed separately."
+        },
+        {
+          "line": "the S3 route",
+          "unit": "gateway endpoint",
+          "charge": "none",
+          "count": 1,
+          "derived": true,
+          "note": "Gateway endpoints are free."
+        },
+        {
+          "line": "the four secrets",
+          "unit": "secret",
+          "charge": "fixed",
+          "count": 4,
+          "derived": true,
+          "note": "AWS bills for each secret and for API calls."
+        },
+        {
+          "line": "the alarms",
+          "unit": "alarm",
+          "charge": "fixed",
+          "count": 22,
+          "derived": true
+        },
+        {
+          "line": "the health dashboard",
+          "unit": "dashboard",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "The first three dashboards in an account are free. Set CreateDashboard to false to omit this one."
+        },
+        {
+          "line": "what the log patterns publish",
+          "unit": "custom metric",
+          "charge": "fixed",
+          "count": 18,
+          "derived": true,
+          "note": "A metric filter is free; the metric it publishes is not. Four of them, and four of the alarms, exist only when your cluster sends its audit log."
+        },
+        {
+          "line": "the health verdict read metric",
+          "unit": "custom metric",
+          "charge": "fixed",
+          "count": 1,
+          "derived": false
+        },
+        {
+          "line": "findings and authority storage",
+          "unit": "bucket",
+          "charge": "usage",
+          "count": 6,
+          "derived": true,
+          "note": "AWS bills for stored data until retention expires. Authority records are kept ten years."
+        },
+        {
+          "line": "the advisory fetch function",
+          "unit": "month, at most",
+          "charge": "fixed",
+          "count": 1,
+          "derived": false,
+          "note": "About 3,000 short runs a month on the live schedule and under a gigabyte kept in its bucket, most of it the weekly snapshot. Fetching hourly, daily or on request costs less."
+        },
+        {
+          "line": "unused-access analysis",
+          "unit": "IAM role or user in this account, per month",
+          "charge": "usage",
+          "count": 0,
+          "derived": false,
+          "note": "Setup measures from your own account how many roles and users the analyzer bills for. Leave it off if you already have an analyzer."
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [
+        "The retention you choose for the findings bucket is Object Lock in COMPLIANCE mode. Nobody can shorten a retain-until date afterwards: not this stack's deploy role, not this account's root user, not AWS Support. You pay to store every byte for the whole window. Choosing 400 days is choosing to store 400 days.",
+        "The authority bucket keeps every authority record for ten years in COMPLIANCE mode, and nothing can shorten that. Records are small and each one costs a keeper's touch, so the bill is small, but the bucket itself cannot be deleted while it holds a record, and its name, with this generation in it, stays taken.",
+        "If this account is your organization's management account, that cannot be undone either. This account manages your organization, and no service control policy can ever bind it, so the organization's guard is absent here, as it is in a single account with no organization. Warden reports a scanner role in the management account as a finding for as long as it runs."
+      ],
+      "failure": [
+        {
+          "when": "it reports CREATE_FAILED and rolls back",
+          "leaves": [
+            "the secrets wardensec/<InstallId>/scanner, people-key, embers and push-staged, each in its recovery window",
+            "two customer-managed keys scheduled for deletion, which bill nothing while they wait"
+          ],
+          "recovery": "Read the first failure in the stack's events, not the last - the last is usually a consequence. The rollback deletes the buckets, the log group and the key aliases this create made, since they are kept only once a create has finished. The InstallId never changes, so a relaunch takes the same secret names: delete each one left in its recovery window first, with aws secretsmanager delete-secret --secret-id wardensec/<InstallId>/<name> --force-delete-without-recovery, then delete this stack and relaunch."
+        },
+        {
+          "when": "a second relaunch fails with \"already exists\" on a private endpoint",
+          "leaves": [
+            "a second endpoint for the same service, available, billed hourly, and outside the id list the guard policy pins"
+          ],
+          "recovery": "Endpoints have no unique name, so a re-run makes a second one rather than refusing. Read the endpoints in the VPC, pass the existing ids in, and relaunch."
+        },
+        {
+          "when": "a relaunch soon after a rollback fails with \"private-dns-enabled cannot be set because there is already a conflicting DNS domain\" on several endpoints at once",
+          "leaves": ["nothing new, but the same kept resources as any rollback"],
+          "recovery": "Nothing is wrong with the values. An interface endpoint holds the private DNS name for its service inside the VPC, and AWS releases that reservation some minutes AFTER the endpoint itself stops being returned by DescribeVpcEndpoints - so a relaunch that starts the moment the old endpoints disappear claims names that are not free yet. Wait until no endpoint in the VPC is in a state other than available, then wait about another ten minutes, then relaunch. A real install lost six attempts to this before measuring it."
+        }
+      ],
+      "blockers": [
+        {
+          "resource": "AuthorityBucket",
+          "type": "AWS::S3::Bucket",
+          "why": "a bucket with Object Lock refuses to delete an object that is still under its retain-until date, and a bucket with objects in it refuses its own delete",
+          "at_create": true,
+          "once_finished": true,
+          "retained": true,
+          "fills": "BUCKET",
+          "find": [
+            "aws cloudformation describe-stack-resources --region ${REGION} --stack-name ${STACK_NAME} \\",
+            "  --logical-resource-id AuthorityBucket --query 'StackResources[0].PhysicalResourceId' --output text"
+          ],
+          "command": [
+            "# nothing clears a COMPLIANCE retain-until date. Keep the bucket until the last object's date passes."
+          ],
+          "note": "This template's retention is COMPLIANCE mode, which nobody can shorten: not the deploy role, not account root, not AWS Support. Warden will not run any of this."
+        },
+        {
+          "resource": "StateBucket",
+          "type": "AWS::S3::Bucket",
+          "why": "a bucket with Object Lock refuses to delete an object that is still under its retain-until date, and a bucket with objects in it refuses its own delete",
+          "at_create": true,
+          "once_finished": true,
+          "retained": true,
+          "fills": "BUCKET",
+          "find": [
+            "aws cloudformation describe-stack-resources --region ${REGION} --stack-name ${STACK_NAME} \\",
+            "  --logical-resource-id StateBucket --query 'StackResources[0].PhysicalResourceId' --output text"
+          ],
+          "command": [
+            "# nothing clears a COMPLIANCE retain-until date. Keep the bucket until the last object's date passes."
+          ],
+          "note": "This template's retention is COMPLIANCE mode, which nobody can shorten: not the deploy role, not account root, not AWS Support. Warden will not run any of this."
+        }
+      ],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "put anything of yours on the internet"
+      ]
+    },
+    {
+      "template": "hub-global",
+      "template_sha256": "5e8e4ee06101f4fec464a26db041307892f8e78f7700f1e1cf43fc1e64aa48e9",
+      "creates": [
+        {
+          "type": "AWS::Events::Rule",
+          "count": 10,
+          "note": "the watchers: on the hub, spoke, notary and console roles, the StackSets administration role, the four Warden policies and this account's trail forwarders, and, once you give it zone ids, on changes to the console's DNS records, the zone's deletion and a transfer of the domain. IAM writes and console sign-ins go to the hub trail bus when it is in another Region. A same-account forwarding rule can also deliver the selected CloudTrail management reads to a hub in another Region after signed opt-in."
+        },
+        {
+          "type": "AWS::SNS::Subscription",
+          "count": 1,
+          "note": "the address the alerts go to. It does not page anybody until a human opens the mail and confirms it; an unconfirmed subscription is a pager that never rings."
+        },
+        {
+          "type": "AWS::SNS::Topic",
+          "count": 1,
+          "note": "one alert topic, in the region IAM records its events in, so a change to who Warden is pages somebody."
+        },
+        {
+          "type": "AWS::SNS::TopicPolicy",
+          "count": 1,
+          "note": "the one statement that lets EventBridge publish to that topic, and nothing else."
+        }
+      ],
+      "modifies": [],
+      "retains": [],
+      "actions": [
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetSubscriptionAttributes",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe",
+        "sns:TagResource",
+        "sns:Unsubscribe"
+      ],
+      "cost": [
+        {
+          "line": "change alerts",
+          "unit": "EventBridge rule",
+          "charge": "usage",
+          "count": 10,
+          "derived": true,
+          "note": "The alerts fire on identity or DNS changes. The e-mail they send is free below 1,000 a month. Setup stages the selected management-read route off. Review event delivery, queue and retention costs before opting in."
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "it reports CREATE_FAILED",
+          "leaves": ["nothing - no resource here is retained"],
+          "recovery": "Every resource is gated on the region, so the commonest failure is no failure at all: launched outside the global region this stack creates nothing and succeeds. Delete it, then relaunch in the global region."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "delete anything",
+        "put anything of yours on the internet",
+        "read the contents of your buckets, your logs or your secrets",
+        "leave anything behind when you delete this stack",
+        "make a choice you cannot undo",
+        "create anything that costs money"
+      ]
+    },
+    {
+      "template": "member",
+      "template_sha256": "acd73300c7669cac68f43f503e14175bd4ade2d7a5fe157081d890340ceb69ab",
+      "creates": [
+        {
+          "type": "AWS::Events::Rule",
+          "count": 5,
+          "note": "in every region, the forwarder that sends this account's CloudTrail write events to the hub's event bus, and a second, tiny rule that sends only edits of Warden's own rules and trail stops, so editing one rule is reported by the other. If you turn on the recon rule, a third sends ten named read calls."
+        },
+        {
+          "type": "AWS::IAM::ManagedPolicy",
+          "count": 6,
+          "note": "the read ceiling and the three denies, under the names the organization's guard policy pins. In the hub account these four already exist and this stack attaches them instead of making a second copy."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 3,
+          "note": "one role this account's own admin can see, which only the hub's scanner role may assume, and only with the principal tag and a source identity. It reads; it writes nothing anywhere. And the forward role, which EventBridge alone may use, from this account alone, to put events on the hub's bus and nowhere else."
+        }
+      ],
+      "modifies": [],
+      "retains": [],
+      "actions": [
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "iam:AttachRolePolicy",
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:CreateRole",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListPolicyVersions",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagPolicy",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole"
+      ],
+      "cost": [
+        {
+          "line": "the role and its four policies",
+          "unit": "IAM role",
+          "charge": "none",
+          "count": 3,
+          "derived": true,
+          "note": "IAM costs nothing."
+        },
+        {
+          "line": "the forwarder rules",
+          "unit": "EventBridge rule",
+          "charge": "usage",
+          "count": 5,
+          "derived": true,
+          "note": "EventBridge bills each event delivered to another account. The install card uses this account's event count."
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "the StackSet reports this account FAILED or OUTDATED",
+          "leaves": ["nothing - every resource here is created and deleted together, and none is retained"],
+          "recovery": "Read the instance's own status message for this account; it names the reason. The usual two are a missing execution role in the target account and a name already taken by an earlier attempt. Fix the reason and retry the instance; nothing has to be cleaned up first."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "put anything of yours on the internet",
+        "leave anything behind when you delete this stack",
+        "make a choice you cannot undo",
+        "create anything that costs money"
+      ]
+    },
+    {
+      "template": "defend",
+      "template_sha256": "4928bdab31ec401e6c11a06246d2d2dbcad85c86d46ae1ec27660b24619df623",
+      "creates": [
+        {
+          "type": "AWS::CloudWatch::Alarm",
+          "count": 7,
+          "note": "Seven alarms to your pager. wardensec-defend-deadman reports no healthy tick for five minutes, wardensec-defend-invocations reports too few invocations, and wardensec-defend-errors reports an invocation error. wardensec-defend-intake-backlog and wardensec-defend-orders-stalled report an oldest event over fifteen minutes in the intake queue or either order queue, respectively. wardensec-defend-orders-wakes reports more than 600 standing-order events in an hour. wardensec-defend-creator-history reports a gap in IAM creation-history generation health."
+        },
+        {
+          "type": "AWS::EC2::EIP",
+          "count": 1,
+          "note": "the NAT gateway's one public address. Every Defend action session is refused from anywhere else."
+        },
+        {
+          "type": "AWS::EC2::InternetGateway",
+          "count": 1,
+          "note": "the enclave's own internet gateway, used only by the NAT gateway."
+        },
+        {
+          "type": "AWS::EC2::NatGateway",
+          "count": 1,
+          "note": "the enclave's one way out, so the verifier reaches AWS from one known address."
+        },
+        {
+          "type": "AWS::EC2::Route",
+          "count": 10,
+          "note": "the enclave's default routes and, on EKS, its routes to your cluster's control-plane subnets and nowhere else in your VPC, and the matching return routes added to the control-plane subnets' route tables, to the enclave's private half only."
+        },
+        {
+          "type": "AWS::EC2::RouteTable",
+          "count": 2,
+          "note": "the enclave's private and public route tables."
+        },
+        {
+          "type": "AWS::EC2::SecurityGroup",
+          "count": 2,
+          "note": "the verifier's security group and the STS endpoint's, which admits only the verifier on 443."
+        },
+        {
+          "type": "AWS::EC2::Subnet",
+          "count": 3,
+          "note": "two private subnets for the verifier, the first also holding its STS endpoint, and one public subnet for the NAT gateway. None gives out public addresses."
+        },
+        {
+          "type": "AWS::EC2::SubnetRouteTableAssociation",
+          "count": 3,
+          "note": "ties each enclave subnet to its route table."
+        },
+        {
+          "type": "AWS::EC2::VPC",
+          "count": 1,
+          "note": "the enclave, a /24 network nothing else uses, so the verifier's credentials are worthless anywhere else."
+        },
+        {
+          "type": "AWS::EC2::VPCEndpoint",
+          "kind": "Gateway",
+          "count": 1,
+          "note": "an S3 endpoint that admits only the verifier, and only to your state and authority buckets."
+        },
+        {
+          "type": "AWS::EC2::VPCEndpoint",
+          "kind": "Interface",
+          "count": 1,
+          "note": "an STS endpoint with private DNS off, which admits only the verifier and only to assume the two Defend roles."
+        },
+        {
+          "type": "AWS::EC2::VPCGatewayAttachment",
+          "count": 1,
+          "note": "attaches that internet gateway to the enclave."
+        },
+        {
+          "type": "AWS::EC2::VPCPeeringConnection",
+          "count": 1,
+          "note": "on EKS, a peering connection to your cluster's VPC, so the verifier reaches the control plane privately. It is routed to the control-plane subnets and nothing else."
+        },
+        {
+          "type": "AWS::Events::Rule",
+          "count": 11,
+          "note": "the one-minute sweep that wakes the verifier, the rule that fills its trail queue from the hub's trail bus, the two rules that route the standing orders' fast-path events to its two order queues (named events, which also wake the standing orders' function and the intake, and any write), the rule that copies every lane event into the verifier's own intake queue, wardensec-watch-defend, which pages on any change to the verifier, its rules or the enclave, wardensec-defend-watch-confirm, which pages on any write to the confirm key, its alias or its topic, wardensec-defend-acted-page, on the hub's trail bus, which pages on every write a Defend session makes in an account of Defend's signed scope, from any Region, as each account's forwarder carries it there, and wardensec-defend-watch-spoke, on the same bus, which pages on any change to an account's fence writer and on any new version of the fixed policies Defend attaches."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 1,
+          "note": "Wardensec-Defend-Verifier, trusted by Lambda for this one function. It changes nothing in your estate itself: it reads its inputs, writes defend/ in your state bucket, echoes its ledger, pages, makes and mails the confirmation words and assumes the two Defend roles, and every call it makes must come from the enclave."
+        },
+        {
+          "type": "AWS::Lambda::Alias",
+          "count": 4,
+          "note": "live, the one name every wake source invokes."
+        },
+        {
+          "type": "AWS::Lambda::EventInvokeConfig",
+          "count": 1,
+          "note": "the standing orders' function's delivery: a wake is never retried and is dropped after 60 seconds, so a flood of events never queues hours of runs."
+        },
+        {
+          "type": "AWS::Lambda::Function",
+          "count": 4,
+          "note": "the verifier, from this release's zip, in the enclave, with a pinned runtime. It acts only on a signed decision the authority kernel accepts, and reverts what it did when the decision's box ends. The same zip also runs as its intake, its plan builder and the standing orders' function, which judges an order's events as they arrive and acts only inside an order a person signed."
+        },
+        {
+          "type": "AWS::Lambda::Permission",
+          "count": 7,
+          "note": "lets your state bucket, the one-minute sweep, the trail rule and the order rule invoke the live aliases, and nothing else."
+        },
+        {
+          "type": "AWS::Lambda::Version",
+          "count": 4,
+          "note": "the verifier's published version, which AWS publishes only if the code hashes to the adopted release's digest, so a zip swapped in the bucket never runs."
+        },
+        {
+          "type": "AWS::Logs::LogGroup",
+          "count": 5,
+          "note": "the verifier's own log, and /wardensec/ledger-defend, the echo of its undo ledger, each kept 400 days."
+        },
+        {
+          "type": "AWS::Logs::MetricFilter",
+          "count": 10,
+          "note": "the verifier's healthy tick and six counts for the dashboard, read from its ledger echo."
+        },
+        {
+          "type": "AWS::SNS::Topic",
+          "count": 1,
+          "note": "wardensec-defend-confirm, the confirmation mail's only topic. Its subscribers are each keeper's confirmation address, by e-mail only, so no shared room ever receives the words."
+        },
+        {
+          "type": "AWS::SNS::TopicPolicy",
+          "count": 1,
+          "note": "only the verifier publishes to the confirm topic, and only Wardensec-Deploy subscribes or changes it."
+        },
+        {
+          "type": "AWS::SQS::Queue",
+          "count": 4,
+          "note": "the verifier's trail queue and its two order queues, each encrypted, keeping a message one hour; and its intake queue, encrypted, keeping a message four days, from which the verifier keeps its own index of every event the lane should have seen."
+        },
+        {
+          "type": "AWS::SQS::QueuePolicy",
+          "count": 4,
+          "note": "only its rule sends to each queue, and only the verifier reads any of them."
+        }
+      ],
+      "modifies": [],
+      "retains": [],
+      "actions": [
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:TagResource",
+        "ec2:AcceptVpcPeeringConnection",
+        "ec2:AllocateAddress",
+        "ec2:AssociateRouteTable",
+        "ec2:AttachInternetGateway",
+        "ec2:CreateInternetGateway",
+        "ec2:CreateNatGateway",
+        "ec2:CreateRoute",
+        "ec2:CreateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateSubnet",
+        "ec2:CreateTags",
+        "ec2:CreateVpc",
+        "ec2:CreateVpcEndpoint",
+        "ec2:CreateVpcPeeringConnection",
+        "ec2:DeleteInternetGateway",
+        "ec2:DeleteNatGateway",
+        "ec2:DeleteRoute",
+        "ec2:DeleteRouteTable",
+        "ec2:DeleteSecurityGroup",
+        "ec2:DeleteSubnet",
+        "ec2:DeleteVpc",
+        "ec2:DeleteVpcEndpoints",
+        "ec2:DeleteVpcPeeringConnection",
+        "ec2:DescribeAddresses",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeNatGateways",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcAttribute",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeVpcPeeringConnections",
+        "ec2:DescribeVpcs",
+        "ec2:DetachInternetGateway",
+        "ec2:DisassociateRouteTable",
+        "ec2:ModifyVpcAttribute",
+        "ec2:ModifyVpcEndpoint",
+        "ec2:ReleaseAddress",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "iam:AttachRolePolicy",
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "lambda:AddPermission",
+        "lambda:CreateAlias",
+        "lambda:CreateFunction",
+        "lambda:DeleteAlias",
+        "lambda:DeleteFunction",
+        "lambda:DeleteFunctionCodeSigningConfig",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:DeleteFunctionEventInvokeConfig",
+        "lambda:GetAlias",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionEventInvokeConfig",
+        "lambda:GetPolicy",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionCodeSigningConfig",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutFunctionEventInvokeConfig",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:RemovePermission",
+        "lambda:TagResource",
+        "lambda:UpdateAlias",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:UpdateFunctionEventInvokeConfig",
+        "logs:AssociateKmsKey",
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:DeleteMetricFilter",
+        "logs:DescribeLogGroups",
+        "logs:DescribeMetricFilters",
+        "logs:PutMetricFilter",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:TagResource",
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue"
+      ],
+      "cost": [
+        {
+          "line": "the NAT gateway",
+          "unit": "NAT gateway hour",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for gateway hours and data processed."
+        },
+        {
+          "line": "the STS endpoint",
+          "unit": "interface endpoint in one zone",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for endpoint hours in the NAT gateway's zone and for data processed."
+        },
+        {
+          "line": "the NAT's public address",
+          "unit": "public IPv4 address hour",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for each hour the address is allocated."
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "the create fails, including peering on EKS",
+          "leaves": [
+            "the stack in ROLLBACK_COMPLETE",
+            "ConfirmKey, the Defend confirmation key, if it was created. It stays pending deletion until the deletion date shown in AWS KMS, normally 30 days after rollback schedules its deletion."
+          ],
+          "recovery": "delete the stack as the gate's refusal names; the gate's next ring creates it again."
+        },
+        {
+          "when": "the verifier's version is refused because the zip in the release bucket does not hash to the adopted digest",
+          "leaves": [
+            "The stack rolls back. If it created ConfirmKey, the key stays pending deletion until the date shown in AWS KMS."
+          ],
+          "recovery": "republish the release's verifier zip, or adopt the release whose zip is in the bucket, then run A17 again."
+        },
+        {
+          "when": "a delete leaves Wardensec-Defend-DenyAll or its boundary attached to a contained identity",
+          "leaves": ["the stack in DELETE_FAILED", "with the attached policy kept so the containment holds"],
+          "recovery": "undo the live act from the console, then delete the stack again."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "put anything of yours on the internet",
+        "leave anything behind when you delete this stack",
+        "make a choice you cannot undo"
+      ]
+    },
+    {
+      "template": "member-defend",
+      "template_sha256": "a4cc862f26ed7e3ab3782fa671480ca842f3e822b1f9ef5bbcbaf65855286426",
+      "creates": [
+        {
+          "type": "AWS::CloudFormation::WaitConditionHandle",
+          "count": 1,
+          "note": "an empty placeholder in a Region that holds nothing else of Defend's (outside the global region, an account Defend is off in), since a stack must hold one resource. It holds nothing and costs nothing."
+        },
+        {
+          "type": "AWS::IAM::ManagedPolicy",
+          "count": 11,
+          "note": "the act role's guard, boundary and permission policies, the Kubernetes and fence writer roles' boundaries, the fixed quarantine policy and its boundary form, and the fixed perimeter policy. The administrator's base stack provides Warden's deny policy for session cutoffs."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 3,
+          "note": "three roles. Only the hub's verifier may assume Wardensec-Defend-Act, from the enclave, with declared session tags; Wardensec-Defend-K8s describes one cluster and maps into it; Wardensec-Defend-FenceWriter is the fence writer's own role, which alone attaches and detaches Warden's deny policy."
+        },
+        {
+          "type": "AWS::Lambda::Alias",
+          "count": 3,
+          "note": "live, the one name the act role may invoke."
+        },
+        {
+          "type": "AWS::Lambda::CodeSigningConfig",
+          "count": 1,
+          "note": "wardensec-fence-writer's code signing config, set to Enforce: Lambda refuses any fence-writer code your own signing profile (the hub's) did not sign."
+        },
+        {
+          "type": "AWS::Lambda::Function",
+          "count": 1,
+          "note": "wardensec-fence-writer, from this release's zip as your own signing profile signed it, under this account's own code signing config, with a pinned runtime. It checks the target principal and the act's hold, then attaches or detaches Warden's deny policy."
+        },
+        {
+          "type": "AWS::Lambda::Version",
+          "count": 1,
+          "note": "the fence writer's published version, which AWS publishes only if the code hashes to the signed zip's digest."
+        },
+        {
+          "type": "AWS::Logs::LogGroup",
+          "count": 1,
+          "note": "the fence writer's log, kept a year."
+        },
+        {
+          "type": "AWS::WAFv2::IPSet",
+          "count": 4,
+          "note": "with block sets on only (a signed defend.settings choice, off by default): two empty web firewall IP sets per region, wardensec-block-v4 and wardensec-block-v6 (and a CloudFront pair in us-east-1). Defend adds an address only on a signed act. They stop an address reaching a web app whose web ACL you point at them, not AWS API calls; Warden never edits a web ACL."
+        }
+      ],
+      "modifies": [],
+      "retains": [],
+      "actions": [
+        "iam:AttachRolePolicy",
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:CreateRole",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListPolicyVersions",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagPolicy",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "lambda:CreateAlias",
+        "lambda:CreateCodeSigningConfig",
+        "lambda:CreateFunction",
+        "lambda:DeleteAlias",
+        "lambda:DeleteCodeSigningConfig",
+        "lambda:DeleteFunction",
+        "lambda:DeleteFunctionCodeSigningConfig",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetAlias",
+        "lambda:GetCodeSigningConfig",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionCodeSigningConfig",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:TagResource",
+        "lambda:UpdateAlias",
+        "lambda:UpdateCodeSigningConfig",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "logs:AssociateKmsKey",
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:DescribeLogGroups",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "wafv2:CreateIPSet",
+        "wafv2:DeleteIPSet",
+        "wafv2:GetIPSet",
+        "wafv2:ListTagsForResource",
+        "wafv2:TagResource",
+        "wafv2:UntagResource",
+        "wafv2:UpdateIPSet"
+      ],
+      "cost": [],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "the stack is deleted by hand under the deploy role while a contained identity still carries Wardensec-Defend-DenyAll or the perimeter (the uninstall plan refuses while any Defend item is live)",
+          "leaves": ["the stack in DELETE_FAILED", "the containment in force"],
+          "recovery": "undo the live act from the console, then delete the stack again."
+        },
+        {
+          "when": "a StackSet operation deletes this account's instance by hand while a contained identity still carries Wardensec-Defend-DenyAll or the perimeter",
+          "leaves": ["the containment possibly released: CloudFormation may detach a policy before it deletes it"],
+          "recovery": "undo every live act from the console before an account leaves the StackSet."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "put anything of yours on the internet",
+        "leave anything behind when you delete this stack",
+        "make a choice you cannot undo",
+        "create anything that costs money"
+      ]
+    },
+    {
+      "template": "defend-cluster",
+      "template_sha256": "6b03e9f853b8f48cd1f66b56ad9f6a4194fdd60f0e9db4873584de4e6b45402e",
+      "creates": [
+        {
+          "type": "AWS::EKS::AccessEntry",
+          "count": 1,
+          "note": "maps Wardensec-Defend-K8s into the cluster as the group wardensec-defend, with no access policy: what it may do is the chart's ClusterRole wardensec-defend and the admission policy that identifies Defend by its role."
+        }
+      ],
+      "modifies": [],
+      "retains": [],
+      "actions": [
+        "eks:CreateAccessEntry",
+        "eks:DeleteAccessEntry",
+        "eks:DescribeAccessEntry",
+        "eks:TagResource",
+        "eks:UpdateAccessEntry"
+      ],
+      "cost": [],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "EKS refuses the access entry because one for Wardensec-Defend-K8s already exists on the cluster",
+          "leaves": ["nothing new; the stack rolls back"],
+          "recovery": "delete the stray access entry, then deploy the cluster stack again."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your AWS organization",
+        "delete anything",
+        "put anything of yours on the internet",
+        "read the contents of your buckets, your logs or your secrets",
+        "leave anything behind when you delete this stack",
+        "make a choice you cannot undo",
+        "create anything that costs money"
+      ]
+    },
+    {
+      "template": "ecs",
+      "template_sha256": "e534dfeb2a4c5fdfcf527006b7f7616590c196055ba53fd65be3827400f873f4",
+      "creates": [
+        {
+          "type": "AWS::EC2::EIP",
+          "count": 1,
+          "note": "the NAT gateway's public address, which the hub names as the one address Warden's calls come from."
+        },
+        {
+          "type": "AWS::EC2::InternetGateway",
+          "count": 1,
+          "note": "the network's way out, used by the NAT gateway and by the sign-in edge's load balancer, nothing else."
+        },
+        {
+          "type": "AWS::EC2::NatGateway",
+          "count": 1,
+          "note": "the one way the egress proxy reaches the internet, in one zone."
+        },
+        {
+          "type": "AWS::EC2::Route",
+          "count": 2,
+          "note": "the two default routes: the proxy's subnet to the NAT gateway, and the public subnet to the internet gateway."
+        },
+        {
+          "type": "AWS::EC2::RouteTable",
+          "count": 3,
+          "note": "one for the task subnets (no default route: they reach only the AWS endpoints below and the proxy), one for the proxy's subnet (its default route is the NAT gateway) and one for the public subnet."
+        },
+        {
+          "type": "AWS::EC2::SecurityGroup",
+          "count": 4,
+          "note": "one per boundary: console (port 8080 from the load balancer only, a rule the edge adds), workers (no inbound), proxy (3128 from console and workers) and endpoints (443 from those three). None allows all outbound traffic; only the proxy may reach the internet, on 443."
+        },
+        {
+          "type": "AWS::EC2::SecurityGroupEgress",
+          "count": 4,
+          "note": "the console's and the workers' way to the endpoints and to the proxy, nothing else."
+        },
+        {
+          "type": "AWS::EC2::SecurityGroupIngress",
+          "count": 5,
+          "note": "who may reach the proxy and the endpoints, by security group."
+        },
+        {
+          "type": "AWS::EC2::Subnet",
+          "count": 4,
+          "note": "two private subnets for the tasks in two zones, one private subnet for the egress proxy, and one public subnet that holds only the NAT gateway. No subnet gives a public address to what starts in it."
+        },
+        {
+          "type": "AWS::EC2::SubnetRouteTableAssociation",
+          "count": 4,
+          "note": "ties each subnet to its route table."
+        },
+        {
+          "type": "AWS::EC2::VPCEndpoint",
+          "kind": "Gateway",
+          "count": 1,
+          "note": "private routes to the AWS services Fargate itself needs to start a task (image pull, logs, task secrets), in one zone, and the free S3 gateway. Each admits only callers your estate signs for."
+        },
+        {
+          "type": "AWS::EC2::VPCEndpoint",
+          "kind": "Interface",
+          "count": 4,
+          "note": "private routes to the AWS services Fargate itself needs to start a task (image pull, logs, task secrets), in one zone, and the free S3 gateway. Each admits only callers your estate signs for."
+        },
+        {
+          "type": "AWS::EC2::VPCGatewayAttachment",
+          "count": 1,
+          "note": "attaches the internet gateway to Warden's network."
+        },
+        {
+          "type": "AWS::ECS::Cluster",
+          "count": 1,
+          "note": "the cluster wardensec, which holds Warden's tasks and nothing else. ECS Exec is off."
+        },
+        {
+          "type": "AWS::ECS::Service",
+          "count": 4,
+          "note": "with Workload=on: the console (behind the edge's load balancer), the egress proxy, the event lane and the preview worker, each rolled back by ECS if a new version does not start."
+        },
+        {
+          "type": "AWS::ECS::TaskDefinition",
+          "count": 5,
+          "note": "with Workload=on: one per task, each the release image by digest, as a nonroot user, with a read-only root, no Linux capabilities, no privileged mode and no shell access. Replacements retain earlier revisions; the administrator removes them at uninstall."
+        },
+        {
+          "type": "AWS::IAM::Role",
+          "count": 6,
+          "note": "Three execution roles pull images and write logs. Two can inject fingerprint keys and only the scanner's can inject staged push values. Separate roles read proxy configuration, run rule previews and start scans. The scanner, lane and console run as the hub's roles."
+        },
+        {
+          "type": "AWS::Logs::LogGroup",
+          "count": 5,
+          "note": "one log group per task, kept 30 days and deleted with the stack."
+        },
+        {
+          "type": "AWS::Scheduler::Schedule",
+          "count": 1,
+          "note": "with Workload=on, starts one scan task every 5 minutes, with no retries."
+        },
+        {
+          "type": "AWS::Scheduler::ScheduleGroup",
+          "count": 1,
+          "note": "with Workload=on, the group wardensec that holds the scan schedule. The schedule's role trusts schedules in this group only."
+        },
+        {
+          "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+          "count": 1,
+          "note": "a private DNS name space inside Warden's network, so the tasks find the proxy by name. It makes a private Route 53 zone that only this network can read."
+        },
+        {
+          "type": "AWS::ServiceDiscovery::Service",
+          "count": 1,
+          "note": "the proxy's name in that space; ECS registers the proxy's tasks under it."
+        }
+      ],
+      "modifies": [],
+      "retains": [
+        {
+          "type": "AWS::ECS::TaskDefinition",
+          "count": 5,
+          "note": "with Workload=on: one per task, each the release image by digest, as a nonroot user, with a read-only root, no Linux capabilities, no privileged mode and no shell access. Replacements retain earlier revisions; the administrator removes them at uninstall."
+        }
+      ],
+      "actions": [
+        "ec2:AllocateAddress",
+        "ec2:AssociateRouteTable",
+        "ec2:AttachInternetGateway",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateInternetGateway",
+        "ec2:CreateNatGateway",
+        "ec2:CreateRoute",
+        "ec2:CreateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateSubnet",
+        "ec2:CreateTags",
+        "ec2:CreateVpcEndpoint",
+        "ec2:DeleteInternetGateway",
+        "ec2:DeleteNatGateway",
+        "ec2:DeleteRoute",
+        "ec2:DeleteRouteTable",
+        "ec2:DeleteSecurityGroup",
+        "ec2:DeleteSubnet",
+        "ec2:DeleteVpcEndpoints",
+        "ec2:DescribeAddresses",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeNatGateways",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeVpcs",
+        "ec2:DetachInternetGateway",
+        "ec2:DisassociateRouteTable",
+        "ec2:ModifyVpcEndpoint",
+        "ec2:ReleaseAddress",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+        "ecs:CreateCluster",
+        "ecs:CreateService",
+        "ecs:DeleteCluster",
+        "ecs:DeleteService",
+        "ecs:DescribeClusters",
+        "ecs:DescribeServices",
+        "ecs:DescribeTaskDefinition",
+        "ecs:RegisterTaskDefinition",
+        "ecs:TagResource",
+        "ecs:UpdateService",
+        "iam:AttachRolePolicy",
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:PassRole",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "logs:AssociateKmsKey",
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:DescribeLogGroups",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "route53:CreateHostedZone",
+        "route53:DeleteHostedZone",
+        "scheduler:CreateSchedule",
+        "scheduler:CreateScheduleGroup",
+        "scheduler:DeleteSchedule",
+        "scheduler:DeleteScheduleGroup",
+        "scheduler:GetSchedule",
+        "scheduler:GetScheduleGroup",
+        "scheduler:TagResource",
+        "scheduler:UpdateSchedule",
+        "servicediscovery:CreatePrivateDnsNamespace",
+        "servicediscovery:CreateService",
+        "servicediscovery:DeleteNamespace",
+        "servicediscovery:DeleteService",
+        "servicediscovery:GetNamespace",
+        "servicediscovery:GetOperation",
+        "servicediscovery:GetService",
+        "servicediscovery:TagResource"
+      ],
+      "cost": [
+        {
+          "line": "the NAT gateway",
+          "unit": "NAT gateway",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for gateway hours and data processed."
+        },
+        {
+          "line": "the NAT gateway's public address",
+          "unit": "public IPv4 address",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for each hour the address is allocated."
+        },
+        {
+          "line": "private routes to the AWS services Fargate needs",
+          "unit": "interface endpoint in one zone",
+          "charge": "fixed",
+          "count": 4,
+          "derived": true,
+          "note": "AWS bills per endpoint, zone and hour, plus data processed."
+        },
+        {
+          "line": "the S3 gateway endpoint",
+          "unit": "gateway endpoint",
+          "charge": "none",
+          "count": 1,
+          "derived": true,
+          "note": "AWS charges nothing for a gateway endpoint."
+        },
+        {
+          "line": "the console",
+          "unit": "Fargate task with 0.5 vCPU and 1 GB",
+          "charge": "fixed",
+          "count": 2,
+          "derived": false,
+          "note": "The small footprint runs one task."
+        },
+        {
+          "line": "the egress proxy",
+          "unit": "Fargate task with 0.25 vCPU and 0.5 GB",
+          "charge": "fixed",
+          "count": 2,
+          "derived": false,
+          "note": "The small footprint runs one."
+        },
+        {
+          "line": "the event lane",
+          "unit": "Fargate task with 0.5 vCPU and 1 GB",
+          "charge": "fixed",
+          "count": 1,
+          "derived": false,
+          "note": "The small footprint runs with 0.25 vCPU and 0.5 GB."
+        },
+        {
+          "line": "the rule preview worker",
+          "unit": "Fargate task with 0.5 vCPU and 1 GB",
+          "charge": "fixed",
+          "count": 1,
+          "derived": false,
+          "note": "Both footprints run one worker that reads stored history for queued previews."
+        },
+        {
+          "line": "the scanner",
+          "unit": "Fargate task with 1 vCPU and 3 GB, running all month",
+          "charge": "fixed",
+          "count": 1,
+          "derived": false,
+          "note": "The most it costs: one scan at a time, started every 5 minutes. A scan that ends early stops the bill until the next start, and on a quiet account this line is a quarter of the figure or less."
+        },
+        {
+          "line": "task logs",
+          "unit": "GB ingested",
+          "charge": "fixed",
+          "count": 6,
+          "derived": false,
+          "note": "About 0.2 GB a day across the five tasks."
+        },
+        {
+          "line": "task logs kept 30 days",
+          "unit": "GB-month stored",
+          "charge": "fixed",
+          "count": 6,
+          "derived": false
+        },
+        {
+          "line": "the proxy's private name",
+          "unit": "private DNS name space",
+          "charge": "fixed",
+          "count": 1,
+          "derived": true,
+          "note": "AWS bills for the private Route 53 zone."
+        },
+        {
+          "line": "the proxy's registered tasks",
+          "unit": "registered task",
+          "charge": "fixed",
+          "count": 2,
+          "derived": false
+        },
+        {
+          "line": "the scan schedule",
+          "unit": "schedule start",
+          "charge": "fixed",
+          "count": 8760,
+          "derived": false,
+          "note": "One start every five minutes."
+        },
+        {
+          "line": "the cluster, task definitions and services",
+          "unit": "ECS cluster",
+          "charge": "none",
+          "count": 1,
+          "derived": true,
+          "note": "ECS charges only for the Fargate tasks above."
+        }
+      ],
+      "price_basis": "Priced from the schedule for your Region.",
+      "irreversible": [],
+      "failure": [
+        {
+          "when": "the stack fails to create or update",
+          "leaves": [
+            "CloudFormation rolls the stack back. Task revisions already registered remain for administrator removal."
+          ],
+          "recovery": "The stack's events name the resource that failed and why. Fix that and run the act again."
+        }
+      ],
+      "blockers": [],
+      "will_not": [
+        "touch anything in any other AWS account",
+        "change anything you already have in this account",
+        "change anything about your Kubernetes cluster",
+        "change anything about your AWS organization",
+        "delete anything",
+        "put anything of yours on the internet",
+        "make a choice you cannot undo"
+      ]
+    }
+  ],
+  "sha256": "edbf831afb58ba997fbd91e51af0847b357b5a0b85f834d9458be64292f27f9c"
+}

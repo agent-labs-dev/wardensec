@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WardensecHubReadsOrganization",
+      "Effect": "Allow",
+      "Principal": { "AWS": "<HUB_ACCT>" },
+      "Action": [
+        "organizations:DescribeOrganization",
+        "organizations:DescribeAccount",
+        "organizations:DescribeOrganizationalUnit",
+        "organizations:DescribePolicy",
+        "organizations:DescribeEffectivePolicy",
+        "organizations:ListAccounts",
+        "organizations:ListAccountsForParent",
+        "organizations:ListRoots",
+        "organizations:ListOrganizationalUnitsForParent",
+        "organizations:ListChildren",
+        "organizations:ListParents",
+        "organizations:ListPolicies",
+        "organizations:ListPoliciesForTarget",
+        "organizations:ListTargetsForPolicy",
+        "organizations:ListAWSServiceAccessForOrganization",
+        "organizations:ListDelegatedAdministrators",
+        "organizations:ListDelegatedServicesForAccount",
+        "organizations:ListTagsForResource"
+      ],
+      "Resource": "*",
+      "Condition": { "ArnLike": { "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Hub-ReadOnly" } }
+    },
+    {
+      "Sid": "WardensecDefendGuardWalk",
+      "Effect": "Allow",
+      "Principal": { "AWS": "<HUB_ACCT>" },
+      "Action": [
+        "organizations:DescribeOrganization",
+        "organizations:ListParents",
+        "organizations:ListPoliciesForTarget"
+      ],
+      "Resource": "*",
+      "Condition": { "ArnEquals": { "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier" } }
+    }
+  ]
+}

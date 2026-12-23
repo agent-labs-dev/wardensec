@@ -1,0 +1,497 @@
+{
+  "name": "an unscanned repository, a public registry, a match kept open and a filter that hides findings",
+  "rule_id": "V-050",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "lambda",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/7WCBn43YRznT",
+        "ahash": "5e48a119eebf30f7c26e550dbb41e2d241a0c423e5017136b3ed0b8ff81c9519",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.image",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Image",
+          "stable_id_h": "a6c814a5919e8e69491686f1fb2bf43f",
+          "handle": "res-220"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "digest": "sha256:abababababababababababababababababababababababababababababababab",
+          "registry_class": "ecr_private",
+          "pushed_at": "2026-01-02T00:00:00.000Z",
+          "running_in_h": [
+            "566b7e3e16d87a38f43606f701db9320"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.ref": "STR#0690",
+          "material.running_in[0]": "STR#0773"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/86v5dzLVmTXq",
+        "ahash": "8964c96384fdedb6030923c8b465f6970a4da23f28c017f1f989d89bf4460f70",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.image",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Image",
+          "stable_id_h": "bf517a75fef4aff3cbc9f7523890051f",
+          "handle": "res-220"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "digest": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "registry_class": "public_other",
+          "pushed_at": "2026-01-02T00:00:00.000Z",
+          "running_in_h": [
+            "566b7e3e16d87a38f43606f701db9320"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.ref": "STR#0690",
+          "material.running_in[0]": "STR#0773"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7xZ9dmDBx45h",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "c81cf0dbfce17ab74561670ca3712b4f",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/CwynquW1Uq8e",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "b4f7a7d0c7f69e455831f6e3e3f25333",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "vulns": {
+      "items": [],
+      "code": [],
+      "cells": [
+        {
+          "cell": "vuln.inspector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ecr",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.images",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ssm",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.lambda",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.eks",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.data",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.cache",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.search",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ami",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.beanstalk",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.sbom",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.self",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        }
+      ],
+      "blind": [
+        {
+          "row": "none",
+          "eid": "e/7WCBn43YRznT",
+          "resource": "image",
+          "reach": false,
+          "reason": "registry_unscanned"
+        },
+        {
+          "row": "none",
+          "eid": "e/86v5dzLVmTXq",
+          "resource": "image",
+          "reach": false,
+          "reason": "registry_unscanned"
+        },
+        {
+          "row": "lost",
+          "eid": "e/7xZ9dmDBx45h",
+          "lost": "coverage_lapsed",
+          "fix_now": true,
+          "reach": false
+        },
+        {
+          "row": "suppressed",
+          "eid": "e/CwynquW1Uq8e",
+          "reach": false
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 4,
+    "severities": {
+      "check=ECR_SCANNING_OFF": "info",
+      "check=IMAGE_UNSCANNED_REGISTRY": "info",
+      "check=VISIBILITY_LOST": "medium",
+      "check=SCANNER_SUPPRESSED": "low"
+    },
+    "titles": [
+      "Container image repositories have no scanning",
+      "Running images come from a registry no scanner reads",
+      "Known vulnerabilities can no longer be seen",
+      "An Inspector filter hides findings on running resources"
+    ],
+    "facts": [
+      {
+        "check": "IMAGE_UNSCANNED_REGISTRY",
+        "option": "public_other",
+        "fix": "pull_through_cache"
+      },
+      {
+        "check": "VISIBILITY_LOST",
+        "option": "coverage_lapsed",
+        "fix_now": 1
+      }
+    ]
+  }
+}

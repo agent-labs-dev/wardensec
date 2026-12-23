@@ -1,0 +1,74 @@
+{
+  "A": {
+    "acted": [
+      "key:fixture-iam-MINTA01000000000",
+      "key:fixture-iam-MINTA03000000000",
+      "key:fixture-iam-MINTA05000000000",
+      "key:fixture-iam-MINTA07000000000",
+      "key:fixture-iam-MINTA09000000000",
+      "role:rx-a00",
+      "role:rx-a01",
+      "role:rx-a02",
+      "role:rx-a03",
+      "role:rx-a04",
+      "role:rx-a05",
+      "role:rx-a06",
+      "role:rx-a07",
+      "role:rx-a08",
+      "role:rx-a09",
+      "user:bk-a00",
+      "user:bk-a01",
+      "user:bk-a02",
+      "user:bk-a03",
+      "user:bk-a04",
+      "user:bk-a05",
+      "user:bk-a06",
+      "user:bk-a07",
+      "user:bk-a08",
+      "user:bk-a09"
+    ],
+    "race": [
+      "key:fixture-iam-MINTA00000000000",
+      "key:fixture-iam-MINTA02000000000",
+      "key:fixture-iam-MINTA04000000000",
+      "key:fixture-iam-MINTA06000000000",
+      "key:fixture-iam-MINTA08000000000"
+    ]
+  },
+  "B": {
+    "acted": [
+      "key:fixture-iam-MINTB01000000000",
+      "key:fixture-iam-MINTB03000000000",
+      "key:fixture-iam-MINTB05000000000",
+      "key:fixture-iam-MINTB07000000000",
+      "key:fixture-iam-MINTB09000000000",
+      "role:rx-b00",
+      "role:rx-b01",
+      "role:rx-b02",
+      "role:rx-b03",
+      "role:rx-b04",
+      "role:rx-b05",
+      "role:rx-b06",
+      "role:rx-b07",
+      "role:rx-b08",
+      "role:rx-b09",
+      "user:bk-b00",
+      "user:bk-b01",
+      "user:bk-b02",
+      "user:bk-b03",
+      "user:bk-b04",
+      "user:bk-b05",
+      "user:bk-b06",
+      "user:bk-b07",
+      "user:bk-b08",
+      "user:bk-b09"
+    ],
+    "race": [
+      "key:fixture-iam-MINTB00000000000",
+      "key:fixture-iam-MINTB02000000000",
+      "key:fixture-iam-MINTB04000000000",
+      "key:fixture-iam-MINTB06000000000",
+      "key:fixture-iam-MINTB08000000000"
+    ]
+  }
+}

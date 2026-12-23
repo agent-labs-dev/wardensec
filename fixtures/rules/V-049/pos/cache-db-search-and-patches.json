@@ -1,0 +1,533 @@
+{
+  "name": "a late critical cache update, a database update, a search update with none scheduled, patches for a listed CVE",
+  "rule_id": "V-049",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "lambda",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/CcaCahvDET8K",
+        "ahash": "f241c14bd295c5b9488a6ff7896cc26719ab759c95a239ca4278315fb40c3489",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.platform",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Platform",
+          "stable_id_h": "e4150f6a42cf36b98bfe3d6e514dad7c",
+          "handle": "res-773"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "resource_h": "b058838c9cbf86b2e8f21617dbe00b51",
+          "identity_class": "aws_engine",
+          "name": "elasticache/redis",
+          "version": "7.1",
+          "reported_by": "aws"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.resource": "STR#0690"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/ELY3yyJMRdxQ",
+        "ahash": "f873dc796ac4832a90bf06c5b67510239243130d164d9d879a6fb0763ce11224",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.platform",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Platform",
+          "stable_id_h": "3ad1010feb516843d6602eb675eaaa65",
+          "handle": "res-773"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "resource_h": "b058838c9cbf86b2e8f21617dbe00b51",
+          "identity_class": "aws_engine",
+          "name": "rds/postgres",
+          "version": "16.3",
+          "reported_by": "aws"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.resource": "STR#0690"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/GTqea1u4iCmt",
+        "ahash": "0dd833a9febfe0d936193ae5a85ce1466d37b8118e0a7fbeb2fd7c129d65dd75",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.platform",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Platform",
+          "stable_id_h": "268c37b3e5ca09117ede32e7d93c5ef7",
+          "handle": "res-773"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "resource_h": "b058838c9cbf86b2e8f21617dbe00b51",
+          "identity_class": "aws_engine",
+          "name": "opensearch/opensearch",
+          "version": "2.11",
+          "reported_by": "aws"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.resource": "STR#0690"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/55d282TpJbp5",
+        "ahash": "e7d0362abf9232d7e1f720cbbdc89def3b1e1538d0f968c17012c85e97399a41",
+        "vhash": "2deb5550e7ee4496ee2314394f8e9c42e597f22aa0a8a99c32dd0dde7a017087",
+        "kind": "sw.package",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Package",
+          "stable_id_h": "13013a6d1a816f84c9ee0b60f3ae0f23",
+          "handle": "res-624"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "resource_h": "044b6809e8a062b3636ef872f379f322",
+          "purl": {
+            "ecosystem": "deb",
+            "distro": "ubuntu-24.04",
+            "name_h": "c016bb1654f399bd17fb03e258668d3d",
+            "version_h": "6969866634ec658811fa8024c7d67fb8"
+          },
+          "source": "ssm",
+          "reported_by": "instance"
+        },
+        "volatile": {
+          "captured_at": "2026-09-08T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.resource": "STR#0690",
+          "material.purl.name": "STR#0773",
+          "material.purl.version": "STR#0220"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "vulns": {
+      "items": [],
+      "code": [],
+      "cells": [
+        {
+          "cell": "vuln.inspector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ecr",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.images",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ssm",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.lambda",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.eks",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.data",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.cache",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.search",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ami",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.beanstalk",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.sbom",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.self",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        }
+      ],
+      "updates": [
+        {
+          "eid": "e/CcaCahvDET8K",
+          "check": "CACHE_SECURITY_UPDATE",
+          "service": "elasticache",
+          "severity": "critical",
+          "recommended_apply_by": "2026-09-01T00:00:00Z"
+        },
+        {
+          "eid": "e/ELY3yyJMRdxQ",
+          "check": "DB_MAINTENANCE_PENDING",
+          "action": "system-update",
+          "forced_apply_date": "2026-12-01T00:00:00Z"
+        },
+        {
+          "eid": "e/GTqea1u4iCmt",
+          "check": "SEARCH_SOFTWARE_UPDATE",
+          "automated_update_date": null
+        },
+        {
+          "eid": "e/55d282TpJbp5",
+          "check": "PATCHES_MISSING",
+          "patches": 4,
+          "cves": [
+            {
+              "exploited": "wild",
+              "strength": "kev",
+              "exposure": "internet",
+              "power": "admin_or_jewel",
+              "impact": "partial",
+              "running": "running",
+              "network_vector": true,
+              "epss": 0,
+              "malicious": null,
+              "here": [],
+              "path": []
+            },
+            {
+              "exploited": "none",
+              "strength": "none",
+              "exposure": "inside",
+              "power": "little",
+              "impact": "partial",
+              "running": "running",
+              "network_vector": true,
+              "epss": 0,
+              "malicious": null,
+              "here": [],
+              "path": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 4,
+    "severities": {
+      "check=CACHE_SECURITY_UPDATE": "high",
+      "check=DB_MAINTENANCE_PENDING": "low",
+      "check=SEARCH_SOFTWARE_UPDATE": "medium",
+      "check=PATCHES_MISSING": "high"
+    },
+    "titles": [
+      "Cache service has a security update waiting",
+      "Database has maintenance waiting",
+      "Search domain has a software update waiting",
+      "Instance is missing security patches"
+    ],
+    "facts": [
+      {
+        "check": "CACHE_SECURITY_UPDATE",
+        "past_apply_by": true,
+        "aws_severity": "critical"
+      },
+      {
+        "check": "PATCHES_MISSING",
+        "kev": 1
+      }
+    ]
+  }
+}

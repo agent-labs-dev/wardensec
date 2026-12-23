@@ -1,0 +1,99 @@
+# Distribution design 3.10.5, 3.13: every key the chart reads, each with its one source. The gate (src/install/values.ts)
+# replaces every value below from that source before it renders; nothing here is chosen by a person, and there is no key
+# for keepers, quorum, suppressions, allowlists, rule status, packs, notification targets or the license (those live in
+# the authority ledger). The values below only make the chart lint and render: addresses are from the documentation
+# ranges, accounts are all zeros, the registry is .invalid and the ConfigMaps are empty with their true digests.
+defend:
+  # The reviewed cluster access manifest and planned cluster parameters select Defend.
+  enabled: false
+install:
+  # derived: gitops when the keeper choice gitopsServiceAccount names one, else setup (setup applies everything).
+  delivery: setup
+aws:
+  # estate: the gate's own region.
+  region: us-east-1
+  # output: base output InstallId.
+  installId: aaaaaaaa
+  # output: hub output, the SecretStore's IRSA role.
+  secretsReaderRoleArn: arn:aws:iam::000000000000:role/wardensec-secrets-reader
+cluster:
+  # estate: eks:DescribeCluster, the cluster's minor.
+  kubernetesMinor: v1.33
+nodes:
+  # output: cluster outputs, the dedicated node group.
+  group: wardensec
+image:
+  # derived: base output ImageRepositoryUri, "@", and release.txt's image index.
+  ref: registry.invalid/wardensec@sha256:0000000000000000000000000000000000000000000000000000000000000000
+network:
+  # estate: the kubernetes Service's clusterIP.
+  apiServerClusterIp: 192.0.2.1
+  # estate: control-plane addresses (3.10.6), /32 each.
+  controlPlaneIps: [192.0.2.10/32, 192.0.2.11/32]
+  # estate: the VPC endpoints' own interface addresses, /32 each.
+  vpceIps: [192.0.2.20/32]
+  # estate: the AWS-owned S3 prefix list's entries.
+  s3PrefixCidrs: [198.51.100.0/24]
+  # derived: from the endpoint hosts.
+  noProxy: 169.254.170.23,.svc,.cluster.local
+console:
+  # output: the edge load balancer's subnets.
+  edgeSubnetCidrs: [203.0.113.0/26, 203.0.113.64/26]
+  loadBalancer:
+    # output: bind the console Service to the edge target group.
+    targetGroupBinding: false
+    # output: the edge target group; empty without a binding.
+    targetGroupArnPrefix: ""
+    targetGroupArn: ""
+    # estate: the cluster's VPC, the edge target group's own.
+    vpcId: ""
+integrations:
+  # fixed: Secrets from Secrets Manager through External Secrets.
+  externalSecrets: true
+footprint:
+  # default: standard (two console and two egress replicas); small runs one replica of each.
+  size: standard
+scan:
+  # fixed: the 5-minute tick, UTC.
+  schedule: "*/5 * * * *"
+  # fixed: the scan CronJob runs.
+  suspended: false
+log:
+  # fixed: the log profile is on the one CronJob's due list.
+  suspended: false
+configMaps:
+  # derived: each name is the first sixteen hex of SHA-256 over the canonical JSON of its data.
+  config:
+    sha16: 44136fa355b3678a
+    data: {}
+  logConfig:
+    sha16: 44136fa355b3678a
+    data: {}
+  egressConfig:
+    sha16: 44136fa355b3678a
+    data: {}
+release:
+  # release: the verified release bundle, its digest computed the same way.
+  sha16: 44136fa355b3678a
+  data: {}
+admission:
+  # derived: the images policy's references per ServiceAccount (3.15.1).
+  allowedImageRefsBySa:
+    wardensec: []
+    wardensec-console: []
+    wardensec-egress: []
+  # derived: the whole container shape per workload, from the gate's render (3.15.2).
+  shapes: {}
+genesis:
+  # derived: the keeper choice OwnerEmail, lower-cased.
+  founderEmail: owner@example.invalid
+  # derived and release: the verified release's name without its v, the hash of its release.txt, its sequence number,
+  # and its authority-kernel.js line.
+  releaseVersion: 0.0.0
+  releaseSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  releaseSeq: "1"
+  kernelSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  # derived: the keeper parameters the gate planned, as genesis's install.params snapshot.
+  installParams: "[]"
+  # fixed: no accepted gap is recorded for the console's genesis.
+  acceptedGaps: ""

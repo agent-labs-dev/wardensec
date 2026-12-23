@@ -1,0 +1,506 @@
+{
+  "name": "Warden's own alarm and pager cut, a tamper read flooded, the deployer role used by hand",
+  "rule_id": "V-024",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "self_principals_h": [
+        "551731df95ced4ea8a9d95a32539f5d3"
+      ],
+      "self_alarm_path_h": {
+        "alarms": [
+          "702a221776b7f60c1efc5e7128959483"
+        ],
+        "topics": [
+          "564a603cecc3eb3bbe931eb15bb68515"
+        ],
+        "rules": [
+          "ed00d86a8cd7d2b9d8594e9ceea7f93e"
+        ],
+        "log_groups": [
+          "df7a80cb2a27096ac4634acec829d0ac"
+        ]
+      }
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "config",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "config",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-west-2"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000008-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:10:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "monitoring.amazonaws.com",
+        "event_name": "DeleteAlarms",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "alarmNames_h.count": 2,
+          "alarmNames_h.0": "5b0a7a315348f4beaa82bc9f8a549f66",
+          "alarmNames_h.1": "702a221776b7f60c1efc5e7128959483"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000009-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "sns.amazonaws.com",
+        "event_name": "Unsubscribe",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "subscriptionArn.topic_h": "564a603cecc3eb3bbe931eb15bb68515"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000010-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudformation.amazonaws.com",
+        "event_name": "UpdateStack",
+        "read_only": false,
+        "principal": {
+          "arn_h": "a26759993e3dbc5f91e2dad3269a578b",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": true,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [],
+        "deployer_via": "direct"
+      },
+      {
+        "tid": "t/00000011-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cloudtrail.amazonaws.com",
+        "event_name": "UpdateTrail",
+        "read_only": false,
+        "principal": {
+          "arn_h": "04494b351bf1f165f7c4eb417cc7bff8",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      }
+    ],
+    "self": {
+      "signals": [
+        {
+          "code": "EVENT_READ_FLOODED",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "subject": "tamper",
+          "facts": {
+            "names_flooded": 1,
+            "top_name": "UpdateTrail",
+            "top_name_rows": 5000,
+            "top_principal_h": "04494b351bf1f165f7c4eb417cc7bff8",
+            "top_principal_rows": 4990
+          }
+        }
+      ],
+      "learning_families": []
+    },
+    "vulns": {
+      "items": [],
+      "code": [],
+      "cells": [
+        {
+          "cell": "vuln.inspector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ecr",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.images",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ssm",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.lambda",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.eks",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.data",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.cache",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.search",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ami",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.beanstalk",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.sbom",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.self",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 4,
+    "severities": {
+      "check=SELF_ALARM_PATH_CUT": "critical",
+      "check=ALERT_CUT_FLOOD": "high",
+      "check=DEPLOY_ROLE_DIRECT_USE": "medium"
+    },
+    "facts": [
+      {
+        "check": "SELF_ALARM_PATH_CUT",
+        "calls": 1,
+        "targets": 1,
+        "alarms": 1,
+        "topics": 0,
+        "per_call": true
+      }
+    ],
+    "unobserved": false
+  }
+}

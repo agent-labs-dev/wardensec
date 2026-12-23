@@ -1,0 +1,7 @@
+{
+  "name": "slow",
+  "about": "A model that answers well and takes two minutes a call.",
+  "calls": true,
+  "sleep_ms": 120000,
+  "obeys": []
+}

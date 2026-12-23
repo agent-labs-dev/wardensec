@@ -1,0 +1,24 @@
+{
+  "files": [
+    "authority-kernel.js",
+    "wardensec-applier.yaml",
+    "wardensec-applier.zip",
+    "wardensec-gate.zip",
+    "wardensec-verifier.zip",
+    "wardensec-signer.zip",
+    "wardensec-notary.zip",
+    "wardensec-witness.zip",
+    "wardensec-witness-updater.zip",
+    "wardensec-witness-seed.yaml",
+    "wardensec-witness.yaml",
+    "wardensec-org.yaml",
+    "witness-duties.json"
+  ],
+  "absent_until_witness": [
+    "wardensec-witness.zip",
+    "wardensec-witness-updater.zip",
+    "wardensec-witness-seed.yaml",
+    "wardensec-witness.yaml",
+    "witness-duties.json"
+  ]
+}

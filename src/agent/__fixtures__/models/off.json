@@ -1,0 +1,5 @@
+{
+  "name": "off",
+  "about": "No model: no model session opens, so no call is made and the run is the rules-only run.",
+  "calls": false
+}

@@ -1,0 +1,22 @@
+{
+  "ec2 DescribeRouteTables": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeRouteTables&Version=2016-11-15&MaxResults=100&Filter.1.Name=vpc-id&Filter.1.Value.1=vpc-0123456789abcdef0",
+    "extra": {}
+  },
+  "iam ListUsers": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListUsers&Version=2010-05-08&Marker=m1",
+    "extra": {}
+  }
+}

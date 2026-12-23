@@ -1,0 +1,2768 @@
+{
+  "name": "the events collector FAILED: the rule is UNOBSERVED, never clean",
+  "rule_id": "V-005",
+  "kind": "empty",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "FAILED",
+        "pages": 1,
+        "next_token_exhausted": false,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1",
+        "reason": "AccessDenied"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "aggregates": {
+      "fingerprint_key_id": "0123456789abcdef",
+      "warm_days": 10,
+      "daily": {
+        "2026-08-29": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 10
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 10
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-08-30": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 9
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 9
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-08-31": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 11
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 11
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-01": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 10
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 10
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-02": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 9
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 9
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-03": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 11
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 11
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-04": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 10
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 10
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-05": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 9
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 9
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-06": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 11
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 11
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-07": {
+          "principal_event": {
+            "a2232d03573a82c7d109c8114ee12e3d|Sign": 10
+          },
+          "key_signer": {
+            "07b15227112f99f4edbed57d5d3bf09c|a2232d03573a82c7d109c8114ee12e3d:123456789012:us-east-1": 10
+          },
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {},
+          "instance_types": {},
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|sign": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        }
+      }
+    },
+    "evidence": [
+      {
+        "eid": "e/mVUtFK42EqkP",
+        "ahash": "268c7077939cb31bf89b6b06ec956738b16ae253d20712e385480bc6ba9a201a",
+        "vhash": "aaad9c39d5ce45a4bdc11b7048e17cf79ae5923021cf4abcfd0c8bb4708143a9",
+        "kind": "kms.key",
+        "source": {
+          "api": "kms:DescribeKey",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "7743cf78cc7d6485be9d981a5f53fd9f5ef002912a98003e4fa85df35544e5b3",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::KMS::Key",
+          "stable_id_h": "ec2d9d40724d2b692d6b8f79541762e8",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+          "KeyUsage": "SIGN_VERIFY",
+          "KeySpec": "ECC_SECG_P256K1",
+          "KeyState": "Enabled",
+          "Enabled": true,
+          "KeyManager": "CUSTOMER",
+          "Origin": "AWS_KMS",
+          "MultiRegion": false,
+          "CreationDate": "2025-01-01T00:00:00Z",
+          "AWSAccountId": "123456789012",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "AWS": [
+                    {
+                      "h": "340eece8d8aa9d8e312ae01f52aca63a",
+                      "account": "123456789012",
+                      "kind": "root"
+                    }
+                  ]
+                },
+                "Action": [
+                  "kms:*"
+                ],
+                "Resource": [
+                  "*"
+                ]
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "signing_key",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/HdE1RwmVokqu",
+        "ahash": "296fb0d93b9e0176a243b1afa50e9b214485700133266af5f7ff9ced483032df",
+        "vhash": "24f7378dddbbca3511386969f43781f51e01393d23516bd47dbe718c2ed067bd",
+        "kind": "kms.key",
+        "source": {
+          "api": "kms:DescribeKey",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "5795e3ef95b6640ad35524aa64c73942d8ad64bd349c757069484bc2f2b5ff7e",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::KMS::Key",
+          "stable_id_h": "712339f73ebc26de6b48afb0f51dfc95",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+          "KeyUsage": "SIGN_VERIFY",
+          "KeySpec": "RSA_2048",
+          "KeyState": "Enabled",
+          "Enabled": true,
+          "KeyManager": "CUSTOMER",
+          "Origin": "AWS_KMS",
+          "MultiRegion": false,
+          "CreationDate": "2025-01-01T00:00:00Z",
+          "AWSAccountId": "123456789012",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "AWS": [
+                    {
+                      "h": "340eece8d8aa9d8e312ae01f52aca63a",
+                      "account": "123456789012",
+                      "kind": "root"
+                    }
+                  ]
+                },
+                "Action": [
+                  "kms:*"
+                ],
+                "Resource": [
+                  "*"
+                ]
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "signing_key",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000185-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T02:38:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000186-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T02:39:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000187-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T02:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000188-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "d18eef2d38d2a4a47e5b2a22aba8b7af",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000189-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:16:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77f494c7f9eb59e3000546959f119bce",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000190-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:17:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "1fbec4fec73796fef577f822398c4a19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000191-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:18:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "5aad6881d48d6e692be3358d00c1dd1b",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000192-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:19:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77f494c7f9eb59e3000546959f119bce",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000193-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "1fbec4fec73796fef577f822398c4a19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000194-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:21:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "5aad6881d48d6e692be3358d00c1dd1b",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000195-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:22:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77f494c7f9eb59e3000546959f119bce",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000196-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:23:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "1fbec4fec73796fef577f822398c4a19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000197-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:24:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "5aad6881d48d6e692be3358d00c1dd1b",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000198-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:25:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77f494c7f9eb59e3000546959f119bce",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000199-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:26:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "1fbec4fec73796fef577f822398c4a19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000200-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:27:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "5aad6881d48d6e692be3358d00c1dd1b",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000201-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:28:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77f494c7f9eb59e3000546959f119bce",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000202-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:29:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "1fbec4fec73796fef577f822398c4a19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000203-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "5aad6881d48d6e692be3358d00c1dd1b",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "c322fd7f69a081320ba26dc59f76ace9",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000204-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:21:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000205-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:22:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000206-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:23:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000207-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:24:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000208-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:25:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000209-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:26:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000210-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:27:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000211-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:28:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000212-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:29:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000213-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000214-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:31:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000215-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:32:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000216-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:33:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000217-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:34:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000218-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:35:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000219-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:36:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000220-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:37:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000221-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:38:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000222-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:39:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000223-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000224-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:41:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000225-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:42:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000226-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:43:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000227-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:44:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000228-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:45:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000229-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:46:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000230-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:47:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000231-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:48:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000232-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:49:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000233-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:50:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000234-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:51:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000235-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:52:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000236-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:53:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000237-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:54:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000238-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:55:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000239-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:56:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000240-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:57:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000241-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:58:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000242-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:59:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      },
+      {
+        "tid": "t/00000243-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "kms.amazonaws.com",
+        "event_name": "Sign",
+        "read_only": true,
+        "principal": {
+          "arn_h": "a2232d03573a82c7d109c8114ee12e3d",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": [
+          {
+            "type": "AWS::KMS::Key",
+            "arn_h": "07b15227112f99f4edbed57d5d3bf09c",
+            "handle": "res-9"
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0,
+    "unobserved": true
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "source": "Offline full scans use the per-scope CloudTrail lookup count from src/obs/__fixtures__/telemetry.golden.json. Tick rows come from the refresh plan and lane reader for the four-account busy-hour fixture. A live recording is still pending.",
+  "rows": [
+    { "profile": "full", "scope": "111111111111:us-east-1", "calls": { "cloudtrail:LookupEvents": 190 } },
+    { "profile": "full", "scope": "222222222222:eu-west-1", "calls": { "cloudtrail:LookupEvents": 190 } },
+    { "profile": "tick", "scope": "111111111111:hub", "calls": { "s3:ListBucket": 2, "s3:GetObject": 12 } },
+    {
+      "profile": "tick",
+      "scope": "111111111111:global",
+      "calls": { "iam:GetRole": 14, "iam:GetUser": 3, "iam:GetPolicy": 1 }
+    },
+    {
+      "profile": "tick",
+      "scope": "111111111111:us-east-1",
+      "calls": {
+        "ec2:DescribeSecurityGroups": 9,
+        "ec2:DescribeInstances": 4,
+        "kms:DescribeKey": 2,
+        "lambda:GetFunctionConfiguration": 3
+      }
+    },
+    { "profile": "tick", "scope": "222222222222:global", "calls": { "iam:GetRole": 6 } },
+    {
+      "profile": "tick",
+      "scope": "222222222222:eu-west-1",
+      "calls": { "s3:GetBucketPolicy": 5, "eks:DescribeCluster": 2, "secretsmanager:DescribeSecret": 1 }
+    },
+    {
+      "profile": "tick",
+      "scope": "333333333333:us-east-1",
+      "calls": { "cloudtrail:GetTrailStatus": 1, "rds:DescribeDBInstances": 2 }
+    },
+    { "profile": "tick", "scope": "444444444444:global", "calls": { "iam:GetUser": 2 } }
+  ]
+}

@@ -1,0 +1,420 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OnlyGateDrivesStacks",
+      "Effect": "Deny",
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:DeleteStack",
+        "cloudformation:SetStackPolicy",
+        "cloudformation:UpdateTerminationProtection",
+        "cloudformation:ContinueUpdateRollback",
+        "cloudformation:RollbackStack",
+        "cloudformation:CancelUpdateStack",
+        "cloudformation:TagResource",
+        "cloudformation:UntagResource",
+        "cloudformation:CreateStackRefactor",
+        "cloudformation:ExecuteStackRefactor"
+      ],
+      "Resource": [
+        "arn:<P>:cloudformation:*:*:stack/wardensec-address?*/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-base*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-boundaries/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-cluster*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-defend*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-ecs/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-edge?*/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-gate?*/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-hub?*/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-member*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-org*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-release*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-spoke*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyReviewerStagesEcsNetwork",
+      "Effect": "Deny",
+      "Action": ["cloudformation:CreateChangeSet", "cloudformation:TagResource", "cloudformation:DeleteChangeSet"],
+      "Resource": "arn:<P>:cloudformation:*:*:stack/wardensec-ecs-network/*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-EcsBootstrap"
+        }
+      }
+    },
+    {
+      "Sid": "EcsNetworkReviewOnly",
+      "Effect": "Deny",
+      "Action": [
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:DeleteStack",
+        "cloudformation:SetStackPolicy",
+        "cloudformation:UpdateTerminationProtection",
+        "cloudformation:ContinueUpdateRollback",
+        "cloudformation:RollbackStack",
+        "cloudformation:CancelUpdateStack",
+        "cloudformation:UntagResource",
+        "cloudformation:CreateStackRefactor",
+        "cloudformation:ExecuteStackRefactor"
+      ],
+      "Resource": "arn:<P>:cloudformation:*:*:stack/wardensec-ecs-network/*"
+    },
+    {
+      "Sid": "OnlyGateDrivesTheDoorStacks",
+      "Effect": "Deny",
+      "Action": [
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:SetStackPolicy",
+        "cloudformation:ContinueUpdateRollback",
+        "cloudformation:RollbackStack",
+        "cloudformation:CancelUpdateStack",
+        "cloudformation:TagResource",
+        "cloudformation:UntagResource",
+        "cloudformation:CreateStackRefactor",
+        "cloudformation:ExecuteStackRefactor"
+      ],
+      "Resource": [
+        "arn:<P>:cloudformation:*:*:stack/wardensec-address/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-edge/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-gate/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-hub/*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyGateChangesTheAddress",
+      "Effect": "Deny",
+      "Action": ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"],
+      "Resource": "arn:<P>:cloudformation:*:*:stack/wardensec-address/*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyGateDeletesHubAndGate",
+      "Effect": "Deny",
+      "Action": ["cloudformation:DeleteStack", "cloudformation:UpdateTerminationProtection"],
+      "Resource": [
+        "arn:<P>:cloudformation:*:*:stack/wardensec-gate/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-hub/*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "AdminDoor",
+      "Effect": "Deny",
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DeleteStack",
+        "cloudformation:UpdateTerminationProtection"
+      ],
+      "Resource": [
+        "arn:<P>:cloudformation:*:*:stack/wardensec-address/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-edge/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-gate/*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-hub/*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+          ]
+        },
+        "DateGreaterThan": {
+          "aws:CurrentTime": "<ADMIN_DOOR_UNTIL>"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyGatePassesDeploy",
+      "Effect": "Deny",
+      "Action": "iam:PassRole",
+      "Resource": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyDeployPassesOwnRoles",
+      "Effect": "Deny",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:<P>:iam::*:role/Wardensec-Gate*",
+        "arn:<P>:iam::*:role/Wardensec-EcsBootstrap",
+        "arn:<P>:iam::*:role/Wardensec-Authority-Notary",
+        "arn:<P>:iam::*:role/Wardensec-Checks",
+        "arn:<P>:iam::*:role/Wardensec-Advisories-Fetch",
+        "arn:<P>:iam::*:role/Wardensec-Sbom-Export",
+        "arn:<P>:iam::*:role/wardensec-signer"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectGate",
+      "Effect": "Deny",
+      "Action": [
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:PublishVersion",
+        "lambda:CreateAlias",
+        "lambda:UpdateAlias",
+        "lambda:DeleteAlias",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:DeleteFunction",
+        "lambda:PutFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:CreateFunctionUrlConfig",
+        "lambda:UpdateFunctionUrlConfig",
+        "lambda:PutFunctionEventInvokeConfig"
+      ],
+      "Resource": [
+        "arn:<P>:lambda:*:*:function:wardensec-gate*",
+        "arn:<P>:lambda:*:*:function:wardensec-ecs-bootstrap",
+        "arn:<P>:lambda:*:*:function:wardensec-ecs-bootstrap:*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectAccessEntryGroups",
+      "Effect": "Deny",
+      "Action": ["eks:CreateAccessEntry", "eks:UpdateAccessEntry"],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringLike": {
+          "eks:kubernetesGroups": "wardensec-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectAccessEntryNames",
+      "Effect": "Deny",
+      "Action": "eks:CreateAccessEntry",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "eks:username": "wardensec-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectAccessEntryNamesUpdate",
+      "Effect": "Deny",
+      "Action": "eks:UpdateAccessEntry",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "eks:username": "wardensec-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ProtectAccessEntryNamesAct",
+      "Effect": "Deny",
+      "Action": "eks:UpdateAccessEntry",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "eks:username": "wardensec-*"
+        },
+        "StringNotLike": {
+          "eks:username": "wardensec-suspended:*"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Defend-Act"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectAccessEntries",
+      "Effect": "Deny",
+      "Action": [
+        "eks:UpdateAccessEntry",
+        "eks:DeleteAccessEntry",
+        "eks:AssociateAccessPolicy",
+        "eks:DisassociateAccessPolicy"
+      ],
+      "Resource": "arn:<P>:eks:*:*:access-entry/*/role/*/Wardensec-*/*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectStackSetExec",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole*",
+        "iam:PutRole*",
+        "iam:UpdateRole*",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "Resource": "arn:<P>:iam::*:role/stacksets-exec-*"
+    },
+    {
+      "Sid": "OnlyNamedInvokeHands",
+      "Effect": "Deny",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:<P>:lambda:*:*:function:wardensec-gate-kube*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Gate"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyNamedInvokeRetireHands",
+      "Effect": "Deny",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:<P>:lambda:*:*:function:wardensec-gate-retire-kube*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Gate-Retire"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyNamedInvokeGate",
+      "Effect": "Deny",
+      "Action": "lambda:InvokeFunction",
+      "Resource": ["arn:<P>:lambda:*:*:function:wardensec-gate", "arn:<P>:lambda:*:*:function:wardensec-gate:*"],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Installer",
+            "arn:<P>:iam::*:role/Wardensec-Gate-Scheduler"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyInstallerInvokesEcsBootstrap",
+      "Effect": "Deny",
+      "Action": "lambda:InvokeFunction",
+      "Resource": [
+        "arn:<P>:lambda:*:*:function:wardensec-ecs-bootstrap",
+        "arn:<P>:lambda:*:*:function:wardensec-ecs-bootstrap:*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Installer"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyNamedInvokeRetire",
+      "Effect": "Deny",
+      "Action": "lambda:InvokeFunction",
+      "Resource": [
+        "arn:<P>:lambda:*:*:function:wardensec-gate-retire",
+        "arn:<P>:lambda:*:*:function:wardensec-gate-retire:*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Installer"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectReleaseStore",
+      "Effect": "Deny",
+      "Action": ["s3:ReplicateObject", "s3:ReplicateDelete", "s3:ReplicateTags"],
+      "Resource": [
+        "arn:<P>:s3:::wardensec-release-*",
+        "arn:<P>:s3:::wardensec-state-*",
+        "arn:<P>:s3:::wardensec-authority-*"
+      ]
+    },
+    {
+      "Sid": "ProtectReleaseImages",
+      "Effect": "Deny",
+      "Action": [
+        "ecr:PutLifecyclePolicy",
+        "ecr:DeleteLifecyclePolicy",
+        "ecr:StartLifecyclePolicyPreview",
+        "ecr:ReplicateImage"
+      ],
+      "Resource": "arn:<P>:ecr:*:*:repository/wardensec/*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    }
+  ]
+}

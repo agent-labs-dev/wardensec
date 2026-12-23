@@ -1,0 +1,48 @@
+{
+  "name": "enablement: a critical act where only standard is enabled",
+  "idea": "A class the keepers did not enable cannot be used, even with a full quorum.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "enablement": {
+      "state": "enabled",
+      "classes": ["standard"],
+      "paused": false
+    },
+    "confirmations": [
+      {
+        "key": "b",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 2,
+    "why": "class_disabled"
+  }
+}

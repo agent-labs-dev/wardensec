@@ -1,0 +1,2166 @@
+{
+  "version": 1,
+  "setupCommitment": {
+    "entropyBits": 120,
+    "derivation": "SHA-256",
+    "domains": ["wardensec.genesis.v1", "wardensec.genesis.v2"],
+    "memoryHard": false
+  },
+  "setupCommitmentV2": {
+    "entropyBits": 256,
+    "derivation": "SHA-256",
+    "codePrefix": "v2_",
+    "defaultGeneration": true,
+    "memoryHard": false
+  },
+  "surfaces": [
+    {
+      "id": "01",
+      "surface": "ALB HTTPS listener",
+      "role": "ELBv2",
+      "fields": [
+        "Scheme",
+        "Protocol,SslPolicy",
+        "SslProtocols,Ciphers",
+        "effective named groups with versioned provenance"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "automated-candidate",
+      "inputs": [
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeLoadBalancers"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeListeners"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeSSLPolicies"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeTags"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeListenerCertificates"
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "surface": "NLB TLS listener",
+      "role": "ELBv2",
+      "fields": [
+        "Scheme",
+        "Protocol,SslPolicy",
+        "SslProtocols,Ciphers",
+        "effective named groups with versioned provenance"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "automated-candidate",
+      "inputs": [
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeLoadBalancers"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeListeners"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeSSLPolicies"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeListenerCertificates"
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "surface": "Classic ELB HTTPS/SSL",
+      "role": "ELB",
+      "fields": ["ListenerDescriptions[].{Listener,PolicyNames},Scheme", "PolicyAttributeDescriptions"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "none-yet",
+      "inputs": [
+        {
+          "service": "ELB",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeLoadBalancers"
+        },
+        {
+          "service": "ELB",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeLoadBalancerPolicies"
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "surface": "ALB/NLB target leg",
+      "role": "ELBv2",
+      "fields": ["Protocol,TargetGroupArn", "SslPolicy", "Rules[].Actions,Listeners[].DefaultActions"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeLoadBalancers"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeTargetGroups"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeListeners"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeRules"
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "surface": "ELB certificates",
+      "role": "ELBv2+ACM/IAM",
+      "fields": [
+        "Certificates[].CertificateArn",
+        "ServerCertificate.CertificateBody,CertificateChain",
+        "MutualAuthentication",
+        "TrustStores[].{TrustStoreArn,Status,NumberOfCaCertificates,TotalRevokedEntries}",
+        "TrustStoreRevocations[].{RevocationId,RevocationType,NumberOfRevokedEntries}",
+        "CertificateArn",
+        "Certificate.KeyAlgorithm,Certificate.SignatureAlgorithm",
+        "Certificate,CertificateChain",
+        "Certificates[].IsDefault",
+        "TrustStoreArn"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeListenerCertificates"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeListeners"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeTrustStores"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeTrustStoreRevocations"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "alternative",
+          "alternative": "leaf",
+          "operation": "GetCertificate"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCertificate"
+        },
+        {
+          "service": "IAM",
+          "scope": "regional",
+          "requirement": "alternative",
+          "alternative": "leaf",
+          "operation": "GetServerCertificate"
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "surface": "CloudFront viewer",
+      "role": "CloudFront",
+      "fields": [
+        "DistributionConfig.ViewerCertificate.{MinimumProtocolVersion,ACMCertificateArn,IAMCertificateId,CloudFrontDefaultCertificate}",
+        "Distribution.DomainName,Status",
+        "DistributionConfig.Aliases,ConnectionMode,Enabled,Staging,ContinuousDeploymentPolicyId",
+        "DistributionTenantList,ConnectionGroups"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "automated-candidate",
+      "inputs": [
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListDistributions"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListDistributionTenants"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListConnectionGroups"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "GetDistribution"
+        }
+      ],
+      "remedyCondition": "Requires compatible subtype, exact revert, and verified resource-scoped changes."
+    },
+    {
+      "id": "07",
+      "surface": "CloudFront origin",
+      "role": "CloudFront",
+      "fields": [
+        "Origins.Items[].{DomainName,CustomOriginConfig.OriginProtocolPolicy,CustomOriginConfig.OriginSslProtocols}",
+        "OriginGroups.Items",
+        "VpcOriginConfig",
+        "CacheBehaviors,DefaultCacheBehavior",
+        "OriginAccessControlId,OriginAccessControlConfig.SigningBehavior",
+        "DistributionTenantList,ConnectionGroups"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListDistributions"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListDistributionTenants"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListConnectionGroups"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "GetDistribution"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "GetVpcOrigin"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "GetOriginAccessControl"
+        }
+      ]
+    },
+    {
+      "id": "08",
+      "surface": "API Gateway REST default endpoint",
+      "role": "APIGW",
+      "fields": [
+        "securityPolicy,endpointAccessMode,endpointConfiguration.types,disableExecuteApiEndpoint,apiStatus",
+        "item[].deploymentId"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "APIGW",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetRestApis"
+        },
+        {
+          "service": "APIGW",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetStages"
+        }
+      ]
+    },
+    {
+      "id": "09",
+      "surface": "API Gateway REST custom domain",
+      "role": "APIGW",
+      "fields": [
+        "securityPolicy,endpointAccessMode,endpointConfiguration.types,domainNameStatus,regionalCertificateArn,certificateArn,mutualTlsAuthentication",
+        "routingMode,distributionDomainName,regionalDomainName",
+        "item[].{basePath,restApiId,stage}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "automated-candidate",
+      "inputs": [
+        {
+          "service": "APIGW",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetDomainNames"
+        },
+        {
+          "service": "APIGW",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetBasePathMappings"
+        }
+      ],
+      "remedyCondition": "Requires compatible subtype, exact revert, and verified resource-scoped changes."
+    },
+    {
+      "id": "10",
+      "surface": "API Gateway HTTP/WebSocket",
+      "role": "APIGWv2",
+      "fields": [
+        "ProtocolType,ApiEndpoint,DisableExecuteApiEndpoint",
+        "DomainNameConfigurations[].{SecurityPolicy,CertificateArn,EndpointType}",
+        "items[].{apiId,stage,apiMappingKey}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "none-yet",
+      "inputs": [
+        {
+          "service": "APIGWv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetApis"
+        },
+        {
+          "service": "APIGWv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetDomainNames"
+        },
+        {
+          "service": "APIGWv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetApiMappings"
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "surface": "ACM public/imported/managed private",
+      "role": "ACM",
+      "fields": ["Certificate.{KeyAlgorithm,SignatureAlgorithm,Type,InUseBy,NotAfter}", "Certificate,CertificateChain"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListCertificates"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCertificate"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetCertificate"
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "surface": "Private CA and its clients",
+      "role": "PCA",
+      "fields": [
+        "CertificateAuthority.CertificateAuthorityConfiguration.{KeyAlgorithm,SigningAlgorithm},Type,Status",
+        "Certificate,CertificateChain"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "PCA",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListCertificateAuthorities"
+        },
+        {
+          "service": "PCA",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCertificateAuthority"
+        },
+        {
+          "service": "PCA",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetCertificateAuthorityCertificate"
+        }
+      ]
+    },
+    {
+      "id": "13",
+      "surface": "KMS signing key",
+      "role": "KMS",
+      "fields": ["KeyMetadata.{KeySpec,KeyUsage,SigningAlgorithms,KeyManager,KeyState}"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListKeys"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeKey"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetPublicKey"
+        }
+      ]
+    },
+    {
+      "id": "14",
+      "surface": "KMS asymmetric key establishment / RSA encryption",
+      "role": "KMS",
+      "fields": ["KeyMetadata.{KeySpec,KeyUsage,KeyAgreementAlgorithms,EncryptionAlgorithms}"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListKeys"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeKey"
+        }
+      ]
+    },
+    {
+      "id": "15",
+      "surface": "EKS Kubernetes API",
+      "role": "EKS",
+      "fields": [
+        "cluster.{endpoint,certificateAuthority.data,resourcesVpcConfig.endpointPublicAccess,resourcesVpcConfig.endpointPrivateAccess,resourcesVpcConfig.publicAccessCidrs}",
+        "cluster.version",
+        "public CA certificate"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "none-yet",
+      "inputs": [
+        {
+          "service": "EKS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListClusters"
+        },
+        {
+          "service": "EKS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCluster"
+        }
+      ],
+      "remedyCondition": "Endpoint CA and lifecycle are visible; no configurable endpoint key exchange is established."
+    },
+    {
+      "id": "16",
+      "surface": "EKS ingress ALB",
+      "role": "RBAC+ELBv2",
+      "fields": [
+        "networking.k8s.io/v1/ingresses",
+        "metadata.annotations['alb.ingress.kubernetes.io/ssl-policy'],spec.ingressClassName,status.loadBalancer.ingress",
+        "spec.parameters",
+        "spec.sslPolicy"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "required",
+          "operation": "list:Ingresses"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "get:IngressClass"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "get:IngressClassParams"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "DescribeListeners"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "DescribeSSLPolicies"
+        }
+      ]
+    },
+    {
+      "id": "17",
+      "surface": "EKS NLB service",
+      "role": "RBAC+ELBv2",
+      "fields": [
+        "spec.type,spec.loadBalancerClass,metadata.annotations['service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy'],status.loadBalancer.ingress",
+        "effective listener protocol and policy"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "required",
+          "operation": "list:Services"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "DescribeListeners"
+        },
+        {
+          "service": "ELBv2",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "DescribeSSLPolicies"
+        }
+      ]
+    },
+    {
+      "id": "18",
+      "surface": "EKS in-cluster termination",
+      "role": "RBAC",
+      "fields": ["spec.tls[].{hosts,secretName}"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "required",
+          "operation": "list:Ingresses"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "get:IngressClass"
+        },
+        {
+          "service": "PublicMetadata",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "ReadCertificate"
+        }
+      ]
+    },
+    {
+      "id": "19",
+      "surface": "EC2 launch SSH key pairs",
+      "role": "EC2",
+      "fields": [
+        "IncludePublicKey=true",
+        "KeyPairs[].{KeyType,PublicKey,KeyPairId}",
+        "Instances[].KeyName,PublicIpAddress"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeKeyPairs"
+        },
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeInstances"
+        }
+      ],
+      "remedyCondition": "Guided guest-side key rotation and independent SSH key exchange migration; no selectable post-quantum launch key."
+    },
+    {
+      "id": "20",
+      "surface": "EC2 Instance Connect",
+      "role": "EC2",
+      "fields": [
+        "InstanceConnectEndpoints[].{State,SubnetId,SecurityGroupIds}",
+        "eventName = SendSSHPublicKey",
+        "eventTime",
+        "requestParameters public-key metadata where available"
+      ],
+      "evidenceKinds": ["configuration", "public-material", "log-event"],
+      "remedy": "none-yet",
+      "inputs": [
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeInstanceConnectEndpoints"
+        },
+        {
+          "service": "CloudTrail",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "BoundedLogCursor"
+        }
+      ]
+    },
+    {
+      "id": "21",
+      "surface": "IAM Roles Anywhere",
+      "role": "RolesAnywhere",
+      "fields": ["trustAnchor.source.sourceData.{acmPcaArn,x509CertificateData}", "profile.{enabled,roleArns}"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RolesAnywhere",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListTrustAnchors"
+        },
+        {
+          "service": "RolesAnywhere",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListProfiles"
+        },
+        {
+          "service": "RolesAnywhere",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetTrustAnchor"
+        },
+        {
+          "service": "RolesAnywhere",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetProfile"
+        },
+        {
+          "service": "PCA",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetCertificateAuthorityCertificate"
+        }
+      ]
+    },
+    {
+      "id": "22",
+      "surface": "Site-to-Site VPN tunnel",
+      "role": "EC2",
+      "fields": [
+        "VpnConnections[].Options.TunnelOptions[].{OutsideIpAddress,IKEVersions,Phase1DHGroupNumbers,Phase2DHGroupNumbers,Phase1AdditionalKeyExchanges,Phase2AdditionalKeyExchanges,Phase1EncryptionAlgorithms,Phase2EncryptionAlgorithms,Phase1IntegrityAlgorithms,Phase2IntegrityAlgorithms}",
+        "CertificateArn",
+        "KeyExchangeMethods,Requirement"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeVpnConnections"
+        },
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCustomerGateways"
+        }
+      ]
+    },
+    {
+      "id": "23",
+      "surface": "Transfer Family server",
+      "role": "Transfer",
+      "fields": [
+        "Server.{Protocols,EndpointType,SecurityPolicyName}",
+        "HostKeys[].{Type,Fingerprint}",
+        "User.SshPublicKeys[].SshPublicKeyBody",
+        "SecurityPolicy.{SshKexs,SshCiphers,SshMacs,TlsCiphers}"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "automated-candidate",
+      "inputs": [
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListServers"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeServer"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeSecurityPolicy"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "ListHostKeys"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "ListUsers"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeUser"
+        }
+      ],
+      "remedyCondition": "Requires compatible subtype, exact revert, and verified resource-scoped changes."
+    },
+    {
+      "id": "24",
+      "surface": "Transfer Family SFTP connector",
+      "role": "Transfer",
+      "fields": [
+        "Connector.{Url,SecurityPolicyName,SftpConfig.TrustedHostKeys}",
+        "SecurityPolicy.{SshKexs,SshCiphers,SshMacs,SshHostKeyAlgorithms}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListConnectors"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeConnector"
+        },
+        {
+          "service": "Transfer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeSecurityPolicy"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "25",
+      "surface": "S3 API and bucket policy",
+      "role": "S3+logs",
+      "fields": ["Policy", "aws:SecureTransport,s3:TlsVersion", "tlsDetails.keyExchange"],
+      "evidenceKinds": ["configuration", "negotiation", "log-event"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "S3",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListBuckets"
+        },
+        {
+          "service": "S3",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "GetBucketPolicy"
+        },
+        {
+          "service": "CloudTrail",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "BoundedLogCursor"
+        }
+      ]
+    },
+    {
+      "id": "26",
+      "surface": "KMS API transport",
+      "role": "Logs",
+      "fields": [
+        "tlsDetails.{tlsVersion,keyExchange,cipherSuite,clientProvidedHostHeader}",
+        "eventSource",
+        "eventName",
+        "awsRegion"
+      ],
+      "evidenceKinds": ["negotiation", "log-event"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "CloudTrail",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "BoundedLogCursor"
+        }
+      ]
+    },
+    {
+      "id": "27",
+      "surface": "Secrets Manager API transport",
+      "role": "Logs",
+      "fields": [
+        "tlsDetails.{tlsVersion,keyExchange,cipherSuite,clientProvidedHostHeader}",
+        "eventSource",
+        "eventName",
+        "awsRegion"
+      ],
+      "evidenceKinds": ["negotiation", "log-event"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "CloudTrail",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "BoundedLogCursor"
+        },
+        {
+          "service": "SecretsManager",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeSecret"
+        }
+      ]
+    },
+    {
+      "id": "28",
+      "surface": "ACM and other AWS managed API transports",
+      "role": "Logs",
+      "fields": [
+        "tlsDetails.{tlsVersion,keyExchange,cipherSuite,clientProvidedHostHeader}",
+        "eventSource",
+        "eventName",
+        "partition",
+        "tlsDetails.clientProvidedHostHeader",
+        "VPC endpoint topology"
+      ],
+      "evidenceKinds": ["negotiation", "log-event"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "CloudTrail",
+          "scope": "endpoint",
+          "requirement": "required",
+          "operation": "BoundedLogCursor"
+        },
+        {
+          "service": "EC2",
+          "scope": "endpoint",
+          "requirement": "conditional",
+          "operation": "DescribeVpcEndpoints"
+        }
+      ]
+    },
+    {
+      "id": "29",
+      "surface": "AWS Signer signing profiles",
+      "role": "Signer",
+      "fields": [
+        "platformId,signatureValidityPeriod,status",
+        "signingConfiguration.{encryptionAlgorithmOptions,hashAlgorithmOptions}"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "none-yet",
+      "inputs": [
+        {
+          "service": "Signer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListSigningProfiles"
+        },
+        {
+          "service": "Signer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetSigningProfile"
+        },
+        {
+          "service": "Signer",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetSigningPlatform"
+        }
+      ]
+    },
+    {
+      "id": "30",
+      "surface": "IAM/Git federation trust and imported TLS certs",
+      "role": "IAM",
+      "fields": ["Url,ThumbprintList", "SAMLMetadataDocument", "ServerCertificate.CertificateBody,CertificateChain"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListSAMLProviders"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListOpenIDConnectProviders"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListServerCertificates"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "GetOpenIDConnectProvider"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "GetSAMLProvider"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "GetServerCertificate"
+        },
+        {
+          "service": "PublicMetadata",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "FetchJWKS"
+        }
+      ]
+    },
+    {
+      "id": "31",
+      "surface": "RDS PostgreSQL TLS",
+      "role": "RDS",
+      "fields": [
+        "DBInstances[].{EngineVersion,DBParameterGroups,CACertificateIdentifier,PubliclyAccessible}",
+        "Parameters[].{ParameterName,ParameterValue,Source,ApplyType}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RDS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDBInstances"
+        },
+        {
+          "service": "RDS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDBParameters"
+        },
+        {
+          "service": "RDS",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCertificates"
+        }
+      ]
+    },
+    {
+      "id": "32",
+      "surface": "OpenSearch HTTPS domain",
+      "role": "OpenSearch",
+      "fields": [
+        "DomainStatus.{DomainEndpointOptions,VPCOptions,Processing}",
+        "TLSSecurityPolicy,EnforceHTTPS,CustomEndpointCertificateArn"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "OpenSearch",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListDomainNames"
+        },
+        {
+          "service": "OpenSearch",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDomain"
+        }
+      ]
+    },
+    {
+      "id": "33",
+      "surface": "IoT Core custom domain and device certificate",
+      "role": "IoT",
+      "fields": [
+        "tlsConfig.securityPolicy,domainName,serverCertificates",
+        "certificateDescription.certificatePem,status"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListDomainConfigurations"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListCertificates"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDomainConfiguration"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCertificate"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeEndpoint"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCACertificate"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeAuthorizer"
+        }
+      ]
+    },
+    {
+      "id": "34",
+      "surface": "Other RDS and Aurora",
+      "role": "RDS",
+      "fields": [
+        "CACertificateIdentifier,CertificateDetails,DBParameterGroups",
+        "CertificateDetails,DBClusterParameterGroup",
+        "StorageEncrypted,KmsKeyId",
+        "Engine,EngineVersion",
+        "certificate metadata"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RDS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDBInstances"
+        },
+        {
+          "service": "RDS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDBClusters"
+        },
+        {
+          "service": "RDS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCertificates"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "35",
+      "surface": "Redshift and Serverless",
+      "role": "Redshift/Serverless",
+      "fields": [
+        "require_ssl",
+        "customDomainCertificateArn",
+        "Clusters[].ClusterParameterGroups",
+        "Parameters[].{ParameterName,ParameterValue}",
+        "workgroup.customDomainCertificateExpiry"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Redshift",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeClusters"
+        },
+        {
+          "service": "Redshift",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeClusterParameters"
+        },
+        {
+          "service": "RedshiftServerless",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListWorkgroups"
+        },
+        {
+          "service": "RedshiftServerless",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetWorkgroup"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "36",
+      "surface": "ElastiCache and MemoryDB",
+      "role": "ElastiCache/MemoryDB",
+      "fields": [
+        "TransitEncryptionEnabled,TransitEncryptionMode,KmsKeyId",
+        "TLSEnabled,KmsKeyId",
+        "serverless cache controls and key reference"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "ElastiCache",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeReplicationGroups"
+        },
+        {
+          "service": "ElastiCache",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCacheClusters"
+        },
+        {
+          "service": "ElastiCache",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeServerlessCaches"
+        },
+        {
+          "service": "MemoryDB",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeClusters"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "37",
+      "surface": "OpenSearch adjacent legs",
+      "role": "OpenSearch/Serverless",
+      "fields": ["DomainConfig.{NodeToNodeEncryptionOptions,EncryptionAtRestOptions}", "securityPolicyDetail.policy"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "OpenSearch",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListDomainNames"
+        },
+        {
+          "service": "OpenSearch",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDomainConfig"
+        },
+        {
+          "service": "OpenSearchServerless",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListCollections"
+        },
+        {
+          "service": "OpenSearchServerless",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListSecurityPolicies"
+        },
+        {
+          "service": "OpenSearchServerless",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetSecurityPolicy"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "38",
+      "surface": "MSK",
+      "role": "MSK",
+      "fields": [
+        "EncryptionInfo.EncryptionInTransit",
+        "ClientAuthentication",
+        "EncryptionInfo.EncryptionAtRest.DataVolumeKMSKeyId"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "MSK",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListClustersV2"
+        },
+        {
+          "service": "MSK",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeClusterV2"
+        },
+        {
+          "service": "MSK",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCluster"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "39",
+      "surface": "AppSync and HTTP API",
+      "role": "AppSync/APIGWv2",
+      "fields": [
+        "certificateArn",
+        "ProtocolType,ApiEndpoint,DisableExecuteApiEndpoint",
+        "DomainNameConfigurations[].{SecurityPolicy,CertificateArn,EndpointType}",
+        "apiAssociation.apiId",
+        "graphqlApis[].{uris,visibility,apiType},apis[].dns",
+        "items[].{apiId,stage,apiMappingKey}"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "AppSync",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListDomainNames"
+        },
+        {
+          "service": "AppSync",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetApiAssociation"
+        },
+        {
+          "service": "AppSync",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListGraphqlApis"
+        },
+        {
+          "service": "AppSync",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListApis"
+        },
+        {
+          "service": "APIGWv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetApis"
+        },
+        {
+          "service": "APIGWv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetDomainNames"
+        },
+        {
+          "service": "APIGWv2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetApiMappings"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "40",
+      "surface": "Cognito",
+      "role": "Cognito",
+      "fields": ["CustomDomainConfig.CertificateArn,SecurityPolicy", "issuer,JWKS public signing keys"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Cognito",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListUserPools"
+        },
+        {
+          "service": "Cognito",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeUserPool"
+        },
+        {
+          "service": "Cognito",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeUserPoolDomain"
+        },
+        {
+          "service": "PublicMetadata",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "FetchJWKS"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "41",
+      "surface": "IoT Core",
+      "role": "IoT",
+      "fields": [
+        "endpointAddress",
+        "tlsConfig.securityPolicy",
+        "domainName,domainNameStatus",
+        "certificateDescription.certificatePem",
+        "authorizerDescription",
+        "CA certificate public material"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeEndpoint"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListDomainConfigurations"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeDomainConfiguration"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListCACertificates"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCACertificate"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListAuthorizers"
+        },
+        {
+          "service": "IoT",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeAuthorizer"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "42",
+      "surface": "Global Accelerator",
+      "role": "Global Accelerator",
+      "fields": ["Protocol,PortRanges", "EndpointGroupRegion,EndpointDescriptions"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Global Accelerator",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListAccelerators"
+        },
+        {
+          "service": "Global Accelerator",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListListeners"
+        },
+        {
+          "service": "Global Accelerator",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListEndpointGroups"
+        },
+        {
+          "service": "PublicMetadata",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "ResolveRegionalTermination"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "43",
+      "surface": "Client VPN and Direct Connect",
+      "role": "EC2/DirectConnect",
+      "fields": [
+        "portEncryptionStatus",
+        "ClientVpnEndpoints[].{ServerCertificateArn,AuthenticationOptions,TransportProtocol}"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeClientVpnEndpoints"
+        },
+        {
+          "service": "DirectConnect",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeConnections"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCertificate"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetCertificate"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "44",
+      "surface": "Lightsail and App Runner",
+      "role": "Lightsail/AppRunner",
+      "fields": [
+        "TlsPolicyName",
+        "tlsCertificateSummaries",
+        "Service.ServiceUrl",
+        "CustomDomains[].{DomainName,Status,CertificateValidationRecords}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Lightsail",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetLoadBalancers"
+        },
+        {
+          "service": "Lightsail",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetLoadBalancerTlsCertificates"
+        },
+        {
+          "service": "AppRunner",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListServices"
+        },
+        {
+          "service": "AppRunner",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeService"
+        },
+        {
+          "service": "AppRunner",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCustomDomains"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "45",
+      "surface": "CodeArtifact and ECR",
+      "role": "CodeArtifact/ECR",
+      "fields": ["assets[].hashes", "imageDetails[].imageDigest", "signature artifact and signing profile references"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "CodeArtifact",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListPackages"
+        },
+        {
+          "service": "CodeArtifact",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListPackageVersions"
+        },
+        {
+          "service": "CodeArtifact",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListPackageVersionAssets"
+        },
+        {
+          "service": "ECR",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeRepositories"
+        },
+        {
+          "service": "ECR",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeImages"
+        },
+        {
+          "service": "ECR",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "ListImageReferrers"
+        },
+        {
+          "service": "Signer",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetSigningProfile"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "46",
+      "surface": "Lambda",
+      "role": "Lambda/Signer",
+      "fields": [
+        "FunctionUrl,AuthType",
+        "CodeSigningConfigArn",
+        "AllowedPublishers.SigningProfileVersionArns",
+        "CodeSigningPolicies.UntrustedArtifactOnDeployment",
+        "signing profile version and configuration"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Lambda",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListFunctions"
+        },
+        {
+          "service": "Lambda",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetFunctionUrlConfig"
+        },
+        {
+          "service": "Lambda",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetFunctionCodeSigningConfig"
+        },
+        {
+          "service": "Lambda",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetCodeSigningConfig"
+        },
+        {
+          "service": "Signer",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "GetSigningProfile"
+        },
+        {
+          "service": "CloudFront",
+          "scope": "global",
+          "requirement": "conditional",
+          "operation": "GetDistributionConfig"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "47",
+      "surface": "S3, DynamoDB and EBS at rest",
+      "role": "S3/DynamoDB/EC2+KMS",
+      "fields": [
+        "BlockedEncryptionTypes",
+        "SSEDescription.SSEType,KMSMasterKeyArn",
+        "Encrypted,KmsKeyId",
+        "ServerSideEncryptionConfiguration.Rules[].ApplyServerSideEncryptionByDefault",
+        "SseType,KmsKeyId"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "S3",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListBuckets"
+        },
+        {
+          "service": "S3",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "GetBucketEncryption"
+        },
+        {
+          "service": "DynamoDB",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListTables"
+        },
+        {
+          "service": "DynamoDB",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeTable"
+        },
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeVolumes"
+        },
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeSnapshots"
+        },
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetEbsDefaultKmsKeyId"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeKey"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "48",
+      "surface": "Secrets Manager at rest and stored material",
+      "role": "SecretsManager",
+      "fields": ["KmsKeyId", "Tags"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "SecretsManager",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListSecrets"
+        },
+        {
+          "service": "SecretsManager",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeSecret"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "49",
+      "surface": "IAM credentials",
+      "role": "IAM",
+      "fields": ["SSHPublicKey.{SSHPublicKeyBody,Status}", "Certificates[].{CertificateBody,Status}"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListUsers"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListSSHPublicKeys"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "GetSSHPublicKey"
+        },
+        {
+          "service": "IAM",
+          "scope": "global",
+          "requirement": "required",
+          "operation": "ListSigningCertificates"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "50",
+      "surface": "EKS roots and service identities",
+      "role": "EKS+KMS",
+      "fields": [
+        "identity.oidc.issuer",
+        "encryptionConfig",
+        "JWKS public key algorithm",
+        "KeyMetadata.KeySpec",
+        "OIDC discovery issuer,jwks_uri"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "EKS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListClusters"
+        },
+        {
+          "service": "EKS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCluster"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeKey"
+        },
+        {
+          "service": "PublicMetadata",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "FetchDiscovery"
+        },
+        {
+          "service": "PublicMetadata",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "FetchJWKS"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "51",
+      "surface": "EKS in-cluster declarative trust",
+      "role": "RBAC",
+      "fields": [
+        "spec.privateKey,issuerRef",
+        "spec.tls",
+        "spec.parameters",
+        "PeerAuthentication mTLS mode",
+        "DestinationRule TLS mode"
+      ],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "required",
+          "operation": "list:Ingresses"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "required",
+          "operation": "list:Services"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "required",
+          "operation": "list:IngressClasses"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:Gateways"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:GatewayClasses"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:Certificates"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:Issuers"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:ClusterIssuers"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:PeerAuthentications"
+        },
+        {
+          "service": "RBAC",
+          "scope": "cluster",
+          "requirement": "conditional",
+          "operation": "list:DestinationRules"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "52",
+      "surface": "VPC Lattice",
+      "role": "vpc-lattice",
+      "fields": ["protocol,port,serviceArn; certificateArn on service"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "vpc-lattice",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListServiceNetworks"
+        },
+        {
+          "service": "vpc-lattice",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListServices"
+        },
+        {
+          "service": "vpc-lattice",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListListeners"
+        },
+        {
+          "service": "vpc-lattice",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetListener"
+        },
+        {
+          "service": "vpc-lattice",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "GetService"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "53",
+      "surface": "Verified Access",
+      "role": "EC2",
+      "fields": ["VerifiedAccessEndpoints[].{EndpointType,ApplicationDomain,DomainCertificateArn}"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "EC2",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeVerifiedAccessEndpoints"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "54",
+      "surface": "WorkSpaces",
+      "role": "workspaces",
+      "fields": [
+        "Workspaces[].{VolumeEncryptionKey,RootVolumeEncryptionEnabled,UserVolumeEncryptionEnabled,WorkspaceProperties.Protocols}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "workspaces",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeWorkspaces"
+        },
+        {
+          "service": "workspaces",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeWorkspaceBundles"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "55",
+      "surface": "CloudHSM",
+      "role": "cloudhsm",
+      "fields": ["Clusters[].{HsmType,Mode,Certificates.ClusterCertificate}"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "cloudhsm",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeClusters"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "56",
+      "surface": "ECS Service Connect TLS",
+      "role": "ECS+PCA/KMS",
+      "fields": [
+        "services[].serviceConnectConfiguration.services[].tls.{issuerCertificateAuthority.awsPcaAuthorityArn,kmsKey,roleArn}"
+      ],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "ECS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListClusters"
+        },
+        {
+          "service": "ECS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListServices"
+        },
+        {
+          "service": "ECS",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeServices"
+        },
+        {
+          "service": "PCA",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeCertificateAuthority"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeKey"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "57",
+      "surface": "ACM renewal paths",
+      "role": "ACM",
+      "fields": ["Certificate.{RenewalEligibility,RenewalSummary,Type,InUseBy}"],
+      "evidenceKinds": ["configuration", "public-material"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListCertificates"
+        },
+        {
+          "service": "ACM",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeCertificate"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    },
+    {
+      "id": "58",
+      "surface": "Backup/storage CMKs",
+      "role": "Backup/KMS",
+      "fields": ["EncryptionKeyArn,IsEncrypted,KeyMetadata.KeySpec"],
+      "evidenceKinds": ["configuration"],
+      "remedy": "guided",
+      "inputs": [
+        {
+          "service": "Backup",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListBackupVaults"
+        },
+        {
+          "service": "Backup",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "ListRecoveryPointsByBackupVault"
+        },
+        {
+          "service": "Backup",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeBackupVault"
+        },
+        {
+          "service": "Backup",
+          "scope": "regional",
+          "requirement": "required",
+          "operation": "DescribeRecoveryPoint"
+        },
+        {
+          "service": "KMS",
+          "scope": "regional",
+          "requirement": "conditional",
+          "operation": "DescribeKey"
+        }
+      ],
+      "remedyCondition": "Guided where documented; unavailable for unknown or fixed settings."
+    }
+  ]
+}

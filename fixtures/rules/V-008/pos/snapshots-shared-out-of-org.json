@@ -1,0 +1,539 @@
+{
+  "name": "EBS snapshot, AMI and RDS snapshot shared out of the org, in a region that does not block public sharing",
+  "rule_id": "V-008",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "policy": {
+      "allowlists": {
+        "known_external_accounts": [
+          {
+            "id": "444455556666",
+            "reason": "managed backup vendor",
+            "expires": "2027-01-01"
+          }
+        ]
+      }
+    },
+    "evidence": [
+      {
+        "eid": "e/4LrbEPVJb5iN",
+        "ahash": "e0bfcf4d94a55c63265cc84a8ef86fe8ebbd95bf6370f9b89f339ca92e484a8f",
+        "vhash": "ae395513250fbefddc1762cba22c10bcb3cb2981de0afa1f00d88bd696ffd3f6",
+        "kind": "orgs.account",
+        "source": {
+          "api": "organizations:ListAccounts",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "e7228f05302f85850ed81700245d3a9fd19e85b31835fe49720f5a348b92b268",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Account",
+          "stable_id_h": "2a33349e7e606a8ad2e30e3c84521f93",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Id": "123456789012",
+          "Status": "ACTIVE",
+          "JoinedMethod": "CREATED",
+          "JoinedTimestamp": "2024-01-01T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DYjtnjKoWYeg",
+        "ahash": "4ac612b544a5ca31dc1cb64fc1b7010293babd610244ddb069707a103d96b40d",
+        "vhash": "c89f73512ee021cc378e0d85a578c22ec4fb43eadc85d1bd04dd8eedca22485e",
+        "kind": "orgs.account",
+        "source": {
+          "api": "organizations:ListAccounts",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "af994bcdbb397d522b5bd4345c487ca3c599176508bdb54fe331dc8b053ee09b",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Account",
+          "stable_id_h": "aeb221660ff09134bb3a46b295554820",
+          "handle": "res-2"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Id": "111122223333",
+          "Status": "ACTIVE",
+          "JoinedMethod": "CREATED",
+          "JoinedTimestamp": "2024-01-01T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/91EujNfhM1Rj",
+        "ahash": "f82114e0fe8dad2d218ad05ac5a42638ccfb1541f24633b588aa09c8e7b6518b",
+        "vhash": "9531903c912cc977164fb649f1c64473416680e270ea396a0fe8f032b234195b",
+        "kind": "ec2.snapshot",
+        "source": {
+          "api": "ec2:DescribeSnapshots",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "d05fb109d356e1e173b4a5e8bc1df5d9bfa4dc25cfe7145154a1a908f1216826",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Snapshot",
+          "stable_id_h": "fe8fafa77445569c6e92a56e39b64e1d",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Encrypted": true,
+          "State": "completed",
+          "OwnerId": "123456789012",
+          "StartTime": "2026-08-01T00:00:00.000Z",
+          "VolumeSize": 8,
+          "VolumeId_h": "5898029884bade5cfb5fb9b3a7500db6",
+          "CreateVolumePermissions": [
+            {
+              "UserId": "210987654321"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/J4ttbWLHm5WB",
+        "ahash": "bd7506555195a3a9786f625def24030e3d41aaf723c1b69520ff690cbef4164f",
+        "vhash": "72153883f2a875df71af4871d6bcdb704c7425441c29ade85c6936d64e995a52",
+        "kind": "ec2.snapshot",
+        "source": {
+          "api": "ec2:DescribeSnapshots",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "d6f344a28606d572b11f538fc25d9887ab145cc669cc41f9d5172e74ac3ec932",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Snapshot",
+          "stable_id_h": "ee065ffb6ccc3e9a107300ebf609ad03",
+          "handle": "res-4"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Encrypted": false,
+          "State": "completed",
+          "OwnerId": "123456789012",
+          "StartTime": "2026-08-01T00:00:00.000Z",
+          "VolumeSize": 8,
+          "VolumeId_h": "6dd9505b9cc1b30a1a28c88065e462b9",
+          "CreateVolumePermissions": [
+            {
+              "UserId": "444455556666"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/8PR1E6pNmmLb",
+        "ahash": "ada14492c99317fce6ee4a4b31d4efa7de0ac5b3e549cdf29b2a547d66313b39",
+        "vhash": "4bf5c0cde2e5043ccd0d5363e5d22c0520ddc2e2c8a85e47a45dfd60033fcb72",
+        "kind": "ec2.image",
+        "source": {
+          "api": "ec2:DescribeImages",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "f1c2839aa3fdf1003dcf0e39ea8dffcc5da4ca9534b69ac3e406942e101a1b72",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Image",
+          "stable_id_h": "a4da8e4bce53a8f64d72ac76f9b5de21",
+          "handle": "res-5"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Public": true,
+          "State": "available",
+          "OwnerId": "123456789012",
+          "CreationDate": "2026-08-01T00:00:00.000Z",
+          "Architecture": "x86_64"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7bPiks6ZqMHH",
+        "ahash": "be8c509a3b97849396268db1834e0de3e507fa49bf6bfd5f9f968423198609f4",
+        "vhash": "280626721f5de1915e205baf0e5164e6450413daa0ddfd2a37584274c6d760eb",
+        "kind": "rds.snapshot",
+        "source": {
+          "api": "rds:DescribeDBSnapshots",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "b4e9dc9740fd4491d82a3eb35d41c0733619329615814d2cffb8208b965169b4",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::RDS::DBSnapshot",
+          "stable_id_h": "09fc512a9634d01f42ae423780d1395d",
+          "handle": "res-6"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "DBSnapshotArn_h": "f1fa2c2d65a0883e12bf8cc62c17f738",
+          "SnapshotType": "manual",
+          "Encrypted": false,
+          "Engine": "postgres",
+          "Status": "available",
+          "SnapshotCreateTime": "2026-08-01T00:00:00.000Z",
+          "IAMDatabaseAuthenticationEnabled": false,
+          "Restore": [
+            "111122223333",
+            "210987654321"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Fd8ZiizwGKfw",
+        "ahash": "ebb003bcf39259a61bf663ecf4a64d27f6c7d92f2bedf16940dc8bfb9aee165d",
+        "vhash": "b4cfe8f12b1f560544dd656c27246720ed39c7ec1671325b1303dcb9522b2dd5",
+        "kind": "rds.instance",
+        "source": {
+          "api": "rds:DescribeDBInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "4cbe773dbaedbe7b588eea6f7fe20c373067bda7f6fb793f45a00eec0f5b08d6",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::RDS::DBInstance",
+          "stable_id_h": "079b0c58045deb4b0371b81fa6957531",
+          "handle": "res-7"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "DBInstanceArn_h": "974f518899f884713a7f8805ddcd3ef0",
+          "Engine": "postgres",
+          "EngineVersion": "16.3",
+          "DBInstanceClass": "db.t4g.medium",
+          "DBInstanceStatus": "available",
+          "PubliclyAccessible": false,
+          "StorageEncrypted": true,
+          "MultiAZ": false,
+          "DeletionProtection": true,
+          "IAMDatabaseAuthenticationEnabled": true,
+          "BackupRetentionPeriod": 7,
+          "InstanceCreateTime": "2026-08-01T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/EFyHr158fvUS",
+        "ahash": "b2b0a7bcad245c767e6a29e58f07483b37797069adc813b5cc94c057cca22537",
+        "vhash": "3db183459f06b55002ae01b935709794944824cd977f5f786ef9162b44434c4b",
+        "kind": "ec2.snapshot_block_public_access",
+        "source": {
+          "api": "ec2:GetSnapshotBlockPublicAccessState",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "b088cd9ee8b5974177b7ed5d9ecd0298dea855666058d6dd493e7463c5a258d9",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::SnapshotBlockPublicAccess",
+          "stable_id_h": "eb90f51a9d1554b33598a0ff50f9980a",
+          "handle": "res-8"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": "unblocked",
+          "ManagedBy": "account"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 4,
+    "severities": {
+      "check=ebs_snapshot_shared": "critical",
+      "check=ami_shared": "critical",
+      "check=rds_snapshot_shared": "critical",
+      "check=block_public_access": "medium"
+    },
+    "facts": [
+      {
+        "check": "ebs_snapshot_shared",
+        "public": false,
+        "external_accounts": 1,
+        "org_set": "orgs",
+        "encrypted": true
+      },
+      {
+        "check": "ami_shared",
+        "public": true
+      },
+      {
+        "check": "rds_snapshot_shared",
+        "public": false,
+        "org_accounts": 1,
+        "external_accounts": 1
+      },
+      {
+        "check": "block_public_access",
+        "regions_read": 1,
+        "regions_unblocked": 1,
+        "regions_unblocked_with_snapshots": 1,
+        "regions_block_new_only": 0
+      }
+    ],
+    "titles": [
+      "EBS snapshot shared with an out-of-org account",
+      "AMI shared publicly",
+      "RDS snapshot shared with an out-of-org account",
+      "EBS snapshot public sharing not blocked"
+    ]
+  }
+}

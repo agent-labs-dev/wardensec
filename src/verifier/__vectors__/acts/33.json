@@ -1,0 +1,39 @@
+{
+  "name": "quorum: two keys of one keeper",
+  "idea": "A keeper's second passkey is not a second keeper.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "a2"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    },
+    {
+      "key": "a2"
+    }
+  ],
+  "expect": {
+    "outcome": "pending_quorum"
+  }
+}

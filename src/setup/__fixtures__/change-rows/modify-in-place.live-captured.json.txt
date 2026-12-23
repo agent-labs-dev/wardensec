@@ -1,0 +1,44 @@
+{
+    "ChangeSetName": "fixture-rows-modify-in-place",
+    "ChangeSetId": "arn:aws:cloudformation:us-east-1:111122223333:changeSet/fixture-rows-modify-in-place/00000000-0000-4000-8000-000000000003",
+    "StackId": "arn:aws:cloudformation:us-east-1:111122223333:stack/fixture-rows-mod/00000000-0000-4000-8000-000000000004",
+    "StackName": "fixture-rows-mod",
+    "Description": "Lane S raw UPDATE rows. Do not execute.",
+    "CreationTime": "2026-11-30T08:43:18.354000+00:00",
+    "ExecutionStatus": "AVAILABLE",
+    "Status": "CREATE_COMPLETE",
+    "NotificationARNs": [],
+    "RollbackConfiguration": {},
+    "Capabilities": [],
+    "Changes": [
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Modify",
+                "LogicalResourceId": "PrimaryTopic",
+                "PhysicalResourceId": "arn:aws:sns:us-east-1:111122223333:fixture-rows-mod-primary",
+                "ResourceType": "AWS::SNS::Topic",
+                "Replacement": "False",
+                "Scope": [
+                    "Properties"
+                ],
+                "Details": [
+                    {
+                        "Target": {
+                            "Attribute": "Properties",
+                            "Name": "DisplayName",
+                            "RequiresRecreation": "Never"
+                        },
+                        "Evaluation": "Static",
+                        "ChangeSource": "DirectModification"
+                    }
+                ]
+            }
+        }
+    ],
+    "IncludeNestedStacks": false,
+    "DeploymentConfig": {
+        "Mode": "STANDARD",
+        "DisableRollback": false
+    }
+}

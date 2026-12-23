@@ -1,0 +1,1109 @@
+{
+  "name": "reconciled bootstrap set, platform default roles, node-only aws-auth, view-only entries, creator admin off",
+  "rule_id": "V-012",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/3kgn9ws3WcSE",
+        "ahash": "8716e79bfebb063b07a5474d3b12441d3df82cf68cee3ae0832f73455133a70a",
+        "vhash": "4dcaa206d5dfcdf90c1e15c8fd9366e77780fbca27799e295e88df2af92318fe",
+        "kind": "k8s.rbac_binding",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterrolebindings",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "dd8160d4e47b98d699e1f81d70f54775e908317ab46b2009aba3cb96a634eab1",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRoleBinding",
+          "stable_id_h": "1b62f4722c6962fa9a59c9c1e3cc969a",
+          "handle": "res-42"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "role_ref": {
+            "kind": "ClusterRole",
+            "name_h": "4fda0e887cf1f0b83ee561b87762187a",
+            "is_cluster_admin": false,
+            "is_system": true,
+            "is_self_reader": false
+          },
+          "subjects": [
+            {
+              "kind": "Group",
+              "class": "authenticated"
+            }
+          ],
+          "subject_count": 1,
+          "binds_self_sa": false,
+          "binds_self_via_group": false,
+          "binds_self": false,
+          "binds_authenticated": true,
+          "binds_unauthenticated": false,
+          "binds_masters": false,
+          "system_named": true,
+          "bootstrap_default": true,
+          "is_self_binding": false,
+          "is_self_namespace": false
+        },
+        "volatile": {
+          "uid": "uid-system:basic-user",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#177",
+          "material.role_ref.name": "STR#178",
+          "material.subjects[0].name": "STR#179"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/EyF72MAH6TWu",
+        "ahash": "c9d7de4fd97e6c113919f70fc19fa692f4acc0cb0e54b4ec3a6838d92b100e31",
+        "vhash": "2a2e1add93c0ef61eb143376642392929397d1c605dd4f6513b1a472cff3d32b",
+        "kind": "k8s.rbac_binding",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterrolebindings",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "fd1c3c13bec8d82b9045bb4474ca26552b43bd2b36dc93c61db0cddc6c87ce54",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRoleBinding",
+          "stable_id_h": "d935f065244346d3738babfdea763722",
+          "handle": "res-43"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "role_ref": {
+            "kind": "ClusterRole",
+            "name_h": "63869ade2ab6469b9dcb620c3b0dd3b9",
+            "is_cluster_admin": true,
+            "is_system": false,
+            "is_self_reader": false
+          },
+          "subjects": [
+            {
+              "kind": "Group",
+              "class": "masters"
+            }
+          ],
+          "subject_count": 1,
+          "binds_self_sa": false,
+          "binds_self_via_group": false,
+          "binds_self": false,
+          "binds_authenticated": false,
+          "binds_unauthenticated": false,
+          "binds_masters": true,
+          "system_named": false,
+          "bootstrap_default": true,
+          "is_self_binding": false,
+          "is_self_namespace": false
+        },
+        "volatile": {
+          "uid": "uid-cluster-admin",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#180",
+          "material.role_ref.name": "STR#181",
+          "material.subjects[0].name": "STR#182"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/GUCMMGvKHc49",
+        "ahash": "ef52a4c4cffe85b5d726f5f0af10a070b779ab9736cc2bc9eadae1b3b4375357",
+        "vhash": "4d5ff32ac48300aed926aa4ad0df530d6e735ef9a063b3ddb3e2957e4ede89bf",
+        "kind": "k8s.rbac_binding",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterrolebindings",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "f20870a8d91355b468c329f951d2df52fdf1c48da922170f8caeb240111ac75a",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRoleBinding",
+          "stable_id_h": "b05c9bc4a2cb4e8705e0f00f09334405",
+          "handle": "res-44"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "role_ref": {
+            "kind": "ClusterRole",
+            "name_h": "031e16ae3e795e651388446feb33a680",
+            "is_cluster_admin": false,
+            "is_system": false,
+            "is_self_reader": true
+          },
+          "subjects": [
+            {
+              "kind": "ServiceAccount",
+              "class": "self_sa"
+            }
+          ],
+          "subject_count": 1,
+          "binds_self_sa": true,
+          "binds_self_via_group": false,
+          "binds_self": true,
+          "binds_authenticated": false,
+          "binds_unauthenticated": false,
+          "binds_masters": false,
+          "system_named": false,
+          "bootstrap_default": false,
+          "is_self_binding": true,
+          "is_self_namespace": false
+        },
+        "volatile": {
+          "uid": "uid-wardensec-reader",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#183",
+          "material.role_ref.name": "STR#184",
+          "material.subjects[0].name": "STR#185"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DsfDa5iGFm5s",
+        "ahash": "b32efff50c9c95be84a64439f03f58e2d23986afa8eccfc02243e525e3d8b376",
+        "vhash": "029fd6be9c8c42e080cded1258a826d1de8d1f87d4dc1758e682529af97183cb",
+        "kind": "k8s.rbac_binding",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/rolebindings",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "0cbf6937100b0a8edd31fcd82b8fac88253d4bbd609b317390a25d223620ef60",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/RoleBinding",
+          "stable_id_h": "fb942644b695da12a6a54bf6cb0f4a25",
+          "handle": "res-45"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "system_namespace": false,
+          "scope": "Namespace",
+          "role_ref": {
+            "kind": "Role",
+            "name_h": "8c15b456c843e310d2a50c27d3804859",
+            "is_cluster_admin": false,
+            "is_system": false,
+            "is_self_reader": false
+          },
+          "subjects": [
+            {
+              "kind": "User",
+              "class": "user"
+            }
+          ],
+          "subject_count": 1,
+          "binds_self_sa": false,
+          "binds_self_via_group": false,
+          "binds_self": false,
+          "binds_authenticated": false,
+          "binds_unauthenticated": false,
+          "binds_masters": false,
+          "system_named": false,
+          "bootstrap_default": false,
+          "is_self_binding": false,
+          "is_self_namespace": false
+        },
+        "volatile": {
+          "uid": "uid-payments-deployer",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#186",
+          "material.role_ref.name": "STR#187",
+          "material.subjects[0].name": "STR#188",
+          "material.namespace": "STR#189"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/J9zNR2RJhrvh",
+        "ahash": "2a8759dca8b454d1e0298fa4d724c8190dccfad76ed260324676f6398efbe7c0",
+        "vhash": "66ba7925cfd8a62a6de17f51c1e4422f5862500c8349c826932cf6f5b21016cc",
+        "kind": "k8s.rbac_role",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterroles",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "034400e03a89b626f3bc0773dfb43c77332113075e6097e1314f6682ad5079ca",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRole",
+          "stable_id_h": "63869ade2ab6469b9dcb620c3b0dd3b9",
+          "handle": "res-46"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "is_cluster_admin": true,
+          "is_system": false,
+          "is_eks_managed": false,
+          "is_k8s_default": true,
+          "is_eks_default": false,
+          "is_self_reader": false,
+          "is_self_named": false,
+          "aggregation_rule": false,
+          "rules_count": 1,
+          "rules": [
+            {
+              "api_groups": [
+                "*"
+              ],
+              "resources": [
+                "*"
+              ],
+              "verbs": [
+                "*"
+              ],
+              "non_resource_urls": [],
+              "resource_names_count": 0
+            }
+          ],
+          "wildcard_verbs": true,
+          "wildcard_resources": true,
+          "secrets_read": true,
+          "pods_exec": true,
+          "escalate": true,
+          "bind": true,
+          "impersonate": true
+        },
+        "volatile": {
+          "uid": "uid-cluster-admin",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#190"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Bk3pDa8q7KdV",
+        "ahash": "aed789deddc33da73d51d77a7ec68d692c5ef1f58d833fc938c55a58ef4a2787",
+        "vhash": "6133f5ee06baee20f22a976197f18eacbd83f1ab9ef7700ab20ece6d21c2798c",
+        "kind": "k8s.rbac_role",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterroles",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "d2300b02f0d46525c3f51afb2f73169dc774795e6b18310474237799b4395c17",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRole",
+          "stable_id_h": "e7c804750b26d9c7f26d57daa280eec0",
+          "handle": "res-47"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "is_cluster_admin": false,
+          "is_system": true,
+          "is_eks_managed": false,
+          "is_k8s_default": true,
+          "is_eks_default": false,
+          "is_self_reader": false,
+          "is_self_named": false,
+          "aggregation_rule": false,
+          "rules_count": 1,
+          "rules": [
+            {
+              "api_groups": [
+                "*"
+              ],
+              "resources": [
+                "*"
+              ],
+              "verbs": [
+                "delete",
+                "get",
+                "list",
+                "patch",
+                "update",
+                "watch"
+              ],
+              "non_resource_urls": [],
+              "resource_names_count": 0
+            }
+          ],
+          "wildcard_verbs": false,
+          "wildcard_resources": true,
+          "secrets_read": true,
+          "pods_exec": false,
+          "escalate": false,
+          "bind": false,
+          "impersonate": false
+        },
+        "volatile": {
+          "uid": "uid-system:controller:generic-garbage-collector",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#191"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7Yfa2ucwzfSa",
+        "ahash": "05639ef42e08a5599a8f4a846fd1f8af273a8f14a168e3bca23b88f428687a1a",
+        "vhash": "bb867814e764e532a5626eb8af4397ce28dc6db1a6204ddd1277c4a96537010a",
+        "kind": "k8s.rbac_role",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterroles",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "e766cde3205e4224f11bc16c48ada0504c28e007be27a1fe4d5b2a60f2db1cba",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRole",
+          "stable_id_h": "d9588728a6be85fb9efd1ba3b5c6b88c",
+          "handle": "res-48"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "is_cluster_admin": false,
+          "is_system": false,
+          "is_eks_managed": true,
+          "is_k8s_default": false,
+          "is_eks_default": true,
+          "is_self_reader": false,
+          "is_self_named": false,
+          "aggregation_rule": false,
+          "rules_count": 2,
+          "rules": [
+            {
+              "api_groups": [
+                "rbac.authorization.k8s.io"
+              ],
+              "resources": [
+                "clusterroles",
+                "roles"
+              ],
+              "verbs": [
+                "bind",
+                "escalate"
+              ],
+              "non_resource_urls": [],
+              "resource_names_count": 0
+            },
+            {
+              "api_groups": [
+                "apps"
+              ],
+              "resources": [
+                "daemonsets",
+                "deployments"
+              ],
+              "verbs": [
+                "*"
+              ],
+              "non_resource_urls": [],
+              "resource_names_count": 0
+            }
+          ],
+          "wildcard_verbs": true,
+          "wildcard_resources": false,
+          "secrets_read": false,
+          "pods_exec": false,
+          "escalate": true,
+          "bind": true,
+          "impersonate": true
+        },
+        "volatile": {
+          "uid": "uid-eks:addon-manager",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#192"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/YVayQ7mMSMQB",
+        "ahash": "5e8f99b74af0c63fe0fdebffccab6c6649e3d75af284091064db8b20d5c87c12",
+        "vhash": "dcf06ce88c4ce4bf5406e5d282adb406dd0e27068d6e991f5a3137483c48cfa7",
+        "kind": "k8s.rbac_role",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterroles",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "8f8cc5d91e4655953bba69a591d14da60402e5676f839daf004c370a2d01e94a",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRole",
+          "stable_id_h": "f56765b93b73174195dd54fe6464e60c",
+          "handle": "res-49"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "is_cluster_admin": false,
+          "is_system": false,
+          "is_eks_managed": false,
+          "is_k8s_default": true,
+          "is_eks_default": false,
+          "is_self_reader": false,
+          "is_self_named": false,
+          "aggregation_rule": false,
+          "rules_count": 1,
+          "rules": [
+            {
+              "api_groups": [
+                "core"
+              ],
+              "resources": [
+                "configmaps",
+                "pods"
+              ],
+              "verbs": [
+                "get",
+                "list",
+                "watch"
+              ],
+              "non_resource_urls": [],
+              "resource_names_count": 0
+            }
+          ],
+          "wildcard_verbs": false,
+          "wildcard_resources": false,
+          "secrets_read": false,
+          "pods_exec": false,
+          "escalate": false,
+          "bind": false,
+          "impersonate": false
+        },
+        "volatile": {
+          "uid": "uid-view",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#193"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Ehci99dTy59M",
+        "ahash": "c47cf886bb8f88866a99762518762fd4663d1d18c7c78cd10db901d64b39a5b9",
+        "vhash": "36d3735a35071bad17eef724dd21f673e5e57dbc546c34bdc605cd0e8bba36cd",
+        "kind": "k8s.rbac_role",
+        "source": {
+          "api": "k8s:rbac.authorization.k8s.io/v1/clusterroles",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "6fb1ad154686e823cfb5ed86c39a2851e1fff88dd7a074d25423c49d0d23e17e",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "rbac.authorization.k8s.io/v1/ClusterRole",
+          "stable_id_h": "73cb5e435e5a65225db992ef200bc89e",
+          "handle": "res-50"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "labels_count": 0,
+          "annotations_count": 0,
+          "scope": "Cluster",
+          "is_cluster_admin": false,
+          "is_system": false,
+          "is_eks_managed": false,
+          "is_k8s_default": false,
+          "is_eks_default": false,
+          "is_self_reader": false,
+          "is_self_named": false,
+          "aggregation_rule": false,
+          "rules_count": 1,
+          "rules": [
+            {
+              "api_groups": [
+                "core"
+              ],
+              "resources": [
+                "secrets"
+              ],
+              "verbs": [
+                "get"
+              ],
+              "non_resource_urls": [],
+              "resource_names_count": 1
+            }
+          ],
+          "wildcard_verbs": false,
+          "wildcard_resources": false,
+          "secrets_read": true,
+          "pods_exec": false,
+          "escalate": false,
+          "bind": false,
+          "impersonate": false
+        },
+        "volatile": {
+          "uid": "uid-db-creds-reader",
+          "created_at": "2026-09-01T00:00:00Z"
+        },
+        "untrusted": {
+          "material.name": "STR#194",
+          "material.rules[0].resource_names[0]": "STR#195"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DapyLV1FxPrE",
+        "ahash": "b3f3df9c02a88e421cd43fff45878ca6aa77f2dbd45d545e43968dabbdb9fd75",
+        "vhash": "efd2fab660e901aeb68a1ec17971f19bfb84e5b91883abd7d0c7211d144602c6",
+        "kind": "k8s.aws_auth",
+        "source": {
+          "api": "k8s:core/v1/configmaps",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "d9367aebfac34c74604807d787935b73d7b3bd6df24bd0b2337897c8ab03b5d3",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "v1/ConfigMap",
+          "stable_id_h": "c23c31dcb0036294a614d19808a07bd5",
+          "handle": "res-51"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "parse_ok": true,
+          "map_roles": [
+            {
+              "arn_h": "99999999999999999999999999999999",
+              "groups": [
+                "system:bootstrappers",
+                "system:nodes"
+              ],
+              "masters": false
+            }
+          ],
+          "map_users": [],
+          "map_accounts_h": [],
+          "masters_count": 0
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/FzrxEUgPxwEj",
+        "ahash": "30556ddef8a78374fe34c5d73f8d7db2e87998e7f355cc2b3eadb32f6a97d320",
+        "vhash": "b9681e4077dbbe8e8c893e71dba661a3eacb2e02521eae5531cf1f5221d603e4",
+        "kind": "k8s.metrics",
+        "source": {
+          "api": "k8s:metrics",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "776569701c4eb857247632d8017700f6ef4f0eb3aa99265c989ac48d947c5cae",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "kube-apiserver/metrics",
+          "stable_id_h": "4c45d4855f9f59dedbb85c47ed3feb6e",
+          "handle": "res-52"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "serviceaccount_legacy_tokens_total": 0,
+          "serviceaccount_stale_tokens_total": 0,
+          "serviceaccount_legacy_auto_token_secrets_total": 0,
+          "serviceaccount_legacy_manual_secrets_total": 0,
+          "legacy_tokens_seen": false
+        },
+        "volatile": {
+          "serviceaccount_valid_tokens_total": 40,
+          "authentication_attempts": 0
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/6vNYAQeCpQFw",
+        "ahash": "beef2f5bf9a87003a8b752f786dfee57029028e244de6e1444af32d172f11242",
+        "vhash": "6672eb6832920f01a123090be1adf487681640669d6853e287dff0ae4273f442",
+        "kind": "eks.access_entry",
+        "source": {
+          "api": "eks:DescribeAccessEntry",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "1919ac2ea21ee0bcd6d4b02f810b78be4baacd0a27ceb811b568d5e6d7ad9e2c",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EKS::AccessEntry",
+          "stable_id_h": "fe4d4202d4aa443dc4173784f46d2137",
+          "handle": "res-53"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "principalArn_h": "44444444444444444444444444444444",
+          "type": "STANDARD",
+          "accessPolicies": [
+            {
+              "policyArn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
+              "accessScope": {
+                "type": "cluster"
+              }
+            }
+          ],
+          "createdAt": "2026-03-01T10:00:00Z",
+          "modifiedAt": "2026-08-15T12:30:00Z",
+          "username_h": "3bac455c044e11ffb83fd0ec8984e766"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.username": "STR#196"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/GddWmiuywNNS",
+        "ahash": "25f69e1d1b2a8a1b8a0a03c18d88ee9afc34eac569b6852c0f0c6c6fc01af831",
+        "vhash": "12a3c1122e55de261fe31b48d9cc2b02ea36388ea4f5734862755a15ef42711d",
+        "kind": "eks.access_entry",
+        "source": {
+          "api": "eks:DescribeAccessEntry",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "9b986d2e27ad181a15482fb23739a7863dc49e2e3ee3dce4f7748bab237ea5e4",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EKS::AccessEntry",
+          "stable_id_h": "c3b7cf8a6e51d11e273df338fad6a5ac",
+          "handle": "res-54"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "principalArn_h": "99999999999999999999999999999999",
+          "type": "EC2_LINUX",
+          "kubernetesGroups": [
+            "system:nodes"
+          ],
+          "accessPolicies": [],
+          "createdAt": "2026-03-01T10:00:00Z",
+          "modifiedAt": "2026-08-15T12:30:00Z",
+          "username_h": "1b3f1ab450ed8c1c5f35c01e4b607649"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.username": "STR#197"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/J9rGTbfin9tE",
+        "ahash": "37219f6c99034d378dc132fcd7e1b45ee0e0f861ab64ff17b9145d345a559d59",
+        "vhash": "b392ebbb78c87caae7ed4c9114d188cc8fabf23cbeed3497cda8e8cf67e74919",
+        "kind": "eks.cluster",
+        "source": {
+          "api": "eks:DescribeCluster",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "ea1a09483da1420b5836b7b327a1ed44d077a8e1c0f310afa4de053259e1b1ac",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EKS::Cluster",
+          "stable_id_h": "43a16d87a86f21212f0b30a7eede2453",
+          "handle": "res-55"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "arn_h": "3ed90d05fb2adad2fc944bea25bb1d92",
+          "version": "1.33",
+          "status": "ACTIVE",
+          "resourcesVpcConfig": {
+            "endpointPublicAccess": false,
+            "endpointPrivateAccess": true
+          },
+          "accessConfig": {
+            "authenticationMode": "API",
+            "bootstrapClusterCreatorAdminPermissions": false
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#198"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000001-0000-4000-8000-000000000011",
+        "time": "2026-09-08T06:00:00Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "eks.amazonaws.com",
+        "event_name": "CreateAccessEntry",
+        "read_only": false,
+        "principal": {
+          "arn_h": "33333333333333333333333333333333",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "kubernetesGroups.systemMasters": true
+        },
+        "resources": [],
+        "error_code": "AccessDeniedException"
+      },
+      {
+        "tid": "t/00000001-0000-4000-8000-000000000012",
+        "time": "2026-09-08T06:00:00Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateAccessKey",
+        "read_only": false,
+        "principal": {
+          "arn_h": "33333333333333333333333333333333",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0
+  }
+}

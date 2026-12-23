@@ -1,0 +1,104 @@
+# wardensec-base.yaml's deploy resources exactly as main held them at c119d76, before Wardensec-Deploy held no
+# grant at rest: the boundary, the role, and the generated documents attached to it. Read by tools/base-template.test.ts
+# to state the base template's diff. Not a template; never released.
+Resources:
+  DeployBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Boundary-Deploy
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: Deploy, Effect: Allow, Action: "*", Resource: "*"}
+          - Sid: WardensecRolesCarryABoundary
+            Effect: Deny
+            Action: ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-*"
+            Condition:
+              ArnNotLike:
+                "iam:PermissionsBoundary": [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary",
+                  !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-*"]
+          - {Sid: OnlyDeployHoldsItsBoundary, Effect: Deny, Action: ["iam:CreateRole", "iam:PutRolePermissionsBoundary"], NotResource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy", Condition: {ArnEquals: {"iam:PermissionsBoundary": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Deploy"}}}
+          - {Sid: NoBoundaryRemoved, Effect: Deny, Action: "iam:DeleteRolePermissionsBoundary", Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-*"}
+          - Sid: NoStateOrAuthorityWrites
+            Effect: Deny
+            Action: ["s3:PutObject*", "s3:DeleteObject*", "s3:RestoreObject", "s3:ReplicateObject"]
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-*/*",
+              !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-*/*"]
+
+  # The CloudFormation service role every stack but the first base create runs under. Its permissions are generated
+  # from the released templates by tools/deploy-policy.ts and attached by the DeployPolicy managed policies below.
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Deploy
+      PermissionsBoundary: !Ref DeployBoundary
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudformation.amazonaws.com}
+            Action: "sts:AssumeRole"
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+              ArnLike:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-*/*"
+
+  # BEGIN tools/deploy-policy.ts: Wardensec-Deploy's grants, generated from the released templates. Do not edit;
+  # regenerate with `npx tsx tools/deploy-policy.ts --write`.
+  DeployPolicy1:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-1
+      Roles: [!Ref DeployRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: IamOwnRoles, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-node", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-secrets-reader", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-signer"], Action: [iam:CreateRole, iam:DeleteRole, iam:PutRolePermissionsBoundary, iam:TagRole, iam:UntagRole, iam:UpdateAssumeRolePolicy, iam:UpdateRole, iam:UpdateRoleDescription]}
+          - {Sid: IamOwnRoleInline, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-secrets-reader", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-signer"], Action: [iam:DeleteRolePolicy, iam:PutRolePolicy]}
+          - {Sid: IamOwnRoleAttach, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-*", Action: [iam:AttachRolePolicy, iam:DetachRolePolicy], Condition: {ArnLike: {"iam:PolicyARN": [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::aws:policy/SecurityAudit", !Sub "arn:${AWS::Partition}:iam::aws:policy/job-function/ViewOnlyAccess"]}}}
+          - {Sid: IamUnboundedRoleAttach1, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-node", Action: [iam:AttachRolePolicy, iam:DetachRolePolicy], Condition: {ArnEquals: {"iam:PolicyARN": [!Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly", !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy", !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKS_CNI_Policy"]}}}
+          - {Sid: IamOwnPolicies, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-*"], Action: [iam:CreatePolicy, iam:CreatePolicyVersion, iam:DeletePolicy, iam:DeletePolicyVersion]}
+          - {Sid: IamClusterOidc, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/oidc.eks.*", Action: [iam:AddClientIDToOpenIDConnectProvider, iam:CreateOpenIDConnectProvider, iam:DeleteOpenIDConnectProvider, iam:RemoveClientIDFromOpenIDConnectProvider, iam:TagOpenIDConnectProvider, iam:UntagOpenIDConnectProvider, iam:UpdateOpenIDConnectProviderThumbprint]}
+          - {Sid: IamServiceLinkedRoles, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*", Action: [iam:CreateServiceLinkedRole]}
+          - {Sid: FunctionCode, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/*"], Action: [s3:GetObject, s3:GetObjectVersion]}
+          - {Sid: OwnBuckets, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-*", Action: [s3:CreateBucket, s3:DeleteBucket, s3:DeleteBucketEncryption, s3:DeleteBucketLifecycle, s3:DeleteBucketPolicy, s3:GetAccelerateConfiguration, s3:GetAnalyticsConfiguration, s3:GetBucketAbac, s3:GetBucketAcl, s3:GetBucketCORS, s3:GetBucketDefaultStorageClass, s3:GetBucketLogging, s3:GetBucketMetadataTableConfiguration, s3:GetBucketNotification, s3:GetBucketObjectLockConfiguration, s3:GetBucketOwnershipControls, s3:GetBucketPolicy, s3:GetBucketPublicAccessBlock, s3:GetBucketTagging, s3:GetBucketVersioning, s3:GetBucketWebsite, s3:GetEncryptionConfiguration, s3:GetIntelligentTieringConfiguration, s3:GetInventoryConfiguration, s3:GetLifecycleConfiguration, s3:GetMetricsConfiguration, s3:GetReplicationConfiguration, s3:ListBucket, s3:ListTagsForResource, s3:PutBucketLogging, s3:PutBucketNotification, s3:PutBucketObjectLockConfiguration, s3:PutBucketOwnershipControls, s3:PutBucketPolicy, s3:PutBucketPublicAccessBlock, s3:PutBucketTagging, s3:PutBucketVersioning, s3:PutEncryptionConfiguration, s3:PutLifecycleConfiguration, s3:PutObjectLockConfiguration, s3:TagResource, s3:UntagResource]}
+          - {Sid: OwnSecrets, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:wardensec/${InstallId}/*", Action: [secretsmanager:CreateSecret, secretsmanager:DeleteResourcePolicy, secretsmanager:DeleteSecret, secretsmanager:DescribeSecret, secretsmanager:GetResourcePolicy, secretsmanager:GetSecretValue, secretsmanager:PutResourcePolicy, secretsmanager:TagResource, secretsmanager:UntagResource, secretsmanager:UpdateSecret]}
+          - {Sid: SecretsKeys, Effect: Allow, Resource: "*", Action: [kms:Decrypt, kms:GenerateDataKey], Condition: {StringLike: {"kms:ViaService": "secretsmanager.*.amazonaws.com"}}}
+          - {Sid: OwnEvents1, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:event-bus/wardensec-*", !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:event-busv2/wardensec-*"], Action: [events:CreateEventBus, events:DeleteEventBus, events:UpdateEventBus]}
+          - {Sid: OwnEvents3, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-*", Action: [events:DeleteRule, events:PutRule, events:PutTargets, events:RemoveTargets]}
+          - {Sid: OwnLambda1, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:wardensec-*", Action: [lambda:AddPermission, lambda:CreateAlias, lambda:CreateFunction, lambda:DeleteAlias, lambda:DeleteFunction, lambda:DeleteFunctionCodeSigningConfig, lambda:DeleteFunctionConcurrency, lambda:PublishVersion, lambda:PutFunctionConcurrency, lambda:PutRuntimeManagementConfig, lambda:RemovePermission, lambda:UpdateAlias, lambda:UpdateFunctionCode, lambda:UpdateFunctionConfiguration]}
+  DeployPolicy2:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-2
+      Roles: [!Ref DeployRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: OwnLogs1, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/lambda/wardensec-*", !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/wardensec/*", !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:aws-waf-logs-wardensec-*"], Action: [logs:AssociateKmsKey, logs:CreateLogGroup, logs:DeleteLogGroup, logs:DeleteRetentionPolicy, logs:DisassociateKmsKey, logs:PutRetentionPolicy]}
+          - {Sid: OwnScheduler1, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:scheduler:*:${AWS::AccountId}:schedule-group/wardensec-*", Action: [scheduler:CreateScheduleGroup, scheduler:DeleteScheduleGroup, scheduler:TagResource, scheduler:UntagResource]}
+          - {Sid: OwnScheduler2, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:scheduler:*:${AWS::AccountId}:schedule/wardensec-*", Action: [scheduler:CreateSchedule, scheduler:DeleteSchedule, scheduler:UpdateSchedule]}
+          - {Sid: OwnSns1, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:wardensec-*", Action: [sns:CreateTopic, sns:DeleteTopic, sns:SetSubscriptionAttributes, sns:SetTopicAttributes, sns:Subscribe, sns:TagResource, sns:Unsubscribe, sns:UntagResource]}
+          - {Sid: OwnSqs1, Effect: Allow, Resource: !Sub "arn:${AWS::Partition}:sqs:*:${AWS::AccountId}:wardensec-*", Action: [sqs:CreateQueue, sqs:DeleteQueue, sqs:SetQueueAttributes, sqs:TagQueue, sqs:UntagQueue]}
+  DeployPolicy3:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-3
+      Roles: [!Ref DeployRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: Resources1, Effect: Allow, Resource: "*", Action: [access-analyzer:CreateAnalyzer, access-analyzer:DeleteAnalyzer, access-analyzer:GetAnalyzer, access-analyzer:ListAnalyzers, access-analyzer:TagResource, access-analyzer:UntagResource, access-analyzer:UpdateAnalyzer, acm:AddTagsToCertificate, acm:DeleteCertificate, acm:DescribeCertificate, acm:ListTagsForCertificate, acm:RemoveTagsFromCertificate, acm:RequestCertificate, acm:UpdateCertificateOptions, cloudwatch:DeleteAlarms, cloudwatch:DeleteDashboards, cloudwatch:DescribeAlarms, cloudwatch:GetDashboard, cloudwatch:ListTagsForResource, cloudwatch:PutDashboard, cloudwatch:PutMetricAlarm, cloudwatch:TagResource, cloudwatch:UntagResource, cognito-idp:AddCustomAttributes, cognito-idp:AdminCreateUser, cognito-idp:AdminDeleteUser, cognito-idp:AdminGetUser, cognito-idp:AssociateWebACL, cognito-idp:CreateManagedLoginBranding, cognito-idp:CreateUserPool, cognito-idp:CreateUserPoolClient, cognito-idp:CreateUserPoolDomain, cognito-idp:DeleteManagedLoginBranding, cognito-idp:DeleteUserPool, cognito-idp:DeleteUserPoolClient, cognito-idp:DeleteUserPoolDomain, cognito-idp:DescribeManagedLoginBranding, cognito-idp:DescribeManagedLoginBrandingByClient, cognito-idp:DescribeUserPool, cognito-idp:DescribeUserPoolClient, cognito-idp:DescribeUserPoolDomain, cognito-idp:DisassociateWebACL, cognito-idp:GetUserPoolMfaConfig, cognito-idp:GetWebACLForResource, cognito-idp:ListTagsForResource, cognito-idp:ListUserPoolClientSecrets, cognito-idp:SetUserPoolMfaConfig, cognito-idp:TagResource, cognito-idp:UntagResource, cognito-idp:UpdateManagedLoginBranding, cognito-idp:UpdateUserPool, cognito-idp:UpdateUserPoolClient, cognito-idp:UpdateUserPoolDomain, ec2:AcceptVpcPeeringConnection, ec2:AllocateAddress, ec2:AssignPrivateNatGatewayAddress, ec2:AssociateAddress, ec2:AssociateNatGatewayAddress, ec2:AssociateRouteTable, ec2:AssociateSubnetCidrBlock, ec2:AttachInternetGateway, ec2:AuthorizeSecurityGroupEgress, ec2:AuthorizeSecurityGroupIngress, ec2:CreateInternetGateway, ec2:CreateLaunchTemplate, ec2:CreateLaunchTemplateVersion, ec2:CreateNatGateway, ec2:CreateRoute, ec2:CreateRouteTable, ec2:CreateSecurityGroup, ec2:CreateSubnet, ec2:CreateTags, ec2:CreateVpc, ec2:CreateVpcEndpoint, ec2:CreateVpcPeeringConnection, ec2:DeleteInternetGateway, ec2:DeleteLaunchTemplate, ec2:DeleteNatGateway, ec2:DeleteRoute, ec2:DeleteRouteTable, ec2:DeleteSecurityGroup, ec2:DeleteSubnet, ec2:DeleteTags, ec2:DeleteVpc, ec2:DeleteVpcEndpoints, ec2:DeleteVpcPeeringConnection, ec2:Describe*, ec2:DetachInternetGateway, ec2:DisassociateAddress, ec2:DisassociateNatGatewayAddress, ec2:DisassociateRouteTable, ec2:DisassociateSubnetCidrBlock, ec2:GetSecurityGroupsForVpc, ec2:ModifySubnetAttribute, ec2:ModifyVpcAttribute, ec2:ModifyVpcEndpoint, ec2:ModifyVpcPeeringConnectionOptions, ec2:ModifyVpcTenancy, ec2:ReleaseAddress, ec2:ReplaceRoute, ec2:ReplaceRouteTableAssociation, ec2:RevokeSecurityGroupEgress, ec2:RevokeSecurityGroupIngress, ec2:RunInstances, ec2:UnassignPrivateNatGatewayAddress, ec2:UpdateSecurityGroupRuleDescriptionsEgress, ec2:UpdateSecurityGroupRuleDescriptionsIngress, ecr:CreatePullThroughCacheRule, ecr:CreateRepository, ecr:DeleteLifecyclePolicy, ecr:DeletePullThroughCacheRule, ecr:DeleteRepository, ecr:DeleteRepositoryPolicy, ecr:DescribePullThroughCacheRules, ecr:DescribeRepositories, ecr:GetLifecyclePolicy, ecr:GetRepositoryPolicy, ecr:ListTagsForResource, ecr:PutImageScanningConfiguration, ecr:PutImageTagMutability, ecr:PutLifecyclePolicy, ecr:SetRepositoryPolicy, ecr:TagResource, ecr:UntagResource, eks:AssociateAccessPolicy, eks:CreateAccessEntry, eks:CreateAddon, eks:CreateNodegroup, eks:CreatePodIdentityAssociation, eks:DeleteAccessEntry, eks:DeleteAddon, eks:DeleteNodegroup, eks:DeletePodIdentityAssociation, eks:Describe*, eks:DisassociateAccessPolicy, eks:List*, eks:TagResource, eks:UntagResource, eks:UpdateAccessEntry, eks:UpdateAddon, eks:UpdateNodegroupConfig, eks:UpdateNodegroupVersion, eks:UpdatePodIdentityAssociation, elasticloadbalancing:AddTags, elasticloadbalancing:CreateListener, elasticloadbalancing:CreateLoadBalancer, elasticloadbalancing:CreateRule, elasticloadbalancing:CreateTargetGroup, elasticloadbalancing:CreateWebACLAssociation, elasticloadbalancing:DeleteListener, elasticloadbalancing:DeleteLoadBalancer, elasticloadbalancing:DeleteRule, elasticloadbalancing:DeleteTargetGroup, elasticloadbalancing:DeleteWebACLAssociation, elasticloadbalancing:DeregisterTargets, elasticloadbalancing:Describe*, elasticloadbalancing:GetLoadBalancerWebACL, elasticloadbalancing:ModifyCapacityReservation, elasticloadbalancing:ModifyIpPools, elasticloadbalancing:ModifyListener, elasticloadbalancing:ModifyListenerAttributes, elasticloadbalancing:ModifyLoadBalancerAttributes, elasticloadbalancing:ModifyRule, elasticloadbalancing:ModifyTargetGroup, elasticloadbalancing:ModifyTargetGroupAttributes, elasticloadbalancing:RegisterTargets, elasticloadbalancing:RemoveTags, elasticloadbalancing:SetIpAddressType, elasticloadbalancing:SetRulePriorities, elasticloadbalancing:SetSecurityGroups, elasticloadbalancing:SetSubnets, elasticloadbalancing:SetWebACL, events:Describe*, events:List*, events:PutPermission, events:RemovePermission, events:TagResource, events:UntagResource, iam:DescribeOrganization, iam:Get*, iam:List*, kms:CreateAlias, kms:CreateKey, kms:DeleteAlias, kms:DescribeKey, kms:DisableKey, kms:DisableKeyRotation, kms:EnableKey, kms:EnableKeyRotation, kms:GetKeyPolicy, kms:GetKeyRotationStatus, kms:ListAliases, kms:ListResourceTags, kms:PutKeyPolicy, kms:ScheduleKeyDeletion, kms:TagResource, kms:UntagResource, kms:UpdateAlias, kms:UpdateKeyDescription, lambda:CreateCodeSigningConfig, lambda:DeleteCodeSigningConfig, lambda:Get*]}
+  DeployPolicy4:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-4
+      Roles: [!Ref DeployRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: Resources2, Effect: Allow, Resource: "*", Action: [lambda:List*, lambda:PutFunctionCodeSigningConfig, lambda:TagResource, lambda:UntagResource, lambda:UpdateCodeSigningConfig, logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DeleteMetricFilter, logs:DeleteQueryDefinition, logs:Describe*, logs:GetDataProtectionPolicy, logs:GetLogDelivery, logs:ListLogDeliveries, logs:ListTagsForResource, logs:PutMetricFilter, logs:PutQueryDefinition, logs:PutResourcePolicy, logs:TagResource, logs:UntagResource, logs:UpdateLogDelivery, organizations:List*, payments:GetConnectedAccount, resolverquerylogging:AssociateConfig, resolverquerylogging:CreateConfig, resolverquerylogging:DeleteConfig, resolverquerylogging:DisassociateConfig, resolverquerylogging:Get*, resolverquerylogging:List*, route53:ChangeResourceRecordSets, route53:ChangeTagsForResource, route53:CreateHostedZone, route53:DeleteHostedZone, route53:Get*, route53:List*, route53:UpdateHostedZoneComment, route53resolver:AssociateResolverQueryLogConfig, route53resolver:CreateResolverQueryLogConfig, route53resolver:DeleteResolverQueryLogConfig, route53resolver:DisassociateResolverQueryLogConfig, route53resolver:Get*, route53resolver:List*, route53resolver:TagResource, route53resolver:UntagResource, scheduler:Get*, scheduler:ListTagsForResource, secretsmanager:GetRandomPassword, signer:CancelSigningProfile, signer:GetSigningProfile, signer:PutSigningProfile, signer:TagResource, signer:UntagResource, sns:Get*, sns:List*, sqs:Get*, sqs:ListQueueTags, wafv2:AssociateWebACL, wafv2:CreateIPSet, wafv2:CreateWebACL, wafv2:DeleteIPSet, wafv2:DeleteLoggingConfiguration, wafv2:DeleteWebACL, wafv2:DisassociateWebACL, wafv2:GetIPSet, wafv2:GetLoggingConfiguration, wafv2:GetPermissionPolicy, wafv2:GetWebACL, wafv2:GetWebACLForResource, wafv2:ListTagsForResource, wafv2:PutLoggingConfiguration, wafv2:PutPermissionPolicy, wafv2:TagResource, wafv2:UntagResource, wafv2:UpdateIPSet, wafv2:UpdateWebACL]}
+          - {Sid: PassOwnRoles, Effect: Allow, Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Advisories-Fetch", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Authority-Notary", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Checks", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Console", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-FenceWriter", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Kube", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire-Kube", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Scheduler", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Sbom-Export", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-node", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-signer"], Action: [iam:PassRole]}
+          - !If [HasNodeRole, {Sid: PassNodeRole, Effect: Allow, Resource: !Ref NodeRoleArn, Action: [iam:PassRole]}, !Ref AWS::NoValue]
+  # END tools/deploy-policy.ts

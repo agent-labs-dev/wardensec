@@ -1,0 +1,83 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wardensec-namespace
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [namespaces], resourceNames: [wardensec], scope: Cluster}
+  matchConditions:
+  - name: warden-identity
+    expression: >-
+      request.userInfo.username.startsWith('system:serviceaccount:wardensec:') ||
+      request.userInfo.groups.exists(g, g in ['wardensec-gate','wardensec-breakglass','wardensec-retire','wardensec-installers'])
+  # BEGIN inline CEL
+  # Generated from tools/admission. Edit its rules, then run tsx tools/inline-admission.ts --write.
+  validations:
+  - expression: >-
+      [['wardensec.ai/current-generation','wardensec.ai/leaving-generation','wardensec.ai/scanner-generation','wardensec.ai/console-target-arn']].all(wdKeys,
+      [has(oldObject.metadata.managedFields) ? oldObject.metadata.managedFields : []].all(wdOldManagers,
+      [has(object.metadata.managedFields) ? object.metadata.managedFields : []].all(wdNewManagers,
+      [[wdOldManagers, wdNewManagers].map(entries, entries.map(e, {
+        'manager':dyn(e.manager), 'operation':dyn(e.operation), 'version':dyn(e.apiVersion), 'type':dyn(e.fieldsType),
+        'sub':dyn(has(e.subresource) ? e.subresource : ''),
+        'root':dyn(dyn(e.fieldsV1).filter(k, k != 'f:metadata').map(k, {k:dyn(e.fieldsV1)[k]})),
+        'meta':dyn('f:metadata' in dyn(e.fieldsV1) ?
+          dyn(e.fieldsV1)['f:metadata'].filter(k, k != 'f:annotations').map(k, {k:dyn(e.fieldsV1)['f:metadata'][k]}) : []),
+        'annotations':dyn('f:metadata' in dyn(e.fieldsV1) && 'f:annotations' in dyn(e.fieldsV1)['f:metadata'] ?
+          dyn(e.fieldsV1)['f:metadata']['f:annotations'].filter(k, k != '.' && !wdKeys.exists(a, k == 'f:' + a))
+            .map(k, {k:dyn(e.fieldsV1)['f:metadata']['f:annotations'][k]}) : [])
+      }))].all(wdOwners,
+      [0,1].all(side, wdOwners[side].all(p, (size(p.root) + size(p.meta) + size(p.annotations) == 0) ||
+        wdOwners[1-side].exists(q, p.manager == q.manager && p.operation == q.operation &&
+          p.sub == q.sub && p.version == q.version && p.type == q.type &&
+          p.root.all(f, f in q.root) && p.meta.all(f, f in q.meta) && p.annotations.all(f, f in q.annotations))))))))
+    reason: Forbidden
+    message: "Warden must preserve field ownership outside the release selection."
+    messageExpression: >-
+      "Warden must preserve field ownership outside the release selection. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+  - expression: >-
+      object.spec == oldObject.spec && object.status == oldObject.status && object.metadata.labels == oldObject.metadata.labels && has(object.metadata.generateName) == has(oldObject.metadata.generateName) && (!has(object.metadata.generateName) || object.metadata.generateName == oldObject.metadata.generateName) && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)
+    reason: Forbidden
+    message: "Warden may change only this namespace's approved release selection."
+    messageExpression: >-
+      "Warden may change only this namespace's approved release selection. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+  - expression: >-
+      [['wardensec.ai/current-generation','wardensec.ai/leaving-generation','wardensec.ai/scanner-generation','wardensec.ai/console-target-arn']].all(wdKeys,
+      [has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}].all(wdBefore,
+      [has(object.metadata.annotations) ? object.metadata.annotations : {}].all(wdAfter,
+      wdBefore.all(k, k in wdKeys || (k in wdAfter && wdBefore[k] == wdAfter[k])) && wdAfter.all(k, k in wdKeys || (k in wdBefore && wdBefore[k] == wdAfter[k])))))
+    reason: Forbidden
+    message: "Warden must preserve the namespace annotations outside the release selection."
+    messageExpression: >-
+      "Warden must preserve the namespace annotations outside the release selection. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+  - expression: >-
+      [["{{ .Values.genesis.releaseSha256 }}"]].all(wdGenerations,
+      [{{ .Values.console.loadBalancer.targetGroupArnPrefix | quote }}].all(wdPrefix,
+      [['wardensec.ai/current-generation','wardensec.ai/leaving-generation','wardensec.ai/scanner-generation','wardensec.ai/console-target-arn']].all(wdKeys,
+      [has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}].all(wdBefore,
+      [has(object.metadata.annotations) ? object.metadata.annotations : {}].all(wdAfter,
+      wdKeys.all(k, k in wdAfter) && wdAfter[wdKeys[0]] in wdGenerations && (wdAfter[wdKeys[1]] == '' ||
+        (wdAfter[wdKeys[1]] in wdGenerations && wdAfter[wdKeys[1]] != wdAfter[wdKeys[0]])) &&
+      (wdAfter[wdKeys[2]] == 'closed' || wdAfter[wdKeys[2]] == wdAfter[wdKeys[0]] ||
+        (wdAfter[wdKeys[1]] != '' && wdAfter[wdKeys[2]] == wdAfter[wdKeys[1]])) &&
+      ((wdAfter[wdKeys[3]] == '' && (!(wdKeys[3] in wdBefore) || wdBefore[wdKeys[3]] == '')) ||
+        (wdPrefix != '' && wdAfter[wdKeys[3]].startsWith(wdPrefix) &&
+          wdAfter[wdKeys[3]].substring(size(wdPrefix)).matches('^[0-9a-f]{16}$') &&
+          (!(wdKeys[3] in wdBefore) || wdBefore[wdKeys[3]] == '' || wdBefore[wdKeys[3]] == wdAfter[wdKeys[3]]))))))))
+    reason: Forbidden
+    message: "Select only the administrator-approved generations and console target."
+    messageExpression: >-
+      "Select only the administrator-approved generations and console target. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+  # END inline CEL
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wardensec-namespace
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  policyName: wardensec-namespace
+  validationActions: [Deny]

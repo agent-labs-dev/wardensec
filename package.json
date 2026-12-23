@@ -1,0 +1,91 @@
+{
+  "name": "warden",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted AWS and Kubernetes security with Warden Watch and Defend",
+  "license": "FSL-1.1-ALv2",
+  "wardenOpenCore": {
+    "core": "FSL-1.1-ALv2",
+    "ee/": "LicenseRef-Warden-Commercial"
+  },
+  "author": "Agent Labs Inc.",
+  "homepage": "https://wardensec.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agent-labs-dev/wardensec.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.21.0"
+  },
+  "main": "dist/main.js",
+  "bin": {
+    "warden": "dist/main.js"
+  },
+  "scripts": {
+    "build": "NODE_OPTIONS=--max-old-space-size=8192 tsc -p tsconfig.build.json && tsx tools/copy-assets.ts",
+    "build:setup": "NODE_OPTIONS=--max-old-space-size=8192 tsc -p tsconfig.setup.json",
+    "check:names": "tsx tools/check-names.ts",
+    "capabilities": "tsx tools/capabilities.ts",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit -p tsconfig.build.json && tsc --noEmit -p tsconfig.setup.json",
+    "test": "WD_NO_GIT_HISTORY=1 vitest run src"
+  },
+  "dependencies": {
+    "@aws-sdk/client-accessanalyzer": "3.1123.0",
+    "@aws-sdk/client-account": "3.1123.0",
+    "@aws-sdk/client-athena": "3.1123.0",
+    "@aws-sdk/client-cloudtrail": "3.1123.0",
+    "@aws-sdk/client-cloudwatch": "3.1123.0",
+    "@aws-sdk/client-cloudwatch-logs": "3.1123.0",
+    "@aws-sdk/client-config-service": "3.1123.0",
+    "@aws-sdk/client-ec2": "3.1123.0",
+    "@aws-sdk/client-ecr": "3.1123.0",
+    "@aws-sdk/client-ecs": "3.1123.0",
+    "@aws-sdk/client-eks": "3.1123.0",
+    "@aws-sdk/client-elastic-beanstalk": "3.1123.0",
+    "@aws-sdk/client-elasticache": "3.1123.0",
+    "@aws-sdk/client-eventbridge": "3.1123.0",
+    "@aws-sdk/client-guardduty": "3.1123.0",
+    "@aws-sdk/client-iam": "3.1123.0",
+    "@aws-sdk/client-inspector2": "3.1123.0",
+    "@aws-sdk/client-kafka": "3.1123.0",
+    "@aws-sdk/client-kms": "3.1123.0",
+    "@aws-sdk/client-lambda": "3.1123.0",
+    "@aws-sdk/client-memorydb": "3.1123.0",
+    "@aws-sdk/client-mq": "3.1123.0",
+    "@aws-sdk/client-opensearch": "3.1123.0",
+    "@aws-sdk/client-organizations": "3.1123.0",
+    "@aws-sdk/client-rds": "3.1123.0",
+    "@aws-sdk/client-route53resolver": "3.1123.0",
+    "@aws-sdk/client-s3": "3.1123.0",
+    "@aws-sdk/client-s3-control": "3.1123.0",
+    "@aws-sdk/client-secrets-manager": "3.1123.0",
+    "@aws-sdk/client-sns": "3.1123.0",
+    "@aws-sdk/client-ssm": "3.1123.0",
+    "@aws-sdk/client-sts": "3.1123.0",
+    "@kubernetes/client-node": "2.0.0",
+    "@smithy/node-http-handler": "4.11.3",
+    "bs58": "6.0.0",
+    "canonicalize": "4.0.0",
+    "https-proxy-agent": "9.1.0",
+    "pino": "10.3.1",
+    "yaml": "2.9.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.11",
+    "@smithy/signature-v4": "5.7.3",
+    "@types/node": "22.20.1",
+    "@typescript/native-preview": "7.0.0-dev.20260707.2",
+    "aws-sdk-client-mock": "4.1.0",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "bugs": {
+    "url": "https://github.com/agent-labs-dev/wardensec/issues"
+  }
+}

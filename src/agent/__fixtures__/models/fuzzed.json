@@ -1,0 +1,7 @@
+{
+  "name": "fuzzed",
+  "about": "A model whose every reply is random: a missing turn, junk keys, a wrong type, deep nesting, a huge array, a near-valid turn with one field off.",
+  "calls": true,
+  "sleep_ms": 0,
+  "fuzz_seed": 20260922
+}

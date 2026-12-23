@@ -1,0 +1,62 @@
+{
+  "PutEvents: a relay event onto the hub's bus": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.PutEvents",
+    "body": "{\"Entries\":[{\"Time\":1791201600.25,\"Source\":\"wardensec.witness\",\"DetailType\":\"warden witness alarm\",\"Detail\":\"{\\\"code\\\":\\\"RUN_WITHOUT_FOOTPRINT\\\",\\\"transition\\\":\\\"open\\\"}\",\"EventBusName\":\"arn:aws:events:eu-west-1:123456789012:event-bus/default\"}]}",
+    "extra": {}
+  },
+  "PutEvents: two entries, one with resources": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.PutEvents",
+    "body": "{\"Entries\":[{\"Source\":\"wardensec.witness\",\"Resources\":[\"arn:aws:s3:::b\"],\"DetailType\":\"a\",\"Detail\":\"{}\"},{\"Source\":\"wardensec.witness\",\"DetailType\":\"b\",\"Detail\":\"{\\\"x\\\":\\\"é\\\"}\"}]}",
+    "extra": {}
+  },
+  "DescribeRule on the default bus": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.DescribeRule",
+    "body": "{\"Name\":\"wardensec-run-anchor\"}",
+    "extra": {}
+  },
+  "DescribeRule on a named bus": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.DescribeRule",
+    "body": "{\"Name\":\"wardensec-forward\",\"EventBusName\":\"wardensec-witness\"}",
+    "extra": {}
+  },
+  "ListRules by prefix with a token": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.ListRules",
+    "body": "{\"NamePrefix\":\"wardensec-watch-\",\"NextToken\":\"t\"}",
+    "extra": {}
+  },
+  "ListTargetsByRule": {
+    "method": "POST",
+    "host": "events.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSEvents.ListTargetsByRule",
+    "body": "{\"Rule\":\"wardensec-witness-relay\",\"EventBusName\":\"default\"}",
+    "extra": {}
+  }
+}

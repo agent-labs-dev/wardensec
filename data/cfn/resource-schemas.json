@@ -1,0 +1,1645 @@
+{
+  "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+  "listedAt": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/resource-type-schemas.html",
+  "fetched": "2026-10-29",
+  "note": "For exactly the resource types the deploy templates declare: the CloudFormation resource provider schema's typeName, its tagging (taggable, tagOnCreate, tagUpdatable, tagProperty; null where the schema declares none) and the create and update handlers' permissions (https://docs.aws.amazon.com/cloudformation-cli/latest/userguide/resource-type-schema.html). tools/deploy-policy.ts classes each type's tag-on-create behaviour from these; refresh by re-reading the same file.",
+  "types": {
+    "AWS::AccessAnalyzer::Analyzer": {
+      "typeName": "AWS::AccessAnalyzer::Analyzer",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "access-analyzer:CreateAnalyzer",
+        "access-analyzer:TagResource",
+        "iam:CreateServiceLinkedRole",
+        "organizations:ListAWSServiceAccessForOrganization",
+        "organizations:ListDelegatedAdministrators"
+      ],
+      "update": [
+        "access-analyzer:CreateArchiveRule",
+        "access-analyzer:DeleteArchiveRule",
+        "access-analyzer:ListAnalyzers",
+        "access-analyzer:TagResource",
+        "access-analyzer:UntagResource",
+        "access-analyzer:UpdateAnalyzer",
+        "access-analyzer:UpdateArchiveRule"
+      ]
+    },
+    "AWS::CertificateManager::Certificate": {
+      "typeName": "AWS::CertificateManager::Certificate",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "acm-pca:GetCertificate",
+        "acm-pca:IssueCertificate",
+        "acm:AddTagsToCertificate",
+        "acm:DescribeCertificate",
+        "acm:RequestCertificate",
+        "route53:ChangeResourceRecordSets"
+      ],
+      "update": [
+        "acm:AddTagsToCertificate",
+        "acm:DescribeCertificate",
+        "acm:RemoveTagsFromCertificate",
+        "acm:UpdateCertificateOptions"
+      ]
+    },
+    "AWS::CloudFormation::WaitConditionHandle": {
+      "typeName": "AWS::CloudFormation::WaitConditionHandle",
+      "tagging": null,
+      "create": [],
+      "update": []
+    },
+    "AWS::CloudWatch::Alarm": {
+      "typeName": "AWS::CloudWatch::Alarm",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:TagResource"
+      ],
+      "update": [
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource"
+      ]
+    },
+    "AWS::CloudWatch::Dashboard": {
+      "typeName": "AWS::CloudWatch::Dashboard",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["cloudwatch:GetDashboard", "cloudwatch:PutDashboard", "cloudwatch:TagResource"],
+      "update": [
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:PutDashboard",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource"
+      ]
+    },
+    "AWS::Cognito::ManagedLoginBranding": {
+      "typeName": "AWS::Cognito::ManagedLoginBranding",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["cognito-idp:CreateManagedLoginBranding", "cognito-idp:DescribeManagedLoginBrandingByClient"],
+      "update": ["cognito-idp:UpdateManagedLoginBranding"]
+    },
+    "AWS::Cognito::UserPool": {
+      "typeName": "AWS::Cognito::UserPool",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/UserPoolTags"
+      },
+      "create": [
+        "cognito-idp:CreateUserPool",
+        "cognito-idp:DescribeUserPool",
+        "cognito-idp:SetUserPoolMfaConfig",
+        "cognito-idp:TagResource",
+        "iam:CreateServiceLinkedRole",
+        "iam:PassRole",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:ReEncryptFrom",
+        "kms:ReEncryptTo"
+      ],
+      "update": [
+        "cognito-idp:AddCustomAttributes",
+        "cognito-idp:DescribeUserPool",
+        "cognito-idp:GetUserPoolMfaConfig",
+        "cognito-idp:ListTagsForResource",
+        "cognito-idp:SetUserPoolMfaConfig",
+        "cognito-idp:TagResource",
+        "cognito-idp:UntagResource",
+        "cognito-idp:UpdateUserPool",
+        "iam:PassRole",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:ReEncryptFrom",
+        "kms:ReEncryptTo"
+      ]
+    },
+    "AWS::Cognito::UserPoolClient": {
+      "typeName": "AWS::Cognito::UserPoolClient",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "cognito-idp:CreateUserPoolClient",
+        "iam:CreateServiceLinkedRole",
+        "iam:PassRole",
+        "iam:PutRolePolicy"
+      ],
+      "update": ["cognito-idp:UpdateUserPoolClient", "iam:PassRole", "iam:PutRolePolicy"]
+    },
+    "AWS::Cognito::UserPoolDomain": {
+      "typeName": "AWS::Cognito::UserPoolDomain",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "cloudfront:updateDistribution",
+        "cognito-idp:CreateUserPoolDomain",
+        "cognito-idp:DescribeUserPoolDomain",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:ReEncryptFrom",
+        "kms:ReEncryptTo"
+      ],
+      "update": [
+        "cloudfront:updateDistribution",
+        "cognito-idp:DescribeUserPoolDomain",
+        "cognito-idp:UpdateUserPoolDomain",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:ReEncryptFrom",
+        "kms:ReEncryptTo"
+      ]
+    },
+    "AWS::Cognito::UserPoolUser": {
+      "typeName": "AWS::Cognito::UserPoolUser",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "iam:PassRole"],
+      "update": []
+    },
+    "AWS::EC2::EIP": {
+      "typeName": "AWS::EC2::EIP",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:AcceptAddressTransfer",
+        "ec2:AllocateAddress",
+        "ec2:AssociateAddress",
+        "ec2:CreateTags",
+        "ec2:DescribeAddresses"
+      ],
+      "update": [
+        "ec2:AssociateAddress",
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeAddresses",
+        "ec2:DisassociateAddress"
+      ]
+    },
+    "AWS::EC2::InternetGateway": {
+      "typeName": "AWS::EC2::InternetGateway",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["ec2:CreateInternetGateway", "ec2:CreateTags", "ec2:DescribeInternetGateways"],
+      "update": ["ec2:CreateTags", "ec2:DeleteTags", "ec2:DescribeInternetGateways"]
+    },
+    "AWS::EC2::LaunchTemplate": {
+      "typeName": "AWS::EC2::LaunchTemplate",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["ec2:CreateLaunchTemplate", "ec2:CreateTags"],
+      "update": ["ec2:CreateLaunchTemplateVersion", "ec2:CreateTags", "ec2:DeleteTags"]
+    },
+    "AWS::EC2::NatGateway": {
+      "typeName": "AWS::EC2::NatGateway",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["ec2:CreateNatGateway", "ec2:CreateTags", "ec2:DescribeNatGateways"],
+      "update": [
+        "ec2:AssignPrivateNatGatewayAddress",
+        "ec2:AssociateNatGatewayAddress",
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeNatGateways",
+        "ec2:DisassociateNatGatewayAddress",
+        "ec2:UnassignPrivateNatGatewayAddress"
+      ]
+    },
+    "AWS::EC2::Route": {
+      "typeName": "AWS::EC2::Route",
+      "tagging": {
+        "taggable": false
+      },
+      "create": ["ec2:CreateRoute", "ec2:DescribeNetworkInterfaces", "ec2:DescribeRouteTables"],
+      "update": ["ec2:DescribeNetworkInterfaces", "ec2:DescribeRouteTables", "ec2:ReplaceRoute"]
+    },
+    "AWS::EC2::RouteTable": {
+      "typeName": "AWS::EC2::RouteTable",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["ec2:CreateRouteTable", "ec2:CreateTags", "ec2:DescribeRouteTables"],
+      "update": ["ec2:CreateTags", "ec2:DeleteTags", "ec2:DescribeRouteTables"]
+    },
+    "AWS::EC2::SecurityGroup": {
+      "typeName": "AWS::EC2::SecurityGroup",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateTags",
+        "ec2:DescribeSecurityGroups",
+        "ec2:RevokeSecurityGroupEgress"
+      ],
+      "update": [
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeSecurityGroups",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:UpdateSecurityGroupRuleDescriptionsEgress",
+        "ec2:UpdateSecurityGroupRuleDescriptionsIngress"
+      ]
+    },
+    "AWS::EC2::SecurityGroupEgress": {
+      "typeName": "AWS::EC2::SecurityGroupEgress",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["ec2:AuthorizeSecurityGroupEgress", "ec2:DescribeSecurityGroupRules", "ec2:RevokeSecurityGroupEgress"],
+      "update": ["ec2:UpdateSecurityGroupRuleDescriptionsEgress"]
+    },
+    "AWS::EC2::SecurityGroupIngress": {
+      "typeName": "AWS::EC2::SecurityGroupIngress",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["ec2:AuthorizeSecurityGroupIngress", "ec2:DescribeSecurityGroupRules"],
+      "update": ["ec2:UpdateSecurityGroupRuleDescriptionsIngress"]
+    },
+    "AWS::EC2::Subnet": {
+      "typeName": "AWS::EC2::Subnet",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["ec2:CreateSubnet", "ec2:CreateTags", "ec2:DescribeSubnets", "ec2:ModifySubnetAttribute"],
+      "update": [
+        "ec2:AssociateSubnetCidrBlock",
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeSubnets",
+        "ec2:DisassociateSubnetCidrBlock",
+        "ec2:ModifySubnetAttribute"
+      ]
+    },
+    "AWS::EC2::SubnetRouteTableAssociation": {
+      "typeName": "AWS::EC2::SubnetRouteTableAssociation",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "ec2:AssociateRouteTable",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSubnets",
+        "ec2:ReplaceRouteTableAssociation"
+      ],
+      "update": []
+    },
+    "AWS::EC2::VPC": {
+      "typeName": "AWS::EC2::VPC",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:CreateTags",
+        "ec2:CreateVpc",
+        "ec2:CreateVpcEncryptionControl",
+        "ec2:DescribeVpcAttribute",
+        "ec2:DescribeVpcs",
+        "ec2:ModifyVpcAttribute"
+      ],
+      "update": [
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeVpcAttribute",
+        "ec2:ModifyVpcAttribute",
+        "ec2:ModifyVpcTenancy"
+      ]
+    },
+    "AWS::EC2::VPCEndpoint": {
+      "typeName": "AWS::EC2::VPCEndpoint",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:CreateTags",
+        "ec2:CreateVpcEndpoint",
+        "ec2:DeleteTags",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeVpcs",
+        "vpc-lattice:CreateServiceNetworkVpcEndpointAssociation",
+        "vpc-lattice:DescribeServiceNetworkVpcEndpointAssociation",
+        "vpce:AllowMultiRegion"
+      ],
+      "update": [
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeVpcs",
+        "ec2:ModifyVpcEndpoint",
+        "vpc-lattice:CreateServiceNetworkVpcEndpointAssociation",
+        "vpc-lattice:DescribeServiceNetworkVpcEndpointAssociation",
+        "vpce:AllowMultiRegion"
+      ]
+    },
+    "AWS::EC2::VPCGatewayAttachment": {
+      "typeName": "AWS::EC2::VPCGatewayAttachment",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "ec2:AttachInternetGateway",
+        "ec2:AttachVpnGateway",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeVpnGateways"
+      ],
+      "update": [
+        "ec2:AttachInternetGateway",
+        "ec2:AttachVpnGateway",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeVpnGateways",
+        "ec2:DetachInternetGateway",
+        "ec2:DetachVpnGateway"
+      ]
+    },
+    "AWS::EC2::VPCPeeringConnection": {
+      "typeName": "AWS::EC2::VPCPeeringConnection",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:AcceptVpcPeeringConnection",
+        "ec2:CreateTags",
+        "ec2:CreateVpcPeeringConnection",
+        "ec2:DescribeVpcPeeringConnections",
+        "ec2:ModifyVpcPeeringConnectionOptions",
+        "sts:AssumeRole"
+      ],
+      "update": [
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeVpcPeeringConnections",
+        "ec2:ModifyVpcPeeringConnectionOptions",
+        "sts:AssumeRole"
+      ]
+    },
+    "AWS::ECR::Repository": {
+      "typeName": "AWS::ECR::Repository",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ecr:CreateRepository",
+        "ecr:PutLifecyclePolicy",
+        "ecr:SetRepositoryPolicy",
+        "ecr:TagResource",
+        "kms:CreateGrant",
+        "kms:DescribeKey",
+        "kms:RetireGrant"
+      ],
+      "update": [
+        "ecr:DeleteLifecyclePolicy",
+        "ecr:DeleteRepositoryPolicy",
+        "ecr:DescribeRepositories",
+        "ecr:PutImageScanningConfiguration",
+        "ecr:PutImageTagMutability",
+        "ecr:PutLifecyclePolicy",
+        "ecr:SetRepositoryPolicy",
+        "ecr:TagResource",
+        "ecr:UntagResource",
+        "kms:CreateGrant",
+        "kms:DescribeKey",
+        "kms:RetireGrant"
+      ]
+    },
+    "AWS::ECS::Cluster": {
+      "typeName": "AWS::ECS::Cluster",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ecs:CreateCluster",
+        "ecs:DescribeClusters",
+        "ecs:TagResource",
+        "iam:CreateServiceLinkedRole",
+        "kms:DescribeKey"
+      ],
+      "update": [
+        "ecs:DescribeClusters",
+        "ecs:ListTagsForResource",
+        "ecs:PutAccountSetting",
+        "ecs:PutAccountSettingDefault",
+        "ecs:PutClusterCapacityProviders",
+        "ecs:TagResource",
+        "ecs:UntagResource",
+        "ecs:UpdateCluster",
+        "ecs:UpdateClusterSettings",
+        "kms:DescribeKey"
+      ]
+    },
+    "AWS::ECS::Service": {
+      "typeName": "AWS::ECS::Service",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ecs:CreateService",
+        "ecs:DescribeServiceDeployments",
+        "ecs:DescribeServices",
+        "ecs:ListServiceDeployments",
+        "ecs:TagResource",
+        "iam:PassRole"
+      ],
+      "update": [
+        "ecs:DescribeServiceDeployments",
+        "ecs:DescribeServices",
+        "ecs:ListServiceDeployments",
+        "ecs:ListTagsForResource",
+        "ecs:StopServiceDeployment",
+        "ecs:TagResource",
+        "ecs:UntagResource",
+        "ecs:UpdateService"
+      ]
+    },
+    "AWS::ECS::TaskDefinition": {
+      "typeName": "AWS::ECS::TaskDefinition",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ecs:DescribeTaskDefinition",
+        "ecs:RegisterTaskDefinition",
+        "ecs:TagResource",
+        "iam:GetRole",
+        "iam:PassRole"
+      ],
+      "update": [
+        "ecs:DescribeTaskDefinition",
+        "ecs:ListTagsForResource",
+        "ecs:TagResource",
+        "ecs:UntagResource",
+        "iam:GetRole",
+        "iam:PassRole"
+      ]
+    },
+    "AWS::EKS::AccessEntry": {
+      "typeName": "AWS::EKS::AccessEntry",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "eks:AssociateAccessPolicy",
+        "eks:CreateAccessEntry",
+        "eks:DescribeAccessEntry",
+        "eks:ListAssociatedAccessPolicies",
+        "eks:TagResource"
+      ],
+      "update": [
+        "eks:AssociateAccessPolicy",
+        "eks:DescribeAccessEntry",
+        "eks:DisassociateAccessPolicy",
+        "eks:ListAssociatedAccessPolicies",
+        "eks:TagResource",
+        "eks:UntagResource",
+        "eks:UpdateAccessEntry"
+      ]
+    },
+    "AWS::EKS::Addon": {
+      "typeName": "AWS::EKS::Addon",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "eks:CreateAddon",
+        "eks:CreatePodIdentityAssociation",
+        "eks:DescribeAddon",
+        "eks:TagResource",
+        "iam:GetRole",
+        "iam:PassRole"
+      ],
+      "update": [
+        "eks:CreatePodIdentityAssociation",
+        "eks:DeletePodIdentityAssociation",
+        "eks:DescribeAddon",
+        "eks:DescribeUpdate",
+        "eks:TagResource",
+        "eks:UntagResource",
+        "eks:UpdateAddon",
+        "eks:UpdatePodIdentityAssociation",
+        "iam:GetRole",
+        "iam:PassRole"
+      ]
+    },
+    "AWS::EKS::Nodegroup": {
+      "typeName": "AWS::EKS::Nodegroup",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeKeyPairs",
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:DescribeLaunchTemplates",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "ec2:RunInstances",
+        "eks:CreateNodegroup",
+        "eks:DescribeNodegroup",
+        "eks:TagResource",
+        "iam:CreateServiceLinkedRole",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:PassRole"
+      ],
+      "update": [
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:RunInstances",
+        "eks:DescribeNodegroup",
+        "eks:DescribeUpdate",
+        "eks:ListUpdates",
+        "eks:TagResource",
+        "eks:UntagResource",
+        "eks:UpdateNodegroupConfig",
+        "eks:UpdateNodegroupVersion",
+        "iam:GetRole",
+        "iam:PassRole"
+      ]
+    },
+    "AWS::ElasticLoadBalancingV2::Listener": {
+      "typeName": "AWS::ElasticLoadBalancingV2::Listener",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "cognito-idp:DescribeUserPoolClient",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:CreateListener",
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:ModifyListenerAttributes"
+      ],
+      "update": [
+        "cognito-idp:DescribeUserPoolClient",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:DescribeListenerAttributes",
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:DescribeTags",
+        "elasticloadbalancing:ModifyListener",
+        "elasticloadbalancing:ModifyListenerAttributes",
+        "elasticloadbalancing:RemoveTags"
+      ]
+    },
+    "AWS::ElasticLoadBalancingV2::ListenerRule": {
+      "typeName": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "cognito-idp:DescribeUserPoolClient",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:CreateRule",
+        "elasticloadbalancing:DescribeRules"
+      ],
+      "update": [
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:DescribeRules",
+        "elasticloadbalancing:DescribeTags",
+        "elasticloadbalancing:ModifyRule",
+        "elasticloadbalancing:RemoveTags",
+        "elasticloadbalancing:SetRulePriorities"
+      ]
+    },
+    "AWS::ElasticLoadBalancingV2::LoadBalancer": {
+      "typeName": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:DescribeIpamPools",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:CreateLoadBalancer",
+        "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:ModifyCapacityReservation",
+        "elasticloadbalancing:ModifyLoadBalancerAttributes",
+        "elasticloadbalancing:SetSecurityGroups"
+      ],
+      "update": [
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:ModifyCapacityReservation",
+        "elasticloadbalancing:ModifyIpPools",
+        "elasticloadbalancing:ModifyLoadBalancerAttributes",
+        "elasticloadbalancing:RemoveTags",
+        "elasticloadbalancing:SetIpAddressType",
+        "elasticloadbalancing:SetSecurityGroups",
+        "elasticloadbalancing:SetSubnets"
+      ]
+    },
+    "AWS::ElasticLoadBalancingV2::TargetGroup": {
+      "typeName": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:DescribeVpcs",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:CreateTargetGroup",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeTargetHealth",
+        "elasticloadbalancing:ModifyTargetGroupAttributes",
+        "elasticloadbalancing:RegisterTargets"
+      ],
+      "update": [
+        "ec2:DescribeVpcs",
+        "elasticloadbalancing:AddTags",
+        "elasticloadbalancing:DeregisterTargets",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeTargetHealth",
+        "elasticloadbalancing:ModifyTargetGroup",
+        "elasticloadbalancing:ModifyTargetGroupAttributes",
+        "elasticloadbalancing:RegisterTargets",
+        "elasticloadbalancing:RemoveTags"
+      ]
+    },
+    "AWS::Events::Rule": {
+      "typeName": "AWS::Events::Rule",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["events:DescribeRule", "events:PutRule", "events:PutTargets", "events:TagResource", "iam:PassRole"],
+      "update": [
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "events:UntagResource",
+        "iam:PassRole"
+      ]
+    },
+    "AWS::IAM::ManagedPolicy": {
+      "typeName": "AWS::IAM::ManagedPolicy",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["iam:AttachGroupPolicy", "iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:CreatePolicy"],
+      "update": [
+        "iam:AttachGroupPolicy",
+        "iam:AttachRolePolicy",
+        "iam:AttachUserPolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:DetachGroupPolicy",
+        "iam:DetachRolePolicy",
+        "iam:DetachUserPolicy",
+        "iam:GetPolicy",
+        "iam:ListPolicyVersions"
+      ]
+    },
+    "AWS::IAM::OIDCProvider": {
+      "typeName": "AWS::IAM::OIDCProvider",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["iam:CreateOpenIDConnectProvider", "iam:GetOpenIDConnectProvider", "iam:TagOpenIDConnectProvider"],
+      "update": [
+        "iam:AddClientIDToOpenIDConnectProvider",
+        "iam:GetOpenIDConnectProvider",
+        "iam:ListOpenIDConnectProviderTags",
+        "iam:RemoveClientIDFromOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:UntagOpenIDConnectProvider",
+        "iam:UpdateOpenIDConnectProviderThumbprint"
+      ]
+    },
+    "AWS::IAM::Role": {
+      "typeName": "AWS::IAM::Role",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "iam:AttachRolePolicy",
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "update": [
+        "iam:AttachRolePolicy",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription"
+      ]
+    },
+    "AWS::KMS::Alias": {
+      "typeName": "AWS::KMS::Alias",
+      "tagging": {
+        "taggable": false
+      },
+      "create": ["kms:CreateAlias"],
+      "update": ["kms:UpdateAlias"]
+    },
+    "AWS::KMS::Key": {
+      "typeName": "AWS::KMS::Key",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["kms:CreateKey", "kms:DisableKey", "kms:EnableKeyRotation", "kms:PutKeyPolicy", "kms:TagResource"],
+      "update": [
+        "kms:DescribeKey",
+        "kms:DisableKey",
+        "kms:DisableKeyRotation",
+        "kms:EnableKey",
+        "kms:EnableKeyRotation",
+        "kms:ListResourceTags",
+        "kms:PutKeyPolicy",
+        "kms:TagResource",
+        "kms:UntagResource",
+        "kms:UpdateKeyDescription"
+      ]
+    },
+    "AWS::Lambda::Alias": {
+      "typeName": "AWS::Lambda::Alias",
+      "tagging": {
+        "taggable": false
+      },
+      "create": [
+        "lambda:CreateAlias",
+        "lambda:GetProvisionedConcurrencyConfig",
+        "lambda:PutProvisionedConcurrencyConfig"
+      ],
+      "update": [
+        "codedeploy:CreateDeployment",
+        "codedeploy:GetDeployment",
+        "codedeploy:GetDeploymentConfig",
+        "codedeploy:GetDeploymentGroup",
+        "codedeploy:StopDeployment",
+        "lambda:DeleteProvisionedConcurrencyConfig",
+        "lambda:GetAlias",
+        "lambda:GetProvisionedConcurrencyConfig",
+        "lambda:PutProvisionedConcurrencyConfig",
+        "lambda:UpdateAlias"
+      ]
+    },
+    "AWS::Lambda::CodeSigningConfig": {
+      "typeName": "AWS::Lambda::CodeSigningConfig",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["lambda:CreateCodeSigningConfig", "lambda:TagResource"],
+      "update": ["lambda:TagResource", "lambda:UntagResource", "lambda:UpdateCodeSigningConfig"]
+    },
+    "AWS::Lambda::Function": {
+      "typeName": "AWS::Lambda::Function",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "elasticfilesystem:DescribeMountTargets",
+        "iam:PassRole",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "lambda:AssociateRuntimeAlias",
+        "lambda:CreateFunction",
+        "lambda:GetCodeSigningConfig",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetLayerVersion",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:PassCapacityProvider",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutFunctionRecursionConfig",
+        "lambda:PutFunctionScalingConfig",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:TagResource",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3files:ListMountTargets"
+      ],
+      "update": [
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "elasticfilesystem:DescribeMountTargets",
+        "iam:PassRole",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:GenerateDataKey",
+        "lambda:AssociateRuntimeAlias",
+        "lambda:DeleteFunctionCodeSigningConfig",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetCodeSigningConfig",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:PassCapacityProvider",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionCodeSigningConfig",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutFunctionRecursionConfig",
+        "lambda:PutFunctionScalingConfig",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3files:ListMountTargets"
+      ]
+    },
+    "AWS::Lambda::EventInvokeConfig": {
+      "typeName": "AWS::Lambda::EventInvokeConfig",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["lambda:PutFunctionEventInvokeConfig"],
+      "update": ["lambda:UpdateFunctionEventInvokeConfig"]
+    },
+    "AWS::Lambda::Permission": {
+      "typeName": "AWS::Lambda::Permission",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["lambda:AddPermission"],
+      "update": []
+    },
+    "AWS::Lambda::Version": {
+      "typeName": "AWS::Lambda::Version",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetProvisionedConcurrencyConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:ListVersionsByFunction",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionScalingConfig",
+        "lambda:PutProvisionedConcurrencyConfig",
+        "lambda:PutRuntimeManagementConfig"
+      ],
+      "update": ["lambda:GetFunctionConfiguration", "lambda:PutFunctionScalingConfig"]
+    },
+    "AWS::Logs::LogGroup": {
+      "typeName": "AWS::Logs::LogGroup",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "firehose:TagDeliveryStream",
+        "logs:CreateLogDelivery",
+        "logs:CreateLogGroup",
+        "logs:DescribeIndexPolicies",
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies",
+        "logs:GetDataProtectionPolicy",
+        "logs:PutBearerTokenAuthentication",
+        "logs:PutDataProtectionPolicy",
+        "logs:PutIndexPolicy",
+        "logs:PutResourcePolicy",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "s3:REST.PUT.OBJECT"
+      ],
+      "update": [
+        "firehose:TagDeliveryStream",
+        "logs:AssociateKmsKey",
+        "logs:CreateLogDelivery",
+        "logs:DeleteIndexPolicy",
+        "logs:DeleteResourcePolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies",
+        "logs:DisassociateKmsKey",
+        "logs:GetDataProtectionPolicy",
+        "logs:ListTagsForResource",
+        "logs:PutBearerTokenAuthentication",
+        "logs:PutDataProtectionPolicy",
+        "logs:PutIndexPolicy",
+        "logs:PutLogGroupDeletionProtection",
+        "logs:PutResourcePolicy",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "s3:REST.PUT.OBJECT"
+      ]
+    },
+    "AWS::Logs::MetricFilter": {
+      "typeName": "AWS::Logs::MetricFilter",
+      "tagging": {
+        "taggable": false
+      },
+      "create": ["logs:DescribeMetricFilters", "logs:PutMetricFilter"],
+      "update": ["logs:DescribeMetricFilters", "logs:PutMetricFilter"]
+    },
+    "AWS::Route53::RecordSet": {
+      "typeName": "AWS::Route53::RecordSet",
+      "tagging": {
+        "taggable": false
+      },
+      "create": [
+        "route53:ChangeResourceRecordSets",
+        "route53:GetChange",
+        "route53:GetHostedZone",
+        "route53:ListHostedZones",
+        "route53:ListResourceRecordSets"
+      ],
+      "update": [
+        "route53:ChangeResourceRecordSets",
+        "route53:GetChange",
+        "route53:GetHostedZone",
+        "route53:ListHostedZones",
+        "route53:ListResourceRecordSets"
+      ]
+    },
+    "AWS::Route53Resolver::ResolverQueryLoggingConfig": {
+      "typeName": "AWS::Route53Resolver::ResolverQueryLoggingConfig",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": false,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "iam:CreateServiceLinkedRole",
+        "logs:CreateLogDelivery",
+        "logs:DeleteLogDelivery",
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies",
+        "logs:GetLogDelivery",
+        "logs:ListLogDeliveries",
+        "logs:PutResourcePolicy",
+        "logs:UpdateLogDelivery",
+        "resolverquerylogging:CreateConfig",
+        "resolverquerylogging:GetConfig",
+        "route53resolver:CreateResolverQueryLogConfig",
+        "route53resolver:GetResolverQueryLogConfig",
+        "route53resolver:ListResolverQueryLogConfigs",
+        "route53resolver:ListTagsForResource",
+        "route53resolver:TagResource"
+      ],
+      "update": []
+    },
+    "AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation": {
+      "typeName": "AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation",
+      "tagging": {
+        "taggable": false
+      },
+      "create": [
+        "ec2:DescribeVpcs",
+        "resolverquerylogging:AssociateConfig",
+        "resolverquerylogging:GetConfigAssociation",
+        "route53resolver:AssociateResolverQueryLogConfig",
+        "route53resolver:GetResolverQueryLogConfigAssociation"
+      ],
+      "update": []
+    },
+    "AWS::S3::Bucket": {
+      "typeName": "AWS::S3::Bucket",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "iam:PassRole",
+        "s3:CreateBucket",
+        "s3:CreateBucketMetadataTableConfiguration",
+        "s3:DeleteObject",
+        "s3:GetBucketAcl",
+        "s3:GetBucketMetadataTableConfiguration",
+        "s3:ListBucket",
+        "s3:PutAccelerateConfiguration",
+        "s3:PutAnalyticsConfiguration",
+        "s3:PutBucketAbac",
+        "s3:PutBucketCORS",
+        "s3:PutBucketDefaultStorageClass",
+        "s3:PutBucketLogging",
+        "s3:PutBucketNotification",
+        "s3:PutBucketObjectLockConfiguration",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketReplication",
+        "s3:PutBucketTagging",
+        "s3:PutBucketVersioning",
+        "s3:PutBucketWebsite",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutIntelligentTieringConfiguration",
+        "s3:PutInventoryConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutMetricsConfiguration",
+        "s3:PutObjectAcl",
+        "s3:PutObjectLockConfiguration",
+        "s3:PutReplicationConfiguration",
+        "s3:TagResource",
+        "s3tables:CreateNamespace",
+        "s3tables:CreateTable",
+        "s3tables:CreateTableBucket",
+        "s3tables:GetTable",
+        "s3tables:GetTableMetadataLocation",
+        "s3tables:PutTableBucketPolicy",
+        "s3tables:PutTableEncryption",
+        "s3tables:PutTablePolicy",
+        "s3tables:UpdateTableMetadataLocation"
+      ],
+      "update": [
+        "iam:PassRole",
+        "s3:CreateBucketMetadataTableConfiguration",
+        "s3:DeleteBucketAnalyticsConfiguration",
+        "s3:DeleteBucketCors",
+        "s3:DeleteBucketEncryption",
+        "s3:DeleteBucketLifecycle",
+        "s3:DeleteBucketMetadataTableConfiguration",
+        "s3:DeleteBucketMetricsConfiguration",
+        "s3:DeleteBucketReplication",
+        "s3:DeleteBucketWebsite",
+        "s3:GetBucketMetadataTableConfiguration",
+        "s3:ListBucket",
+        "s3:PutAccelerateConfiguration",
+        "s3:PutAnalyticsConfiguration",
+        "s3:PutBucketAbac",
+        "s3:PutBucketAcl",
+        "s3:PutBucketCORS",
+        "s3:PutBucketDefaultStorageClass",
+        "s3:PutBucketLogging",
+        "s3:PutBucketNotification",
+        "s3:PutBucketObjectLockConfiguration",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketReplication",
+        "s3:PutBucketTagging",
+        "s3:PutBucketVersioning",
+        "s3:PutBucketWebsite",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutIntelligentTieringConfiguration",
+        "s3:PutInventoryConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutMetricsConfiguration",
+        "s3:PutObjectLockConfiguration",
+        "s3:PutReplicationConfiguration",
+        "s3:TagResource",
+        "s3:UntagResource",
+        "s3:UpdateBucketMetadataAnnotationTableConfiguration",
+        "s3:UpdateBucketMetadataInventoryTableConfiguration",
+        "s3:UpdateBucketMetadataJournalTableConfiguration",
+        "s3tables:CreateNamespace",
+        "s3tables:CreateTable",
+        "s3tables:CreateTableBucket",
+        "s3tables:GetTable",
+        "s3tables:GetTableMetadataLocation",
+        "s3tables:PutTableBucketPolicy",
+        "s3tables:PutTableEncryption",
+        "s3tables:PutTablePolicy",
+        "s3tables:UpdateTableMetadataLocation"
+      ]
+    },
+    "AWS::S3::BucketPolicy": {
+      "typeName": "AWS::S3::BucketPolicy",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["s3:GetBucketPolicy", "s3:PutBucketPolicy"],
+      "update": ["s3:GetBucketPolicy", "s3:PutBucketPolicy"]
+    },
+    "AWS::SNS::Subscription": {
+      "typeName": "AWS::SNS::Subscription",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["iam:GetRole", "iam:PassRole", "sns:Subscribe"],
+      "update": ["iam:GetRole", "iam:PassRole", "sns:SetSubscriptionAttributes"]
+    },
+    "AWS::SNS::Topic": {
+      "typeName": "AWS::SNS::Topic",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "iam:GetRole",
+        "iam:PassRole",
+        "sns:CreateTopic",
+        "sns:GetTopicAttributes",
+        "sns:PutDataProtectionPolicy",
+        "sns:Subscribe",
+        "sns:TagResource"
+      ],
+      "update": [
+        "iam:GetRole",
+        "iam:PassRole",
+        "sns:GetDataProtectionPolicy",
+        "sns:GetTopicAttributes",
+        "sns:ListSubscriptionsByTopic",
+        "sns:ListTagsForResource",
+        "sns:PutDataProtectionPolicy",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe",
+        "sns:TagResource",
+        "sns:Unsubscribe",
+        "sns:UntagResource"
+      ]
+    },
+    "AWS::SNS::TopicPolicy": {
+      "typeName": "AWS::SNS::TopicPolicy",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["sns:SetTopicAttributes"],
+      "update": ["sns:SetTopicAttributes"]
+    },
+    "AWS::SQS::Queue": {
+      "typeName": "AWS::SQS::Queue",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["sqs:CreateQueue", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueueTags", "sqs:TagQueue"],
+      "update": [
+        "sqs:GetQueueAttributes",
+        "sqs:ListQueueTags",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue",
+        "sqs:UntagQueue"
+      ]
+    },
+    "AWS::SQS::QueuePolicy": {
+      "typeName": "AWS::SQS::QueuePolicy",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["sqs:SetQueueAttributes"],
+      "update": ["sqs:SetQueueAttributes"]
+    },
+    "AWS::Scheduler::Schedule": {
+      "typeName": "AWS::Scheduler::Schedule",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": ["iam:PassRole", "scheduler:CreateSchedule", "scheduler:GetSchedule"],
+      "update": ["iam:PassRole", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+    },
+    "AWS::Scheduler::ScheduleGroup": {
+      "typeName": "AWS::Scheduler::ScheduleGroup",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "scheduler:CreateScheduleGroup",
+        "scheduler:GetScheduleGroup",
+        "scheduler:ListTagsForResource",
+        "scheduler:TagResource"
+      ],
+      "update": [
+        "scheduler:GetScheduleGroup",
+        "scheduler:ListTagsForResource",
+        "scheduler:TagResource",
+        "scheduler:UntagResource"
+      ]
+    },
+    "AWS::SecretsManager::ResourcePolicy": {
+      "typeName": "AWS::SecretsManager::ResourcePolicy",
+      "tagging": {
+        "taggable": false
+      },
+      "create": ["secretsmanager:GetResourcePolicy", "secretsmanager:PutResourcePolicy"],
+      "update": ["secretsmanager:GetResourcePolicy", "secretsmanager:PutResourcePolicy"]
+    },
+    "AWS::SecretsManager::Secret": {
+      "typeName": "AWS::SecretsManager::Secret",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "secretsmanager:CreateSecret",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:GetRandomPassword",
+        "secretsmanager:ReplicateSecretToRegions",
+        "secretsmanager:TagResource"
+      ],
+      "update": [
+        "secretsmanager:GetRandomPassword",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:RemoveRegionsFromReplication",
+        "secretsmanager:ReplicateSecretToRegions",
+        "secretsmanager:TagResource",
+        "secretsmanager:UntagResource",
+        "secretsmanager:UpdateSecret"
+      ]
+    },
+    "AWS::ServiceDiscovery::PrivateDnsNamespace": {
+      "typeName": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "ec2:DescribeRegions",
+        "ec2:DescribeVpcs",
+        "route53:CreateHostedZone",
+        "route53:GetHostedZone",
+        "route53:ListHostedZonesByName",
+        "servicediscovery:CreatePrivateDnsNamespace",
+        "servicediscovery:GetNamespace",
+        "servicediscovery:GetOperation",
+        "servicediscovery:ListTagsForResource",
+        "servicediscovery:TagResource"
+      ],
+      "update": [
+        "route53:ChangeResourceRecordSets",
+        "servicediscovery:GetNamespace",
+        "servicediscovery:GetOperation",
+        "servicediscovery:ListTagsForResource",
+        "servicediscovery:TagResource",
+        "servicediscovery:UntagResource",
+        "servicediscovery:UpdatePrivateDnsNamespace"
+      ]
+    },
+    "AWS::ServiceDiscovery::Service": {
+      "typeName": "AWS::ServiceDiscovery::Service",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "servicediscovery:CreateService",
+        "servicediscovery:GetService",
+        "servicediscovery:GetServiceAttributes",
+        "servicediscovery:ListServices",
+        "servicediscovery:ListTagsForResource",
+        "servicediscovery:TagResource",
+        "servicediscovery:UntagResource",
+        "servicediscovery:UpdateServiceAttributes"
+      ],
+      "update": [
+        "servicediscovery:DeleteServiceAttributes",
+        "servicediscovery:GetNamespace",
+        "servicediscovery:GetOperation",
+        "servicediscovery:GetService",
+        "servicediscovery:GetServiceAttributes",
+        "servicediscovery:ListTagsForResource",
+        "servicediscovery:TagResource",
+        "servicediscovery:UntagResource",
+        "servicediscovery:UpdateService",
+        "servicediscovery:UpdateServiceAttributes"
+      ]
+    },
+    "AWS::Signer::SigningProfile": {
+      "typeName": "AWS::Signer::SigningProfile",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": ["signer:PutSigningProfile", "signer:TagResource"],
+      "update": ["signer:GetSigningProfile", "signer:TagResource", "signer:UntagResource"]
+    },
+    "AWS::WAFv2::IPSet": {
+      "typeName": "AWS::WAFv2::IPSet",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "wafv2:CreateIPSet",
+        "wafv2:GetIPSet",
+        "wafv2:ListTagsForResource",
+        "wafv2:TagResource",
+        "wafv2:UntagResource"
+      ],
+      "update": [
+        "wafv2:GetIPSet",
+        "wafv2:ListTagsForResource",
+        "wafv2:TagResource",
+        "wafv2:UntagResource",
+        "wafv2:UpdateIPSet"
+      ]
+    },
+    "AWS::WAFv2::LoggingConfiguration": {
+      "typeName": "AWS::WAFv2::LoggingConfiguration",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "firehose:ListDeliveryStreams",
+        "iam:CreateServiceLinkedRole",
+        "iam:DescribeOrganization",
+        "logs:CreateLogDelivery",
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies",
+        "logs:PutResourcePolicy",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "wafv2:GetLoggingConfiguration",
+        "wafv2:PutLoggingConfiguration"
+      ],
+      "update": [
+        "firehose:ListDeliveryStreams",
+        "iam:CreateServiceLinkedRole",
+        "iam:DescribeOrganization",
+        "logs:CreateLogDelivery",
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies",
+        "logs:PutResourcePolicy",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "wafv2:GetLoggingConfiguration",
+        "wafv2:PutLoggingConfiguration"
+      ]
+    },
+    "AWS::WAFv2::WebACL": {
+      "typeName": "AWS::WAFv2::WebACL",
+      "tagging": {
+        "taggable": true,
+        "tagOnCreate": true,
+        "tagUpdatable": true,
+        "tagProperty": "/properties/Tags"
+      },
+      "create": [
+        "payments:GetConnectedAccount",
+        "wafv2:CreateWebACL",
+        "wafv2:GetWebACL",
+        "wafv2:ListTagsForResource",
+        "wafv2:TagResource",
+        "wafv2:UntagResource"
+      ],
+      "update": [
+        "payments:GetConnectedAccount",
+        "wafv2:GetWebACL",
+        "wafv2:ListTagsForResource",
+        "wafv2:TagResource",
+        "wafv2:UntagResource",
+        "wafv2:UpdateWebACL"
+      ]
+    },
+    "AWS::WAFv2::WebACLAssociation": {
+      "typeName": "AWS::WAFv2::WebACLAssociation",
+      "tagging": {
+        "taggable": false,
+        "tagOnCreate": false,
+        "tagUpdatable": false
+      },
+      "create": [
+        "amplify:AssociateWebACL",
+        "amplify:GetWebACLForResource",
+        "apigateway:SetWebACL",
+        "apprunner:AssociateWebAcl",
+        "apprunner:DescribeWebAclForService",
+        "apprunner:DisassociateWebAcl",
+        "appsync:AssociateWebACL",
+        "appsync:DisassociateWebACL",
+        "appsync:GetWebACLForResource",
+        "appsync:SetWebACL",
+        "bedrock-agentcore:GatewayAssociateWebACL",
+        "bedrock-agentcore:GatewayDisassociateWebACL",
+        "bedrock-agentcore:GatewayGetWebACLForResource",
+        "cognito-idp:AssociateWebACL",
+        "cognito-idp:DisassociateWebACL",
+        "cognito-idp:GetWebACLForResource",
+        "ec2:AssociateVerifiedAccessInstanceWebAcl",
+        "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
+        "ec2:DisassociateVerifiedAccessInstanceWebAcl",
+        "ec2:GetVerifiedAccessInstanceWebAcl",
+        "elasticloadbalancing:CreateWebACLAssociation",
+        "elasticloadbalancing:DeleteWebACLAssociation",
+        "elasticloadbalancing:GetLoadBalancerWebACL",
+        "elasticloadbalancing:SetWebACL",
+        "wafv2:AssociateWebACL",
+        "wafv2:DisassociateWebACL",
+        "wafv2:GetPermissionPolicy",
+        "wafv2:GetWebACL",
+        "wafv2:GetWebACLForResource",
+        "wafv2:PutPermissionPolicy"
+      ],
+      "update": [
+        "apigateway:SetWebACL",
+        "apprunner:AssociateWebAcl",
+        "apprunner:DescribeWebAclForService",
+        "apprunner:DisassociateWebAcl",
+        "appsync:AssociateWebACL",
+        "appsync:DisassociateWebACL",
+        "appsync:GetWebACLForResource",
+        "appsync:SetWebACL",
+        "bedrock-agentcore:GatewayAssociateWebACL",
+        "bedrock-agentcore:GatewayDisassociateWebACL",
+        "bedrock-agentcore:GatewayGetWebACLForResource",
+        "cognito-idp:AssociateWebACL",
+        "cognito-idp:DisassociateWebACL",
+        "cognito-idp:GetWebACLForResource",
+        "ec2:AssociateVerifiedAccessInstanceWebAcl",
+        "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
+        "ec2:DisassociateVerifiedAccessInstanceWebAcl",
+        "ec2:GetVerifiedAccessInstanceWebAcl",
+        "elasticloadbalancing:CreateWebACLAssociation",
+        "elasticloadbalancing:DeleteWebACLAssociation",
+        "elasticloadbalancing:GetLoadBalancerWebACL",
+        "elasticloadbalancing:SetWebACL",
+        "wafv2:AssociateWebACL",
+        "wafv2:DisassociateWebACL",
+        "wafv2:GetWebACL",
+        "wafv2:GetWebACLForResource"
+      ]
+    }
+  }
+}

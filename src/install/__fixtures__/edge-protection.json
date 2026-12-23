@@ -1,0 +1,336 @@
+{
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "Alb",
+        "PhysicalResourceId": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+        "ResourceType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        "Replacement": "False",
+        "Scope": ["Properties"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "LoadBalancerAttributes",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/LoadBalancerAttributes/0/Value",
+              "BeforeValue": "true",
+              "AfterValue": "false",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"IpAddressType\":\"ipv4\",\"SecurityGroups\":[\"sg-0fa5ef7d705b78c72\"],\"LoadBalancerAttributes\":[{\"Value\":\"true\",\"Key\":\"deletion_protection.enabled\"},{\"Value\":\"true\",\"Key\":\"routing.http.drop_invalid_header_fields.enabled\"},{\"Value\":\"strictest\",\"Key\":\"routing.http.desync_mitigation_mode\"},{\"Value\":\"true\",\"Key\":\"routing.http.preserve_host_header.enabled\"},{\"Value\":\"remove\",\"Key\":\"routing.http.xff_header_processing.mode\"},{\"Value\":\"90\",\"Key\":\"idle_timeout.timeout_seconds\"},{\"Value\":\"false\",\"Key\":\"waf.fail_open.enabled\"},{\"Value\":\"true\",\"Key\":\"access_logs.s3.enabled\"},{\"Value\":\"wardensec-edge-logs-123456789012-mggy3pir\",\"Key\":\"access_logs.s3.bucket\"},{\"Value\":\"access\",\"Key\":\"access_logs.s3.prefix\"},{\"Value\":\"true\",\"Key\":\"connection_logs.s3.enabled\"},{\"Value\":\"wardensec-edge-logs-123456789012-mggy3pir\",\"Key\":\"connection_logs.s3.bucket\"},{\"Value\":\"connection\",\"Key\":\"connection_logs.s3.prefix\"}],\"Type\":\"application\",\"Subnets\":[\"subnet-0c184b76cb8a60e72\",\"subnet-0b20be95473051285\"],\"Scheme\":\"internet-facing\",\"Tags\":[{\"Value\":\"wardensec-edge\",\"Key\":\"wardensec:edge\"},{\"Value\":\"mggy3pir\",\"Key\":\"wardensec:install\"}],\"Name\":\"wardensec-mggy3pir-e1\"}}",
+        "AfterContext": "{\"Properties\":{\"IpAddressType\":\"ipv4\",\"SecurityGroups\":[\"sg-0fa5ef7d705b78c72\"],\"LoadBalancerAttributes\":[{\"Value\":\"false\",\"Key\":\"deletion_protection.enabled\"},{\"Value\":\"true\",\"Key\":\"routing.http.drop_invalid_header_fields.enabled\"},{\"Value\":\"strictest\",\"Key\":\"routing.http.desync_mitigation_mode\"},{\"Value\":\"true\",\"Key\":\"routing.http.preserve_host_header.enabled\"},{\"Value\":\"remove\",\"Key\":\"routing.http.xff_header_processing.mode\"},{\"Value\":\"90\",\"Key\":\"idle_timeout.timeout_seconds\"},{\"Value\":\"false\",\"Key\":\"waf.fail_open.enabled\"},{\"Value\":\"true\",\"Key\":\"access_logs.s3.enabled\"},{\"Value\":\"wardensec-edge-logs-123456789012-mggy3pir\",\"Key\":\"access_logs.s3.bucket\"},{\"Value\":\"access\",\"Key\":\"access_logs.s3.prefix\"},{\"Value\":\"true\",\"Key\":\"connection_logs.s3.enabled\"},{\"Value\":\"wardensec-edge-logs-123456789012-mggy3pir\",\"Key\":\"connection_logs.s3.bucket\"},{\"Value\":\"connection\",\"Key\":\"connection_logs.s3.prefix\"}],\"Type\":\"application\",\"Subnets\":[\"subnet-0c184b76cb8a60e72\",\"subnet-0b20be95473051285\"],\"Scheme\":\"internet-facing\",\"Tags\":[{\"Value\":\"wardensec-edge\",\"Key\":\"wardensec:edge\"},{\"Value\":\"mggy3pir\",\"Key\":\"wardensec:install\"}],\"Name\":\"wardensec-mggy3pir-e1\"}}"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "ConsoleAddress",
+        "PhysicalResourceId": "console.example.test",
+        "ResourceType": "AWS::Route53::RecordSet",
+        "Replacement": "False",
+        "Scope": ["Properties"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/DNSName",
+              "BeforeValue": "wardensec-mggy3pir-e1-1348846394.us-east-1.elb.amazonaws.com",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.DNSName"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/HostedZoneId",
+              "BeforeValue": "Z35SXDOTRQ7X7K",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.CanonicalHostedZoneID"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/DNSName",
+              "BeforeValue": "wardensec-mggy3pir-e1-1348846394.us-east-1.elb.amazonaws.com",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/HostedZoneId",
+              "BeforeValue": "Z35SXDOTRQ7X7K",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"AliasTarget\":{\"HostedZoneId\":\"Z35SXDOTRQ7X7K\",\"DNSName\":\"wardensec-mggy3pir-e1-1348846394.us-east-1.elb.amazonaws.com\",\"EvaluateTargetHealth\":\"false\"},\"Type\":\"A\",\"HostedZoneId\":\"Z0895638242Y2Y8V1N88H\",\"Name\":\"console.example.test\"}}",
+        "AfterContext": "{\"Properties\":{\"AliasTarget\":{\"HostedZoneId\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"DNSName\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"EvaluateTargetHealth\":\"false\"},\"Type\":\"A\",\"HostedZoneId\":\"Z0895638242Y2Y8V1N88H\",\"Name\":\"console.example.test\"}}"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "ConsoleNoHealthyTargetsAlarm",
+        "PhysicalResourceId": "wardensec-edge-console-no-healthy-targets",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Properties"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/0/Value",
+              "BeforeValue": "targetgroup/wardensec-edge-con/f5e87a6cd72f15f3",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/1/Value",
+              "BeforeValue": "app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/1/Value",
+              "BeforeValue": "app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.LoadBalancerFullName"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"ComparisonOperator\":\"LessThanThreshold\",\"TreatMissingData\":\"breaching\",\"Dimensions\":[{\"Value\":\"targetgroup/wardensec-edge-con/f5e87a6cd72f15f3\",\"Name\":\"TargetGroup\"},{\"Value\":\"app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e\",\"Name\":\"LoadBalancer\"}],\"Period\":\"60\",\"EvaluationPeriods\":\"5\",\"Namespace\":\"AWS/ApplicationELB\",\"OKActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"AlarmActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"MetricName\":\"HealthyHostCount\",\"AlarmName\":\"wardensec-edge-console-no-healthy-targets\",\"AlarmDescription\":\"No healthy console target behind the load balancer for five minutes: https://console.example.test is answering nothing, nobody can sign in, and no decision can be read or recorded. Usually every console pod is gone or failing its health check, which the load balancer expects to be HTTP 421. Expected, and useful, between launching this stack and connecting the console: the door really is not answering yet, and the all-clear when it does is the cheapest proof you will get that this pager works. First read: kubectl -n wardensec get pods -l app=wardensec-console -o wide, then kubectl -n wardensec-console describe deployment wardensec-console. Runbook: /runbooks/R-console-edge, \\\"The door stopped answering\\\".\",\"Statistic\":\"Maximum\",\"Threshold\":\"1\"},\"Metadata\":{\"Wardensec\":{\"TrustClass\":\"aws\"}}}",
+        "AfterContext": "{\"Properties\":{\"ComparisonOperator\":\"LessThanThreshold\",\"TreatMissingData\":\"breaching\",\"Dimensions\":[{\"Value\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"Name\":\"TargetGroup\"},{\"Value\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"Name\":\"LoadBalancer\"}],\"Period\":\"60\",\"EvaluationPeriods\":\"5\",\"Namespace\":\"AWS/ApplicationELB\",\"OKActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"AlarmActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"MetricName\":\"HealthyHostCount\",\"AlarmName\":\"wardensec-edge-console-no-healthy-targets\",\"AlarmDescription\":\"No healthy console target behind the load balancer for five minutes: https://console.example.test is answering nothing, nobody can sign in, and no decision can be read or recorded. Usually every console pod is gone or failing its health check, which the load balancer expects to be HTTP 421. Expected, and useful, between launching this stack and connecting the console: the door really is not answering yet, and the all-clear when it does is the cheapest proof you will get that this pager works. First read: kubectl -n wardensec get pods -l app=wardensec-console -o wide, then kubectl -n wardensec-console describe deployment wardensec-console. Runbook: /runbooks/R-console-edge, \\\"The door stopped answering\\\".\",\"Statistic\":\"Maximum\",\"Threshold\":\"1\"},\"Metadata\":{\"Wardensec\":{\"TrustClass\":\"aws\"}}}"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SignerAddress",
+        "PhysicalResourceId": "sign.example.test",
+        "ResourceType": "AWS::Route53::RecordSet",
+        "Replacement": "False",
+        "Scope": ["Properties"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/DNSName",
+              "BeforeValue": "wardensec-mggy3pir-e1-1348846394.us-east-1.elb.amazonaws.com",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.DNSName"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/HostedZoneId",
+              "BeforeValue": "Z35SXDOTRQ7X7K",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.CanonicalHostedZoneID"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/DNSName",
+              "BeforeValue": "wardensec-mggy3pir-e1-1348846394.us-east-1.elb.amazonaws.com",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "AliasTarget",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/AliasTarget/HostedZoneId",
+              "BeforeValue": "Z35SXDOTRQ7X7K",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"AliasTarget\":{\"HostedZoneId\":\"Z35SXDOTRQ7X7K\",\"DNSName\":\"wardensec-mggy3pir-e1-1348846394.us-east-1.elb.amazonaws.com\",\"EvaluateTargetHealth\":\"false\"},\"Type\":\"A\",\"HostedZoneId\":\"Z0895638242Y2Y8V1N88H\",\"Name\":\"sign.example.test\"}}",
+        "AfterContext": "{\"Properties\":{\"AliasTarget\":{\"HostedZoneId\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"DNSName\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"EvaluateTargetHealth\":\"false\"},\"Type\":\"A\",\"HostedZoneId\":\"Z0895638242Y2Y8V1N88H\",\"Name\":\"sign.example.test\"}}"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SignerNoHealthyTargetsAlarm",
+        "PhysicalResourceId": "wardensec-edge-signer-no-healthy-targets",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Properties"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/0/Value",
+              "BeforeValue": "targetgroup/wardensec-edge-sgn/e2dffeb96823a726",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/1/Value",
+              "BeforeValue": "app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/1/Value",
+              "BeforeValue": "app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.LoadBalancerFullName"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"ComparisonOperator\":\"LessThanThreshold\",\"TreatMissingData\":\"breaching\",\"Dimensions\":[{\"Value\":\"targetgroup/wardensec-edge-sgn/e2dffeb96823a726\",\"Name\":\"TargetGroup\"},{\"Value\":\"app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e\",\"Name\":\"LoadBalancer\"}],\"Period\":\"60\",\"EvaluationPeriods\":\"5\",\"Namespace\":\"AWS/ApplicationELB\",\"OKActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"AlarmActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"MetricName\":\"HealthyHostCount\",\"AlarmName\":\"wardensec-edge-signer-no-healthy-targets\",\"AlarmDescription\":\"The signer function has failed the load balancer's health check for five minutes: https://sign.example.test is answering nothing, so no decision can be signed and none can be recorded. The console may still look healthy, which is what makes this one worth paging on: the approval button simply stops working. First read: aws elbv2 describe-target-health --target-group-arn <SignerTargetGroupArn> for the reason, then the function's Errors and Throttles in AWS/Lambda (FunctionName wardensec-signer) and its log group /aws/lambda/wardensec-signer. Runbook: /runbooks/R-console-edge, \\\"The door stopped answering\\\".\",\"Statistic\":\"Maximum\",\"Threshold\":\"1\"},\"Metadata\":{\"Wardensec\":{\"TrustClass\":\"aws\"}}}",
+        "AfterContext": "{\"Properties\":{\"ComparisonOperator\":\"LessThanThreshold\",\"TreatMissingData\":\"breaching\",\"Dimensions\":[{\"Value\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"Name\":\"TargetGroup\"},{\"Value\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"Name\":\"LoadBalancer\"}],\"Period\":\"60\",\"EvaluationPeriods\":\"5\",\"Namespace\":\"AWS/ApplicationELB\",\"OKActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"AlarmActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"MetricName\":\"HealthyHostCount\",\"AlarmName\":\"wardensec-edge-signer-no-healthy-targets\",\"AlarmDescription\":\"The signer function has failed the load balancer's health check for five minutes: https://sign.example.test is answering nothing, so no decision can be signed and none can be recorded. The console may still look healthy, which is what makes this one worth paging on: the approval button simply stops working. First read: aws elbv2 describe-target-health --target-group-arn <SignerTargetGroupArn> for the reason, then the function's Errors and Throttles in AWS/Lambda (FunctionName wardensec-signer) and its log group /aws/lambda/wardensec-signer. Runbook: /runbooks/R-console-edge, \\\"The door stopped answering\\\".\",\"Statistic\":\"Maximum\",\"Threshold\":\"1\"},\"Metadata\":{\"Wardensec\":{\"TrustClass\":\"aws\"}}}"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SignerUnhealthyTargetsAlarm",
+        "PhysicalResourceId": "wardensec-edge-signer-unhealthy-targets",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Properties"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/0/Value",
+              "BeforeValue": "targetgroup/wardensec-edge-sgn/e2dffeb96823a726",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/1/Value",
+              "BeforeValue": "app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Dimensions",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Dimensions/1/Value",
+              "BeforeValue": "app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e",
+              "AfterValue": "{{changeSet:KNOWN_AFTER_APPLY}}",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "Alb.LoadBalancerFullName"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"ComparisonOperator\":\"GreaterThanOrEqualToThreshold\",\"TreatMissingData\":\"notBreaching\",\"Dimensions\":[{\"Value\":\"targetgroup/wardensec-edge-sgn/e2dffeb96823a726\",\"Name\":\"TargetGroup\"},{\"Value\":\"app/wardensec-mggy3pir-e1/a8b9af1b744b3e8e\",\"Name\":\"LoadBalancer\"}],\"Period\":\"60\",\"EvaluationPeriods\":\"5\",\"Namespace\":\"AWS/ApplicationELB\",\"OKActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"AlarmActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"MetricName\":\"UnHealthyHostCount\",\"AlarmName\":\"wardensec-edge-signer-unhealthy-targets\",\"AlarmDescription\":\"The signer function's live alias has been failing its health check for five minutes: it answers something other than the empty 421 a request without the signing Host gets, or nothing at all. https://sign.example.test cannot be trusted to show a decision until it passes again. First read: aws elbv2 describe-target-health --target-group-arn <SignerTargetGroupArn> for the reason, then the function's Errors in AWS/Lambda (FunctionName wardensec-signer). Runbook: /runbooks/R-console-edge, \\\"The door stopped answering\\\".\",\"Statistic\":\"Maximum\",\"Threshold\":\"1\"},\"Metadata\":{\"Wardensec\":{\"TrustClass\":\"aws\"}}}",
+        "AfterContext": "{\"Properties\":{\"ComparisonOperator\":\"GreaterThanOrEqualToThreshold\",\"TreatMissingData\":\"notBreaching\",\"Dimensions\":[{\"Value\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"Name\":\"TargetGroup\"},{\"Value\":\"{{changeSet:KNOWN_AFTER_APPLY}}\",\"Name\":\"LoadBalancer\"}],\"Period\":\"60\",\"EvaluationPeriods\":\"5\",\"Namespace\":\"AWS/ApplicationELB\",\"OKActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"AlarmActions\":[\"arn:aws:sns:us-east-1:123456789012:wardensec-pager\"],\"MetricName\":\"UnHealthyHostCount\",\"AlarmName\":\"wardensec-edge-signer-unhealthy-targets\",\"AlarmDescription\":\"The signer function's live alias has been failing its health check for five minutes: it answers something other than the empty 421 a request without the signing Host gets, or nothing at all. https://sign.example.test cannot be trusted to show a decision until it passes again. First read: aws elbv2 describe-target-health --target-group-arn <SignerTargetGroupArn> for the reason, then the function's Errors in AWS/Lambda (FunctionName wardensec-signer). Runbook: /runbooks/R-console-edge, \\\"The door stopped answering\\\".\",\"Statistic\":\"Maximum\",\"Threshold\":\"1\"},\"Metadata\":{\"Wardensec\":{\"TrustClass\":\"aws\"}}}"
+      }
+    }
+  ],
+  "NextToken": null
+}

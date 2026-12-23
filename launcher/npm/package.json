@@ -1,0 +1,35 @@
+{
+  "name": "wardensec",
+  "version": "0.0.0-dev",
+  "description": "Warden AI installer: runs the signed install.sh that https://wardensec.ai/install.sh serves, byte for byte",
+  "license": "FSL-1.1-ALv2",
+  "author": "Agent Labs Inc.",
+  "homepage": "https://wardensec.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agent-labs-dev/wardensec.git",
+    "directory": "launcher/npm"
+  },
+  "bin": {
+    "wardensec": "bin/wardensec.cjs"
+  },
+  "files": [
+    "bin/wardensec.cjs",
+    "install.sh",
+    "LICENSE",
+    "README.md",
+    "THIRD-PARTY-NOTICES.txt"
+  ],
+  "engines": {
+    "node": ">=22.21.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bugs": {
+    "url": "https://github.com/agent-labs-dev/wardensec/issues"
+  },
+  "wardenOpenCore": {
+    "core": "FSL-1.1-ALv2"
+  }
+}

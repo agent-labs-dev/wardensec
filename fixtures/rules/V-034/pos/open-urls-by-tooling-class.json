@@ -1,0 +1,367 @@
+{
+  "name": "function URLs without authentication on an MCP server, a model server and a chat front end; a signed one beside them",
+  "rule_id": "V-034",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "ai-surface",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/DZaNqr5zBs5V",
+        "ahash": "da8ac5a1323fd03e5e95f02e2ea95adf5d63e0ada66f5006dd86793c99c8e253",
+        "vhash": "57ce22377849a7be30eb7a0517d39b3a815ff33ef944430f144ec2f51a7d2e2b",
+        "kind": "ai.endpoint",
+        "source": {
+          "api": "lambda:ListFunctionUrlConfigs",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3d628af6e5ccb2284310e64c0b7e07bd767ef0dc87aa5872d68c61b826307a09",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Lambda::Url",
+          "stable_id_h": "f96dc682acdce60abb4c5f70572dd3d7",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "f96dc682acdce60abb4c5f70572dd3d7",
+          "Tooling": "mcp-server",
+          "AuthType": "NONE",
+          "CorsOpen": true
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5rRnzTocqotP",
+        "ahash": "40ec811629e57ae03848c7bcfada52836d8e3775d9b43f0156d4ef2529f63bcc",
+        "vhash": "e0442d13aa9b83fc51a43f4b0599131d298f3e4a5213c5c9b7fc7a2e1ff0a987",
+        "kind": "ai.endpoint",
+        "source": {
+          "api": "lambda:ListFunctionUrlConfigs",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "1aa745d50cc9bf30f130bef3ae2f6b03088b1c60c6abed172a4a3f9bb8e7393f",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Lambda::Url",
+          "stable_id_h": "88b792e64d6a72816fd054bebae536a2",
+          "handle": "res-2"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "88b792e64d6a72816fd054bebae536a2",
+          "Tooling": "model-server",
+          "AuthType": "NONE",
+          "CorsOpen": false
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/FBCZCginAsyU",
+        "ahash": "38ebf76ceb4b8d152eefd97fe9fd81be2bfee790e7314addac4d83c4e5fa1ac5",
+        "vhash": "9772da9de0fcdc1a697e687f30574b7d5bab8787a8e740e40ee085986f35f86e",
+        "kind": "ai.endpoint",
+        "source": {
+          "api": "lambda:ListFunctionUrlConfigs",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "2eac673eada0187f0a56b0cc408b14bad3c2b538e4d1c6d1bc4f6f70abedd96f",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Lambda::Url",
+          "stable_id_h": "50b99fbd17a9d44288a6dd5365886cb3",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "50b99fbd17a9d44288a6dd5365886cb3",
+          "Tooling": "agent-ui",
+          "AuthType": "NONE",
+          "CorsOpen": false
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/jqrZNhZ3eiaj",
+        "ahash": "79d68d5da098f0ac644cd9aa1c9a81e9f5ae820576da219abb97a0891555385c",
+        "vhash": "7b8499020acca578bb547a30bc282663224cfbea1ca40a17e884c8631dc99bb9",
+        "kind": "ai.endpoint",
+        "source": {
+          "api": "lambda:ListFunctionUrlConfigs",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "f804b67718093eb988ae74ae6ba87077f85ee154883d43efe7d5c5f047a5d7cd",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Lambda::Url",
+          "stable_id_h": "ca88f5eb201fc6e7e7466bc35b1579b8",
+          "handle": "res-4"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "ca88f5eb201fc6e7e7466bc35b1579b8",
+          "Tooling": "model-server",
+          "AuthType": "AWS_IAM",
+          "CorsOpen": false
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "*": "high"
+    },
+    "facts": [
+      {
+        "check": "ENDPOINT_OPEN",
+        "tooling": "mcp-server",
+        "auth_type": "NONE",
+        "cors_open": true
+      }
+    ],
+    "titles": [
+      "AI or agent tooling reachable from the internet without authentication"
+    ]
+  }
+}

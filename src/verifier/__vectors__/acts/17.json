@@ -1,0 +1,31 @@
+{
+  "name": "fold: a new act on a tampered Defend prefix",
+  "idea": "A delete marker under defend/ hides a decision.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "fold": {
+      "state": "healthy",
+      "tampered": true
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 6,
+    "why": "tampered"
+  }
+}

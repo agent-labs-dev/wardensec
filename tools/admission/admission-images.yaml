@@ -1,0 +1,62 @@
+# Build-time CEL aliases and validation rules.
+bindings:
+- name: generations
+  expression: >-
+    {"{{ .Values.genesis.releaseSha256 }}": {{ .Values.admission.allowedImageRefsBySa | toJson }}}
+- name: selection
+  expression: "namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
+- name: current
+  expression: "'wardensec.ai/current-generation' in variables.selection ? variables.selection['wardensec.ai/current-generation'] : ''"
+- name: leaving
+  expression: "'wardensec.ai/leaving-generation' in variables.selection ? variables.selection['wardensec.ai/leaving-generation'] : ''"
+- name: scanner
+  expression: "'wardensec.ai/scanner-generation' in variables.selection ? variables.selection['wardensec.ai/scanner-generation'] : ''"
+- name: stateValid
+  expression: >-
+    'wardensec.ai/leaving-generation' in variables.selection &&
+    variables.current in variables.generations &&
+    variables.generations.all(g, variables.generations[g]['wardensec'].size() == 1) &&
+    (variables.leaving == '' || (variables.leaving != variables.current && variables.leaving in variables.generations)) &&
+    (variables.scanner == 'closed' || variables.scanner == variables.current ||
+     (variables.leaving != '' && variables.scanner == variables.leaving))
+- name: bySa
+  expression: >-
+    {{ .Values.admission.allowedImageRefsBySa | toJson }}
+- name: spec
+  expression: >-
+    object.kind == 'Pod' ? object.spec :
+    object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+- name: allowed
+  expression: >-
+    !variables.stateValid || !has(variables.spec.serviceAccountName) ? [] :
+    variables.spec.serviceAccountName == 'wardensec' ?
+      (variables.scanner in variables.generations ? variables.generations[variables.scanner]['wardensec'] :
+       request.operation == 'UPDATE' && object.kind in ['Deployment','CronJob'] ? variables.generations[variables.current]['wardensec'] : []) :
+    !(variables.spec.serviceAccountName in variables.generations[variables.current]) ? [] :
+      variables.generations[variables.current][variables.spec.serviceAccountName] +
+      (variables.leaving == '' ? [] : variables.generations[variables.leaving][variables.spec.serviceAccountName])
+- name: images
+  expression: >-
+    variables.spec.containers.map(c, c.image) +
+    (has(variables.spec.initContainers) ? variables.spec.initContainers.map(c, c.image) : []) +
+    (has(variables.spec.ephemeralContainers) ? variables.spec.ephemeralContainers.map(c, c.image) : [])
+- name: oldImages
+  expression: >-
+    request.operation == 'UPDATE' && object.kind == 'Pod' ?
+    oldObject.spec.containers.map(c, c.image) +
+    (has(oldObject.spec.initContainers) ? oldObject.spec.initContainers.map(c, c.image) : []) +
+    (has(oldObject.spec.ephemeralContainers) ? oldObject.spec.ephemeralContainers.map(c, c.image) : []) : []
+validations:
+- expression: >-
+    (request.operation == 'UPDATE' && object.kind == 'ReplicaSet' && dyn(object.spec).template == dyn(oldObject.spec).template) ||
+    (request.operation == 'UPDATE' && object.kind == 'Pod' && variables.images == variables.oldImages) ||
+    variables.images.all(i, i in variables.allowed)
+  reason: Forbidden
+  message: "wardensec-images: every container in namespace wardensec must use an image of the applied signed release (run: warden status)"
+  messageExpression: >-
+    "wardensec-images: every container in namespace wardensec must use an image of the applied signed release (run: warden status). Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+- expression: "object.kind == 'Pod' || ((!has(variables.spec.priorityClassName) || variables.spec.priorityClassName == '') && (!has(variables.spec.priority) || variables.spec.priority == 0))"
+  reason: Forbidden
+  message: "Warden workload templates must use ordinary cluster priority."
+  messageExpression: >-
+    "Warden workload templates must use ordinary cluster priority. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."

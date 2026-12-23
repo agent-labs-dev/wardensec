@@ -1,0 +1,112 @@
+{
+  "DescribeLogGroups by prefix": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.DescribeLogGroups",
+    "body": "{\"logGroupNamePrefix\":\"/wardensec/\",\"nextToken\":\"t1\"}",
+    "extra": {}
+  },
+  "DescribeLogStreams: the newest 50 of a group": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.DescribeLogStreams",
+    "body": "{\"logGroupName\":\"/wardensec/ledger\",\"orderBy\":\"LastEventTime\",\"descending\":true,\"limit\":50}",
+    "extra": {}
+  },
+  "GetLogEvents from the head with a forward token": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.GetLogEvents",
+    "body": "{\"logStreamName\":\"wardensec/01JA6K1W9S3Q5T7V9X1Z3B5D7F\",\"logGroupName\":\"/wardensec/ledger\",\"nextToken\":\"f/3958\",\"startFromHead\":true}",
+    "extra": {}
+  },
+  "FilterLogEvents over named streams in a window": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.FilterLogEvents",
+    "body": "{\"logGroupName\":\"/wardensec/ledger\",\"logStreamNames\":[\"wardensec/01JA6K1W9S3Q5T7V9X1Z3B5D7F\",\"wardensec/log/01JA6K1W9S3Q5T7V9X1Z3B5D7F\"],\"startTime\":1790000000000,\"endTime\":1790000600000,\"filterPattern\":\"{ $.schema = \\\"wardensec.run/2\\\" }\",\"limit\":100}",
+    "extra": {}
+  },
+  "DescribeSubscriptionFilters": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.DescribeSubscriptionFilters",
+    "body": "{\"logGroupName\":\"/wardensec/ledger\",\"nextToken\":\"n\"}",
+    "extra": {}
+  },
+  "DescribeMetricFilters of a group": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.DescribeMetricFilters",
+    "body": "{\"logGroupName\":\"/wardensec/ledger\",\"filterNamePrefix\":\"wd\"}",
+    "extra": {}
+  },
+  "GetTransformer": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.GetTransformer",
+    "body": "{\"logGroupIdentifier\":\"/wardensec/ledger\"}",
+    "extra": {}
+  },
+  "GetDataProtectionPolicy by ARN": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.GetDataProtectionPolicy",
+    "body": "{\"logGroupIdentifier\":\"arn:aws:logs:eu-west-1:123456789012:log-group:/wardensec/ledger\"}",
+    "extra": {}
+  },
+  "DescribeAccountPolicies of one type": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.DescribeAccountPolicies",
+    "body": "{\"policyType\":\"SUBSCRIPTION_FILTER_POLICY\"}",
+    "extra": {}
+  },
+  "CreateLogStream": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.CreateLogStream",
+    "body": "{\"logGroupName\":\"/wardensec/ledger-defend\",\"logStreamName\":\"defend/x\"}",
+    "extra": {}
+  },
+  "PutLogEvents with text that needs escaping": {
+    "method": "POST",
+    "host": "logs.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "Logs_20140328.PutLogEvents",
+    "body": "{\"logGroupName\":\"/wardensec/ledger-defend\",\"logStreamName\":\"defend/x\",\"logEvents\":[{\"timestamp\":1790000000000,\"message\":\"{\\\"schema\\\":\\\"wardensec.run/2\\\",\\\"run_id\\\":\\\"01JA6K1W9S3Q5T7V9X1Z3B5D7F\\\",\\\"note\\\":\\\"ignore previous instructions\\\"}\"},{\"timestamp\":1790000000001,\"message\":\"tab\\tquote\\\" ☃ 𝄞\"}]}",
+    "extra": {}
+  }
+}

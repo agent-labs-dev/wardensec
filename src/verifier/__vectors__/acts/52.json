@@ -1,0 +1,42 @@
+{
+  "name": "quorum: a one-off act that ran out waiting for its second keeper",
+  "idea": "The second keeper never confirmed; judged again after not_after, the act is refused and the refusal names the missing keeper (X-19).",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "counted": {
+      "a": 1
+    },
+    "now": {
+      "early": "2026-10-09T12:15:01Z",
+      "late": "2026-10-09T12:15:03Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "second_keeper_missing"
+  }
+}

@@ -1,0 +1,198 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`layouts > baseline: BASELINE header, first-run controls note, baseline line, CRIT items, HIGH overflow, suggested deployers 1`] = `
+"WARDEN · 2026-09-01 06:00Z · run 01J8A0B1C2D3E4FGHJKMNPQRST · BASELINE
+coverage: accounts 4/4 · regions 17/17 · clusters 1/1 watched from AWS · Warden runs inside 1/1 · collectors 11/11 OK · controls 8/8 (C1, C1h, C2 NA on first run)
+baseline: 18,422 evidence records · 47 standing findings on the board (CRIT 3 · HIGH 21 · MED 23) · behavioral rules LEARNING
+every CRIT listed below as an item; all HIGH ids in the overflow block; everything becomes PERSISTING tomorrow and re-renders on reminder days
+suggested allowlists.deployer_principals, a signed policy change (&gt;=90 % of 24 h write events, IaC-shaped sessions): ‹arn:aws:iam::1234…:role/gitops-deployer›, ‹iac-apply-role›
+*CRITICAL · BASELINE · V-002* — ScheduleKeyDeletion on the org-trail CMK ‹alias/audit-trail-cmk›(res-412) (alias ‹audit-trail-cmk-alias-that-is-rather-long-and-k…›) [acct-B]
+why: T1562.008 disable or modify cloud logs · V-002
+ev: t/7c0a91be e/2kL9Pw3X · first seen 2026-09-08 04:02Z
+next: R-11 DescribeKey → CancelKeyDeletion decision within the waiting period; reversible
+suppress: f/9nSSUfnYWQ in the console. Draft an exception.
+*CRITICAL · BASELINE · V-004* — 3 access keys minted on 3 users in 8 s by ‹ci-deployer-2›(user-7) [prod-acct]
+why: T1098.001 additional cloud credentials · V-004
+ev: t/4b1c9e0a t/4b1d2f77 t/4b1e0c13 e/9Qa2Ttz7 · first seen 2026-09-08 03:12Z · owner ‹team=platform›
+next: R-04 GetAccessKeyLastUsed per key (read-only) → unknown owner: deactivate (not delete), watch 14 d
+suppress: f/7nsW2WKJaC in the console. Draft an exception.
+overflow: f/D2JT2VbDpj · V-009 · new OIDC provider with no matching EKS cluster issuer · [acct-C]
+llm: no NEW/CHANGED/REOPENED group — rules-only digest
+<https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J8A0B1C2D3E4FGHJKMNPQRST.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 0 calls $0.00 · no push destination"
+`;
+
+exports[`layouts > daily: header, coverage, delta, policy, standing, items, analysis, resolved, suppressions, footer 1`] = `
+"WARDEN · 2026-09-08 06:00Z · run 01J9Q3ZK2M7HX8ABCDEFGHJKMN · COMPLETE (log-volume capped: prod-acct/us-west-2)
+coverage: accounts 4/4 · regions 17/17 · clusters 1/1 watched from AWS · Warden runs inside 1/1 · collectors 11/11 OK · controls 11/11 · chain 84fd9b→b3ca0b
+delta: NEW 3 · CHANGED 1 · RESOLVED 2 · REOPENED 0 · UNOBSERVED 0 · open CRIT 2 (oldest 9 d) · open HIGH 14 · board 41 · suppressed 5 (S-0012 expires in 6 d)
+policy: +1 known_external_accounts (acct-D, expires 2026-12-01) · suppressions unchanged
+standing CRIT: f/A4B8qQZw3E V-010 acct-B since 2026-08-30 · f/D69GKDoc68 V-009 prod-acct since 2026-09-06
+*CRITICAL · NEW · V-002* — ScheduleKeyDeletion on the org-trail CMK ‹alias/audit-trail-cmk›(res-412) (alias ‹audit-trail-cmk-alias-that-is-rather-long-and-k…›) [acct-B]
+why: T1562.008 disable or modify cloud logs · V-002
+ev: t/7c0a91be e/2kL9Pw3X · first seen 2026-09-08 04:02Z
+next: R-11 DescribeKey → CancelKeyDeletion decision within the waiting period; reversible
+suppress: f/9nSSUfnYWQ in the console. Draft an exception.
+*CRITICAL · NEW · V-004* — 3 access keys minted on 3 users in 8 s by ‹ci-deployer-2›(user-7) [prod-acct]
+why: T1098.001 additional cloud credentials · V-004
+ev: t/4b1c9e0a t/4b1d2f77 t/4b1e0c13 e/9Qa2Ttz7 · first seen 2026-09-08 03:12Z · owner ‹team=platform›
+next: R-04 GetAccessKeyLastUsed per key (read-only) → unknown owner: deactivate (not delete), watch 14 d
+suppress: f/7nsW2WKJaC in the console. Draft an exception.
+*HIGH · NEW · V-009* — new OIDC provider with no matching EKS cluster issuer [acct-C]
+why: T1098.003 additional cloud roles · V-009
+ev: e/2kL9Pw3X t/9d2e7b01 · first seen 2026-09-08 02:40Z
+next: R-07 GetOpenIDConnectProvider / role trust document vs live EKS issuers and the org account list → remove or condition the trust by IaC; reversible
+suppress: f/D2JT2VbDpj in the console. Draft an exception.
+*HIGH · CHANGED · V-013a* — weak-IMDS instance set grew 2 → 5; new instances outside allowlisted ASG (LT ‹lt-payments-api›(res-91)) [prod-acct/us-west-2]
+why: T1552.005 cloud instance metadata API · V-013a
+ev: e/5tQ1Ab9c e/5uR2CdXd e/5vS3Ef1e · first seen 2026-09-01 06:00Z
+change: MetadataOptions.HttpTokens required→optional ×3
+next: R-12 DescribePolicy / GetInstanceMetadataDefaults / DescribeInstances(MetadataOptions) → set the org policy or IMDS defaults by IaC; reversible
+suppress: f/iCK65EeVSn in the console. Draft an exception.
+ANALYSIS (verified 3/3) g-01 · credential_theft_chain
+user-7 CreateAccessKey x3, then ListSecrets in 4 regions incl. one with zero baseline, then GetDownloadUrlForLayer x212 (t/4b1c9e0a t/5a3f0e9d t/6b41c2a7)
+resolved: f/DRbNcdqLvq (V-002 Trail logging restored, acct-B) · f/8wNgoUqPcy (V-013a Weak-IMDS instance gone, prod-acct)
+suppressions expiring &lt;=7 d: S-0012 (V-013a, owner:x) — renew: sign a new decision in the console
+<https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q3ZK2M7HX8ABCDEFGHJKMN.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 2 calls $0.31 (provider p1) · no push destination"
+`;
+
+exports[`layouts > failed: step and retained baseline, static reason, no findings 1`] = `
+"WARDEN · 2026-09-11 06:01Z · run 01J9QC4G8H9J0KMNPQRSTVWXYZ · FAILED at step collect (baseline retained from run 01J9Q9P1D5E6F7GHJKMNPQRSTV)
+reason: STS AssumeRole Wardensec-Spoke-ReadOnly denied in all 3 watched accounts (ExternalId mismatch?) — no findings computed
+<https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9QC4G8H9J0KMNPQRSTVWXYZ.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 0 calls $0.00 · no push destination"
+`;
+
+exports[`layouts > partial: state first, coverage matrix second, nothing called clean, rules-only note 1`] = `
+"WARDEN · 2026-09-10 06:03Z · run 01J9Q9P1D5E6F7GHJKMNPQRSTV · PARTIAL
+coverage: acct-C: FAILED AssumeRole AccessDenied (all collectors) · prod-acct/eu-west-1: PARTIAL cloudtrail-events Throttled (14 pages skipped, reached_from 2026-09-09T11:40Z) · prod-acct: SUSPECT_ZERO C2 (no Warden event in the global region) · k8s: OK
+→ 12 findings UNOBSERVED; no RESOLVED emitted for acct-C or prod-acct log rules
+delta: NEW 1 · CHANGED 0 · RESOLVED 0 · UNOBSERVED 12 · open CRIT 2 (oldest 9 d) · open HIGH 14
+standing CRIT: f/A4B8qQZw3E V-010 acct-B since 2026-08-30 · f/D69GKDoc68 V-009 prod-acct since 2026-09-06
+*HIGH · NEW · V-025* — watched account role no longer assumable (hub-trail evidence t/7c0a91be) [acct-C]
+why: V-025
+ev: t/7c0a91be · first seen 2026-09-10 06:01Z
+next: R-01 compare the live trust document, policy fingerprint or manifest to the rendered template (warden preflight); read-only
+suppress: f/7nCD3i24wy in the console. Draft an exception.
+suppressions expiring &lt;=7 d: S-0012 (V-013a, owner:x) — renew: sign a new decision in the console
+llm: narrative unavailable (LLM_REJECTED: 1 invariant violation) — rules-only digest
+<https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q9P1D5E6F7GHJKMNPQRSTV.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 2 calls $0.20 (provider p1) · no push destination"
+`;
+
+exports[`layouts > quiet: one line plus the standing CRIT line, mandatory 1`] = `
+"WARDEN · 2026-09-09 06:00Z · run 01J9Q6M7A2B3C4DEFGHJKMNPQR · COMPLETE · no change · accounts 4/4 · regions 17/17 · clusters 1/1 watched from AWS · Warden runs inside 1/1 · collectors 11/11 · controls 11/11 · open CRIT 2 (oldest 10 d) · open HIGH 14 · below-threshold NEW 1 · CHANGED 0 (board) · chain 84fd9b→b3ca0b
+standing CRIT: f/A4B8qQZw3E V-010 acct-B since 2026-08-30 · f/D69GKDoc68 V-009 prod-acct since 2026-09-06
+<https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q6M7A2B3C4DEFGHJKMNPQR.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 0 calls $0.00 · no push destination"
+`;
+
+exports[`layouts > standing-CRIT reminder: OPEN d+N item outside max_items, in either message 1`] = `
+"*CRITICAL · OPEN d+14 · V-010* — wildcard Action and Resource without Condition on ‹AdminAccessInline›(res-5) [acct-B]
+why: T1078.004 valid cloud accounts · V-010
+ev: e/9Qa2Ttz7 · first seen 2026-08-25 06:00Z · open 14 d
+next: R-08 GetPolicyVersion of the offending document → scope down by PR; reversible
+suppress: f/2vAbDB8i7U in the console. Draft an exception."
+`;
+
+exports[`parent > 40 findings of one kind: four rows at most, three messages at most, and nothing dropped in silence 1`] = `
+"40 high findings need a look
+*40 new today* · open: 0 critical, 40 high
+*What needs a look*
+🟠 *HIGH* ×40 — something credential-shaped is written into workload configuration
+*Where to act:* open <https://wardensec.example.test/findings|all findings> in the console: each one carries its evidence, its history and a prompt you can paste into a coding agent.
+
+Warden read 4 accounts, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and nothing was left unread; 1 log stream hit its volume cap, as configured.
+run 01M21KYM50XTBJZRWHPMMCASX4 · COMPLETE · 2026-09-08 06:00Z · chain 84fd9b→b3ca0b · <https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01M21KYM50XTBJZRWHPMMCASX4.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · no push destination"
+`;
+
+exports[`parent > coverage: the header says the read was partial and the standfirst says what that costs 1`] = `
+"1 high finding needs a look; part of the environment unread
+*1 new today* · open: 2 critical, 14 high · 12 unchecked
+*What needs a look*
+🟠 *HIGH* — <https://wardensec.example.test/f/7nCD3i24wy|Warden cannot vouch for its own scope or integrity> — acct-C · f/7nCD3i24wy
+*Where to act:* open <https://wardensec.example.test/findings|all findings> in the console: each one carries its evidence, its history and a prompt you can paste into a coding agent.
+
+Warden set out to read 4 accounts, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1). 1 of 4 account, 5 regions and 4 collectors did not report, and self-check C2 failed; each is named on the <https://wardensec.example.test/coverage|coverage> page with its cause.
+run 01J9Q9P1D5E6F7GHJKMNPQRSTV · PARTIAL · 2026-09-10 06:03Z · chain 84fd9b→b3ca0b · <https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q9P1D5E6F7GHJKMNPQRSTV.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 2 calls $0.20 (provider p1) · no push destination"
+`;
+
+exports[`parent > daily: the verdict, the trend, the rows, the action, then the fine print — seven blocks 1`] = `
+"4 findings need a look: 2 critical, 2 high
+*3 new today* · 1 worse · 2 fixed · open: 2 critical, 14 high
+*What needs a look*
+🔴 *CRITICAL* — <https://wardensec.example.test/f/9nSSUfnYWQ|the key that encrypts the audit log is scheduled for deletion> — acct-B
+🔴 *CRITICAL* — <https://wardensec.example.test/f/7nsW2WKJaC|IAM access keys were minted in a pattern that does not match normal use> — prod-acct
+🟠 *HIGH* — <https://wardensec.example.test/f/D2JT2VbDpj|a login provider is registered with no live cluster behind it> — acct-C
+🟠 *HIGH* — <https://wardensec.example.test/f/iCK65EeVSn|more machines in this region have weak metadata settings than last run> — prod-acct, us-west-2
+*Where to act:* open <https://wardensec.example.test/findings|all findings> in the console: each one carries its evidence, its history and a prompt you can paste into a coding agent.
+
+Warden read 4 accounts, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and nothing was left unread; 1 log stream hit its volume cap, as configured.
+run 01J9Q3ZK2M7HX8ABCDEFGHJKMN · COMPLETE · 2026-09-08 06:00Z · chain 84fd9b→b3ca0b · <https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q3ZK2M7HX8ABCDEFGHJKMN.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 2 calls $0.31 (provider p1) · no push destination"
+`;
+
+exports[`parent > failed: no counts anywhere, and never a word that reads as all-clear 1`] = `
+"Warden did not complete this run
+What happened: reason: STS AssumeRole Wardensec-Spoke-ReadOnly denied in all 3 watched accounts (ExternalId mismatch?) — no findings computed
+The findings from the last good run still stand; today is unmeasured, not clean.
+*Nothing to act on:* nothing was measured today. The last good run's findings still stand.
+
+Nothing was measured, so no count in this message would mean anything. The run ledger records where it stopped.
+run 01J9QC4G8H9J0KMNPQRSTVWXYZ · FAILED at step collect · 2026-09-11 06:01Z · chain 84fd9b→b3ca0b · <https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9QC4G8H9J0KMNPQRSTVWXYZ.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · no push destination"
+`;
+
+exports[`parent > quiet: a header, one sentence, the oldest thing open, and the fine print 1`] = `
+"Nothing new today
+Nothing new since the last run. Still open: 2 critical, 14 high — the oldest critical has been sitting 10 days. 1 smaller finding went to the board instead of here.
+*Still the oldest thing open*
+🔴 *CRITICAL* — a policy allows everything, with no condition on it — acct-B · open 9 days
+
+Warden read 4 accounts, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and nothing was left unread.
+run 01J9Q6M7A2B3C4DEFGHJKMNPQR · COMPLETE · 2026-09-09 06:00Z · chain 84fd9b→b3ca0b · <https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q6M7A2B3C4DEFGHJKMNPQR.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · no push destination"
+`;
+
+exports[`weekly board > appends every open CRIT/HIGH, counts by rule and 30-day expiries to the day's content on board_weekday 1`] = `
+"WARDEN · 2026-09-14 06:00Z · run 01J9Q3ZK2M7HX8ABCDEFGHJKMN · COMPLETE (log-volume capped: prod-acct/us-west-2)
+coverage: accounts 4/4 · regions 17/17 · clusters 1/1 watched from AWS · Warden runs inside 1/1 · collectors 11/11 OK · controls 11/11 · chain 84fd9b→b3ca0b
+delta: NEW 3 · CHANGED 1 · RESOLVED 2 · REOPENED 0 · UNOBSERVED 0 · open CRIT 2 (oldest 9 d) · open HIGH 14 · board 41 · suppressed 5 (S-0012 expires in 6 d)
+policy: +1 known_external_accounts (acct-D, expires 2026-12-01) · suppressions unchanged
+standing CRIT: f/A4B8qQZw3E V-010 acct-B since 2026-08-30 · f/D69GKDoc68 V-009 prod-acct since 2026-09-06
+*CRITICAL · NEW · V-002* — ScheduleKeyDeletion on the org-trail CMK ‹alias/audit-trail-cmk›(res-412) (alias ‹audit-trail-cmk-alias-that-is-rather-long-and-k…›) [acct-B]
+why: T1562.008 disable or modify cloud logs · V-002
+ev: t/7c0a91be e/2kL9Pw3X · first seen 2026-09-08 04:02Z
+next: R-11 DescribeKey → CancelKeyDeletion decision within the waiting period; reversible
+suppress: f/9nSSUfnYWQ in the console. Draft an exception.
+*CRITICAL · NEW · V-004* — 3 access keys minted on 3 users in 8 s by ‹ci-deployer-2›(user-7) [prod-acct]
+why: T1098.001 additional cloud credentials · V-004
+ev: t/4b1c9e0a t/4b1d2f77 t/4b1e0c13 e/9Qa2Ttz7 · first seen 2026-09-08 03:12Z · owner ‹team=platform›
+next: R-04 GetAccessKeyLastUsed per key (read-only) → unknown owner: deactivate (not delete), watch 14 d
+suppress: f/7nsW2WKJaC in the console. Draft an exception.
+*HIGH · NEW · V-009* — new OIDC provider with no matching EKS cluster issuer [acct-C]
+why: T1098.003 additional cloud roles · V-009
+ev: e/2kL9Pw3X t/9d2e7b01 · first seen 2026-09-08 02:40Z
+next: R-07 GetOpenIDConnectProvider / role trust document vs live EKS issuers and the org account list → remove or condition the trust by IaC; reversible
+suppress: f/D2JT2VbDpj in the console. Draft an exception.
+*HIGH · CHANGED · V-013a* — weak-IMDS instance set grew 2 → 5; new instances outside allowlisted ASG (LT ‹lt-payments-api›(res-91)) [prod-acct/us-west-2]
+why: T1552.005 cloud instance metadata API · V-013a
+ev: e/5tQ1Ab9c e/5uR2CdXd e/5vS3Ef1e · first seen 2026-09-01 06:00Z
+change: MetadataOptions.HttpTokens required→optional ×3
+next: R-12 DescribePolicy / GetInstanceMetadataDefaults / DescribeInstances(MetadataOptions) → set the org policy or IMDS defaults by IaC; reversible
+suppress: f/iCK65EeVSn in the console. Draft an exception.
+ANALYSIS (verified 3/3) g-01 · credential_theft_chain
+user-7 CreateAccessKey x3, then ListSecrets in 4 regions incl. one with zero baseline, then GetDownloadUrlForLayer x212 (t/4b1c9e0a t/5a3f0e9d t/6b41c2a7)
+WEEKLY BOARD · open CRIT 1 · open HIGH 1
+f/2vAbDB8i7U · V-010 · wildcard Action and Resource without Condition on ‹AdminAccessInline›(res-5) · [acct-B] · age 20 d · owner ‹team=platform›
+f/2WgjwxC6if · V-009 · OIDC provider with no matching EKS cluster issuer · [acct-C] · age 6 d
+by rule: V-009 1 · V-010 1
+suppressions expiring &lt;=30 d: S-0012 (V-013a, owner:x) in 21 d
+resolved: f/DRbNcdqLvq (V-002 Trail logging restored, acct-B) · f/8wNgoUqPcy (V-013a Weak-IMDS instance gone, prod-acct)
+suppressions expiring &lt;=7 d: S-0012 (V-013a, owner:x) — renew: sign a new decision in the console
+<https://wardensec.example.test/|open in Warden> · <https://wardensec.example.test/findings|all findings> · <https://us-east-1.console.aws.amazon.com/s3/object/wardensec-state-123456789012-abcdefgh?prefix=wardensec/wardensec/findings/01J9Q3ZK2M7HX8ABCDEFGHJKMN.json.gz|run bundle> · <https://wardensec.example.test/runbooks|runbooks>
+image sha256:6105… · rules v1.4 · policy 823412@c0ffee1 · llm 2 calls $0.31 (provider p1) · no push destination"
+`;

@@ -1,0 +1,22 @@
+{
+  "GetSchedule in the default group": {
+    "method": "GET",
+    "host": "scheduler.eu-west-1.amazonaws.com",
+    "path": "/schedules/wardensec-forward-beat",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetSchedule in a named group": {
+    "method": "GET",
+    "host": "scheduler.eu-west-1.amazonaws.com",
+    "path": "/schedules/wardensec-forward-beat",
+    "query": "groupName=wardensec",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  }
+}

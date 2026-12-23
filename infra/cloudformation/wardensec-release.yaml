@@ -1,0 +1,251 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden release store (distribution design 3.11.1): the release bucket and the image and chart repositories the
+  installer stocks. Created by A02 after wardensec-base, and created, sealed, updated and deleted only by
+  CloudFormation as Wardensec-Deploy inside a deploy window, so every policy here admits that role alone to manage it.
+  Delivered inline. Names carry InstallId.
+
+# Its own stack, not wardensec-base's: ECR refuses a repository policy that would shut out the caller setting
+# it, so these policies can only ever be set by the one role they leave in charge. Kept here, the base stays the account
+# administrator's own stack, run with no service role, and every base update and the base's delete need no window.
+
+Parameters:
+  DeployRoleSuffix: {Type: String, Default: "", AllowedValues: ["", V2]}
+  InstallId: {Type: String, AllowedPattern: "^[a-z2-7]{8}$", Description: The base's InstallId.}
+  BootstrapPrincipalArn: {Type: String, Default: "", AllowedPattern: "^$|^arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:[A-Za-z0-9+=,.@_/-]{1,512}$", Description: The bootstrap admin until A02 has put the gate's two files; cleared once the gate exists (the seal).}
+  GateZipSha256:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{64}$"
+    Description: The SHA-256 of the released gate zip, one of the two objects the bootstrap admin may put.
+  GateTemplateSha256:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{64}$"
+    Description: The SHA-256 of the released gate template, the other object the bootstrap admin may put; CloudFormation reads it from there as the admin.
+  NodeRoleArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$"
+    Description: The base's NodeRoleArn, a borrowed node role that pulls Warden's images. Empty when A05 creates wardensec-node.
+  Retiring:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: yes only on the way out of an install that never reached genesis (warden uninstall), so that this stack's delete empties its two repositories.
+
+Rules:
+  # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+  # policies are sized for.
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+
+Conditions:
+  OwnsReleaseBucket: !Equals [!Ref DeployRoleSuffix, ""]
+  HasBootstrap: !Not [!Equals [!Ref BootstrapPrincipalArn, ""]]
+  HasNodeRole: !Not [!Equals [!Ref NodeRoleArn, ""]]
+  # The repositories admit only Wardensec-Deploy (and the retire function, under a decommission) to delete an image,
+  # and Wardensec-Deploy is CloudFormation's alone, so an install stopped before genesis, which has no decommission,
+  # is emptied by this stack's own delete: set yes by an update as Wardensec-Deploy, then deleted.
+  IsRetiring: !Equals [!Ref Retiring, "yes"]
+
+Resources:
+  # The release bucket. It holds only public bytes. CloudFormation cannot delete it while it holds objects and only the
+  # retire function empties it, so on the unsigned uninstall path its name outlives the stack: it carries InstallId, and
+  # a bucket name is global, so a name built only from the account cannot be taken first by someone else.
+  ReleaseBucket:
+    Condition: OwnsReleaseBucket
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub "wardensec-release-${AWS::AccountId}-${InstallId}"
+      VersioningConfiguration: {Status: Enabled}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  ReleaseBucketPolicy:
+    Condition: OwnsReleaseBucket
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReleaseBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+          # releases/<release>/<zip> is where the hub loads the notary's, the checks function's and the advisory
+          # fetch function's code by object version; A03 puts each zip there, add-only like everything else.
+          - Sid: SixPrefixesOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            NotResource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/stock/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/releases/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/index/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*"]
+          - Sid: StockByInstaller
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/stock/*",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/releases/*"]
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn":
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"
+                  - !If [HasBootstrap, !Ref BootstrapPrincipalArn, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"]
+          - !If
+            - HasBootstrap
+            - {Sid: BootstrapPutsTheGateFilesOnly, Effect: Deny, Principal: "*", Action: "s3:PutObject", NotResource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/${GateZipSha256}", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/${GateTemplateSha256}"], Condition: {ArnEquals: {"aws:PrincipalArn": !Ref BootstrapPrincipalArn}}}
+            - !Ref AWS::NoValue
+          - {Sid: IndexByGate, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/index/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}}}
+          - {Sid: GatePrefixByGate, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}}}
+          - Sid: OnlyGateRecordsOriginalCreates
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+          - Sid: OriginalCreatesAreWriteOnce
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+            Condition:
+              StringNotEqualsIfExists:
+                "s3:if-none-match": "*"
+          - Sid: ProtectOriginalCreateVersions
+            Effect: Deny
+            Principal: "*"
+            Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire"
+          # The address behind each door, written once by the notary after its record lands,
+          # read by the install gate alone, which proves it against the record's email_hmac before it makes the user.
+          - {Sid: DoorByNotary, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Authority-Notary"}}}
+          - {Sid: DoorReadByGate, Effect: Deny, Principal: "*", Action: ["s3:GetObject", "s3:GetObjectVersion"], Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/door/*", Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}}}
+          # The window, cluster, regional retry and close records can be replaced by ETag. Other keys remain write-once.
+          - {Sid: NeverOverwrite, Effect: Deny, Principal: "*", Action: "s3:PutObject", NotResource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/cluster.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/regional-audit-last-attempt/*", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/observations/bootstrap-close.json"], Condition: {"Null": {"s3:if-none-match": "true"}}}
+          - {Sid: ClusterRecordConditional, Effect: Deny, Principal: "*", Action: "s3:PutObject", Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/cluster.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/regional-audit-last-attempt/*", !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/derived/observations/bootstrap-close.json"], Condition: {"Null": {"s3:if-none-match": "true", "s3:if-match": "true"}}}
+          - Sid: OnlyDeployManages
+            Effect: Deny
+            Principal: "*"
+            Action: ["s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:PutLifecycleConfiguration",
+              "s3:PutBucketVersioning", "s3:PutReplicationConfiguration", "s3:PutBucketNotification",
+              "s3:PutEncryptionConfiguration", "s3:PutBucketOwnershipControls"]
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}",
+              !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"]
+            # Never the bootstrap administrator: this stack is created, sealed, rolled back and deleted as
+            # Wardensec-Deploy, so nothing but that role ever has to put or delete this policy.
+            Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"}}
+          # Every object, the fence writer's zip among them: a member account's fence writer runs the copy this
+          # install's signing profile signed, from the hub's signed-code bucket (wardensec-hub.yaml SignedCodeBucket),
+          # and the signing job reads this zip in this account, so nothing outside it reads here.
+          - Sid: ReadersInAccount
+            Effect: Deny
+            Principal: "*"
+            Action: ["s3:GetObject", "s3:GetObjectVersion"]
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"
+            Condition:
+              StringNotEquals:
+                "aws:PrincipalAccount": !Ref AWS::AccountId
+
+  # The image and chart repositories. Tags never move; CloudFormation cannot delete a repository that holds images and
+  # only the retire function empties one, so, like the bucket, their names carry InstallId.
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RepositoryName: !Sub "wardensec/${InstallId}/wardensec"
+      ImageTagMutability: IMMUTABLE
+      EmptyOnDelete: !If [IsRetiring, true, false]
+      EncryptionConfiguration: {EncryptionType: AES256}
+      RepositoryPolicyText:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: PushByInstallerOnly, Effect: Deny, Principal: "*", Action: ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload"], Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"}}}
+          - Sid: OnlyDeployManages
+            Effect: Deny
+            Principal: "*"
+            Action: ["ecr:SetRepositoryPolicy", "ecr:DeleteRepositoryPolicy", "ecr:DeleteRepository"]
+            # Wardensec-Deploy alone, which creates, updates and deletes this stack: ECR refuses a policy that would
+            # shut out the caller setting it, so no other caller could ever have set this one.
+            Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"}}
+          - Sid: OnlyRetireOrDeployDeletesImages
+            Effect: Deny
+            Principal: "*"
+            Action: "ecr:BatchDeleteImage"
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}",
+                  !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire"]
+          - !If
+            - HasNodeRole
+            - {Sid: NodesPull, Effect: Allow, Principal: {AWS: !Ref NodeRoleArn}, Action: ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]}
+            - !Ref AWS::NoValue
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  ChartRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RepositoryName: !Sub "wardensec/${InstallId}/charts/wardensec"
+      ImageTagMutability: IMMUTABLE
+      EmptyOnDelete: !If [IsRetiring, true, false]
+      EncryptionConfiguration: {EncryptionType: AES256}
+      RepositoryPolicyText:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: PushByInstallerOnly, Effect: Deny, Principal: "*", Action: ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload"], Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"}}}
+          - Sid: OnlyDeployManages
+            Effect: Deny
+            Principal: "*"
+            Action: ["ecr:SetRepositoryPolicy", "ecr:DeleteRepositoryPolicy", "ecr:DeleteRepository"]
+            # Wardensec-Deploy alone, which creates, updates and deletes this stack: ECR refuses a policy that would
+            # shut out the caller setting it, so no other caller could ever have set this one.
+            Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"}}
+          - Sid: OnlyRetireOrDeployDeletesImages
+            Effect: Deny
+            Principal: "*"
+            Action: "ecr:BatchDeleteImage"
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}",
+                  !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire"]
+          - !If
+            - HasNodeRole
+            - {Sid: NodesPull, Effect: Allow, Principal: {AWS: !Ref NodeRoleArn}, Action: ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]}
+            - !Ref AWS::NoValue
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+Outputs:
+  DeployWindowProtocol: {Value: !If [OwnsReleaseBucket, "1", "3"]}
+  ReleaseBucketName: {Value: !If [OwnsReleaseBucket, !Ref ReleaseBucket, !Sub "wardensec-release-${AWS::AccountId}-${InstallId}"]}
+  ImageRepositoryUri: {Value: !GetAtt ImageRepository.RepositoryUri}
+  ChartRepositoryUri: {Value: !GetAtt ChartRepository.RepositoryUri}

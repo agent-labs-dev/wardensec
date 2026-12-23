@@ -1,0 +1,40 @@
+{
+  "name": "control: a renewal while paused",
+  "idea": "Principle 3: a pause never shortens a live containment.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "set": [
+      [["intent"], "renew"],
+      [["act_ref"], "7777777777777777777777777777777777777777777777777777777777777777"],
+      [["plan", "intent"], "renew"]
+    ]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "enablement": {
+      "state": "enabled",
+      "classes": ["standard", "critical"],
+      "paused": true
+    },
+    "live_act": {
+      "cls": "standard",
+      "started": "2026-10-09T11:30:00Z"
+    }
+  },
+  "expect": {
+    "outcome": "passed"
+  }
+}

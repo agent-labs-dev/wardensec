@@ -1,0 +1,381 @@
+{
+  "name": "a public database naming a group the read never carried is UNOBSERVED, never clean",
+  "rule_id": "V-014",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/5VcNccBh6N4H",
+        "ahash": "5e8157a48fc58a02edc31db1a2148a98fa425ca536142e33f9dbfa7a0ce5fc15",
+        "vhash": "31c29ac8af3da959cd49a7f8064bed2f843f4a1fdacd90d659b7a50eacc8cc91",
+        "kind": "rds.instance",
+        "source": {
+          "api": "rds:DescribeDBInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "64ececb4c40f670e0ece052e170b267f3763deafee4ba02e8b1c38768cb06972",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::RDS::DBInstance",
+          "stable_id_h": "2b045640f88cdca0b1a7469568c9d437",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "DBInstanceArn_h": "3e12c4280f0f37f921b86585314b8b47",
+          "Engine": "postgres",
+          "EngineVersion": "16.3",
+          "DBInstanceClass": "db.t4g.medium",
+          "DBInstanceStatus": "available",
+          "PubliclyAccessible": true,
+          "StorageEncrypted": true,
+          "MultiAZ": false,
+          "DeletionProtection": true,
+          "IAMDatabaseAuthenticationEnabled": false,
+          "BackupRetentionPeriod": 7,
+          "VpcSecurityGroups": [
+            {
+              "VpcSecurityGroupId_h": "a26af1fba23bf7ec5602683c1ac32569"
+            },
+            {
+              "VpcSecurityGroupId_h": "4005fad84222804aa48c211db0972582"
+            }
+          ],
+          "DBSubnetGroup": {
+            "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468"
+          },
+          "InstanceCreateTime": "2026-08-01T00:00:00.000Z",
+          "Endpoint": {
+            "Address_h": "c72f57395dff8b02c1fcd0bd9454d854",
+            "Port": 5432
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.DBInstanceIdentifier": "STR#0501"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/FrW8daq2VN36",
+        "ahash": "bdc2950ed7f4d5051dd135da7b3017c4cacbe09a24c763d89bc625e5706413c9",
+        "vhash": "200bf7d997024228f6ddc90478c3d592869a481188a6ee1a656f4c44e03cabff",
+        "kind": "ec2.security_group",
+        "source": {
+          "api": "ec2:DescribeSecurityGroups",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "d01aff60b83cae8868c88dd500c85d007351450937eaee5c0f755e71a49d7909",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::SecurityGroup",
+          "stable_id_h": "a26af1fba23bf7ec5602683c1ac32569",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "GroupId_h": "a26af1fba23bf7ec5602683c1ac32569",
+          "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468",
+          "OwnerId_h": "2a33349e7e606a8ad2e30e3c84521f93",
+          "IpPermissions": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 5432,
+              "ToPort": 5432,
+              "IpRanges": [
+                {
+                  "CidrIp_h": "57142f60b3e90eb07555807467915050",
+                  "CidrIp_v4prefixlen": 24
+                }
+              ]
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.GroupName": "STR#0101",
+          "material.Description": "STR#0102"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/9k99ZXzbDt5F",
+        "ahash": "979927df7ea8b5536cfbbde00158530a89d03ae18c7654baa4a18b37cf2339fc",
+        "vhash": "947a7552b59938c3f46a782d08b0b7f0c1f781dce42fa4262d9f6a4cc17db209",
+        "kind": "rds.instance",
+        "source": {
+          "api": "rds:DescribeDBInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "25bb7f3b5b87f632a4b5919080ea4b7f47b1e553b1869e6652a11c2c2b14dd75",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::RDS::DBInstance",
+          "stable_id_h": "81dfd8c9a217cd91796e9ce30d0535f3",
+          "handle": "res-11"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "DBInstanceArn_h": "f369ba892c80ecc03f30f36203a397b8",
+          "Engine": "postgres",
+          "EngineVersion": "16.3",
+          "DBInstanceClass": "db.t4g.medium",
+          "DBInstanceStatus": "available",
+          "PubliclyAccessible": true,
+          "StorageEncrypted": true,
+          "MultiAZ": false,
+          "DeletionProtection": true,
+          "IAMDatabaseAuthenticationEnabled": false,
+          "BackupRetentionPeriod": 7,
+          "VpcSecurityGroups": [
+            {
+              "VpcSecurityGroupId_h": "a26af1fba23bf7ec5602683c1ac32569"
+            }
+          ],
+          "DBSubnetGroup": {
+            "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468"
+          },
+          "InstanceCreateTime": "2026-08-01T00:00:00.000Z",
+          "Endpoint": {
+            "Address_h": "7e9c752b8e9d18da3d90cc796c3d6c23",
+            "Port": 5432
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.DBInstanceIdentifier": "STR#0501"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 1,
+    "unobserved": true,
+    "titles": [
+      "Security groups of a publicly accessible database not observed"
+    ],
+    "facts": [
+      {
+        "check": "db_groups_unobserved",
+        "decidable": false,
+        "groups": 2,
+        "groups_missing": 1
+      }
+    ]
+  }
+}

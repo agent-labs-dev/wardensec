@@ -1,0 +1,610 @@
+{
+  "$comment": "A path ending in / is a directory; the longest matching placement wins. tools/layers.test.ts reads this file.",
+  "layers": {
+    "L0": [
+      "src/model/",
+      "src/normalise/",
+      "src/quarantine/",
+      "src/fieldpolicy/",
+      "src/redact/",
+      "src/collectors/",
+      "src/diff/",
+      "src/graph/",
+      "src/baseline/",
+      "src/embers/",
+      "src/rules/",
+      "src/rules/coverage/",
+      "src/calibrate/",
+      "src/policy/",
+      "src/state/",
+      "src/signer/",
+      "src/authority/kernel/",
+      "src/authority/words/",
+      "src/defend/",
+      "src/standing/",
+      "src/verifier/",
+      "src/proof/",
+      "src/proof/runner/",
+      "src/footprint/who-can-change.ts",
+      "src/lane/counted-hits.ts",
+      "src/lane/use-index.ts",
+      "src/egress/config.ts",
+      "src/egress/refusals.ts",
+      "src/egress/address.ts",
+      "src/chart/sha16.ts",
+      "src/json/",
+      "src/analytics/",
+      "src/selfplay/map.ts",
+      "src/proof/catalog.ts",
+      "src/proof/join.ts",
+      "src/proof/score.ts",
+      "src/proof/types.ts",
+      "src/proof/arena.ts",
+      "src/proof/actions.ts",
+      "src/proof/boundary.ts",
+      "src/proof/escapes.ts",
+      "src/proof/names.ts",
+      "src/proof/policy-eval.ts",
+      "src/proof/secret-reads.ts",
+      "src/proof/session.ts",
+      "src/proof/simulate.ts",
+      "src/proof/reference.ts",
+      "src/proof/reach.ts",
+      "src/proof/reach-sim.ts",
+      "src/proof/cluster/",
+      "src/proof/member.ts",
+      "src/export/",
+      "src/vulns/inventory.ts",
+      "src/vulns/purl.ts",
+      "src/vulns/aws-updates.ts",
+      "src/vulns/knowledge.ts",
+      "src/vulns/budget.ts",
+      "src/vulns/versions/",
+      "src/obs/events.ts",
+      "src/obs/untrusted.ts",
+      "src/obs/errors.ts",
+      "src/obs/catalog.ts",
+      "src/obs/labels.ts",
+      "src/obs/names.ts",
+      "src/obs/prom.ts",
+      "src/obs/otlp.ts",
+      "src/obs/emf.ts",
+      "src/obs/health.ts",
+      "src/obs/words.ts",
+      "src/obs/slo.ts",
+      "src/obs/thresholds.ts",
+      "src/obs/trace.ts",
+      "src/obs/telemetry.ts",
+      "src/obs/bounded.ts",
+      "src/obs/witness-view.ts",
+      "src/obs/fields.ts",
+      "src/obs/log.ts",
+      "src/obs/line.ts",
+      "src/obs/contract.ts",
+      "src/obs/counters.ts",
+      "src/obs/change-read.ts",
+      "src/log.ts",
+      "src/version.ts",
+      "src/time/",
+      "src/plane/constants.ts",
+      "src/install/contract.ts",
+      "src/install/deploy-window.ts",
+      "src/install/deploy-window-fuse.ts",
+      "src/install/s3-path.ts",
+      "src/correlate/",
+      "src/vulns/view.ts",
+      "src/vulns/rank.ts",
+      "src/vulns/cwe.ts",
+      "src/vulns/case-seed.ts",
+      "src/vulns/receipts.ts",
+      "src/vulns/match/confidence.ts",
+      "src/vulns/match/shape.ts",
+      "src/vulns/blind.ts",
+      "src/vulns/prices.ts",
+      "src/vulns/fixversion.ts",
+      "src/proof/anchor-names.ts",
+      "src/proof/attestor.ts",
+      "src/proof/estate-key.ts",
+      "src/proof/estate-salt.ts",
+      "src/proof/index.ts",
+      "src/proof/lake.ts",
+      "src/proof/principal-match.ts",
+      "src/proof/referee.ts",
+      "src/proof/digest.ts",
+      "src/proof/evidence.ts",
+      "src/proof/sentinel.ts",
+      "src/release/files.ts",
+      "src/release/canon.ts",
+      "src/release/command.ts",
+      "src/release/root-pin.ts"
+    ],
+    "L1": [
+      "src/intel/store.ts",
+      "src/intel/store/",
+      "src/intel/fq/",
+      "src/intel/claims.ts",
+      "src/intel/claims/",
+      "src/intel/check/",
+      "src/intel/patterns.ts",
+      "src/intel/patterns/",
+      "src/intel/sentences.ts",
+      "src/intel/cases.ts",
+      "src/intel/casefile.ts",
+      "src/intel/status.ts",
+      "src/intel/severity.ts",
+      "src/intel/coverage-phase.ts",
+      "src/intel/blast.ts",
+      "src/intel/jewel-actions.ts",
+      "src/intel/leads.ts",
+      "src/intel/harden-rank.ts",
+      "src/intel/actor.ts",
+      "src/intel/lineage.ts",
+      "src/intel/swarm.ts",
+      "src/intel/planreq.ts",
+      "src/intel/fingerprint.ts",
+      "src/intel/oddities.ts",
+      "src/intel/cases/",
+      "src/intel/playbook.ts",
+      "src/intel/playbook/",
+      "src/intel/brief/",
+      "src/agent/tools.ts"
+    ],
+    "L2": ["src/llm/", "src/agent/", "src/broker/client.ts", "src/intel/plan/"],
+    "L3": [
+      "src/render/",
+      "src/console/",
+      "src/notify/",
+      "src/run/",
+      "src/cli/",
+      "src/proof/standalone.ts",
+      "src/proof/runner/wire.ts",
+      "src/proof/runner/lambda.ts",
+      "src/proof/runner/store.ts",
+      "src/proof/runner/io/",
+      "src/proof/runner/executor-main.ts",
+      "src/proof/runner/bedrock.ts",
+      "src/proof/attestor-fn.ts",
+      "src/proof/stop-fn.ts",
+      "src/proof/live/run-table.ts",
+      "src/proof/live/estate.ts",
+      "src/proof/live/inventory-aws.ts",
+      "src/proof/live/measure-aws.ts",
+      "src/proof/drill/aws.ts",
+      "src/proof/live/kube.ts",
+      "src/proof/live/seal-input.ts",
+      "src/proof/stop-kube.ts",
+      "src/proof/record-s3.ts",
+      "src/broker/server.ts",
+      "src/obs/server.ts",
+      "src/obs/reader.ts",
+      "src/obs/push.ts",
+      "src/obs/process.ts",
+      "src/obs/capture.ts",
+      "src/relay/"
+    ]
+  },
+  "may_import": {
+    "L0": ["L0"],
+    "L1": ["L0", "L1"],
+    "L2": ["L0", "L1", "L2"],
+    "L3": ["L0", "L1", "L2", "L3"]
+  },
+  "network_modules": ["node:net", "node:http", "node:https", "node:child_process", "node:worker_threads"],
+  "network_packages": ["@aws-sdk/", "@kubernetes/"],
+  "network_tree": "src/net/",
+  "excepted": ["src/collectors/", "src/state/", "src/signer/"],
+  "never_excepted": ["src/intel/", "src/graph/", "src/baseline/", "src/embers/"],
+  "fences": [
+    {
+      "module": "src/agent/",
+      "why": "The agent layer imports L0, L1, src/llm and exactly one network module, the Bedrock Runtime client; never the collectors, the state, the signer, the verifier, Defend, the console or any AWS SDK.",
+      "may_import": ["L0", "L1", "src/llm/", "src/agent/", "src/awslite/svc/bedrock-runtime.ts"],
+      "never": ["src/collectors/", "src/state/", "src/signer/", "src/verifier/", "src/defend/", "src/console/"],
+      "packages": ["zod"]
+    }
+  ],
+  "banned_globals": [
+    "fetch",
+    "WebSocket",
+    "XMLHttpRequest",
+    "EventSource",
+    "process",
+    "globalThis",
+    "require",
+    "createRequire",
+    "setTimeout",
+    "setInterval"
+  ],
+  "exceptions": [
+    {
+      "rule": "layer",
+      "from": "src/agent/credentials.ts",
+      "to": "src/awslite/svc/bedrock-runtime.ts",
+      "why": "The agent layer's one network module, the Bedrock Runtime client, which only invokeOnlyClient builds, with invoke-only credentials; the agent fence above names it as the only one. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/judge/quorum.ts",
+      "to": "src/release/sshsig.ts",
+      "why": "A terminal signature on a Defend act is checked by the one OpenSSH signature verifier, which imports only node:crypto and sits outside the placed layers. To go: src/release/sshsig.ts is placed in L0."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/testing/judge.ts",
+      "to": "src/release/sshsig.ts",
+      "why": "A terminal signature on a Defend act is checked by the one OpenSSH signature verifier, which imports only node:crypto and sits outside the placed layers. To go: src/release/sshsig.ts is placed in L0."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/testing/plan-world.ts",
+      "to": "src/awslite/s3.ts",
+      "why": "The plan executor's test world builds the verifier's real store over the in-memory S3 transport, so the acceptance tests run the production path. Test-only; no shipped file imports it. Stays."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/testing/plan-world.ts",
+      "to": "src/testing/__fixtures__/awslite-bucket.ts",
+      "why": "The in-memory S3 bucket the plan executor's test world runs on. Test-only; no shipped file imports it. Stays."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/testing/requests.ts",
+      "to": "src/testing/verifier-world.ts",
+      "why": "The request filer and reader for the Defend requests tests run on the verifier's test world (its in-memory store, clock and confirm MAC), so the e2e files a console request exactly as the console does. Test-only; no shipped file imports it. Stays."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/main.ts",
+      "to": "src/obs/boot.ts",
+      "why": "The Defend verifier's Lambda entry runs the entry guards as its second import (tools/entry-order.test.ts); boot.ts and what it imports reach no package and no network (tools/verifier-imports.test.ts). To go: the guards move to L0."
+    },
+    {
+      "rule": "layer",
+      "from": "src/proof/runner/main.ts",
+      "to": "src/proof/runner/executor-main.ts",
+      "why": "The Proof executor task's entry hands the assignment to the executor's logic, which calls Bedrock and the arena's AWS services (L3). The entry is the one file that reaches it. To go: the executor's logic splits a pure core from its edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/proof/runner/main.ts",
+      "to": "src/obs/boot.ts",
+      "why": "The Proof executor task's entry runs the entry guards as its second import (tools/entry-order.test.ts), as the Defend verifier's does. To go: the guards move to L0."
+    },
+    {
+      "rule": "layer",
+      "from": "src/proof/runner/main.ts",
+      "to": "src/obs/stdio-guard.ts",
+      "why": "The executor's one result line and one failure line go out through the stdout guard's own writes, not through process.stdout, which the guard turns into a foreign record. To go: the guards move to L0."
+    },
+    {
+      "rule": "global",
+      "from": "src/proof/runner/main.ts",
+      "to": "process",
+      "why": "The executor task's entry reads its environment (the assignment, ECS's credential path) and sets its exit code in this one file, and hands the environment to executor-main.ts as an argument. Stays: it is the design's edge."
+    },
+    {
+      "rule": "global",
+      "from": "src/verifier/ports.ts",
+      "to": "setTimeout",
+      "why": "The hands' read-back loop waits between reads of a write it just made (hands/common.ts readBackLoop); the verifier's ports, its one I/O edge, give it the runtime's timer through node:timers/promises. Nothing in the judge or the kernel reads a timer. Stays: it is the design's edge."
+    },
+    {
+      "rule": "global",
+      "from": "src/verifier/inputs.ts",
+      "to": "process",
+      "why": "The Defend verifier's Lambda entry reads its environment, fixed by the template, in this one accessor; readEnv refuses a value off its shape and any WD_ name it does not list. To go: the entry passes process.env in from a file outside L0."
+    },
+    {
+      "rule": "global",
+      "from": "src/model/psl.ts",
+      "to": "process",
+      "why": "Reads its data path from process.env when the caller passes no env; the path is chosen by the image, never by the estate. To go: callers inject env."
+    },
+    {
+      "rule": "global",
+      "from": "src/normalise/awsranges.ts",
+      "to": "process",
+      "why": "Reads its data path from process.env when the caller passes no env; the path is chosen by the image, never by the estate. To go: callers inject env."
+    },
+    {
+      "rule": "global",
+      "from": "src/normalise/threatfeeds.ts",
+      "to": "process",
+      "why": "Reads its data path from process.env when the caller passes no env; the path is chosen by the image, never by the estate. To go: callers inject env."
+    },
+    {
+      "rule": "global",
+      "from": "src/log.ts",
+      "to": "process",
+      "why": "The process logger: reads the log level from the environment and sets the exit code; it writes closed, declared lines only. To go: the logger moves to L3 with its sinks."
+    },
+    {
+      "rule": "global",
+      "from": "src/obs/line.ts",
+      "to": "process",
+      "why": "Writes one finished log line to stdout; the line is built from closed signals before it gets here. To go: the writer is injected from L3."
+    },
+    {
+      "rule": "layer",
+      "from": "src/obs/contract.ts",
+      "to": "src/run/budgets.ts",
+      "why": "Observability reads the run's closed wall budgets and exit states, constants with no imports above L0. To go: the constants move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/obs/counters.ts",
+      "to": "src/run/budgets.ts",
+      "why": "Observability reads the run's closed wall budgets and exit states, constants with no imports above L0. To go: the constants move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/obs/labels.ts",
+      "to": "src/run/budgets.ts",
+      "why": "Observability reads the run's closed wall budgets and exit states, constants with no imports above L0. To go: the constants move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/obs/telemetry.ts",
+      "to": "src/run/budgets.ts",
+      "why": "Observability reads the run's closed wall budgets and exit states, constants with no imports above L0. To go: the constants move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/obs/labels.ts",
+      "to": "src/run/exit.ts",
+      "why": "Observability reads the run's closed wall budgets and exit states, constants with no imports above L0. To go: the constants move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/install/contract.ts",
+      "to": "src/console/alb.ts",
+      "why": "Verifies the load balancer's signed identity header with the console's ALB key code, a pure verifier. To go: the verifier moves to src/policy or src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/obs/labels.ts",
+      "to": "src/notary/admit.ts",
+      "why": "The sign_outcome label domain is the notary's own closed refusal list, imported from its owner, never copied; admit.ts imports only kernel files. To go: the list moves to a leaf below the obs layer."
+    },
+    {
+      "rule": "layer",
+      "from": "src/policy/enrolments.ts",
+      "to": "src/console/alb.ts",
+      "why": "Verifies the load balancer's signed identity header with the console's ALB key code, a pure verifier. To go: the verifier moves to src/policy or src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/signer/page.ts",
+      "to": "src/console/css.ts",
+      "why": "The signer function shares the console's stylesheet and response headers, each a leaf module that imports nothing. To go: both leaves move below L3."
+    },
+    {
+      "rule": "layer",
+      "from": "src/signer/page.ts",
+      "to": "src/render/html-escape.ts",
+      "why": "The signer function shares the console's stylesheet and response headers, each a leaf module that imports nothing. To go: both leaves move below L3."
+    },
+    {
+      "rule": "layer",
+      "from": "src/signer/server.ts",
+      "to": "src/console/headers.ts",
+      "why": "The signer function shares the console's stylesheet and response headers, each a leaf module that imports nothing. To go: both leaves move below L3."
+    },
+    {
+      "rule": "layer",
+      "from": "src/state/persist.ts",
+      "to": "src/render/dashboard-types.ts",
+      "why": "State persists the dashboard artifact, typed by render's dashboard-types (types only, no render code). To go: the artifact types move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/state/s3.ts",
+      "to": "src/render/dashboard-types.ts",
+      "why": "State persists the dashboard artifact, typed by render's dashboard-types (types only, no render code). To go: the artifact types move to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/llm/bedrock.ts",
+      "to": "src/awslite/json.ts",
+      "why": "The Bedrock provider is the one outbound model path and speaks through the AWS client in src/awslite/, which sits outside the placed layers because it owns the network. To go: src/awslite/ is placed as a network layer."
+    },
+    {
+      "rule": "layer",
+      "from": "src/llm/bedrock.ts",
+      "to": "src/awslite/svc/bedrock-runtime.ts",
+      "why": "The Bedrock provider is the one outbound model path and speaks through the AWS client in src/awslite/, which sits outside the placed layers because it owns the network. To go: src/awslite/ is placed as a network layer."
+    },
+    {
+      "rule": "layer",
+      "from": "src/rules/custom/cost.ts",
+      "to": "src/intel/fq/cost.ts",
+      "why": "WDC1's cost refusal is FQ's own test (estimate against remaining), called rather than copied so the two budgets cannot drift. To go: budgetRefusal moves to L0."
+    },
+    {
+      "rule": "global",
+      "from": "src/rules/custom/engine.ts",
+      "to": "process",
+      "why": "The default CPU clock for a custom-rule group is this process's user and system time, read through process.cpuUsage when the caller injects no cpu_ms. To go: the run step injects cpu_ms from a file outside L0."
+    },
+    {
+      "rule": "layer",
+      "from": "src/signer/lambda.ts",
+      "to": "src/awslite/lambda.ts",
+      "why": "The signer function's one read, the Defend verifier's heartbeat object, through awslite with the Lambda role's own credentials; wardensec-edge.yaml SignerRole allows that one object and nothing else. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/signer/lambda.ts",
+      "to": "src/awslite/s3.ts",
+      "why": "The signer function's one read, the Defend verifier's heartbeat object, through awslite with the Lambda role's own credentials; wardensec-edge.yaml SignerRole allows that one object and nothing else. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/http.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/lambda.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/s3.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/kms.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues, the pager, the confirm key (KMS GenerateMac) and CloudTrail under an act role's confirm session, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/iam.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/logs.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/sns.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/sqs.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/sts.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/autoscaling.ts",
+      "why": "The hands other than IAM's, over act role sessions only: EC2 (isolation, the snapshot and image share), Auto Scaling (standby), WAF (the block sets) and Lambda's Invoke of the account's fence writer. The verifier's own role calls none of them. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/ec2.ts",
+      "why": "The hands other than IAM's, over act role sessions only: EC2 (isolation, the snapshot and image share), Auto Scaling (standby), WAF (the block sets) and Lambda's Invoke of the account's fence writer. The verifier's own role calls none of them. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/lambda.ts",
+      "why": "The hands other than IAM's, over act role sessions only: EC2 (isolation, the snapshot and image share), Auto Scaling (standby), WAF (the block sets) and Lambda's Invoke of the account's fence writer. The verifier's own role calls none of them. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/listener-policy.ts",
+      "why": "The verifier reads listener settings and target health through the observe session. Each policy write uses the separate session for its signed listener and step. The verifier role makes none of these calls."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/wafv2.ts",
+      "why": "The hands other than IAM's, over act role sessions only: EC2 (isolation, the snapshot and image share), Auto Scaling (standby), WAF (the block sets) and Lambda's Invoke of the account's fence writer. The verifier's own role calls none of them. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/defend/recompute.ts",
+      "to": "src/cli/verify-defend.ts",
+      "why": "Type-only: the scanner's recompute names the verify command's anchor and verdict shapes (AnchorAt, AnchorJudge) so the two judge the authority ledger at an anchor one way. To go: the shapes move to a file below both."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/http.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/lambda.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/s3.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/cloudtrail-lookup.ts",
+      "why": "The verifier's CloudTrail transport owns the regional creator-history LookupEvents read under the read-only confirm session."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/kms.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues, the pager, the confirm key (KMS GenerateMac) and CloudTrail under an act role's confirm session, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/iam.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/logs.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/sns.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/sqs.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/verifier/ports.ts",
+      "to": "src/awslite/svc/sts.ts",
+      "why": "The Defend verifier's own AWS client, the one place its closed graph (tools/verifier-imports.test.ts) meets src/awslite: the state and authority buckets, STS for the act roles, the hub role's tags, the echo group, the intake and trail queues and the pager, with the Lambda role's own credentials. Stays: it is the design's edge."
+    },
+    {
+      "rule": "layer",
+      "from": "src/defend/recompute.ts",
+      "to": "src/selfcheck/receipt.ts",
+      "why": "Type-only: the recompute is handed the run's self-check receipt and reads nothing else from it. To go: the receipt type moves to src/model."
+    },
+    {
+      "rule": "layer",
+      "from": "src/defend/ledger-codes.ts",
+      "to": "src/selfcheck/receipt.ts",
+      "why": "Type-only: the ledger's codes are routed into the run's self-check receipt (V-025) and read nothing else from it. To go with the recompute's: the receipt type moves to src/model."
+    },
+    {
+      "rule": "global",
+      "from": "src/rules/custom/preview.ts",
+      "to": "process",
+      "why": "The default CPU clock for a rule's preview is this process's user and system time, read through process.cpuUsage when the caller injects no cpu_ms. To go: the console route injects cpu_ms from a file outside L0."
+    }
+  ]
+}

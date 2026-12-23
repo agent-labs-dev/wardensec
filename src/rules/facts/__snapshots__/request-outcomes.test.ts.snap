@@ -1,0 +1,1238 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`'V-002' 'ev_archive' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "Archiving does not resolve what a finding describes, it removes it from the default view. A genuine detection can be made to disappear from every dashboard that reads it.",
+      "title": "GuardDuty findings archived",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "Archiving does not resolve what a finding describes, it removes it from the default view. A genuine detection can be made to disappear from every dashboard that reads it.",
+      "title": "GuardDuty findings archived",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_bucket' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "Lifecycle decides how long the log files survive and the policy decides who may reach them. Either is a way to shorten an audit record without deleting a file by hand.",
+      "title": "Trail bucket lifecycle or policy changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "Lifecycle decides how long the log files survive and the policy decides who may reach them. Either is a way to shorten an audit record without deleting a file by hand.",
+      "title": "Trail bucket lifecycle or policy changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_bucket_unresolved' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "note": "bucket ARN hash absent from an incomplete s3 slice: the trail bucket cannot be matched",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "note": "bucket ARN hash absent from an incomplete s3 slice: the trail bucket cannot be matched",
+      "summary": "Someone changed the lifecycle or the policy on a bucket, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
+      "title": "Trail bucket tamper event target unresolved",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "note": "bucket ARN hash absent from an incomplete s3 slice: the trail bucket cannot be matched",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "note": "bucket ARN hash absent from an incomplete s3 slice: the trail bucket cannot be matched",
+      "summary": "Someone changed the lifecycle or the policy on a bucket, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
+      "title": "Trail bucket tamper event target unresolved",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_cmk' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "Disabling the key makes the existing log files unreadable now. A deletion that runs its course makes them unreadable permanently, without a single log file being touched.",
+      "title": "Trail KMS key disabled or scheduled for deletion",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "Disabling the key makes the existing log files unreadable now. A deletion that runs its course makes them unreadable permanently, without a single log file being touched.",
+      "title": "Trail KMS key disabled or scheduled for deletion",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_cmk_unresolved' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "note": "no trail read this run: the key cannot be matched to a trail CMK",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "note": "no trail read this run: the key cannot be matched to a trail CMK",
+      "summary": "Someone disabled a key or scheduled one for deletion, and Warden read no trail this run. If it is not the trail's key, the change belongs to a different rule.",
+      "title": "Key tamper event on an unobserved trail set",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "note": "no trail read this run: the key cannot be matched to a trail CMK",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "note": "no trail read this run: the key cannot be matched to a trail CMK",
+      "summary": "Someone disabled a key or scheduled one for deletion, and Warden read no trail this run. If it is not the trail's key, the change belongs to a different rule.",
+      "title": "Key tamper event on an unobserved trail set",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_destination' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "The detector keeps running; its findings simply stop arriving anywhere outside the account.",
+      "title": "GuardDuty publishing destination deleted",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "The detector keeps running; its findings simply stop arriving anywhere outside the account.",
+      "title": "GuardDuty publishing destination deleted",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_detector' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "GuardDuty detector changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "GuardDuty detector changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_disassociate' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "The link to the administrator that managed this account was cut from inside the account. It stops reporting to the center, and can then be reconfigured or switched off unseen.",
+      "title": "GuardDuty account disassociated from its administrator",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "The link to the administrator that managed this account was cut from inside the account. It stops reporting to the center, and can then be reconfigured or switched off unseen.",
+      "title": "GuardDuty account disassociated from its administrator",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_eks_logging' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "A cluster logging request does not establish whether every affected log type was enabled or disabled.",
+      "title": "EKS control-plane logging change not read in full",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A cluster logging request does not establish whether every affected log type was enabled or disabled.",
+      "title": "EKS control-plane logging change not read in full",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_filter' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "A filter can archive matching findings automatically. A whole class of alert can be made to stop appearing without anything being switched off.",
+      "title": "GuardDuty finding filter created or changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A filter can archive matching findings automatically. A whole class of alert can be made to stop appearing without anything being switched off.",
+      "title": "GuardDuty finding filter created or changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_ipset' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "Activity from a trusted address stops producing findings. Adding one is a quiet way to become invisible to the detector.",
+      "title": "GuardDuty trusted IP set created or changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "Activity from a trusted address stops producing findings. Adding one is a quiet way to become invisible to the detector.",
+      "title": "GuardDuty trusted IP set created or changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_threatintel' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "The findings that depended on that list stop being produced, and the detector itself looks no different afterwards.",
+      "title": "GuardDuty threat intel set deleted",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "The findings that depended on that list stop being produced, and the detector itself looks no different afterwards.",
+      "title": "GuardDuty threat intel set deleted",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_trail_insights' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "That analysis is what surfaces a sudden change in the rate or the error pattern of calls into the account. Narrowing it removes a signal rather than a record.",
+      "title": "CloudTrail insight selectors changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "That analysis is what surfaces a sudden change in the rate or the error pattern of calls into the account. Narrowing it removes a signal rather than a record.",
+      "title": "CloudTrail insight selectors changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_trail_selectors' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "CloudTrail event selectors changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "CloudTrail event selectors changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_trail_stop' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "CloudTrail logging stopped or trail deleted",
+    },
+    {
+      "cited": "refused with response",
+      "summary": "The request failed.",
+      "title": "CloudTrail refused an attempt to stop logging or delete a trail",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "The request failed.",
+      "title": "CloudTrail refused an attempt to stop logging or delete a trail",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "CloudTrail logging stopped or trail deleted",
+    },
+  ],
+}
+`;
+
+exports[`'V-002' 'ev_trail_update' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "CloudTrail trail configuration changed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A CloudTrail trail or a GuardDuty detector is no longer in the state the account baseline defines: stopped, narrowed, or delivering nowhere.",
+      "title": "CloudTrail trail configuration changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-005' 'KEY_ENUMERATION' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "note": "A public key read on a funds key was refused.",
+      "summary": "Unusual signing or public key requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual signing or public key requests included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "note": "A public key read on a funds key was refused.",
+      "summary": "Unusual signing or public key requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual signing or public key requests included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "One principal called GetPublicKey on more than ten different keys within an hour. The keys are not named.",
+      "title": "Public keys read across many keys in an hour",
+    },
+  ],
+}
+`;
+
+exports[`'V-005' 'SIGN_VOLUME_SPIKE' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "Unusual signing or public key requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual signing or public key requests included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Unusual signing or public key requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual signing or public key requests included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal that normally signs called KMS Sign in one hour more often than its daily average plus three standard deviations, and at least twenty times. The calls are counted, not read.",
+      "title": "Signing volume far above the principal's usual",
+    },
+  ],
+}
+`;
+
+exports[`'V-018' 'INSTANCE_SECRET_HARVEST' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal fetched an instance's administrator password, or a launch template's data (which carries its boot script), five or more times within an hour. The instances are not named.",
+      "title": "Instance passwords or launch data read in a burst",
+    },
+  ],
+}
+`;
+
+exports[`'V-018' 'KMS_DECRYPT_SPIKE' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "In one hour a principal directly called KMS Decrypt or GenerateDataKey at least two hundred times and at least five times the busiest daily count in the last thirty days. The check needs the optional trail stream and excludes calls made by services on the principal’s behalf.",
+      "title": "Key decryption far above the principal's usual volume",
+    },
+  ],
+}
+`;
+
+exports[`'V-018' 'PARAMETER_PATH_DECRYPT' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal with no path reads in thirty days requested decryption for a whole Parameter Store path. Warden did not read the path or returned values.",
+      "title": "Parameter path read with decryption by a principal that never did",
+    },
+  ],
+}
+`;
+
+exports[`'V-018' 'SECRET_BURST' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "A principal or sessions of one role read many distinct Secrets Manager secrets in a burst. Earlier reads are historical if they predate watching; unknown sync context leaves the cause undecided.",
+      "title": "Many secrets read within minutes by one principal",
+    },
+  ],
+  "refused": [],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal or sessions of one role read many distinct Secrets Manager secrets in a burst. Earlier reads are historical if they predate watching; unknown sync context leaves the cause undecided.",
+      "title": "Many secrets read within minutes by one principal",
+    },
+  ],
+}
+`;
+
+exports[`'V-018' 'SECRET_READS_REFUSED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A principal asked Secrets Manager for secrets ten or more times within an hour and was refused or told they do not exist. The calls are listed; no secret name is read.",
+      "title": "Secret reads refused in volume",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A principal asked Secrets Manager for secrets ten or more times within an hour and was refused or told they do not exist. The calls are listed; no secret name is read.",
+      "title": "Secret reads refused in volume",
+    },
+  ],
+  "success": [],
+}
+`;
+
+exports[`'V-018' 'SECRET_SWEEP_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "In one hour, a principal successfully read five or more different secrets or parameters it had not read in thirty days. Names are withheld.",
+      "title": "Secrets or parameters read in a sweep by a principal that never read them",
+    },
+  ],
+  "refused": [],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "In one hour, a principal successfully read five or more different secrets or parameters it had not read in thirty days. Names are withheld.",
+      "title": "Secrets or parameters read in a sweep by a principal that never read them",
+    },
+  ],
+}
+`;
+
+exports[`'V-018' 'STORE_LISTING_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Unusual requests for secret data or listings included refused calls. See the cited calls for the service response to each request.",
+      "title": "Unusual requests for secret data or listings included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal without such listings in the last thirty days called ListSecrets or DescribeParameters five or more times within an hour. Only call counts were read.",
+      "title": "Secret or parameter stores listed repeatedly by a principal that never listed them",
+    },
+  ],
+}
+`;
+
+exports[`'V-020a' 'ADMIN_CREATED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success",
+      "summary": "Accounts were created directly in the user pool outside sign-up.",
+      "title": "User pool accounts created outside sign-up",
+    },
+  ],
+  "refused": [],
+  "success": [
+    {
+      "cited": "success",
+      "summary": "Accounts were created directly in the user pool outside sign-up.",
+      "title": "User pool accounts created outside sign-up",
+    },
+  ],
+}
+`;
+
+exports[`'V-020a' 'POOL_CONFIG_CHANGED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success",
+      "summary": "A principal outside the deploy pipeline changed the user pool or an app client.",
+      "title": "User pool configuration changed",
+    },
+  ],
+  "refused": [],
+  "success": [
+    {
+      "cited": "success",
+      "summary": "A principal outside the deploy pipeline changed the user pool or an app client.",
+      "title": "User pool configuration changed",
+    },
+  ],
+}
+`;
+
+exports[`'V-020a' 'POOL_LISTED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "One principal listed user pool users at volume.",
+      "title": "User pool users listed at volume",
+    },
+  ],
+  "refused": [],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "One principal listed user pool users at volume.",
+      "title": "User pool users listed at volume",
+    },
+  ],
+}
+`;
+
+exports[`'V-020a' 'SIGNUP_BURST' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A burst of user pool sign-up requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "A burst of user pool sign-up requests included refused calls",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A burst of user pool sign-up requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "A burst of user pool sign-up requests included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "The user pool saw a burst of successful sign-ups from one network.",
+      "title": "Sign-ups to the user pool from one network at volume",
+    },
+  ],
+}
+`;
+
+exports[`'V-022' 'CONSOLE_LOGIN_NO_MFA' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "No second factor was presented. Anyone holding that password, from anywhere on the internet, has exactly the access its owner has.",
+      "title": "Console login without MFA",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "An IAM user console sign-in request was refused. See the cited calls for the service response to each request.",
+      "title": "An IAM user console sign-in request was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "No second factor was presented. Anyone holding that password, from anywhere on the internet, has exactly the access its owner has.",
+      "title": "Console login without MFA",
+    },
+  ],
+}
+`;
+
+exports[`'V-022' 'IAM_USER_CONSOLE_LOGIN' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A local login goes around whatever the identity provider enforces, including its own second factor.",
+      "title": "IAM-user console login where federation is the baseline",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "An IAM user console sign-in request was refused. See the cited calls for the service response to each request.",
+      "title": "An IAM user console sign-in request was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A local login goes around whatever the identity provider enforces, including its own second factor.",
+      "title": "IAM-user console login where federation is the baseline",
+    },
+  ],
+}
+`;
+
+exports[`'V-026' 'AI_CONTROLS_REMOVED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A principal deleted the account's model invocation logging configuration or a guardrail. Either removes what shows or limits how models in the account are used.",
+      "title": "Model invocation logging or a guardrail removed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Removal of model invocation logging or a guardrail requested and refused. See the cited calls for the service response to each request.",
+      "title": "Removal of model invocation logging or a guardrail requested and refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal deleted the account's model invocation logging configuration or a guardrail. Either removes what shows or limits how models in the account are used.",
+      "title": "Model invocation logging or a guardrail removed",
+    },
+  ],
+}
+`;
+
+exports[`'V-026' 'FLEET_REQUEST_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "note": "Request refused in us-west-2.",
+      "summary": "A principal called RequestSpotInstances, RequestSpotFleet or CreateFleet for the first time in the last thirty days.",
+      "title": "Spot or fleet capacity requested by a principal that never requested it",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "note": "Request refused in us-west-2.",
+      "summary": "Spot or fleet capacity requested and refused. See the cited calls for the service response to each request.",
+      "title": "Spot or fleet capacity requested and refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal called RequestSpotInstances, RequestSpotFleet or CreateFleet for the first time in the last thirty days.",
+      "title": "Spot or fleet capacity requested by a principal that never requested it",
+    },
+  ],
+}
+`;
+
+exports[`'V-026' 'GPU_LAUNCH_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "note": "Request refused in us-west-2.",
+      "summary": "A principal launched instances of an accelerated family (GPU, inference or training chips) in an instance type and region its last thirty days never held. Denied attempts count: running into a quota is part of the pattern.",
+      "title": "Accelerated instances launched by a principal that never launched them",
+    },
+    {
+      "cited": "refused with response",
+      "note": "Request refused in us-west-2.",
+      "summary": "Accelerated instances requested and refused. See the cited calls for the service response to each request.",
+      "title": "Accelerated instances requested and refused",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "note": "Request refused in us-west-2.",
+      "summary": "Accelerated instances requested and refused. See the cited calls for the service response to each request.",
+      "title": "Accelerated instances requested and refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal launched instances of an accelerated family (GPU, inference or training chips) in an instance type and region its last thirty days never held. Denied attempts count: running into a quota is part of the pattern.",
+      "title": "Accelerated instances launched by a principal that never launched them",
+    },
+  ],
+}
+`;
+
+exports[`'V-026' 'MAIL_SENDING_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A principal requested production mail access, turned account sending on, or registered a new sending address or domain for the first time in the last thirty days.",
+      "title": "Mail sending enabled or a sending identity added by a principal that never did",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Mail sending or identity change requested and refused. See the cited calls for the service response to each request.",
+      "title": "Mail sending or identity change requested and refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal requested production mail access, turned account sending on, or registered a new sending address or domain for the first time in the last thirty days.",
+      "title": "Mail sending enabled or a sending identity added by a principal that never did",
+    },
+  ],
+}
+`;
+
+exports[`'V-026' 'ML_COMPUTE_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A principal created a SageMaker notebook instance or training job, or a Batch compute environment, for the first time in the last thirty days.",
+      "title": "ML or batch compute created by a principal that never created it",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "ML or batch compute creation requested and refused. See the cited calls for the service response to each request.",
+      "title": "ML or batch compute creation requested and refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal created a SageMaker notebook instance or training job, or a Batch compute environment, for the first time in the last thirty days.",
+      "title": "ML or batch compute created by a principal that never created it",
+    },
+  ],
+}
+`;
+
+exports[`'V-026' 'MODEL_ACCESS_NEW' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A principal with no recorded model activity submitted a model-access use case, accepted a model agreement or requested a model entitlement.",
+      "title": "Foundation-model access opened by a principal with no model history",
+    },
+    {
+      "cited": "refused with response",
+      "summary": "Foundation-model access requested and refused. See the cited calls for the service response to each request.",
+      "title": "Foundation-model access requested and refused",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "Foundation-model access requested and refused. See the cited calls for the service response to each request.",
+      "title": "Foundation-model access requested and refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal with no recorded model activity submitted a model-access use case, accepted a model agreement or requested a model entitlement.",
+      "title": "Foundation-model access opened by a principal with no model history",
+    },
+  ],
+}
+`;
+
+exports[`'V-043' 'ENUMERATION_BURST' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "success with response",
+      "summary": "A principal attempted at least twelve different IAM listings within five minutes. Refusals and CloudShell CLI count; browser console sessions, AWS services and Warden roles do not. Six or more steady watched sittings (at least 45 minutes apart, three or more per 25-hour read) stay quiet on pace; nightly tools still alert. Bursts before monitoring are informational.",
+      "title": "A principal listed the account's identities and permissions in a burst",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A burst of identity listing requests included refused calls. See the cited calls for the service response to each request.",
+      "title": "A burst of identity listing requests included refused calls",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A principal attempted at least twelve different IAM listings within five minutes. Refusals and CloudShell CLI count; browser console sessions, AWS services and Warden roles do not. Six or more steady watched sittings (at least 45 minutes apart, three or more per 25-hour read) stay quiet on pace; nightly tools still alert. Bursts before monitoring are informational.",
+      "title": "A principal listed the account's identities and permissions in a burst",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_ALTERED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A decoy was deactivated, deleted, or had its trust or resource policy changed.",
+      "title": "Decoy changed or removed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request involving a decoy was refused. See the cited calls for the service response to each request.",
+      "title": "A request involving a decoy was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A decoy was deactivated, deleted, or had its trust or resource policy changed.",
+      "title": "Decoy changed or removed",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_INSPECTED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "events": 4,
+      "summary": "A call named a decoy without reading its value or using it: a describe, a list, a get of its metadata. Warden's own metadata reads are excluded only when both its role and its run identity match.",
+      "title": "Decoy looked up by name",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "events": 2,
+      "summary": "A request involving a decoy was refused. See the cited calls for the service response to each request.",
+      "title": "A request involving a decoy was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "events": 2,
+      "summary": "A call named a decoy without reading its value or using it: a describe, a list, a get of its metadata. Warden's own metadata reads are excluded only when both its role and its run identity match.",
+      "title": "Decoy looked up by name",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_KEY_USED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A call was signed with an access key planted for nobody to use. A refused call counts: the caller held the key.",
+      "title": "Decoy access key used",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A call was signed with an access key planted for nobody to use. A refused call counts: the caller held the key.",
+      "title": "Decoy access key used",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A call was signed with an access key planted for nobody to use. A refused call counts: the caller held the key.",
+      "title": "Decoy access key used",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_KMS_USED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A decrypt, sign or data-key call was made with a KMS key planted for nobody to use.",
+      "title": "Decoy KMS key used",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request involving a decoy was refused. See the cited calls for the service response to each request.",
+      "title": "A request involving a decoy was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A decrypt, sign or data-key call was made with a KMS key planted for nobody to use.",
+      "title": "Decoy KMS key used",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_PARAMETER_READ' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A parameter planted for nobody to read was read, by name or through a path above it.",
+      "title": "Decoy parameter read",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request involving a decoy was refused. See the cited calls for the service response to each request.",
+      "title": "A request involving a decoy was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A parameter planted for nobody to read was read, by name or through a path above it.",
+      "title": "Decoy parameter read",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_ROLE_ASSUMED' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "Someone assumed a role planted for nobody to assume.",
+      "title": "Decoy role assumed",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request involving a decoy was refused. See the cited calls for the service response to each request.",
+      "title": "A request involving a decoy was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "Someone assumed a role planted for nobody to assume.",
+      "title": "Decoy role assumed",
+    },
+  ],
+}
+`;
+
+exports[`'V-045' 'EMBER_SECRET_READ' reports the exact outcome 1`] = `
+{
+  "mixed": [
+    {
+      "cited": "refused with response, success with response",
+      "summary": "A secret planted for nobody to read was read. This holds whoever the caller is, Warden's own roles included.",
+      "title": "Decoy secret read",
+    },
+  ],
+  "refused": [
+    {
+      "cited": "refused with response",
+      "summary": "A request involving a decoy was refused. See the cited calls for the service response to each request.",
+      "title": "A request involving a decoy was refused",
+    },
+  ],
+  "success": [
+    {
+      "cited": "success with response",
+      "summary": "A secret planted for nobody to read was read. This holds whoever the caller is, Warden's own roles included.",
+      "title": "Decoy secret read",
+    },
+  ],
+}
+`;

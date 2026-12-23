@@ -1,0 +1,31 @@
+{
+  "name": "freshness: judged after not_after on the late clock",
+  "idea": "A sweep delayed past the body's life must not act on it, whatever its early clock says.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "now": {
+      "early": "2026-10-09T12:14:59Z",
+      "late": "2026-10-09T12:15:01Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 4,
+    "why": "expired"
+  }
+}

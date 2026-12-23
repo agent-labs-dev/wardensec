@@ -1,0 +1,27 @@
+{
+  "name": "schema: a body carrying a model field",
+  "idea": "A field the closed shape does not know (a model's suggestion) is refused, signed or not.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "set": [[["proposed_by_model"], true]]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 3,
+    "why": "schema"
+  }
+}

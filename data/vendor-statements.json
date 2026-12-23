@@ -1,0 +1,250 @@
+{
+  "v": 1,
+  "decision_keys": {
+    "ack_window": {
+      "value": {
+        "kind": "not_offered",
+        "text": "We read every report. There is no guaranteed acknowledgement time."
+      },
+      "statement_id": "security_reporting"
+    },
+    "safe_harbor_statement": {
+      "value": {
+        "kind": "not_offered",
+        "text": "We do not offer a safe harbor."
+      },
+      "statement_id": "security_reporting"
+    },
+    "security_encryption_key": {
+      "value": {
+        "kind": "not_offered",
+        "text": "We have no published encryption key for vulnerability reports."
+      },
+      "statement_id": "security_reporting"
+    },
+    "subprocessors_list": {
+      "value": "List subprocessors by category on the website, including the database category.",
+      "statement_id": "subprocessors"
+    },
+    "transactional_mail_parity": {
+      "value": "Generate one list from the website’s active mail templates for both the privacy and subprocessor pages.",
+      "statement_id": "subprocessors"
+    },
+    "open_core_repo_publication": {
+      "value": "Publish a fresh one-commit core repository at the open-core publication step.",
+      "statement_id": "source_publication"
+    },
+    "terms_redistribution_alignment": {
+      "value": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial. The current terms govern use and redistribution of the releases we publish.",
+      "statement_id": "source_publication"
+    },
+    "github_org_domain_verification": {
+      "value": { "kind": "not_stated" },
+      "statement_id": "trust_record"
+    },
+    "trust_record_independent_confirmations": {
+      "value": "Compare the release and installer with the independent trust record",
+      "statement_id": "trust_record"
+    },
+    "root_key_custody_statement": {
+      "value": "Release roots declare per-key custody labels. The launcher checks that counted signatures meet the distinct-label requirement when the root requires it and describes each label as a self-reported custody label.",
+      "statement_id": "release_custody"
+    },
+    "dpa_breach_notice_hours": {
+      "value": {
+        "kind": "not_offered",
+        "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+      },
+      "statement_id": "data_processing"
+    },
+    "dpa_transfer_mechanism": {
+      "value": {
+        "kind": "not_offered",
+        "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+      },
+      "statement_id": "data_processing"
+    },
+    "dpa_audit_clause": {
+      "value": {
+        "kind": "not_offered",
+        "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+      },
+      "statement_id": "data_processing"
+    },
+    "dpa_account_data_role": {
+      "value": {
+        "kind": "not_offered",
+        "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+      },
+      "statement_id": "data_processing"
+    },
+    "governing_law_and_venue": {
+      "value": "California law governs these terms. The courts located in California are the venue for disputes.",
+      "statement_id": "governing_law"
+    },
+    "dispute_process": {
+      "value": {
+        "kind": "not_stated"
+      },
+      "statement_id": "governing_law"
+    },
+    "legal_version_history_policy": {
+      "value": "Keep dated previous versions of each legal page with a one-line summary and send material-change notices to account holders. Publish only the history and mail that the website actually provides.",
+      "statement_id": "governing_law"
+    },
+    "prior_consent_governing_version": {
+      "value": "The site stores the consent text and version shown with each early-access request.",
+      "statement_id": "governing_law"
+    },
+    "terms_unlicensed_watch_grant": {
+      "value": "During early access you may run Watch without a license file, in AWS accounts you own or are authorized to protect, under these terms. Defend needs a license file.",
+      "statement_id": "watch_grant"
+    },
+    "defend_post_early_access_pricing_or_notice_days": {
+      "value": {
+        "kind": "not_stated",
+        "text": "Defend is free during early access. There is no post-early-access price or notice period to announce."
+      },
+      "statement_id": "defend_pricing"
+    },
+    "about_company_link_and_address": {
+      "value": "Warden is published by Agent Labs Inc., 2 Marina Blvd, San Francisco, CA 94123, USA.",
+      "statement_id": "publisher"
+    },
+    "about_accountable_people_and_roles": {
+      "value": "Use the security contact for vulnerability reports and the support contact for general questions.",
+      "statement_id": "publisher"
+    },
+    "source_availability_statement": {
+      "value": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial.",
+      "statement_id": "website_licensing"
+    },
+    "open_core_spdx_identifier": {
+      "value": "FSL-1.1-ALv2",
+      "statement_id": "source_licences"
+    },
+    "commercial_directory_licence": {
+      "value": "Defend in ee/ and all other paths classified as Defend in tools/open-core.json are covered by LICENSE-EE (LicenseRef-Warden-Commercial).",
+      "statement_id": "source_licences"
+    },
+    "release_history_mode": {
+      "value": "The publication plan calls for a root-signed private-to-public commit mapping in the trust record for every previously published release.",
+      "statement_id": "release_provenance"
+    }
+  },
+  "statements": {
+    "security_reporting": {
+      "status": "decided",
+      "surface": "SECURITY.md, README.md, /security, /.well-known/security.txt",
+      "address_migration": "Publish the dedicated security contact after a delivered test message confirms the mailbox.",
+      "statement": "Report vulnerabilities privately to the dedicated security contact.",
+      "decision_keys": ["ack_window", "safe_harbor_statement", "security_encryption_key"]
+    },
+    "subprocessors": {
+      "status": "decided",
+      "surface": "/legal/subprocessors, /legal/privacy",
+      "statement": "The website lists subprocessors by category.",
+      "decision_keys": ["subprocessors_list", "transactional_mail_parity"]
+    },
+    "source_publication": {
+      "status": "decided",
+      "surface": "package.json, launcher/npm/package.json, /legal/terms, /docs/verify-install",
+      "statement": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial.",
+      "decision_keys": ["open_core_repo_publication", "terms_redistribution_alignment"]
+    },
+    "trust_record": {
+      "status": "decided",
+      "surface": "/docs/verify-install",
+      "statement": "Compare the release and installer with the independent trust record",
+      "decision_keys": ["github_org_domain_verification", "trust_record_independent_confirmations"]
+    },
+    "release_custody": {
+      "status": "decided",
+      "surface": "docs/security-model.md, launcher/warden, /docs/security-model",
+      "statement": "Release roots declare per-key custody labels. The launcher checks that counted signatures meet the distinct-label requirement when the root requires it and describes each label as a self-reported custody label.",
+      "decision_keys": ["root_key_custody_statement"]
+    },
+    "post_quantum": {
+      "status": "stated",
+      "surface": "docs/security-model.md, data/site/vendor.json, /docs/security-model",
+      "statement": "Root, release and index signatures require Ed25519 + ML-DSA (parameter 87) on the hybrid chain. WDL1 licences use Ed25519. The WDL2 envelope adds an ML-DSA (parameter 87) signature over the payload, classical signature and issuer key ID. Advisory feed heads and manifests require a separate quorum of feed keys (ECDSA P-256 in the shipped root). The verifier also supports Ed25519 and requires any ML-DSA (parameter 87) companions the root specifies. Webhook courier keys use ECDSA P-256 with SHA-256. The console load balancer supports hybrid post-quantum TLS.",
+      "decision_keys": []
+    },
+    "data_processing": {
+      "status": "decided",
+      "surface": "/legal/dpa",
+      "statement": "Agent Labs Inc. does not offer a data processing addendum during early access.",
+      "decision_keys": [
+        "dpa_breach_notice_hours",
+        "dpa_transfer_mechanism",
+        "dpa_audit_clause",
+        "dpa_account_data_role"
+      ]
+    },
+    "governing_law": {
+      "status": "decided",
+      "surface": "/legal/terms, /legal/privacy, /legal/dpa, /legal/subprocessors",
+      "statement": "California law governs these terms. The courts located in California are the venue for disputes.",
+      "decision_keys": [
+        "governing_law_and_venue",
+        "dispute_process",
+        "legal_version_history_policy",
+        "prior_consent_governing_version"
+      ]
+    },
+    "outside_review": {
+      "status": "stated",
+      "surface": "SECURITY.md, docs/security-model.md, data/site/vendor.json, /security",
+      "statement": "No third-party penetration test, external security audit, or SOC 2 attestation has been completed yet, and there is no paid bug bounty program. Each release publishes reproducible build proofs, signed provenance, an SBOM, and offline verification artifacts so buyers can audit shipped artifacts directly.",
+      "decision_keys": []
+    },
+    "watch_grant": {
+      "status": "decided",
+      "surface": "LICENSE, /legal/terms, /docs/install, /install",
+      "statement": "During early access you may run Watch without a license file, in AWS accounts you own or are authorized to protect, under these terms. Defend needs a license file.",
+      "decision_keys": ["terms_unlicensed_watch_grant"]
+    },
+    "defend_pricing": {
+      "status": "decided",
+      "surface": "/pricing",
+      "statement": "Defend is free during early access. There is no post-early-access price or notice period to announce.",
+      "decision_keys": ["defend_post_early_access_pricing_or_notice_days"]
+    },
+    "publisher": {
+      "status": "decided",
+      "surface": "/about",
+      "statement": "Warden is published by Agent Labs Inc., 2 Marina Blvd, San Francisco, CA 94123, USA.",
+      "decision_keys": ["about_company_link_and_address", "about_accountable_people_and_roles"]
+    },
+    "website_licensing": {
+      "status": "decided",
+      "surface": "/docs/faq, /about, /legal/terms, /docs/install-checks",
+      "statement": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial.",
+      "decision_keys": ["source_availability_statement"]
+    },
+    "licence_checks": {
+      "status": "stated",
+      "surface": "docs/security-model.md, data/site/vendor.json, /docs/licensing",
+      "statement": "In self-built binaries, entitlementsOf and licenseAdmits (src/authority/kernel/licstate.ts) serve as an honesty check rather than DRM or obfuscation. Commercial licensing is governed by commercial terms and relies on what is outside the source tree: vendor-signed official releases under the vendor release root, signed advisory feed updates, issued offline licence files, and support. Watch never depends on a licence file.",
+      "decision_keys": []
+    },
+    "source_licences": {
+      "status": "decided",
+      "surface": "LICENSE, package.json, setup/package.json, charts/wardensec/Chart.yaml, Dockerfile",
+      "statement": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial.",
+      "decision_keys": ["open_core_spdx_identifier", "commercial_directory_licence"]
+    },
+    "release_provenance": {
+      "status": "decided",
+      "surface": "docs/security-model.md, data/site/vendor.json, release provenance records",
+      "statement": "The publication plan calls for a root-signed private-to-public commit mapping in the trust record for every previously published release.",
+      "decision_keys": ["release_history_mode"]
+    },
+    "decoy_naming": {
+      "status": "stated",
+      "surface": "docs/DECOYS.md, docs/security-model.md, data/site/vendor.json",
+      "statement": "Decoy detection does not depend on secrecy of src/install/embers.ts or its forbidden-word filter. Decoy names are composed randomly from the target account's own existing IAM user, role, and secret naming tokens (with no fixed public decoy list), operators may also register arbitrary hand-named resources, and detection rests on watching salted hashes of registered resources that no legitimate workload uses.",
+      "decision_keys": []
+    }
+  }
+}

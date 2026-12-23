@@ -1,0 +1,44 @@
+{
+  "name": "quorum: a critical act that ran out short of quorum",
+  "idea": "A critical act whose confirmation never came is expired when judged again after not_after, not run.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "counted": {
+      "a": 1
+    },
+    "now": {
+      "early": "2026-10-09T12:45:01Z",
+      "late": "2026-10-09T12:45:03Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "expired"
+  }
+}

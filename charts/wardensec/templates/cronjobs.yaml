@@ -1,0 +1,97 @@
+# The scanner's CronJob. Every 5
+# minutes its pod runs the due list (src/run/tick.ts): the tick, the sweep when its gate says it is due, the hourly log
+# profile (its own content-addressed ConfigMap, mounted beside the daily one) and the weekly self-test once its matrix is
+# built; while those work, the pod keeps the next ticks itself. Each ConfigMap is mounted by its hashed name, so a Job of
+# one release never reads another release's config. The run may also read /sys/fs/cgroup/memory.max, the container's
+# memory limit, which the memory sampler reads. Policy (allowlists, suppressions, operators) is
+# not shipped here: it lives in the authority ledger.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: wardensec
+  namespace: wardensec
+  labels: {app: wardensec, app.kubernetes.io/name: wardensec, app.kubernetes.io/instance: wardensec, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  schedule: {{ .Values.scan.schedule | quote }}
+  suspend: {{ .Values.scan.suspended }}
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata: {labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}}
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          annotations: {wardensec.ai/writer-generation: {{ .Values.genesis.releaseSha256 | quote }}}
+          labels: {app: wardensec, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+        spec:
+          serviceAccountName: wardensec
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          hostNetwork: false
+          hostPID: false
+          hostIPC: false
+          restartPolicy: Never
+          nodeSelector: {node-group: {{ .Values.nodes.group | quote }}}
+          tolerations: [{key: dedicated, value: {{ .Values.nodes.group | quote }}, effect: NoSchedule}]
+          affinity:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector: {matchLabels: {app: wardensec-lane}}
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: container
+              image: {{ .Values.image.ref | quote }}
+              args: ["--permission", "--allow-fs-read=/app", "--allow-fs-read=/var/run/secrets", "--allow-fs-read=/etc/wardensec", "--allow-fs-read=/etc/wardensec-log",
+                     "--allow-fs-read=/tmp", "--allow-fs-write=/tmp", "--allow-fs-read=/sys/fs/cgroup/memory.max",
+                     "--disallow-code-generation-from-strings", "--use-env-proxy", "--max-old-space-size=1536", "/app/dist/main.js"]
+              env:
+                - {name: AWS_REGION, value: {{ .Values.aws.region | quote }}}
+                - {name: HTTPS_PROXY, value: "http://wardensec-egress.wardensec.svc.cluster.local:3128"}
+                - {name: NO_PROXY, value: {{ .Values.network.noProxy | quote }}}
+                - name: WARDEN_CASE_NOTICE_WRITER
+                  value: {{ .Values.image.ref | quote }}
+                - name: WARDEN_CASE_NOTICE_POD_UID
+                  valueFrom: {fieldRef: {apiVersion: v1, fieldPath: metadata.uid}}
+                - {name: WARDEN_CONFIG, value: "/etc/wardensec/config.yaml"}
+                - {name: WARDEN_LOG_CONFIG, value: "/etc/wardensec-log/config.yaml"}
+                - {name: WARDEN_LOG_SUSPENDED, value: {{ .Values.log.suspended | quote }}}
+              resources: {requests: {cpu: 400m, memory: 2Gi, ephemeral-storage: 256Mi}, limits: {cpu: "1", memory: 2560Mi, ephemeral-storage: 512Mi}}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, privileged: false, capabilities: {drop: [ALL]}, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+              volumeMounts:
+                - {name: sa-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+                - {name: secrets, mountPath: /var/run/secrets/wardensec, readOnly: true}
+                - {name: embers, mountPath: /var/run/secrets/wardensec-embers, readOnly: true}
+                - {name: push-staged, mountPath: /var/run/secrets/wardensec-push, readOnly: true}
+                - {name: config, mountPath: /etc/wardensec, readOnly: true}
+                - {name: log-config, mountPath: /etc/wardensec-log, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: sa-token
+              projected:
+                sources:
+                  - serviceAccountToken: {path: token, expirationSeconds: 600}
+                  - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+                  - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+            - name: secrets
+              secret: {secretName: wardensec-secrets, defaultMode: 288}
+            # The decoys' identifiers exist only after `warden embers create`, so the run starts without them.
+            - name: embers
+              secret: {secretName: wardensec-embers, defaultMode: 288, optional: true}
+            # The push step's staged values exist only after the gate writes a proved secret.stage.
+            - name: push-staged
+              secret: {secretName: wardensec-push-staged, defaultMode: 288, optional: true}
+            - name: config
+              configMap: {name: wardensec-config-{{ .Values.configMaps.config.sha16 }}}
+            - name: log-config
+              configMap: {name: wardensec-log-config-{{ .Values.configMaps.logConfig.sha16 }}}
+            - name: tmp
+              emptyDir: {medium: Memory, sizeLimit: 256Mi}

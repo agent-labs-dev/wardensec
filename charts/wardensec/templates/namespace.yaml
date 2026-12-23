@@ -1,0 +1,21 @@
+# One namespace for everything Warden runs, under the restricted Pod Security Standard at
+# the cluster's own minor. The delivery mode (setup, helm or gitops) is a label the gate records.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wardensec
+  annotations:
+    wardensec.ai/console-target-arn: {{ .Values.console.loadBalancer.targetGroupArn | quote }}
+    wardensec.ai/current-generation: {{ .Values.genesis.releaseSha256 | quote }}
+    wardensec.ai/scanner-generation: {{ .Values.genesis.releaseSha256 | quote }}
+    wardensec.ai/leaving-generation: ""
+  labels:
+    wardensec.ai/install-id: {{ .Values.aws.installId | quote }}
+    app.kubernetes.io/part-of: wardensec
+    wardensec.ai/delivery: {{ .Values.install.delivery | quote }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: {{ .Values.cluster.kubernetesMinor | quote }}
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn-version: {{ .Values.cluster.kubernetesMinor | quote }}
+    pod-security.kubernetes.io/audit-version: {{ .Values.cluster.kubernetesMinor | quote }}

@@ -1,0 +1,51 @@
+{
+  "name": "no receipt at all: every planned scope is a coverage gap",
+  "rule_id": "V-025",
+  "kind": "empty",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ]
+  },
+  "expect": {
+    "min_findings": 11,
+    "codes": [
+      "COVERAGE_GAP"
+    ],
+    "severities": {
+      "*": "high"
+    },
+    "facts": [
+      {
+        "collector": "iam",
+        "status": "ABSENT"
+      },
+      {
+        "collector": "k8s",
+        "status": "ABSENT"
+      },
+      {
+        "collector": "orgs",
+        "status": "ABSENT"
+      }
+    ]
+  }
+}

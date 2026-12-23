@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>.f{fill:#0E1320}.g{fill:#8CC8F5}@media (prefers-color-scheme:dark){.f{fill:#ECE8DF}.g{fill:#0E1320}}</style>
+  <path class="f" d="M2.335 44A32 32 0 1 1 61.665 44Z M4.287 48A32 32 0 0 0 59.713 48Z"/>
+  <path class="g" d="M20 44L20 20L24 20L24 16L40 16L40 20L44 20L44 44Z"/>
+</svg>

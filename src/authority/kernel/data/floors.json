@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "classes": {
+    "restraint": { "floor": "one", "veto": false, "countermand": false, "floats": true },
+    "standdown": { "floor": "one", "veto": false, "countermand": true, "floats": true },
+    "loud": { "floor": "one", "veto": false, "countermand": false, "floats": false },
+    "quiet.narrow": { "floor": "one", "veto": false, "countermand": false, "floats": false },
+    "quiet": { "floor": "pair", "veto": true, "countermand": false, "floats": false },
+    "access": { "floor": "pair", "veto": true, "countermand": false, "floats": false },
+    "root": { "floor": "pair", "veto": true, "countermand": false, "floats": false },
+    "defend": { "floor": "pair", "veto": true, "countermand": false, "floats": false },
+    "countermand": { "floor": "one", "veto": false, "countermand": false, "floats": true }
+  },
+  "quiet_narrow": { "ceiling": 1, "max_days": 30, "below_severity": "CRITICAL" },
+  "exceptions": {
+    "V-047": {
+      "suppress_max_s": 2592000,
+      "accept_class_max_s": 0,
+      "check_max_s": { "MALICIOUS_PACKAGE": 86400 }
+    }
+  },
+  "locks": {
+    "none": { "lock_s": 0, "solo_lock_s": 0, "min_s": 0, "max_s": 0 },
+    "quiet": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "access": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "access.viewer": { "lock_s": 900, "solo_lock_s": 900, "min_s": 900, "max_s": 1800 },
+    "root": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "root.long": { "lock_s": 3600, "solo_lock_s": 86400, "min_s": 3600, "max_s": 172800 },
+    "credential.add": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "keeper.confirm": { "lock_s": 0, "solo_lock_s": 0, "min_s": 0, "max_s": 0 },
+    "keeper.confirm.census_raise": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "census.drop": { "lock_s": 3600, "solo_lock_s": 86400, "min_s": 3600, "max_s": 172800 },
+    "defend.enable": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "defend.settings": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "defend.order": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "defend.resume": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "defend.resume.after_verifier_pause": { "lock_s": 0, "solo_lock_s": 14400, "min_s": 3600, "max_s": 28800 },
+    "defend.resume.after_recovery": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "defend.disable": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "install.decommission": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "release.adopt.below_floor": { "lock_s": 0, "solo_lock_s": 3600, "min_s": 0, "max_s": 7200 },
+    "assurance.away_end": { "lock_s": 43200, "solo_lock_s": 43200, "min_s": 43200, "max_s": 86400 }
+  },
+  "holds": {
+    "defend.act.past_cap": { "hold_s": 900, "min_s": 300 },
+    "defend.act.solo_keeper": { "hold_s": 900, "min_s": 300 },
+    "defend.act.critical": { "hold_s": 900, "min_s": 300 },
+    "defend.act.early_revert": { "hold_s": 1800, "min_s": 600 },
+    "defend.act.critical_renewal": { "hold_s": 0, "min_s": 0 }
+  },
+  "assurance": {
+    "looser_lock_row": "root.long",
+    "critical_hold": { "min_s": 300, "default_s": 900 },
+    "unlocked_caps": {
+      "quiet_narrow": { "default": 10, "ceiling": 30 },
+      "defend_act": { "default": 12, "ceiling": 12 },
+      "bridge_renewal": { "default": 2, "ceiling": 4 },
+      "authority": { "default": 20, "ceiling": 40 }
+    }
+  },
+  "caps": {
+    "past_cap_lock_s": 3600,
+    "burst": { "count": 5, "window_s": 600 },
+    "baseline": { "window_s": 604800, "solo_lock_s": 3600 }
+  },
+  "solo_guards": { "pending_cap": 5, "away_max_ahead_s": 2592000, "away_hold_after_s": 43200 },
+  "install": { "decommission_effect_max_s": 259200, "params_timebox_max_s": 86400 },
+  "standdown_lapse_s": { "defend.pause": 3600, "defend.order_end": 3600 },
+  "max_hold_min": 45,
+  "max_solo_lock_s": 604800,
+  "timing": {
+    "settle_s": 300,
+    "pending_lapse_s": 604800,
+    "interference_extend_s": 86400,
+    "countermand_window_s": 86400,
+    "countermand_relock_s": 3600,
+    "standdown_solo_durable_s": 3600,
+    "freeze_lapse_s": 259200,
+    "freeze_repeat_s": 604800,
+    "census_drop_unavailable_s": 604800,
+    "recovery_lock_min_s": 604800,
+    "recovery_lock_max_s": 2592000
+  }
+}

@@ -1,0 +1,377 @@
+code	stage	reason	other stage and reason
+ACCESS_MODE_CONFIG_MAP	stage 2	The source can read the selected target or account prerequisite before approval.
+ADOPTED_RECORD	stage 1	The launcher validates the local records and signed release chain before opening setup.
+AFTER_UNINSTALL_JOURNAL	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+AFTER_UNINSTALL_NO_JOURNAL	stage 1	After removal the local journal is needed to verify what remains.
+AFTER_UNINSTALL_UNREAD	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+ALERTS_UNCONFIRMED	after approval	The notification subscription exists only after the approved alert infrastructure is created.
+ALERT_LINKS	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+ALERT_LINKS_FILE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ARCH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+AWS_CLI_MISSING	stage 1	The launcher checks that AWS CLI v2 is on PATH before loading AWS credentials.
+AWS_CLI_TOO_OLD	stage 1	The launcher checks that the installed AWS CLI is version 2 before loading AWS credentials.
+BASE_UPDATE_CHANGE_REFUSED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BASE_UPDATE_CHANGE_SET_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BASE_UPDATE_DEPLOY_BUSY	after approval	The deploy grant, lease and live request scope are checked at the guarded operation.
+BASE_UPDATE_DOWNGRADE	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BASE_UPDATE_FIRST	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+BASE_UPDATE_GATE_NOT_STOCKED	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_GENESIS_UNREAD	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_INSTALL_ID	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+BASE_UPDATE_NOT_ADMIN_STACK	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_NOT_SETTLED	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_NO_STACK	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+BASE_UPDATE_ORG_SCOPE	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+BASE_UPDATE_PARAMETERS_CHANGED	after approval	Compare the exact planned identity or settings to the live state at the next dispatch.
+BASE_UPDATE_PLAN_CHANGED	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_SCOPE_UNREAD	after approval	The base update compares the selected live stack or checks its operation outcome.
+BASE_UPDATE_TEMPLATE_REFUSED	after approval	The base update compares the selected live stack or checks its operation outcome.
+BOOTSTRAP_ACCOUNT_HELD	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_APPROVAL_EXPIRED	after approval	Bootstrap verifies the approval is still current before dispatching the stack change.
+BOOTSTRAP_AUDIT_REFUSED	after approval	Setup checks the deployment window and approved regional forwarding change before execution.
+BOOTSTRAP_CHANGE_SET_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_CHANGE_SET_ORIGIN_UNREAD	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_CHANGE_SET_UNREAD	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_CREATE_ORIGIN_CHANGED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_DEPLOYMENT_OUTSIDE_PLAN	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_FOLLOW_REFUSED	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_FOUNDING_CLOSED	after approval	The founding ledger is checked before the approved write.
+BOOTSTRAP_LOG_POLICY	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_NOT_INLINE	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_NOT_IN_BUCKET	after approval	The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.
+BOOTSTRAP_OUTPUT_UNREAD	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_PARAM_MISMATCH	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_PASS_ROLE_REFUSED	after approval	The deploy grant, lease and live request scope are checked at the guarded operation.
+BOOTSTRAP_POOL_PROTECTION	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_PROPOSAL_APPROVAL_MISMATCH	after approval	Recovery verifies the saved proposal request against the approval that authorized it.
+BOOTSTRAP_RELEASE_INELIGIBLE	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_RELEASE_UNVERIFIED	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_ROLE_NAME_COLLISION	stage 2	An unrelated IAM role holds the fixed name IAM without Warden ownership proof.	after approval: the bootstrap survey rechecks account-wide role collisions before creating the base stack.
+BOOTSTRAP_SEAL_REFUSED	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_STACK_CHANGED	after approval	Compare the exact planned identity or settings to the live state at the next dispatch.
+BOOTSTRAP_STACK_EXISTS	stage 2	The source checks existing named stacks using the bootstrap ownership reads.	after approval: a stack may appear or change before dispatch.
+BOOTSTRAP_STACK_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_STACK_HELD	after approval	Only a live read just before the delete can prove a leftover stack is this install's own, empty and idle.
+BOOTSTRAP_STACK_REFUSED	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BOOTSTRAP_TEMPLATE_MISMATCH	after approval	The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.
+BOOTSTRAP_TEMPLATE_TAMPERED	after approval	The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.
+BOOTSTRAP_TEMPLATE_UNREAD	after approval	The approved regional template version must be readable from the deployment bucket.
+BOOTSTRAP_TEMPLATE_URL_MISMATCH	after approval	The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.
+BOOTSTRAP_UPDATE_CLEANUP_UNVERIFIED	after approval	The submitted update may need cleanup verified after a failure.
+BOOTSTRAP_UPDATE_INCONCLUSIVE	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_UPDATE_READ_UNAVAILABLE	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+BOOTSTRAP_ZIP_MISMATCH	after approval	The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.
+BOOTSTRAP_ZIP_TAMPERED	after approval	The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.
+BOOTSTRAP_ZONE_TTL	after approval	The bootstrap operation rechecks its approved scope, prerequisites and live result.
+BUNDLE	stage 1	The launcher validates the local records and signed release chain before opening setup.
+BUNDLE_EXISTS	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+BUNDLE_INDEX_EXPIRED	stage 1	A fetched bundle must carry a fresh signed release index.
+BUNDLE_INDEX_MISSING	stage 1	The supplied offline bundle does not carry a signed release index.
+BUNDLE_MISSING	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+CALLER	stage 2	A source identity read supplies the caller ARN, account and session facts.
+CA_BUNDLE	stage 1	The CA bundle the workstation names must be an existing file the container can mount.
+CFN_OUTCOME_UNKNOWN	after approval	The approved CloudFormation request lacks sufficient evidence to settle its outcome safely.
+CLOCK_SKEW	stage 2	A source identity read supplies the caller ARN, account and session facts.
+CLUSTER_TOO_NEW	stage 2	The source can read the selected target or account prerequisite before approval.
+CLUSTER_TOO_OLD	stage 2	The source can read the selected target or account prerequisite before approval.
+COGNITO_PROTECTION_DRIFT	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+COGNITO_PROTECTION_READBACK	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+COGNITO_SETTINGS_IDENTITY	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+COMMAND_FAILED	after approval	An approved step stopped without a more specific refusal code.
+COMMAND_ON_CONSOLE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+CONFIG_INVALID	after approval	An approved command reported a configuration problem without a more specific refusal code.
+CONSOLE_ADMISSION_INVALID	stage 2	The entered source ranges are invalid for the console endpoint or the selected hosting.
+CONTROLLER_SERVICE_ACCOUNT	stage 2	The source can read the selected target or account prerequisite before approval.
+CREDENTIALS	stage 2	The launcher loads the source profile before it reads the account.
+CREDENTIALS_FORMAT	stage 2	A source identity read supplies the caller ARN, account and session facts.	after approval: AWS may return credentials that cannot be validated during approved session issuance.
+CREDENTIALS_REGION	stage 2	A source identity read supplies the caller ARN, account and session facts.
+DATA_HOME	stage 1	The launcher needs XDG_DATA_HOME or HOME to locate the data directory.
+DATA_PATH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+DATA_SYMLINK	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+DEFEND_CHANGED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+DEFEND_DEPLOY	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+DEFEND_NOT_READY	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+DEFEND_READBACK	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+DEPLOYMENT_FILES	stage 1	The earlier launcher's deployment license and receipt must be regular files.
+DNS_ANSWERS_LOCKED	stage 2	A02 binds the hosted zone and DNS records in wardensec-base, so DNS answers cannot be changed afterwards.
+DNS_ANSWER_CONFLICT	stage 2	The customer's DNS answers conflict with the account's closest public hosted zone cut.
+DNS_DELEGATION_PENDING	after approval	The DNS delegation and recorded TTL can be verified only after the plan creates its hosted zone.
+ECS_EIP_EXHAUSTED	stage 2	The source can read the selected target or account prerequisite before approval.
+EDGE_ABSENT	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_APPLIER_APPROVAL_REQUIRED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_CHANGE_SET_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+EDGE_DELEGATION_UNREAD	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_DID_NOT_SETTLE	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_EXTRA_CHANGE	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_GUARD_REFUSED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_NETWORK	stage 2	The source can read the selected target or account prerequisite before approval.
+EDGE_NOT_CONFIRMED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_NOT_SETTLED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_REFUSED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_STEP_FAILED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_STILL_DELEGATED	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_STILL_THERE	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EDGE_UNREAD	after approval	The edge operation requires the live endpoint or the result of an approved change.
+EKS_CONSOLE_TARGET_UNREACHABLE	after approval	The exact EKS network or workload must exist for this check.
+EKS_HANDS_API_UNREACHABLE	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_ADMIN	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_CHANGED	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_GROUPS_REMAIN	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_IN_USE	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_REMOVAL_PENDING	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_REMOVAL_UNVERIFIED	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_REPLACED	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_REVIEW	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_RULE_MISSING	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_SCOPE_CHANGED	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_UNREAD	after approval	The exact EKS network or workload must exist for this check.
+EKS_NETWORK_UNVERIFIED	stage 3	Checked after the cluster administrator records verified access for the plan’s exact EKS network.
+EKS_NODE_API_UNREACHABLE	after approval	The exact EKS network or workload must exist for this check.
+EMBERS_ALREADY_RECORDED	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_BAD_INPUT	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_CREATE_FAILED	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_NOT_CONFIRMED	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_NO_HUB	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_PARTIAL	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_SAMPLING_FAILED	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_SECRET_UNREADABLE	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_SECRET_WRITE_FAILED	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_SESSION_UNREAD	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+EMBERS_TOO_FEW_SAMPLES	after approval	The recovery operation requires its own input, authorization or recovery evidence.
+ENDPOINT_DNS_TAKEN	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+ENGINE_DOWN	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ENGINE_MISSING	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+EXPECTED_ACCOUNT_MISMATCH	stage 2	The fresh AWS caller must be in the account named by the setup command.
+EXPECTED_PARTITION_MISMATCH	stage 1	The selected Region must be in the partition named by the setup command.	stage 2: The fresh AWS caller must be in the partition named by the setup command.
+FILE_FETCH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+FILE_HASH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+FOOTPRINT_NO_HUB	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+GATE_ABSENT	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_ALIAS_UNREAD	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_ANSWER_INVALID	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_CHANGES_UNREAD	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+GATE_CHANGE_SET_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+GATE_CHANGE_UNDECLARABLE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_CHART_MISMATCH	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_CODE_MISMATCH	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_DEPLOY_NOT_SETTLED	after approval	The deploy grant, lease and live request scope are checked at the guarded operation.
+GATE_DEPLOY_WINDOW_BUSY	after approval	The deploy grant, lease and live request scope are checked at the guarded operation.
+GATE_DEPLOY_WINDOW_REFUSED	after approval	The deploy grant, lease and live request scope are checked at the guarded operation.
+GATE_FOLD_DEGRADED	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_INDEX_UNWITNESSED	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_DRIFT	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_ESO_NOT_READY	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_ESO_NOT_RECONCILING	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_FOREIGN_MANAGER	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_LBC_NOT_RECONCILING	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_LBC_WEBHOOK_UNREACHABLE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_PLAN_FOREIGN	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_PREREQUISITE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_REFUSED	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_RENDER	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_ROLLOUT_PENDING	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_ROLLOUT_STALLED	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_UNAVAILABLE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_KUBE_UNDECLARED	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_LOCAL_AFTER_GENESIS	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_NEEDS_ADOPTION	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_NO_CHANGES	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_OP_UNAVAILABLE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_PARAM_CONFLICT	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_PLAN_REFUSED	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_PLAN_STALE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_PLAN_UNKNOWN	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_RELEASE_UNKNOWN	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_REQUEST_INVALID	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_STACK_UNKNOWN	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_TEMPLATE_FOREIGN	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_TEMPLATE_MISMATCH	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_TEMPLATE_UNDELIVERABLE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_TRANSPORT_ABSENT	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GATE_ZIP_VERSION_UNSIGNABLE	after approval	The exact install-service operation, its live permissions or its result must be verified.
+GO_APPROVAL	stage 3	Checked after the plan is shown and the approval is bound to the exact plan and source session.	after approval: execution must validate the receipt and the recorded inputs.
+GO_APPROVAL_EXPIRED	after approval	The whole-run approval or the live identity and resources used by that run must be verified.
+GO_CONTROLLER_ACCOUNT_MISSING	after approval	The whole-run approval or the live identity and resources used by that run must be verified.
+GO_CONTROLLER_BASELINE_MISSING	after approval	Compare the exact planned identity or settings to the live state at the next dispatch.
+GO_CONTROLLER_DENY_MISSING	after approval	The whole-run approval or the live identity and resources used by that run must be verified.
+GO_CONTROLLER_IDENTITY_AMBIGUOUS	after approval	The whole-run approval or the live identity and resources used by that run must be verified.
+GO_CONTROLLER_IDENTITY_UNREAD	after approval	The whole-run approval or the live identity and resources used by that run must be verified.
+GO_DNS_DELEGATION_PENDING	after approval	The run waits until the parent DNS provider delegates the approved zone.
+GO_EXECUTION_IDENTITY_UNREAD	after approval	The identity that executes is confirmed at the moment of execution.
+GO_PLAN_DRIFT	after approval	The live plan can differ from the one that was approved.
+GO_PLAN_STEP_SKIPPED	after approval	The approved step must still be available when the run reaches it.
+GO_PREFLIGHT_CHANGED	after approval	The write guard checks that the live resource still matches the approved identity or authorization. The recorded inputs carry setup through the installer handoff.
+GO_PREREQUISITE	after approval	The initial setup steps must still verify before the approved run can write.
+GO_SESSION_ENDED	after approval	The session can expire or lose enough time for an operation while the approved run is active.
+GO_SESSION_RENEW_REFUSED	after approval	Setup cannot renew the approved session if the last outcome is unknown, a deploy window is open, or the account, caller or plan changed. Setup also stops at the renewal limit or if environment credentials or a cached session cannot refresh. Other causes include a missing token, invalid credentials or expiry, a failed save, or an AWS read that expired, was denied or throttled, or timed out.
+HANDOFF_BAD_NAME	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_DUPLICATE	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_NO_GENESIS	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_NO_INDEX	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_NO_ORGANISATION	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_NO_RELEASE	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_NO_ROOTS	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_RECORDS_GAP	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HANDOFF_RECORD_INVALID	after approval	The delegated handoff requires its own organization, signing and release evidence.
+HUB_APPLY_UNVERIFIED	after approval	Upgrade reads back the submitted hub change.
+HUB_DEPLOY_NOT_SETTLED	stage 2	Upgrade waits for the hub stack to settle before proposing a change.	after approval: the submitted hub update must also settle.
+HUB_NOT_CREATED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+HUB_PLAN_STALE	after approval	The hub may change between review and the approved apply.
+HUB_PLAN_UNVERIFIED	stage 2	Upgrade checks the proposed hub change before it is offered.
+HUB_STACK_UNVERIFIED	stage 2	Upgrade reads the current hub identity, hosting and stack status before proposing a change.
+HUB_UPDATE_UNVERIFIED	after approval	The submitted hub update must be verified in the account.
+IAM_USER_PEOPLE_ROLES	stage 2	The source identity reads the existing roles and checks the recorded role arrangement.
+IMAGE_DIGEST	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+IMAGE_LOAD	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+IMAGE_MISSING	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+IMAGE_PULL_BLOCKED	stage 2	The source can read the selected target or account prerequisite before approval.
+INDEX_EXPIRED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_EXPIRED_SELECTION_REQUIRED	stage 1	The signed release index has expired and requires an explicit release selection with --to.
+INDEX_FETCH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_GRAMMAR	stage 1	The launcher validates the local records and signed release chain before opening setup.
+INDEX_ISSUED_FUTURE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_ISSUED_REGRESSED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_NOT_YET_ADOPTABLE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_ROLLED_BACK	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_ROOT_OLD	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+INDEX_UNSIGNED	stage 1	The launcher validates the local records and signed release chain before opening setup.
+INSTALLER_ASSUME	stage 3	Checked after the source session is authenticated and the installer role exists.	after approval: the run can reach an installer role that it just created.
+INSTALLER_MFA	stage 2	Resolve the configured or enrolled code-capable MFA device before planning.	after approval: renewal may need to discover a code device again.
+INSTALLER_MFA_CODE_FORMAT	stage 2	The MFA input did not contain exactly six digits during initial source authentication.	after approval: the same refusal can occur when issuing or renewing the approved session.
+INSTALLER_MFA_CODE_MISSING	stage 2	No MFA code was supplied during initial source authentication.	after approval: the same refusal can occur when issuing or renewing the approved session.
+INSTALLER_MFA_CODE_REFUSED	stage 2	AWS refused MFA session issuance during initial source authentication.	after approval: the same refusal can occur when issuing or renewing the approved session.
+INSTALLER_MFA_PATTERN	stage 2	Discovery checks the device expression without asking for a code.	after approval: renewal of a restored session must rediscover a device that takes a typed code.
+INSTALLER_MFA_SOURCE_KEY	stage 2	A restored session must have its initial key snapshot available before approval.	after approval: the initial key snapshot can disappear during the approved run.
+INSTALLER_MFA_TRUST	stage 3	The installed role rejected this user's MFA context.	after approval: AWS rechecks trust when the role is assumed again.
+INSTALLER_ROLE	stage 2	The source reads the named installed role.	stage 3: sealed handoff needs the role created by A02.
+INSTALL_ID_NOT_IN_BASE	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+INSTALL_ID_NO_BASE	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+INSTALL_ID_PREDATES	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+INSTALL_ID_SPLIT	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+INSTALL_ID_UNREAD	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+INSTALL_SERVICE_NOT_CREATED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+INSTALL_UNREAD	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+LAMBDA_CONCURRENCY	stage 2	The source reads the account concurrency quota. The exact reservation can still change before provisioning.
+LAUNCHER_BUSY	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+LAUNCHER_LOCK_STALE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+LAUNCHER_RELEASE_NOT_ADOPTED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+LAUNCHER_TOO_OLD	stage 1	Setup validates the launcher version against the release minimum.
+LICENSE_PATH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+LOG_POLICY_QUOTA	stage 2	The source can read the selected target or account prerequisite before approval.
+MODEL_NOT_CALLABLE	stage 2	The model-access check reads the account's Bedrock access and the release's model table; a lane is never given another model in its place.
+NODE_MLDSA	stage 1	The launcher needs Node.js 22.21+ with OpenSSL 3.5 or later to verify a hybrid release root.
+NOT_DECLARED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+NO_CLUSTER	stage 2	The source can read the selected target or account prerequisite before approval.
+NO_CONSOLE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+NO_EXTERNAL_SECRETS	stage 2	The source can read the selected target or account prerequisite before approval.
+NO_LOAD_BALANCER_CONTROLLER	stage 2	The source can read the selected target or account prerequisite before approval.
+NO_RELEASE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+NO_RELEASE_RUN	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ORG_CHANGE_SET_FAILED	after approval	CloudFormation must have an exact change set or a dispatched operation to verify this outcome.
+ORG_DID_NOT_SETTLE	after approval	The account and organization operation requires its own scope or result.
+ORG_DOOR_NOT_IN_TEMPLATE	after approval	The account and organization operation requires its own scope or result.
+ORG_EXTRA_CHANGE	after approval	The account and organization operation requires its own scope or result.
+ORG_NOT_CONFIRMED	after approval	The account and organization operation requires its own scope or result.
+ORG_NOT_MANAGEMENT	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+ORG_REFUSED	after approval	The account and organization operation requires its own scope or result.
+ORG_STACK_ABSENT	after approval	The account and organization operation requires its own scope or result.
+ORG_STACK_NOT_SETTLED	after approval	The account and organization operation requires its own scope or result.
+ORG_UNREAD	after approval	The account and organization operation requires its own scope or result.
+PARTITION_NOT_AWS	stage 2	The source can read the selected target or account prerequisite before approval.
+PRIVATE_ENDPOINT_OFF	stage 2	The source can read the selected target or account prerequisite before approval.
+PROXY_DENIED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+READER_CONFIG	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+READER_STACK_UNREAD	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+REGION_READ_FAILED	after approval	Setup reads the live forwarding stack and its template in each approved Region.
+REGISTRY_BLOB_CHANGED	after approval	The artifact write or its returned manifest must be verified in the target registry.
+REGISTRY_MANIFEST_INVALID	after approval	The artifact write or its returned manifest must be verified in the target registry.
+REGISTRY_READBACK_MISMATCH	after approval	The artifact write or its returned manifest must be verified in the target registry.
+RELEASE_APPROVAL_REQUIRED	stage 1	The planned release's publication time could not be proven and continuing early requires explicit --now approval.
+RELEASE_BELOW_MINIMUM	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_DATE_INVALID	stage 1	The signed release date in the release index is invalid.
+RELEASE_FETCH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_FILE_CHANGED	after approval	The target release store and exact release contents must be available to verify this condition.
+RELEASE_GRAMMAR	stage 1	The launcher validates the local records and signed release chain before opening setup.
+RELEASE_HASH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_IMAGE_INTEGRITY	after approval	The target release store and exact release contents must be available to verify this condition.
+RELEASE_IMAGE_MISSING	after approval	The target release store and exact release contents must be available to verify this condition.
+RELEASE_NOT_STORED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_OBJECT_TAMPERED	after approval	The target release store and exact release contents must be available to verify this condition.
+RELEASE_PINNED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_PUBLICATION_UNPROVEN	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_REVOKED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_STOCK_INPUT	after approval	The target release store and exact release contents must be available to verify this condition.
+RELEASE_TOO_OLD	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_TOO_YOUNG	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_UNKNOWN	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RELEASE_UNSIGNED	stage 1	The launcher validates the local records and signed release chain before opening setup.
+RELEASE_WITHDRAWN	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+REMOVAL_IN_PROGRESS	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+RETIRE_PROGRESS_REGRESSION	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+RETIRE_PROGRESS_UNCHECKED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+RETIRE_STACK_DIGEST_MISMATCH	after approval	The target stack must still match the exact removal approval.
+REUSE_ENDPOINT_IDS_NAMES_S3	stage 2	The requested interface endpoint IDs must match the VPC endpoint types.
+REVIEW_IN_PROGRESS	stage 2	DescribeStacks supplies the shell and change set identities. A pending exact CREATE receipt for this approval can resume, a declined receipt names exact recovery, and unattributed shells hold.
+ROLLBACK_BELOW_FLOOR	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+ROLLBACK_INSTALLER	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROLLBACK_NOT_BELOW	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+ROLLBACK_TARGET	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_CUSTODY_DUPLICATE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_DISTRUST_DROPPED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_FETCH	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_GRAMMAR	stage 1	The launcher validates the local records and signed release chain before opening setup.
+ROOT_KEY_CLASS_BELOW_REQUIRED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_KEY_UNATTESTED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_PIN	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_TEST	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_THRESHOLD	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+ROOT_UNSIGNED_BY_ITSELF	stage 1	The launcher validates the local records and signed release chain before opening setup.
+ROOT_UNSIGNED_BY_PREVIOUS	stage 1	The launcher validates the local records and signed release chain before opening setup.
+ROOT_USER	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+SESSION_EXPIRED	stage 2	A source identity read supplies the caller ARN, account and session facts.	after approval: the session can end in flight, so setup prints the same-plan resume command.
+SETUP_APPLIER_APPROVAL_REQUIRED	stage 3	Checked after the plan is shown and the approval is bound to the exact plan and source session.
+SETUP_RECORD	stage 1	The launcher validates the local records and signed release chain before opening setup.
+SETUP_SESSION_TOO_SHORT	stage 2	A source identity read supplies the caller ARN, account and session facts.
+SETUP_TERMINAL_REQUIRED	stage 2	The setup words have not been drawn and need a private terminal.
+SETUP_WORDS_UNWRITABLE	stage 2	The private setup-words file must be written before setup records a commitment.
+SHARED_ENDPOINTS	stage 2	The source can read the selected target or account prerequisite before approval.
+SIGNER_SETTLEMENT_REFUSED	after approval	The signer archive must settle against the approved input before CloudFormation receives it.
+SIGNER_SETTLEMENT_RETRY	after approval	The signer archive could not be prepared. The same approved plan can be resumed.
+SIGNATURE_SERIAL_REGRESSED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+SOURCE_IDENTITY	stage 2	A source identity read supplies the caller ARN, account and session facts.
+SOURCE_READ_DENIED	stage 2	An actual denied source read is named. IAM authentication is allowed for required reads before the plan.	after approval: the current approved session may have lost access to a required read.
+SOURCE_READ_UNREAD	stage 2	A required read did not give a conclusive answer within the stated retry window.
+TERMINAL_REQUIRED	stage 1	The requested operation requires local approval input.
+TMP	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+TRUST_DAMAGED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+TRUST_MISSING	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+TRUST_NO_BUILT_IN_ROOT	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+TRUST_PIN_MALFORMED	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+TRUST_ROOT_MISMATCH	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+TRUST_ROOT_MISSING	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+TRUST_ROOT_NOT_BUILT_IN	after approval	The affected operation verifies its own inputs and live evidence at its point of use.
+UNINSTALL_AFTER_HUB	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_NOT_APPROVED	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_NOT_READ	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_NOT_SIGNED	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_PROGRESS_UNWRITTEN	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_PROOF_FAILED	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_PROOF_NOT_READ	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_REFUSED	after approval	The removal operation needs its own evidence, consent or live readback.
+UNINSTALL_SESSION_EXPIRED	after approval	The session can expire or lose enough time for an operation while the approved run is active.
+UNINSTALL_STEP_FAILED	after approval	The removal operation needs its own evidence, consent or live readback.
+UPGRADE_BEFORE_FIRST_SIGNATURE	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+UPGRADE_LANE_UNSAFE	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+UPGRADE_LEDGER_CHANGED	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+UPGRADE_NOT_ABOVE	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+UPGRADE_ORG_SCOPE	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+UPGRADE_OTHER_INSTALL	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+UPGRADE_ROLLOUT_UNSETTLED	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+UPGRADE_RUNNING_UNVERIFIED	stage 2	The relevant existing installation, release or organization is read before the requested operation.
+UPGRADE_SCOPE_UNREAD	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+UPGRADE_SERVICE_SETTINGS	after approval	The upgrade needs its own approved release, live ledger or rollout readback.
+USAGE	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+VPC_QUOTA	stage 2	The source can read the selected target or account prerequisite before approval.
+WITNESS_REQUIRED	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.
+WORK_DIR	stage 1	The launcher validates the local invocation, workstation, or signed release before opening setup.

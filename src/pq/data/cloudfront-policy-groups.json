@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "sourceUrl": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/secure-connections-supported-viewer-protocols-ciphers.html",
+  "dateRead": "2026-12-05",
+  "sha256": "e8ee819f5391577fff8e49ee918b8ca970b968012af037e1481ff1392701e23c",
+  "policies": {
+    "SSLv3": ["TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3"],
+    "TLSv1": ["TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1"],
+    "TLSv1_2016": ["TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1"],
+    "TLSv1.1_2016": ["TLSv1.3", "TLSv1.2", "TLSv1.1"],
+    "TLSv1.2_2018": ["TLSv1.3", "TLSv1.2"],
+    "TLSv1.2_2019": ["TLSv1.3", "TLSv1.2"],
+    "TLSv1.2_2021": ["TLSv1.3", "TLSv1.2"],
+    "TLSv1.2_2025": ["TLSv1.3", "TLSv1.2"],
+    "TLSv1.3_2025": ["TLSv1.3"]
+  },
+  "serviceTls13Groups": ["prime256v1", "X25519", "secp384r1", "X25519MLKEM768", "SecP256r1MLKEM768"]
+}

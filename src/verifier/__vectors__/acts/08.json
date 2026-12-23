@@ -1,0 +1,31 @@
+{
+  "name": "schema: a body signed for another hub account",
+  "idea": "A signature collected for another organisation's hub.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "env": {
+      "instance_id": "prod",
+      "hub_account_id": "444455556666"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 3,
+    "why": "schema"
+  }
+}

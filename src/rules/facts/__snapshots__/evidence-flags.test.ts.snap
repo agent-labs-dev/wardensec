@@ -1,0 +1,47 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`every graded rule clears external_principal when its fact is unresolved 1`] = `
+[
+  "V-002",
+  "V-005",
+  "V-006",
+  "V-007",
+  "V-008",
+  "V-009",
+  "V-018",
+  "V-021",
+  "V-023",
+  "V-024",
+  "V-026",
+  "V-027",
+  "V-032",
+  "V-037",
+  "V-038",
+  "V-041",
+  "V-044",
+  "V-045",
+]
+`;
+
+exports[`every graded rule clears internet when its fact is unresolved 1`] = `
+[
+  "V-007",
+  "V-008",
+  "V-011",
+  "V-014",
+  "V-014a",
+  "V-014b",
+  "V-015",
+  "V-015a",
+  "V-020",
+  "V-021",
+  "V-023",
+  "V-033",
+  "V-034",
+  "V-037",
+  "V-046",
+  "V-047",
+  "V-048",
+  "V-051",
+]
+`;

@@ -1,0 +1,14 @@
+# gitleaks configuration for repository scans (`gitleaks git .`, `gitleaks dir .`, an org scanner). The build's secret
+# scan (build-and-push.yml) runs the default rules over the runtime root filesystem with no allowlist: tests and fixtures
+# never reach that filesystem. The suites hold example-shaped credentials by design — every detector needs a positive —
+# so those paths are allowlisted here; nothing else is.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic credentials used to test detection and redaction"
+paths = [
+  '''^src/.*\.test\.ts$''',
+  '''^src/.*/__fixtures__/.*''',
+  '''^fixtures/.*''',
+]

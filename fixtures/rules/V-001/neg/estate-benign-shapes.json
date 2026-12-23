@@ -1,0 +1,315 @@
+{
+  "name": "located names and published CA bundle entropy produce nothing",
+  "rule_id": "V-001",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/Gv7QUGahiLAP",
+        "ahash": "69a9a9cd3dfd2361d3e4c3fdea40949c0cf597472fb5965f321b8987fcfa9f86",
+        "vhash": "88c749d995b96a51276e71a0e4f02178406116fcb10704e28cb1e5cb29e67ed5",
+        "kind": "k8s.workload",
+        "source": {
+          "api": "k8s:apps/v1/deployments",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "559234a9c21c4b17835d01970a4a8c826666bbef7159b2fec5bf534911ee065d",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "apps/v1/Deployment",
+          "stable_id_h": "d2ef9d71f7602f4a40d4f7da961c29c6",
+          "handle": "res-14"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "workload_kind": "Deployment",
+          "template": {
+            "containers": [
+              {
+                "image_h": "11111111111111111111111111111111",
+                "env": [
+                  {
+                    "source": "value",
+                    "name_shape": "other",
+                    "inline": true
+                  },
+                  {
+                    "source": "value",
+                    "name_shape": "other",
+                    "inline": true
+                  },
+                  {
+                    "source": "value",
+                    "name_shape": "other",
+                    "inline": true
+                  }
+                ],
+                "env_inline_count": 3
+              }
+            ]
+          }
+        },
+        "volatile": {
+          "uid": "uid-deploy/loki"
+        },
+        "untrusted": {
+          "material.name": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/8xE4Li2zawou",
+        "ahash": "4221c0d8282cf07b893768d702fd1587b39cbca99d9ba9ba6e4bc1c22f0006b0",
+        "vhash": "33332011b4e06f31cc8c798ac3db59d19c954facbc4ba68a716116b2a961b0d6",
+        "kind": "k8s.configmap",
+        "source": {
+          "api": "k8s:core/v1/configmaps",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "38c54f551dce076b1337f33f064a9090deb49836707b84f7cee0a9158118ecf5",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "k8s:ConfigMap",
+          "stable_id_h": "2896ff0cc7b1bbca1bdd371255025c1f",
+          "handle": "res-15"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "keys": 1,
+          "cluster_ca_data": [
+            0
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#2"
+        },
+        "fingerprints": {
+          "material.data[0]": {
+            "detector": "high_entropy",
+            "hmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0
+  }
+}

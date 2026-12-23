@@ -1,0 +1,27 @@
+{
+  "name": "signature: backup state without backup eligibility",
+  "idea": "BS without BE is an authenticator lying about itself.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a",
+          "key_class": "device_bound"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a",
+      "flags": 21
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "signature"
+  }
+}

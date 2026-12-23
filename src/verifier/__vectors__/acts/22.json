@@ -1,0 +1,26 @@
+{
+  "name": "signature: user presence not asserted",
+  "idea": "An assertion with UV but without UP (a silent signature).",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a",
+      "flags": 28
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "signature"
+  }
+}

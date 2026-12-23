@@ -1,0 +1,83 @@
+# The event lane, `warden lane`. One replica, Recreate, no
+# PodDisruptionBudget: two pods must never drain the queues at once, and the Lease wardensec-lane (Role scanner-runs
+# lets the scanner's account create it and get and update it by name) holds that through a stuck termination or a
+# lost node. The scanner's ServiceAccount and image, no new role. Memory scales with footprint.size (1024 MiB on
+# standard, 512 MiB on small); the worker derives its RSS ceiling from the container limit. NetworkPolicy wardensec-lane
+# gives it the scanner's egress and no ingress. It mounts Secret wardensec-embers as the scanner does, read-only and
+# optional (the decoys exist only after `warden embers create`), so LR-02 sees a decoy touched within a cycle.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wardensec-lane
+  namespace: wardensec
+  labels: {app: wardensec-lane, app.kubernetes.io/name: wardensec-lane, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: wardensec-lane}
+  template:
+    metadata:
+      labels: {app: wardensec-lane, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+    spec:
+      serviceAccountName: wardensec
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      terminationGracePeriodSeconds: 60
+      nodeSelector: {node-group: {{ .Values.nodes.group | quote }}}
+      tolerations:
+        - {key: dedicated, value: {{ .Values.nodes.group | quote }}, effect: NoSchedule}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 0}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 0}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: container
+          image: {{ .Values.image.ref | quote }}
+{{- if eq .Values.footprint.size "small" }}
+          args: ["--permission", "--allow-fs-read=/app", "--allow-fs-read=/var/run/secrets", "--allow-fs-read=/etc/wardensec", "--allow-fs-read=/tmp", "--allow-fs-write=/tmp",
+                 "--disallow-code-generation-from-strings", "--use-env-proxy", "--max-old-space-size=352", "/app/dist/main.js", "lane"]
+{{- else }}
+          args: ["--permission", "--allow-fs-read=/app", "--allow-fs-read=/var/run/secrets", "--allow-fs-read=/etc/wardensec", "--allow-fs-read=/tmp", "--allow-fs-write=/tmp",
+                 "--disallow-code-generation-from-strings", "--use-env-proxy", "--max-old-space-size=704", "/app/dist/main.js", "lane"]
+{{- end }}
+          env:
+            - {name: HTTPS_PROXY, value: "http://wardensec-egress.wardensec.svc.cluster.local:3128"}
+            - {name: NO_PROXY, value: {{ .Values.network.noProxy | quote }}}
+            - {name: AWS_REGION, value: {{ .Values.aws.region | quote }}}
+            - {name: WARDEN_CONFIG, value: "/etc/wardensec/config.yaml"}
+{{- if eq .Values.footprint.size "small" }}
+            - {name: WARDEN_LANE_MEMORY_LIMIT_MIB, value: "512"}
+{{- else }}
+            - {name: WARDEN_LANE_MEMORY_LIMIT_MIB, value: "1024"}
+{{- end }}
+{{- if eq .Values.footprint.size "small" }}
+          resources: {requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 64Mi}, limits: {cpu: 500m, memory: 512Mi, ephemeral-storage: 128Mi}}
+{{- else }}
+          resources: {requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 64Mi}, limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 128Mi}}
+{{- end }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, privileged: false, capabilities: {drop: [ALL]}, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          volumeMounts:
+            - {name: sa-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: secrets, mountPath: /var/run/secrets/wardensec, readOnly: true}
+            - {name: config, mountPath: /etc/wardensec, readOnly: true}
+            - {name: embers, mountPath: /var/run/secrets/wardensec-embers, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: sa-token
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+        - name: secrets
+          secret: {secretName: wardensec-secrets, defaultMode: 288}
+        - name: config
+          configMap: {name: wardensec-config-{{ .Values.configMaps.config.sha16 }}}
+        - name: embers
+          secret: {secretName: wardensec-embers, defaultMode: 288, optional: true}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}

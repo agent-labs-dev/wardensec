@@ -1,0 +1,9 @@
+{
+  "instanceType": "m5.large",
+  "nodeCount": 2,
+  "peakPods": 12,
+  "systemPods": 3,
+  "sparePods": 2,
+  "regularPodIpsWithTrunk": 18,
+  "branchInterfaces": 9
+}

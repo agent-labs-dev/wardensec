@@ -1,0 +1,28 @@
+{
+  "name": "replay: the verdict is hidden but the ledger decided it",
+  "idea": "A delete marker or a skipped write on the verdict does not free the hash.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "replay": "decided"
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 5,
+    "why": "replay"
+  }
+}

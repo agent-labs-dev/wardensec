@@ -1,0 +1,27 @@
+{
+  "name": "signature: a terminal signature in another namespace",
+  "idea": "An sshsig made for another purpose, with the right key.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a",
+          "type": "sshsk"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a",
+      "namespace": "wardensec-release-v1"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "signature"
+  }
+}

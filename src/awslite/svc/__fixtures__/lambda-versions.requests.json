@@ -1,0 +1,22 @@
+{
+  "ListVersionsByFunction": {
+    "method": "GET",
+    "host": "lambda.eu-west-1.amazonaws.com",
+    "path": "/2015-03-31/functions/wardensec-gate/versions",
+    "query": "MaxItems=50",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "ListVersionsByFunction, a later page": {
+    "method": "GET",
+    "host": "lambda.eu-west-1.amazonaws.com",
+    "path": "/2015-03-31/functions/wardensec-gate/versions",
+    "query": "Marker=Nzg5&MaxItems=50",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  }
+}

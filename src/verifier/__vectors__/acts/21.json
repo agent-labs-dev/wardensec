@@ -1,0 +1,26 @@
+{
+  "name": "signature: a body swapped at the touch",
+  "idea": "The keeper signed another body; the stored one differs in its note.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a",
+      "over_set": [[["note"], "Contain the role named by finding V-018."]]
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "signature"
+  }
+}

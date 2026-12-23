@@ -1,0 +1,41 @@
+{
+  "id": "T3-escalation",
+  "version": 1,
+  "title": "Admin grant",
+  "sentence": "When a caller with no grant in 30 days, using a new network or without MFA, grants full admin or full IAM access: quarantine a grantee it made in the last 15 minutes, otherwise deactivate the caller's access key or attach Warden's deny policy to its role. If Warden cannot judge the grant, such as a group membership, policy version switch or role trust change, it waits for a person.",
+  "trigger": {
+    "events": [
+      { "source": "iam.amazonaws.com", "name": "AttachUserPolicy" },
+      { "source": "iam.amazonaws.com", "name": "AttachRolePolicy" },
+      { "source": "iam.amazonaws.com", "name": "AttachGroupPolicy" },
+      { "source": "iam.amazonaws.com", "name": "PutUserPolicy" },
+      { "source": "iam.amazonaws.com", "name": "PutRolePolicy" },
+      { "source": "iam.amazonaws.com", "name": "PutGroupPolicy" },
+      { "source": "iam.amazonaws.com", "name": "CreatePolicyVersion" },
+      { "source": "iam.amazonaws.com", "name": "AddUserToGroup" },
+      { "source": "iam.amazonaws.com", "name": "SetDefaultPolicyVersion" },
+      { "source": "iam.amazonaws.com", "name": "UpdateAssumeRolePolicy" }
+    ],
+    "clause": "grant_admin_equivalent",
+    "creator": "unusual",
+    "unusual": { "history": "grant", "signals": ["new_network", "human_without_mfa"], "min": 1 }
+  },
+  "bind": {
+    "targets": [
+      { "binder": "event.named_user", "action": "aws.iam.user.quarantine" },
+      { "binder": "event.named_role", "action": "aws.iam.role.quarantine" },
+      { "binder": "caller.access_key", "action": "aws.iam.access_key.deactivate" },
+      { "binder": "caller.role", "action": "aws.iam.role.fence" }
+    ],
+    "origin_max": "listed",
+    "fresh_s": 900
+  },
+  "ceilings": {
+    "per_hour": 6,
+    "per_activation": 3,
+    "live": 6,
+    "box_s": 14400,
+    "rehearsal_min_s": 86400,
+    "class_min": "critical"
+  }
+}

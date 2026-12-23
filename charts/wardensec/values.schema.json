@@ -1,0 +1,542 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wardensec.ai/schemas/chart/values.schema.json",
+  "title": "Warden chart values",
+  "description": "Every key has one source (distribution 3.10.5): output, estate, release, derived, fixed or keeper. No key carries policy, the license or a notification target.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "install",
+    "defend",
+    "aws",
+    "cluster",
+    "nodes",
+    "image",
+    "network",
+    "console",
+    "integrations",
+    "footprint",
+    "scan",
+    "log",
+    "configMaps",
+    "release",
+    "admission",
+    "genesis"
+  ],
+  "properties": {
+    "defend": {
+      "type": "object",
+      "x-wardensec-source": "derived",
+      "description": "Kubernetes containment after the cluster access entry is installed",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Bind the authenticated Defend group and enforce its field restrictions",
+          "x-wardensec-source": "derived"
+        }
+      }
+    },
+    "install": {
+      "type": "object",
+      "x-wardensec-source": "derived",
+      "description": "how the install is delivered",
+      "additionalProperties": false,
+      "required": ["delivery"],
+      "properties": {
+        "delivery": {
+          "type": "string",
+          "enum": ["setup", "helm", "gitops"],
+          "x-wardensec-source": "derived",
+          "description": "delivery mode; a label on the namespace the gate records; gitops when the keeper named a GitOps service account, else setup"
+        }
+      }
+    },
+    "aws": {
+      "type": "object",
+      "x-wardensec-source": "estate",
+      "description": "the hub's own facts",
+      "additionalProperties": false,
+      "required": ["region", "installId", "secretsReaderRoleArn"],
+      "properties": {
+        "region": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]$",
+          "x-wardensec-source": "estate",
+          "description": "the gate's own region"
+        },
+        "installId": {
+          "type": "string",
+          "pattern": "^[a-z2-7]{8}$",
+          "x-wardensec-source": "output",
+          "description": "base output InstallId"
+        },
+        "secretsReaderRoleArn": {
+          "type": "string",
+          "pattern": "^arn:aws[a-z-]*:iam::[0-9]{12}:role/wardensec-secrets-reader$",
+          "x-wardensec-source": "output",
+          "description": "hub output: the SecretStore's IRSA role"
+        }
+      }
+    },
+    "cluster": {
+      "type": "object",
+      "x-wardensec-source": "estate",
+      "description": "eks:DescribeCluster",
+      "additionalProperties": false,
+      "required": ["kubernetesMinor"],
+      "properties": {
+        "kubernetesMinor": {
+          "type": "string",
+          "pattern": "^v1\\.[0-9]{2}$",
+          "x-wardensec-source": "estate",
+          "description": "the cluster's minor, for the Pod Security admission version"
+        }
+      }
+    },
+    "nodes": {
+      "type": "object",
+      "x-wardensec-source": "output",
+      "description": "cluster outputs",
+      "additionalProperties": false,
+      "required": ["group"],
+      "properties": {
+        "group": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "x-wardensec-source": "output",
+          "description": "the dedicated node group label and taint value"
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "x-wardensec-source": "derived",
+      "description": "the one image",
+      "additionalProperties": false,
+      "required": ["ref"],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$",
+          "x-wardensec-source": "derived",
+          "description": "base output ImageRepositoryUri @ release.txt image index"
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "x-wardensec-source": "estate",
+      "description": "addresses the gate reads (3.10.5, 3.10.6)",
+      "additionalProperties": false,
+      "required": ["apiServerClusterIp", "controlPlaneIps", "vpceIps", "s3PrefixCidrs", "noProxy"],
+      "properties": {
+        "apiServerClusterIp": {
+          "type": "string",
+          "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$",
+          "x-wardensec-source": "estate",
+          "description": "the kubernetes Service's clusterIP"
+        },
+        "controlPlaneIps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/32$"
+          },
+          "x-wardensec-source": "estate",
+          "description": "control-plane addresses, /32 each (3.10.6)"
+        },
+        "vpceIps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/32$"
+          },
+          "x-wardensec-source": "estate",
+          "description": "the VPC endpoints' own interface addresses, /32 each"
+        },
+        "s3PrefixCidrs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/([0-9]|[12][0-9]|3[0-2])$"
+          },
+          "x-wardensec-source": "estate",
+          "description": "the AWS-owned S3 prefix list's entries"
+        },
+        "noProxy": {
+          "type": "string",
+          "pattern": "^[a-z0-9.,:/-]*$",
+          "x-wardensec-source": "derived",
+          "description": "hosts reached without the egress proxy, from the endpoint hosts"
+        }
+      }
+    },
+    "console": {
+      "type": "object",
+      "x-wardensec-source": "output",
+      "description": "edge outputs (ValuesForRender)",
+      "additionalProperties": false,
+      "required": ["edgeSubnetCidrs", "loadBalancer"],
+      "properties": {
+        "edgeSubnetCidrs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/([0-9]|[12][0-9]|3[0-2])$"
+          },
+          "x-wardensec-source": "output",
+          "description": "the edge load balancer's subnets"
+        },
+        "loadBalancer": {
+          "type": "object",
+          "x-wardensec-source": "output",
+          "description": "how the console is reached",
+          "additionalProperties": false,
+          "required": ["targetGroupBinding", "targetGroupArn", "targetGroupArnPrefix", "vpcId"],
+          "properties": {
+            "targetGroupBinding": {
+              "type": "boolean",
+              "x-wardensec-source": "output",
+              "description": "bind the console Service to the edge target group"
+            },
+            "targetGroupArnPrefix": {
+              "type": "string",
+              "pattern": "^(arn:aws[a-z0-9-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/wardensec-edge-con(-[a-z2-7]{8})?/)?$",
+              "x-wardensec-source": "output",
+              "description": "the reviewed account, Region and exact console target group name"
+            },
+            "targetGroupArn": {
+              "type": "string",
+              "pattern": "^(arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/[A-Za-z0-9-]{1,32}/[0-9a-f]{16})?$",
+              "x-wardensec-source": "output",
+              "description": "the edge target group; empty without a binding"
+            },
+            "vpcId": {
+              "type": "string",
+              "pattern": "^(vpc-[0-9a-f]{8,17})?$",
+              "x-wardensec-source": "estate",
+              "description": "the cluster's VPC, the edge target group's own"
+            }
+          }
+        }
+      }
+    },
+    "integrations": {
+      "type": "object",
+      "x-wardensec-source": "fixed",
+      "description": "optional integrations, each all-or-nothing",
+      "additionalProperties": false,
+      "required": ["externalSecrets"],
+      "properties": {
+        "externalSecrets": {
+          "type": "boolean",
+          "x-wardensec-source": "fixed",
+          "description": "Secrets from Secrets Manager through External Secrets (on by default)"
+        }
+      }
+    },
+    "footprint": {
+      "type": "object",
+      "x-wardensec-source": "fixed",
+      "description": "the install's size",
+      "additionalProperties": false,
+      "required": ["size"],
+      "properties": {
+        "size": {
+          "type": "string",
+          "enum": ["standard", "small"],
+          "x-wardensec-source": "output",
+          "description": "standard: two console and two egress replicas behind disruption budgets; small: one of each and no budgets"
+        }
+      }
+    },
+    "scan": {
+      "type": "object",
+      "x-wardensec-source": "fixed",
+      "description": "the scan run",
+      "additionalProperties": false,
+      "required": ["schedule", "suspended"],
+      "properties": {
+        "schedule": {
+          "type": "string",
+          "pattern": "^[0-9*/,-]+( [0-9*/,-]+){4}$",
+          "x-wardensec-source": "fixed",
+          "description": "the tick, UTC"
+        },
+        "suspended": {
+          "type": "boolean",
+          "x-wardensec-source": "fixed",
+          "description": "the scan CronJob is suspended"
+        }
+      }
+    },
+    "log": {
+      "type": "object",
+      "x-wardensec-source": "fixed",
+      "description": "the log run",
+      "additionalProperties": false,
+      "required": ["suspended"],
+      "properties": {
+        "suspended": {
+          "type": "boolean",
+          "x-wardensec-source": "fixed",
+          "description": "the log CronJob is suspended"
+        }
+      }
+    },
+    "configMaps": {
+      "type": "object",
+      "x-wardensec-source": "derived",
+      "description": "content-addressed, immutable ConfigMaps (3.13)",
+      "additionalProperties": false,
+      "required": ["config", "logConfig", "egressConfig"],
+      "properties": {
+        "config": {
+          "type": "object",
+          "x-wardensec-source": "derived",
+          "description": "config.yaml for the scan, the preview and the console",
+          "additionalProperties": false,
+          "required": ["sha16", "data"],
+          "properties": {
+            "sha16": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "x-wardensec-source": "derived",
+              "description": "first sixteen hex of SHA-256 over the canonical JSON of data"
+            },
+            "data": {
+              "type": "object",
+              "x-wardensec-source": "derived",
+              "description": "the ConfigMap's files",
+              "additionalProperties": false,
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9._-]{1,253}$"
+              },
+              "patternProperties": {
+                "^[A-Za-z0-9._-]{1,253}$": {
+                  "type": "string",
+                  "pattern": "^[\\t\\n -~]*$"
+                }
+              }
+            }
+          }
+        },
+        "logConfig": {
+          "type": "object",
+          "x-wardensec-source": "derived",
+          "description": "config.yaml for the log run",
+          "additionalProperties": false,
+          "required": ["sha16", "data"],
+          "properties": {
+            "sha16": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "x-wardensec-source": "derived",
+              "description": "first sixteen hex of SHA-256 over the canonical JSON of data"
+            },
+            "data": {
+              "type": "object",
+              "x-wardensec-source": "derived",
+              "description": "the ConfigMap's files",
+              "additionalProperties": false,
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9._-]{1,253}$"
+              },
+              "patternProperties": {
+                "^[A-Za-z0-9._-]{1,253}$": {
+                  "type": "string",
+                  "pattern": "^[\\t\\n -~]*$"
+                }
+              }
+            }
+          }
+        },
+        "egressConfig": {
+          "type": "object",
+          "x-wardensec-source": "derived",
+          "description": "the egress proxy's configuration",
+          "additionalProperties": false,
+          "required": ["sha16", "data"],
+          "properties": {
+            "sha16": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "x-wardensec-source": "derived",
+              "description": "first sixteen hex of SHA-256 over the canonical JSON of data"
+            },
+            "data": {
+              "type": "object",
+              "x-wardensec-source": "derived",
+              "description": "the ConfigMap's files",
+              "additionalProperties": false,
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9._-]{1,253}$"
+              },
+              "patternProperties": {
+                "^[A-Za-z0-9._-]{1,253}$": {
+                  "type": "string",
+                  "pattern": "^[\\t\\n -~]*$"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "x-wardensec-source": "release",
+      "description": "the verified release bundle",
+      "additionalProperties": false,
+      "required": ["sha16", "data"],
+      "properties": {
+        "sha16": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "x-wardensec-source": "derived",
+          "description": "first sixteen hex of SHA-256 over the canonical JSON of data"
+        },
+        "data": {
+          "type": "object",
+          "x-wardensec-source": "release",
+          "description": "release.txt, release.json, the root files and the signatures",
+          "additionalProperties": false,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9._-]{1,253}$"
+          },
+          "patternProperties": {
+            "^[A-Za-z0-9._-]{1,253}$": {
+              "type": "string",
+              "pattern": "^[\\t\\n -~]*$"
+            }
+          }
+        }
+      }
+    },
+    "genesis": {
+      "type": "object",
+      "x-wardensec-source": "derived",
+      "description": "what the console's browser genesis signs: the owner, the verified release and the keeper-parameter snapshot",
+      "additionalProperties": false,
+      "required": [
+        "founderEmail",
+        "releaseVersion",
+        "releaseSha256",
+        "releaseSeq",
+        "kernelSha256",
+        "installParams",
+        "acceptedGaps"
+      ],
+      "properties": {
+        "founderEmail": {
+          "type": "string",
+          "pattern": "^[^\\s@<>\"A-Z]{1,64}@[a-z0-9.-]{1,253}\\.[a-z]{2,63}$",
+          "x-wardensec-source": "derived",
+          "description": "the keeper choice OwnerEmail, lower-cased: who may found the install"
+        },
+        "releaseVersion": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}(-[a-z0-9.]{1,32})?$",
+          "x-wardensec-source": "derived",
+          "description": "the verified release's name, without its v"
+        },
+        "releaseSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "x-wardensec-source": "release",
+          "description": "the SHA-256 of the verified release.txt"
+        },
+        "releaseSeq": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,8}$",
+          "x-wardensec-source": "derived",
+          "description": "the verified release's sequence number"
+        },
+        "kernelSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "x-wardensec-source": "release",
+          "description": "release.txt's hash of authority-kernel.js"
+        },
+        "installParams": {
+          "type": "string",
+          "pattern": "^\\[[ -~]*\\]$",
+          "x-wardensec-source": "derived",
+          "description": "the keeper parameters the gate planned, as JSON [{stack,name,value_sha256,shown}]"
+        },
+        "acceptedGaps": {
+          "type": "string",
+          "pattern": "^(|[A-Z][A-Z0-9_]+(,[A-Z][A-Z0-9_]+)*)$",
+          "x-wardensec-source": "fixed",
+          "description": "the gaps accepted at install, comma-separated; empty when none"
+        }
+      }
+    },
+    "admission": {
+      "type": "object",
+      "x-wardensec-source": "derived",
+      "description": "gate-computed admission inputs (3.15)",
+      "additionalProperties": false,
+      "required": ["allowedImageRefsBySa", "shapes"],
+      "properties": {
+        "allowedImageRefsBySa": {
+          "type": "object",
+          "x-wardensec-source": "derived",
+          "description": "the images policy's per-ServiceAccount references",
+          "additionalProperties": false,
+          "required": ["wardensec", "wardensec-console", "wardensec-egress"],
+          "properties": {
+            "wardensec": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+              },
+              "x-wardensec-source": "derived",
+              "description": "references admitted for wardensec"
+            },
+            "wardensec-console": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+              },
+              "x-wardensec-source": "derived",
+              "description": "references admitted for wardensec-console"
+            },
+            "wardensec-egress": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+              },
+              "x-wardensec-source": "derived",
+              "description": "references admitted for wardensec-egress"
+            }
+          }
+        },
+        "shapes": {
+          "type": "object",
+          "x-wardensec-source": "derived",
+          "description": "the whole container shape per workload, canonical JSON, from the gate's render (K10)",
+          "additionalProperties": false,
+          "propertyNames": {
+            "pattern": "^[a-z0-9-]{1,63}$"
+          },
+          "patternProperties": {
+            "^[a-z0-9-]{1,63}$": {
+              "type": "string",
+              "pattern": "^[ -~]*$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

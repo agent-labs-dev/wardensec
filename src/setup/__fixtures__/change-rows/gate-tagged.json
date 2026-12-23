@@ -1,0 +1,960 @@
+{
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "BellOnRecord",
+        "PhysicalResourceId": "wardensec-gate-bell",
+        "ResourceType": "AWS::Events::Rule",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "BellScheduleGroup",
+        "PhysicalResourceId": "wardensec-gate-bell",
+        "ResourceType": "AWS::Scheduler::ScheduleGroup",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "BellSchedule",
+        "PhysicalResourceId": "wardensec-gate-reconcile",
+        "ResourceType": "AWS::Scheduler::Schedule",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Target",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "SchedulerRole.Arn"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateAlias",
+        "PhysicalResourceId": "arn:aws:lambda:us-east-1:111122223333:function:wardensec-gate:live",
+        "ResourceType": "AWS::Lambda::Alias",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "FunctionVersion",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "GateVersion.Version"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateBaseAdminPendingAlarm",
+        "PhysicalResourceId": "wardensec-gate-base-admin-pending",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateBellRefusingAlarm",
+        "PhysicalResourceId": "wardensec-gate-bell-refusing",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateBellRuleFailedAlarm",
+        "PhysicalResourceId": "wardensec-gate-bell-rule-failing",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateBellSilentAlarm",
+        "PhysicalResourceId": "wardensec-gate-bell-silent",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateBellTargetErrorsAlarm",
+        "PhysicalResourceId": "wardensec-gate-bell-failing",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateBootstrapNarrowedAlarm",
+        "PhysicalResourceId": "wardensec-gate-bootstrap-narrowed",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateClusterRecordRefusedAlarm",
+        "PhysicalResourceId": "wardensec-gate-cluster-record-refused",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateDeployWindowStaleAlarm",
+        "PhysicalResourceId": "wardensec-gate-deploy-window-stale",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateDriftAlarm",
+        "PhysicalResourceId": "wardensec-gate-drift",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateFoldFailedAlarm",
+        "PhysicalResourceId": "wardensec-gate-fold-failed",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateFunction",
+        "PhysicalResourceId": "wardensec-gate",
+        "ResourceType": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "AuthorityBucket"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Role",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "GateRole.Arn"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateHeadErrorsAlarm",
+        "PhysicalResourceId": "wardensec-gate-head-errors",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateHeadUninvokedAlarm",
+        "PhysicalResourceId": "wardensec-gate-head-uninvoked",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateInvokedByBell",
+        "PhysicalResourceId": "wardensec-gate-GateInvokedByBell-gqY4BxAxbGJ9",
+        "ResourceType": "AWS::Lambda::Permission",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateInvokedByInstaller",
+        "PhysicalResourceId": "wardensec-gate-GateInvokedByInstaller-DNzgISVCqPHK",
+        "ResourceType": "AWS::Lambda::Permission",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateInvokedBySchedule",
+        "PhysicalResourceId": "wardensec-gate-GateInvokedBySchedule-w0qWIt4AL1pM",
+        "ResourceType": "AWS::Lambda::Permission",
+        "Replacement": "Conditional",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Principal",
+              "RequiresRecreation": "Always"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "SchedulerRole.Arn"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateLogGroup",
+        "PhysicalResourceId": "/wardensec/gate",
+        "ResourceType": "AWS::Logs::LogGroup",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateMeasurementAccess",
+        "PhysicalResourceId": "arn:aws:iam::111122223333:policy/Wardensec-Gate-Measure",
+        "ResourceType": "AWS::IAM::ManagedPolicy",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateReconcileDriftAlarm",
+        "PhysicalResourceId": "wardensec-gate-reconcile-drift",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateRegionalAuditPolicy",
+        "PhysicalResourceId": "arn:aws:iam::111122223333:policy/Wardensec-Gate-RegionalAudit",
+        "ResourceType": "AWS::IAM::ManagedPolicy",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateRole",
+        "PhysicalResourceId": "Wardensec-Gate",
+        "ResourceType": "AWS::IAM::Role",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateSweepRefusingAlarm",
+        "PhysicalResourceId": "wardensec-gate-sweep-refusing",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateSweepSilentAlarm",
+        "PhysicalResourceId": "wardensec-gate-sweep-silent",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateSweepTargetErrorsAlarm",
+        "PhysicalResourceId": "wardensec-gate-sweep-failing",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateVersion",
+        "PhysicalResourceId": "arn:aws:lambda:us-east-1:111122223333:function:wardensec-gate:4",
+        "ResourceType": "AWS::Lambda::Version",
+        "Replacement": "True",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Always"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "AuthorityBucket"
+          },
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Always"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "PagerSubscription",
+        "PhysicalResourceId": "arn:aws:sns:us-east-1:111122223333:wardensec-pager:1e151793-cfdc-4e44-b2ce-750eab810912",
+        "ResourceType": "AWS::SNS::Subscription",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "PagerTopicPolicy",
+        "PhysicalResourceId": "arn:aws:sns:us-east-1:111122223333:wardensec-pager",
+        "ResourceType": "AWS::SNS::TopicPolicy",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "PagerTopic",
+        "PhysicalResourceId": "arn:aws:sns:us-east-1:111122223333:wardensec-pager",
+        "ResourceType": "AWS::SNS::Topic",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "RetireAlias",
+        "PhysicalResourceId": "arn:aws:lambda:us-east-1:111122223333:function:wardensec-gate-retire:live",
+        "ResourceType": "AWS::Lambda::Alias",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "FunctionVersion",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "RetireVersion.Version"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "RetireFunction",
+        "PhysicalResourceId": "wardensec-gate-retire",
+        "ResourceType": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Role",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "RetireRole.Arn"
+          },
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "AuthorityBucket"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Environment",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "RetireRole",
+        "PhysicalResourceId": "Wardensec-Gate-Retire",
+        "ResourceType": "AWS::IAM::Role",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "RetireVersion",
+        "PhysicalResourceId": "arn:aws:lambda:us-east-1:111122223333:function:wardensec-gate-retire:4",
+        "ResourceType": "AWS::Lambda::Version",
+        "Replacement": "True",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Always"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "AuthorityBucket"
+          },
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Description",
+              "RequiresRecreation": "Always"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SchedulerRole",
+        "PhysicalResourceId": "Wardensec-Gate-Scheduler",
+        "ResourceType": "AWS::IAM::Role",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SweepScheduleGroup",
+        "PhysicalResourceId": "wardensec-gate",
+        "ResourceType": "AWS::Scheduler::ScheduleGroup",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "SweepSchedule",
+        "PhysicalResourceId": "wardensec-gate-sweep",
+        "ResourceType": "AWS::Scheduler::Schedule",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "Target",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "SchedulerRole.Arn"
+          }
+        ]
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "UninstallAlias",
+        "PhysicalResourceId": "arn:aws:lambda:us-east-1:111122223333:function:wardensec-gate-retire:uninstall",
+        "ResourceType": "AWS::Lambda::Alias",
+        "Replacement": "False",
+        "Scope": ["Properties", "Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static"
+          },
+          {
+            "Target": {
+              "Attribute": "Properties",
+              "Name": "FunctionVersion",
+              "RequiresRecreation": "Never"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ResourceAttribute",
+            "CausingEntity": "RetireVersion.Version"
+          }
+        ]
+      }
+    }
+  ]
+}

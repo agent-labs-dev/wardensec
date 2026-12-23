@@ -1,0 +1,19 @@
+{
+  // Type-checks the whole program (sources, co-located tests, test/, tools/, fixtures) without emitting.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": [
+    "src",
+    "test",
+    "tools",
+    "launcher",
+    "infra",
+    "fixtures/**/*.ts",
+    "vitest.config.ts",
+    "vitest.wall-time.config.ts"
+  ],
+  "exclude": []
+}

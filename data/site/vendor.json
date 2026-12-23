@@ -1,0 +1,116 @@
+{
+  "security_contact": "security@wardensec.ai",
+  "support_contact": "support@wardensec.ai",
+  "in_scope": [
+    "Warden releases and container images",
+    "CLI and launcher",
+    "Setup installer and CloudFormation templates",
+    "Console",
+    "Install service (gate)",
+    "Deployment applier",
+    "Advisory feed",
+    "Public trust record",
+    "wardensec npm package"
+  ],
+  "outside_review": {
+    "completed": false,
+    "statement": "No third-party penetration test, external security audit, or SOC 2 attestation has been completed yet, and there is no paid bug bounty program. Each release publishes reproducible build proofs, signed provenance, an SBOM, and offline verification artifacts so buyers can audit shipped artifacts directly."
+  },
+  "post_quantum": {
+    "console_alb_ssl_policy": "ELBSecurityPolicy-TLS13-1-3-PQ-2025-09",
+    "signing_key_classes": {
+      "root": {
+        "algorithm": "Ed25519 + ML-DSA (parameter 87)",
+        "format": "ssh-ed25519 and ML-DSA (parameter 87) companion",
+        "target": "Ed25519 + ML-DSA (parameter 87)"
+      },
+      "release": {
+        "algorithm": "Ed25519 + ML-DSA (parameter 87)",
+        "format": "ssh-ed25519 and ML-DSA (parameter 87) companion",
+        "target": "Ed25519 + ML-DSA (parameter 87)"
+      },
+      "feed": {
+        "algorithm": "ECDSA P-256",
+        "format": "SPKI DER",
+        "target": "ECDSA P-256"
+      },
+      "licence": {
+        "algorithm": "Ed25519 (WDL1), Ed25519 + ML-DSA (parameter 87) (WDL2)",
+        "format": "WDL1 or WDL2",
+        "target": "WDL2"
+      },
+      "webhook": {
+        "algorithm": "ECDSA P-256",
+        "format": "SHA-256 DER",
+        "target": "ECDSA P-256"
+      }
+    },
+    "migration_plan": "Root, release and index signatures require Ed25519 + ML-DSA (parameter 87) on the hybrid chain. WDL1 licences use Ed25519. The WDL2 envelope adds an ML-DSA (parameter 87) signature over the payload, classical signature and issuer key ID. Advisory feed heads and manifests require a separate quorum of feed keys (ECDSA P-256 in the shipped root). The verifier also supports Ed25519 and requires any ML-DSA (parameter 87) companions the root specifies. Webhook courier keys use ECDSA P-256 with SHA-256. The console load balancer supports hybrid post-quantum TLS."
+  },
+  "release_custody": {
+    "launcher_label_phrase": "self-reported custody label",
+    "statement": "Release roots declare per-key custody labels. The launcher checks that counted signatures meet the distinct-label requirement when the root requires it and describes each label as a self-reported custody label."
+  },
+  "open_core": {
+    "licence_check_model": "In self-built binaries, entitlementsOf and licenseAdmits (src/authority/kernel/licstate.ts) serve as an honesty check rather than DRM or obfuscation. Commercial licensing is governed by commercial terms and relies on what is outside the source tree: vendor-signed official releases under the vendor release root, signed advisory feed updates, issued offline licence files, and support. Watch never depends on a licence file.",
+    "release_history_invariant": "The publication plan calls for a root-signed private-to-public commit mapping in the trust record for every previously published release.",
+    "decoy_naming_model": "Decoy detection does not depend on secrecy of src/install/embers.ts or its forbidden-word filter. Decoy names are composed randomly from the target account's own existing IAM user, role, and secret naming tokens (with no fixed public decoy list), operators may also register arbitrary hand-named resources, and detection rests on watching salted hashes of registered resources that no legitimate workload uses."
+  },
+  "decisions": {
+    "ack_window": {
+      "kind": "not_offered",
+      "text": "We read every report. There is no guaranteed acknowledgement time."
+    },
+    "safe_harbor_statement": {
+      "kind": "not_offered",
+      "text": "We do not offer a safe harbor."
+    },
+    "security_encryption_key": {
+      "kind": "not_offered",
+      "text": "We have no published encryption key for vulnerability reports."
+    },
+    "subprocessors_list": "List subprocessors by category on the website, including the database category.",
+    "transactional_mail_parity": "Generate one list from the website’s active mail templates for both the privacy and subprocessor pages.",
+    "open_core_repo_publication": "Publish a fresh one-commit core repository at the open-core publication step.",
+    "terms_redistribution_alignment": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial. The current terms govern use and redistribution of the releases we publish.",
+    "github_org_domain_verification": {
+      "kind": "not_stated"
+    },
+    "trust_record_independent_confirmations": "Compare the release and installer with the independent trust record",
+    "root_key_custody_statement": "Release roots declare per-key custody labels. The launcher checks that counted signatures meet the distinct-label requirement when the root requires it and describes each label as a self-reported custody label.",
+    "dpa_breach_notice_hours": {
+      "kind": "not_offered",
+      "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+    },
+    "dpa_transfer_mechanism": {
+      "kind": "not_offered",
+      "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+    },
+    "dpa_audit_clause": {
+      "kind": "not_offered",
+      "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+    },
+    "dpa_account_data_role": {
+      "kind": "not_offered",
+      "text": "Agent Labs Inc. does not offer a data processing addendum during early access."
+    },
+    "governing_law_and_venue": "California law governs these terms. The courts located in California are the venue for disputes.",
+    "dispute_process": {
+      "kind": "not_stated"
+    },
+    "legal_version_history_policy": "Keep dated previous versions of each legal page with a one-line summary and send material-change notices to account holders. Publish only the history and mail that the website actually provides.",
+    "prior_consent_governing_version": "The site stores the consent text and version shown with each early-access request.",
+    "terms_unlicensed_watch_grant": "During early access you may run Watch without a license file, in AWS accounts you own or are authorized to protect, under these terms. Defend needs a license file.",
+    "defend_post_early_access_pricing_or_notice_days": {
+      "kind": "not_stated",
+      "text": "Defend is free during early access. There is no post-early-access price or notice period to announce."
+    },
+    "about_company_link_and_address": "Warden is published by Agent Labs Inc., 2 Marina Blvd, San Francisco, CA 94123, USA.",
+    "about_accountable_people_and_roles": "Use the security contact for vulnerability reports and the support contact for general questions.",
+    "source_availability_statement": "The Warden core source is published at https://github.com/agent-labs-dev/wardensec under FSL-1.1-ALv2; Defend commercial source is licensed under LicenseRef-Warden-Commercial.",
+    "open_core_spdx_identifier": "FSL-1.1-ALv2",
+    "commercial_directory_licence": "Defend in ee/ and all other paths classified as Defend in tools/open-core.json are covered by LICENSE-EE (LicenseRef-Warden-Commercial).",
+    "release_history_mode": "The publication plan calls for a root-signed private-to-public commit mapping in the trust record for every previously published release."
+  },
+  "pending_owner_keys": []
+}

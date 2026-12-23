@@ -1,0 +1,33 @@
+{
+  "id": "T4-console-door",
+  "version": 1,
+  "title": "Console door on another user",
+  "sentence": "When a caller that set no password or MFA device in 30 days, and also calls from a network it never used or as a person without MFA, sets one on another user: quarantine that user if that same caller made it in the last 15 minutes, otherwise stop the caller: deactivate its access key, or attach Warden's deny policy to its role.",
+  "trigger": {
+    "events": [
+      { "source": "iam.amazonaws.com", "name": "CreateLoginProfile" },
+      { "source": "iam.amazonaws.com", "name": "UpdateLoginProfile" },
+      { "source": "iam.amazonaws.com", "name": "EnableMFADevice" }
+    ],
+    "clause": "door_on_another_user",
+    "creator": "unusual",
+    "unusual": { "history": "door", "signals": ["new_network", "human_without_mfa"], "min": 1 }
+  },
+  "bind": {
+    "targets": [
+      { "binder": "event.named_user", "action": "aws.iam.user.quarantine" },
+      { "binder": "caller.access_key", "action": "aws.iam.access_key.deactivate" },
+      { "binder": "caller.role", "action": "aws.iam.role.fence" }
+    ],
+    "origin_max": "listed",
+    "fresh_s": 900
+  },
+  "ceilings": {
+    "per_hour": 6,
+    "per_activation": 3,
+    "live": 6,
+    "box_s": 14400,
+    "rehearsal_min_s": 86400,
+    "class_min": "critical"
+  }
+}

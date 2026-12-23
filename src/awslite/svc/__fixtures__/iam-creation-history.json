@@ -1,0 +1,12 @@
+{
+  "Events": [
+    {
+      "EventId": "00000000-0000-4000-8000-000000000001",
+      "EventName": "CreateUser",
+      "ReadOnly": "false",
+      "EventTime": 1793491200,
+      "EventSource": "iam.amazonaws.com",
+      "CloudTrailEvent": "{\"eventVersion\":\"1.09\",\"userIdentity\":{\"type\":\"AssumedRole\",\"arn\":\"arn:aws:sts::000000000000:assumed-role/example/session\",\"sessionContext\":{\"sessionIssuer\":{\"type\":\"Role\",\"arn\":\"arn:aws:iam::000000000000:role/example\"}}},\"eventTime\":\"2026-11-01T00:00:00Z\",\"eventSource\":\"iam.amazonaws.com\",\"eventName\":\"CreateUser\",\"awsRegion\":\"us-east-1\",\"sourceIPAddress\":\"192.0.2.1\",\"requestParameters\":{\"userName\":\"sample\"},\"responseElements\":{\"user\":{\"userName\":\"sample\"}},\"eventID\":\"00000000-0000-4000-8000-000000000001\",\"readOnly\":false,\"eventType\":\"AwsApiCall\",\"managementEvent\":true,\"recipientAccountId\":\"000000000000\",\"eventCategory\":\"Management\"}"
+    }
+  ]
+}

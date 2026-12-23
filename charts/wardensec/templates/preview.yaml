@@ -1,0 +1,55 @@
+# The preview worker serves queued requests with its own resource limits and no inbound network.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wardensec-preview
+  namespace: wardensec
+  labels: {app: wardensec-preview, app.kubernetes.io/name: wardensec-preview, app.kubernetes.io/instance: wardensec, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  replicas: {{ if .Values.scan.suspended }}0{{ else }}1{{ end }}
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: wardensec-preview}}
+  template:
+    metadata: {labels: {app: wardensec-preview, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}}
+    spec:
+      serviceAccountName: wardensec
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      terminationGracePeriodSeconds: 60
+      nodeSelector: {node-group: {{ .Values.nodes.group | quote }}}
+      tolerations: [{key: dedicated, value: {{ .Values.nodes.group | quote }}, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: container
+          image: {{ .Values.image.ref | quote }}
+          args: ["--permission", "--allow-fs-read=/app", "--allow-fs-read=/var/run/secrets", "--allow-fs-read=/etc/wardensec", "--allow-fs-read=/tmp", "--allow-fs-write=/tmp",
+                 "--disallow-code-generation-from-strings", "--use-env-proxy", "--max-old-space-size=320", "/app/dist/main.js", "preview", "--watch"]
+          env:
+            - {name: HTTPS_PROXY, value: "http://wardensec-egress.wardensec.svc.cluster.local:3128"}
+            - {name: NO_PROXY, value: {{ .Values.network.noProxy | quote }}}
+            - {name: AWS_REGION, value: {{ .Values.aws.region | quote }}}
+            - {name: WARDEN_CONFIG, value: "/etc/wardensec/config.yaml"}
+          resources: {requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi}, limits: {cpu: "1", memory: 512Mi, ephemeral-storage: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, privileged: false, capabilities: {drop: [ALL]}, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          volumeMounts:
+            - {name: sa-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: secrets, mountPath: /var/run/secrets/wardensec, readOnly: true}
+            - {name: config, mountPath: /etc/wardensec, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: sa-token
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+        - name: secrets
+          secret: {secretName: wardensec-secrets, defaultMode: 288}
+        - name: config
+          configMap: {name: wardensec-config-{{ .Values.configMaps.config.sha16 }}}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}

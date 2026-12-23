@@ -1,0 +1,28 @@
+{
+  "name": "freshness: stored more than five minutes before it was created",
+  "idea": "A body dated ahead to stretch its life.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "last_modified": "2026-10-09T11:55:59Z"
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 4,
+    "why": "future"
+  }
+}

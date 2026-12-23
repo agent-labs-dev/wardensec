@@ -1,0 +1,359 @@
+{
+  "name": "an internet-facing Ingress with no TLS block; the internal one and the TLS one are silent",
+  "rule_id": "V-014b",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "event_window": {
+        "from": "2026-09-07T05:00:00.000Z",
+        "to": "2026-09-08T06:00:00.000Z"
+      }
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/Gj7DmbK5NR9z",
+        "ahash": "1ba6b51fc348c5cdc5a4e103fea157f397affa895b5b51781df22d3952e1469b",
+        "vhash": "bd055b8c4b29b1b29c99f300a86c745ad5b8ab4b8bdbb7e7f9180c28ac79f077",
+        "kind": "k8s.ingress",
+        "source": {
+          "api": "k8s:ingresses",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "8831fa81d7493c744f6c2b49a0bd4f14609359d9d534fa923296b5849fe51d38",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Ingress",
+          "stable_id_h": "fa4542161ab4f5e3ca69f79065830ef8",
+          "handle": "res-8"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "tls": false,
+          "tls_hosts_count": 0,
+          "rules_count": 1,
+          "paths_count": 1,
+          "has_default_backend": false,
+          "wildcard_host": false,
+          "path_types": [
+            "Prefix"
+          ],
+          "alb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.hosts[0]": "STR#0301",
+          "material.name": "STR#0302"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/73LEBPsqWF1x",
+        "ahash": "3150814edc02f3e867a33919b564af6747fdb54f9d1e94f4b18b958689a1456a",
+        "vhash": "2c08828a54437e6fa2d14bf624a50e06df6d4b0cf13788540d8acf73d118867a",
+        "kind": "k8s.ingress",
+        "source": {
+          "api": "k8s:ingresses",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "69b166c6e070549958dfa48c47db6bb044908895f855f471ea2756995a101d0b",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Ingress",
+          "stable_id_h": "a60ea4d5b3243b715e8e95019f2ff1c1",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "tls": false,
+          "tls_hosts_count": 0,
+          "rules_count": 1,
+          "paths_count": 1,
+          "has_default_backend": false,
+          "wildcard_host": false,
+          "path_types": [
+            "Prefix"
+          ],
+          "alb_scheme": "internal",
+          "is_self": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.hosts[0]": "STR#0301",
+          "material.name": "STR#0302"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DfbVJXgmKHHC",
+        "ahash": "df4e2fd9524fbbf087540fb5c0c85eb6c056e80de179decf76779c043f91e524",
+        "vhash": "b715b14ef4276d8abff4d3ac8d709e7fa7c6ed76571fe6eabd4cdb60d2b74a5f",
+        "kind": "k8s.ingress",
+        "source": {
+          "api": "k8s:ingresses",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "e187cd2ee13117c2a5320c5b524f3b466001385de4ecaca1c9acba5a78e010a6",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Ingress",
+          "stable_id_h": "9ac6c1d0efe94544ea6d12dda191eec7",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "tls": true,
+          "tls_hosts_count": 1,
+          "rules_count": 1,
+          "paths_count": 1,
+          "has_default_backend": false,
+          "wildcard_host": false,
+          "path_types": [
+            "Prefix"
+          ],
+          "alb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.hosts[0]": "STR#0301",
+          "material.name": "STR#0302"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 1,
+    "severities": {
+      "*": "medium"
+    },
+    "titles": [
+      "Internet-facing ingress without TLS"
+    ],
+    "facts": [
+      {
+        "internet_facing": true,
+        "tls": false
+      }
+    ]
+  }
+}

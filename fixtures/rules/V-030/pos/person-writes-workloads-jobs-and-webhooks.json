@@ -1,0 +1,401 @@
+{
+  "name": "a person creates a Deployment and a CronJob and patches a validating webhook configuration",
+  "rule_id": "V-030",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "admission_managers_h": [
+        "d507ba5598016d91d14938eb522c63ce"
+      ]
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/6Avy65QokvHX",
+        "ahash": "d0e386698659bc4946d079cad402b8e703b6ddc27275cf6c3be40a1552214018",
+        "vhash": "ec82f51b2d6b233cf8d6dd5a360a3d7a426c2719ec320091b14c0304b5cf9b1d",
+        "kind": "eksaudit.workload_write",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "2310b6148e949f84bd4e14b237a0964872aae9589b3ba8c99c841667d0d530b9",
+          "request": {
+            "query": "workload_write",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditWorkloadWrite",
+          "stable_id_h": "f5a8c7bbe74ef2b5ae324a681f623219",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "fdeb7700679bdd56b42cb8be627d354c",
+          "identity": "iam_mapped",
+          "verb": "create",
+          "resource": "deployments",
+          "namespace_h": "ed266cab2ac19adf16d9ac4868393ce1",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 4,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/9FTCiZgTKdqX",
+        "ahash": "afb905982f9ae2363eca973869729895acfac6f3fe3d856eef082878e73ce6ab",
+        "vhash": "73b7f25a6e0d64b5129ad8bea6f7197cc0be0542593e7c688d6da6ad6e8925e0",
+        "kind": "eksaudit.workload_write",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "7d864ffc7a45e67c9a7f2b4cf77674fdcfc1576ebeee07d43645260c667a5dcc",
+          "request": {
+            "query": "workload_write",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditWorkloadWrite",
+          "stable_id_h": "fa441dbfae92c6bbd0adbdbc8e120a51",
+          "handle": "res-2"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "fdeb7700679bdd56b42cb8be627d354c",
+          "identity": "iam_mapped",
+          "verb": "create",
+          "resource": "cronjobs",
+          "namespace_h": "ed266cab2ac19adf16d9ac4868393ce1",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/FsDdYD3QNPXM",
+        "ahash": "ba9a52fd33c84659ae35ea3a9b00b07a9d7149fe2adac83a2d4a5801da73c8c7",
+        "vhash": "b6b3c390438e191dd31e63db525d2ad308618701c81290d3f5f8a0b84e7172f1",
+        "kind": "eksaudit.workload_write",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "5ea028c2f29f3a127f9d9c3da6a40494b15a9880c5a510a57435316bc79d28a3",
+          "request": {
+            "query": "workload_write",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditWorkloadWrite",
+          "stable_id_h": "405b3dfe4e56793b12f5acc6ce85fd81",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "fdeb7700679bdd56b42cb8be627d354c",
+          "identity": "iam_mapped",
+          "verb": "patch",
+          "resource": "validatingwebhookconfigurations",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "code=WORKLOAD_OUTSIDE_GITOPS": "medium",
+      "code=CRONJOB_OUTSIDE_GITOPS": "high",
+      "code=WEBHOOK_OUTSIDE_GITOPS": "high"
+    },
+    "titles": [
+      "Workload written outside the GitOps identity",
+      "Scheduled job written outside the GitOps identity",
+      "Admission webhook written outside the GitOps identity"
+    ],
+    "facts": [
+      {
+        "code": "WORKLOAD_OUTSIDE_GITOPS",
+        "identity": "iam_mapped",
+        "requests": 4,
+        "daemonset": false
+      },
+      {
+        "code": "CRONJOB_OUTSIDE_GITOPS",
+        "created": true
+      },
+      {
+        "code": "WEBHOOK_OUTSIDE_GITOPS",
+        "created": false
+      }
+    ]
+  }
+}

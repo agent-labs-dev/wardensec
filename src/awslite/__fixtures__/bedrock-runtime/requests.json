@@ -1,0 +1,42 @@
+{
+  "Converse, forced turn tool, cache points after the system prompt, the evidence and the tool": {
+    "method": "POST",
+    "host": "bedrock-runtime.eu-west-1.amazonaws.com",
+    "path": "/model/eu.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"inferenceConfig\":{\"maxTokens\":1500,\"temperature\":0},\"messages\":[{\"role\":\"user\",\"content\":[{\"text\":\"Evidence: F-1 AccessKeyCreated by H-7.\"},{\"cachePoint\":{\"type\":\"default\"}},{\"text\":\"Give the turn.\"}]}],\"system\":[{\"text\":\"You triage one finding. Static instructions.\"},{\"cachePoint\":{\"type\":\"default\"}}],\"toolConfig\":{\"tools\":[{\"toolSpec\":{\"name\":\"turn\",\"description\":\"Give this turn as one JSON object that matches the input schema.\",\"inputSchema\":{\"json\":{\"type\":\"object\",\"required\":[\"verdict\"],\"additionalProperties\":false,\"properties\":{\"verdict\":{\"type\":\"string\",\"enum\":[\"open\",\"benign\",\"refuted\"]}}}}}},{\"cachePoint\":{\"type\":\"default\"}}],\"toolChoice\":{\"tool\":{\"name\":\"turn\"}}}}",
+    "extra": {}
+  },
+  "Converse, a follow-up: the earlier turn as a tool use and the code's answer as its result": {
+    "method": "POST",
+    "host": "bedrock-runtime.eu-west-1.amazonaws.com",
+    "path": "/model/eu.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"inferenceConfig\":{\"maxTokens\":1500,\"temperature\":0},\"messages\":[{\"role\":\"user\",\"content\":[{\"text\":\"Evidence: F-1 AccessKeyCreated by H-7.\"},{\"cachePoint\":{\"type\":\"default\"}},{\"text\":\"Give the turn.\"}]},{\"role\":\"assistant\",\"content\":[{\"toolUse\":{\"toolUseId\":\"tooluse_1\",\"name\":\"turn\",\"input\":{\"verdict\":\"open\",\"reads\":[\"R-2\"]}}}]},{\"role\":\"user\",\"content\":[{\"toolResult\":{\"toolUseId\":\"tooluse_1\",\"content\":[{\"text\":\"R-2: 3 rows.\"}]}}]}],\"system\":[{\"text\":\"You triage one finding. Static instructions.\"},{\"cachePoint\":{\"type\":\"default\"}}],\"toolConfig\":{\"tools\":[{\"toolSpec\":{\"name\":\"turn\",\"description\":\"Give this turn as one JSON object that matches the input schema.\",\"inputSchema\":{\"json\":{\"type\":\"object\",\"required\":[\"verdict\"],\"additionalProperties\":false,\"properties\":{\"verdict\":{\"type\":\"string\",\"enum\":[\"open\",\"benign\",\"refuted\"]}}}}}}],\"toolChoice\":{\"tool\":{\"name\":\"turn\"}}}}",
+    "extra": {}
+  },
+  "Converse in text mode: the schema first in the system prompt, no tool, turns as text": {
+    "method": "POST",
+    "host": "bedrock-runtime.eu-west-1.amazonaws.com",
+    "path": "/model/openai.gpt-oss-120b-1%3A0/converse",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"inferenceConfig\":{\"maxTokens\":1200},\"messages\":[{\"role\":\"user\",\"content\":[{\"text\":\"S1. The key was rotated.\"}]},{\"role\":\"assistant\",\"content\":[{\"text\":\"{\\\"verdict\\\":\\\"open\\\"}\"}]},{\"role\":\"user\",\"content\":[{\"text\":\"Name the sentence.\"}]}],\"system\":[{\"text\":\"Answer with exactly one JSON object and nothing else: no prose, no code fence. It must match this JSON Schema:\\n{\\\"type\\\":\\\"object\\\",\\\"required\\\":[\\\"verdict\\\"],\\\"additionalProperties\\\":false,\\\"properties\\\":{\\\"verdict\\\":{\\\"type\\\":\\\"string\\\",\\\"enum\\\":[\\\"open\\\",\\\"benign\\\",\\\"refuted\\\"]}}}\"},{\"text\":\"You refute narrative sentences.\"}]}",
+    "extra": {}
+  },
+  "Converse on an inference profile ARN: the ARN is one path label": {
+    "method": "POST",
+    "host": "bedrock-runtime.eu-west-1.amazonaws.com",
+    "path": "/model/arn%3Aaws%3Abedrock%3Aeu-west-1%3A111122223333%3Ainference-profile%2Feu.anthropic.claude-haiku-4-5-20251001-v1%3A0/converse",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"inferenceConfig\":{\"maxTokens\":1500,\"temperature\":0},\"messages\":[{\"role\":\"user\",\"content\":[{\"text\":\"Evidence: F-1 AccessKeyCreated by H-7.\"},{\"cachePoint\":{\"type\":\"default\"}},{\"text\":\"Give the turn.\"}]}],\"system\":[{\"text\":\"You triage one finding. Static instructions.\"},{\"cachePoint\":{\"type\":\"default\"}}],\"toolConfig\":{\"tools\":[{\"toolSpec\":{\"name\":\"turn\",\"description\":\"Give this turn as one JSON object that matches the input schema.\",\"inputSchema\":{\"json\":{\"type\":\"object\",\"required\":[\"verdict\"],\"additionalProperties\":false,\"properties\":{\"verdict\":{\"type\":\"string\",\"enum\":[\"open\",\"benign\",\"refuted\"]}}}}}},{\"cachePoint\":{\"type\":\"default\"}}],\"toolChoice\":{\"tool\":{\"name\":\"turn\"}}}}",
+    "extra": {}
+  }
+}

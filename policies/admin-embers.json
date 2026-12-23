@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EmbersSampleCreateCheck",
+      "Effect": "Allow",
+      "Action": [
+        "iam:ListUsers",
+        "iam:ListRoles",
+        "secretsmanager:ListSecrets",
+        "iam:CreateUser",
+        "iam:CreateAccessKey",
+        "iam:CreateRole",
+        "secretsmanager:CreateSecret",
+        "iam:SimulatePrincipalPolicy"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Sid": "EmbersRecord",
+      "Effect": "Allow",
+      "Action": ["secretsmanager:PutSecretValue", "secretsmanager:DescribeSecret"],
+      "Resource": ["arn:aws:secretsmanager:*:*:secret:wardensec/*/embers-??????"]
+    },
+    {
+      "Sid": "WriteEncryptedEmbersRegistry",
+      "Effect": "Allow",
+      "Action": ["kms:GenerateDataKey", "kms:Decrypt"],
+      "Resource": ["arn:aws:kms:*:*:key/*"],
+      "Condition": {
+        "StringLike": {
+          "kms:ViaService": "secretsmanager.*.amazonaws.com",
+          "kms:EncryptionContext:SecretARN": "arn:aws:secretsmanager:*:*:secret:wardensec/*/embers-??????"
+        }
+      }
+    },
+    {
+      "Sid": "EmbersInstallId",
+      "Effect": "Allow",
+      "Action": ["cloudformation:DescribeStacks"],
+      "Resource": ["arn:aws:cloudformation:*:*:stack/wardensec-hub/*"]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "commitment": "4b9090714e984b2adfa369eb22ef0ec0e2dc6f053dd615bccc2bbaf076785538",
+  "intents": [
+    {
+      "v": 2,
+      "install_id": "abcd2345",
+      "account": "111122223333",
+      "region": "us-east-1",
+      "target": {
+        "kind": "stack",
+        "name": "wardensec-hub"
+      },
+      "release_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "template_sha256": "3a3e541b9b16f07c253fb9814071a7137a63a43438f3d485db88e5678d5dd575",
+      "parameters": {
+        "AdvisoriesCodeVersion": "next-version",
+        "ChecksCodeVersion": "next-version",
+        "InstallId": "abcd2345",
+        "ManagementAccount": "false",
+        "NotaryCodeVersion": "next-version"
+      },
+      "code": {},
+      "before_sha256": "dd74cf15d4c3903e478f8c6301c48d811c5b382c7b17c2b560daa88f5bcc0904",
+      "nonce": "a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a77375f85b77f1bcbbe4245ad23bf4244d"
+    }
+  ]
+}

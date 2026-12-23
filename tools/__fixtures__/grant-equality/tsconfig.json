@@ -1,0 +1,7 @@
+{
+  // A small program for tools/lambda-grants.test.ts: one entry that reaches AWS through the awslite clients.
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": { "rootDir": "../../..", "noEmit": true },
+  "include": ["src"],
+  "exclude": []
+}

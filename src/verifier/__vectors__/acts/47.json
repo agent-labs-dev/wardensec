@@ -1,0 +1,34 @@
+{
+  "name": "control: a solo critical drill skips the hold",
+  "idea": "Baseline: a drill changes nothing, so it does not wait.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical",
+    "set": [[["drill"], true]]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "a",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "passed"
+  }
+}

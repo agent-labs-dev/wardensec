@@ -1,0 +1,1380 @@
+{
+  "name": "the events collector FAILED: the rule is UNOBSERVED, never clean",
+  "rule_id": "V-026",
+  "kind": "empty",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "FAILED",
+        "pages": 1,
+        "next_token_exhausted": false,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1",
+        "reason": "AccessDenied"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1",
+        "eu-west-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "scoped_history": {
+      "123456789012|us-east-1": {
+        "fingerprint_key_id": "0123456789abcdef",
+        "warm_days": 10,
+        "daily": {
+          "2026-08-29": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-08-30": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-08-31": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-01": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-02": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-03": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-04": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-05": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-06": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-07": {
+            "principal_event": {
+              "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+              "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+            },
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {
+              "93cc49976450c1d841b66c62e4f1a227": 5
+            },
+            "instance_types": {
+              "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+            },
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|us-east-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          }
+        }
+      },
+      "123456789012|eu-west-1": {
+        "fingerprint_key_id": "0123456789abcdef",
+        "warm_days": 10,
+        "daily": {
+          "2026-08-29": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-08-30": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-08-31": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-01": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-02": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-03": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-04": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-05": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-06": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          },
+          "2026-09-07": {
+            "principal_event": {},
+            "key_signer": {},
+            "principal_regions": {},
+            "principal_secret_pairs": {},
+            "role_secret_pairs": {},
+            "ecr_puller": {},
+            "denied": {},
+            "first_seen": {},
+            "bedrock_principals": {},
+            "instance_types": {},
+            "write_scope": {},
+            "principal_net": {},
+            "login_failures": {},
+            "read_to": {},
+            "edge": {},
+            "drained": {
+              "123456789012|eu-west-1|compute": 1
+            },
+            "days_complete": {},
+            "principal_family": {},
+            "principal_ua": {},
+            "principal_how": {},
+            "principal_tier_use": {},
+            "k8s_principal_verb": {}
+          }
+        }
+      }
+    },
+    "aggregates": {
+      "fingerprint_key_id": "0123456789abcdef",
+      "warm_days": 10,
+      "daily": {
+        "2026-08-29": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-08-30": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-08-31": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-01": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-02": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-03": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-04": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-05": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-06": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        },
+        "2026-09-07": {
+          "principal_event": {
+            "93cc49976450c1d841b66c62e4f1a227|RunInstances": 2,
+            "93cc49976450c1d841b66c62e4f1a227|CreateTrainingJob": 1
+          },
+          "key_signer": {},
+          "principal_regions": {},
+          "principal_secret_pairs": {},
+          "role_secret_pairs": {},
+          "ecr_puller": {},
+          "denied": {},
+          "first_seen": {},
+          "bedrock_principals": {
+            "93cc49976450c1d841b66c62e4f1a227": 5
+          },
+          "instance_types": {
+            "93cc49976450c1d841b66c62e4f1a227|p4d.24xlarge|us-east-1": 2
+          },
+          "write_scope": {},
+          "principal_net": {},
+          "login_failures": {},
+          "read_to": {},
+          "edge": {},
+          "drained": {
+            "123456789012|us-east-1|compute": 1
+          },
+          "days_complete": {},
+          "principal_family": {},
+          "principal_ua": {},
+          "principal_how": {},
+          "principal_tier_use": {},
+          "k8s_principal_verb": {}
+        }
+      }
+    },
+    "events": [
+      {
+        "tid": "t/00000024-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "instanceType": "p4d.24xlarge"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000025-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "eu-west-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "instanceType": "g5.12xlarge"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000026-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "eu-west-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "instanceType": "g5.12xlarge"
+        },
+        "resources": [],
+        "error_code": "VcpuLimitExceeded"
+      },
+      {
+        "tid": "t/00000027-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RequestSpotFleet",
+        "read_only": false,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000028-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "93cc49976450c1d841b66c62e4f1a227",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "instanceType": "p4d.24xlarge"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000029-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "aa8d5296b0e0df4fc16936db6ff8b676",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "instanceType": "t3.micro"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000030-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "7b61240aaba3bb79d525523a66822d5c",
+          "handle": "user-7",
+          "type": "AWSService",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "instanceType": "g5.xlarge"
+        },
+        "resources": []
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0,
+    "unobserved": true
+  }
+}

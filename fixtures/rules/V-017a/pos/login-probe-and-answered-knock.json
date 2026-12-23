@@ -1,0 +1,427 @@
+{
+  "name": "failed sign-ins from an unknown address, then a success from the same address",
+  "rule_id": "V-017a",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "flowlogs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000001-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T02:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "signin.amazonaws.com",
+        "event_name": "ConsoleLogin",
+        "read_only": false,
+        "principal": {
+          "arn_h": "03ace0127349b12fa3186612940d85ed",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "1a17a4b9dec75a663e54e523037f05b0",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ConsoleLogin": "Failure",
+          "LoginFailure": "no_such_user",
+          "MFAUsed": "No"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000002-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T02:41:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "signin.amazonaws.com",
+        "event_name": "ConsoleLogin",
+        "read_only": false,
+        "principal": {
+          "arn_h": "03ace0127349b12fa3186612940d85ed",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "1a17a4b9dec75a663e54e523037f05b0",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ConsoleLogin": "Failure",
+          "LoginFailure": "no_such_user",
+          "MFAUsed": "No"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000003-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T02:50:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "signin.amazonaws.com",
+        "event_name": "ConsoleLogin",
+        "read_only": false,
+        "principal": {
+          "arn_h": "03ace0127349b12fa3186612940d85ed",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "1a17a4b9dec75a663e54e523037f05b0",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ConsoleLogin": "Failure",
+          "LoginFailure": "bad_credentials",
+          "MFAUsed": "No"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000004-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "signin.amazonaws.com",
+        "event_name": "ConsoleLogin",
+        "read_only": false,
+        "principal": {
+          "arn_h": "03ace0127349b12fa3186612940d85ed",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "0d567e03017b5f307d59f726263a2f65",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ConsoleLogin": "Failure",
+          "LoginFailure": "bad_credentials",
+          "MFAUsed": "No"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000005-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:00:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "signin.amazonaws.com",
+        "event_name": "ConsoleLogin",
+        "read_only": false,
+        "principal": {
+          "arn_h": "420568f589bc20e39cdb190b21ad1c59",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "1a17a4b9dec75a663e54e523037f05b0",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "ConsoleLogin": "Success",
+          "MFAUsed": "No"
+        },
+        "resources": []
+      }
+    ]
+  },
+  "expect": {
+    "findings": 2,
+    "severities": {
+      "attempts=3": "high",
+      "attempts=1": "low"
+    },
+    "facts": [
+      {
+        "code": "LOGIN_PROBE",
+        "attempts": 3,
+        "no_such_user": 2,
+        "bad_credentials": 1,
+        "later_success": true,
+        "principals": 1
+      },
+      {
+        "code": "LOGIN_PROBE",
+        "attempts": 1,
+        "no_such_user": 0,
+        "bad_credentials": 1,
+        "later_success": false
+      }
+    ],
+    "titles": [
+      "Console sign-in attempts from an unknown network"
+    ]
+  }
+}

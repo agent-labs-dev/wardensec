@@ -1,0 +1,27 @@
+{
+  // The production project: what `npm run build` emits into dist/ for the image and the release. It is the
+  // development project without comments and without source maps. The install proof sheet is test data, read by the
+  // probe-sheet test and by nothing the image runs, so it is not emitted.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "removeComments": true,
+    "sourceMap": false,
+    "inlineSourceMap": false,
+    "inlineSources": false,
+    "declarationMap": false
+  },
+  "include": ["src"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.typecheck.ts",
+    "src/**/__fixtures__/**",
+    "src/setup/**",
+    "src/testing/apiserver.ts",
+    "src/verifier/testing/session-gate.ts",
+    "src/replay/defend.ts",
+    "src/testing/verifier-world.ts",
+    "src/verifier/testing/requests.ts",
+    "src/install/checks/probes/**",
+    "src/install/checks/authority-probes.ts"
+  ]
+}

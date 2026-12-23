@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "baselines": {
+    "ecs": {
+      "this-account": {
+        "stepsMinutes": {
+          "A02": 15,
+          "A03": 1,
+          "A05e": 3,
+          "A06": 5,
+          "A06c": 2,
+          "A07": 2,
+          "A08": 1,
+          "A09": 1,
+          "A10": 5,
+          "A10b": 1,
+          "A11e": 3,
+          "A11e close": 1
+        },
+        "regionalForwardingMinutes": 0.125
+      }
+    },
+    "eks": {
+      "this-account": {
+        "stepsMinutes": {
+          "A02": 15,
+          "A03": 1,
+          "A05": 4,
+          "A06": 6,
+          "A06c": 2,
+          "A07": 2,
+          "A08": 1,
+          "A09": 1,
+          "A10": 5,
+          "A10b": 1,
+          "A11": 1,
+          "A11 close": 1
+        },
+        "regionalForwardingMinutes": 0.125
+      }
+    }
+  }
+}

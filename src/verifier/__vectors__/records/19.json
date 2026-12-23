@@ -1,0 +1,9 @@
+{
+  "name": "authority record: parsed as an act, refused at ctx",
+  "record": "authority_as_act",
+  "text": "{\"body\":{\"created\":\"2026-10-09T12:01:00Z\",\"ctx\":\"wardensec.authority.v2\",\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod\",\"kind\":\"defend.enable\",\"note\":\"Contain the role named by finding V-017.\",\"v\":1},\"sigs\":[{\"authenticator_data\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"client_data_json\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"credential_id\":\"qqqqqqqqqqqqqqqqqqqqqg\",\"kind\":\"webauthn\",\"signature\":\"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM\"}]}",
+  "expect": {
+    "ok": false,
+    "path": "request.body.ctx"
+  }
+}

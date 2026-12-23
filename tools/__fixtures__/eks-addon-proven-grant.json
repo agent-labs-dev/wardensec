@@ -1,0 +1,67 @@
+[
+  {
+    "Sid": "IdCreated1",
+    "Effect": "Allow",
+    "Resource": [
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:internet-gateway/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc-peering-connection/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:eks:*:${AWS::AccountId}:cluster/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*"
+      },
+      {
+        "Fn::Sub": "arn:aws:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/wardensec-*"
+      },
+      {
+        "Fn::Sub": "arn:aws:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-*"
+      }
+    ],
+    "Action": [
+      "ec2:AllocateAddress",
+      "ec2:CreateInternetGateway",
+      "ec2:CreateLaunchTemplate",
+      "ec2:CreateRouteTable",
+      "ec2:CreateSecurityGroup",
+      "ec2:CreateSubnet",
+      "ec2:CreateVpc",
+      "ec2:CreateVpcPeeringConnection",
+      "eks:CreateAddon",
+      "eks:CreateNodegroup",
+      "elasticloadbalancing:CreateLoadBalancer",
+      "elasticloadbalancing:CreateTargetGroup",
+      "wafv2:CreateIPSet",
+      "wafv2:TagResource"
+    ],
+    "Condition": {
+      "StringEquals": {
+        "aws:RequestTag/wardensec:install": {
+          "Fn::Sub": "${InstallId}"
+        }
+      }
+    }
+  }
+]

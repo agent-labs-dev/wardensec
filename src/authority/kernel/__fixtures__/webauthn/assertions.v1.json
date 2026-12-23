@@ -1,0 +1,382 @@
+{
+  "about": "Synthetic WebAuthn assertions for each key class.",
+  "cases": [
+    {
+      "name": "rs256 2048-bit device-bound key, counter rises",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTAx",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcFAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMERSRnlRb2dPRjBZaEFpb1ZKS0wwMUV0WTM5YkdaeGZRUDZKQXVra0RkMCIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "jJSg7EeSMm8KE7ePvAWpftgNSSbSSKUAy49T7Rp1dahdo0TM2HH5CXAG0lwQ6c8C7ZAHpKCq0FtXQEDoRcz-32mZpN_fy-M4cg6wm8P6fvdExD1L2O7LNQOjwYB2eKFs9g2tGq2uGcFDl9l9KcR_-Y_6ABQE0ZRmDWJbc4aZFFJ-46O7KgrhY6RBCFIxfV0WNAw-pOz5jaqGocE8hsuiSqGZO_RbtFKSqVDjKTID3ZqMIpIu4fwUbdyPCUH5v1S_scOTj1hkb2K9BJ40oS9OYvyGaXnmCoAZ8aJF7UxOdJaNNlXQfeG2Bc1vg531QseYy2UiNmmaHNE7uU3Zx81hgw"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T12:10:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T12:25:00Z\"}",
+        "last_modified_ms": 1791202260000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTAx",
+          "alg": -257,
+          "spki": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv7670wGrEXw233I8E81vsnYkMCHEAJjiXUcp5CsqzTFpS3atxI03G-bOvVwtyu0ekjdJaktNp9WplxX1t5IBE6jpinI_drNRJMt7psj_LvrSTUyQ-j1F7q-KiPMMujdi0qyY4OTJu-ikDE8y3GzykVpxEY5-_KQB-BrfOyMTe0mzXlt149-mhQhgrdkwCQ-Jf4spgMsOGuHA2v8eNusKLabDU0EWUNrSEG4ll3o8GNsTUejKRMjY9CcstYMyzcR2EqjEvsfe7nguwGgIkQmC0MLa5Ga7t1xnwFm4PYwijq1exEwYztFegOc7RNCQbsCQD7H8NqCCVQGTwkATCTf-YQIDAQAB",
+          "backup_eligible": false,
+          "key_class": "device_bound"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "outcome": "advanced",
+        "backed_up": false
+      }
+    },
+    {
+      "name": "rs256 3072-bit device-bound key, counter rises",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTAy",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcFAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidXl4d19SVlktcnlVM2hjY1NBeENIcjFsSjhQOE5QbnlJVl9acnpXUDdQRSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "sL05PAI0GKy0Ban__za786I47Ac1uuyOjedQdONNQx7TDZj4_F42gvZzmx3DxH_MJ9l1rjHFaiV5WE7Z68ReQFlbiSg_3K8zBSoLVw_KErnd_8h0vmEzHUJGZIllHId4rExyKrw3cPguwGxI4GlDD_gv4m9KvuLwBt6I3jUWpdCWaUEPrYX4vq4z4uxglNg6Z4oYLR_xfpEKrEHbR9jN5-XEEA8LS1xg1h7GTGBFFi9xiH8C4BhOtlVih0Ud5ubPNsx8RAbX0RcDgByzJnLkoBC_rEBKdtDGD3zg_-JbYfKU5r8WCZtImt_fSqrrt9Ol6m8eDnPOxnkwV7orRsCr1TfeeWoWcZ13LK2WRlok8jeZuYTaZ6wRqmwMaEwC3IylwwgiNExnJMluZkvPYxvHvmJfqKuQQwnGLl_LA6qupzlsnfSqzin-P5_hPDRgk9LcddTkvSpxIq7ChGCkhHV5q0aCGJhDg1AVaWagFhwzddm5Npzbb37iOV44YVgnf7et"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T12:20:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T12:35:00Z\"}",
+        "last_modified_ms": 1791202860000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTAy",
+          "alg": -257,
+          "spki": "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtQsR7L6e5iBtJ6mUFbQVLNN7ADxT1eA7ZoEGGiymsP8WsuzILhR4m8BJDJkaFEf5m78aI8QtfKG10y-8YAwD1O_zwSVkHU6SzCLYQojCd7UeVr8L-eIcgAZrZwmaKVLmXTP2Q2VdBznqXsrgDo-NvBd3CLnwi5nsyH56n6fBdjlNcsCyBYLOGp7nsADn4Y_YJtJLPF1W-Y9tsLTGa0WpW_LhbykNRtu8gBjl47M5pQjc4NblHS2r-oGxfYAXKXKNAbTxmNXytmtVJKmvR_e_wUbQOF7shMejqAJKtGksqzRE0xbjNgMp37bLPma21trUhXrGg7MszjVs0MUu9Oq2ntg2uP7Yz-9fZ3wizxWMhtogOvxI-S5UAPQ1bQztaiIksXeYAhZUA1GitlYukeXWi2lkFRM8y08XK3uJwwIMYyw_GSLRmQ4y_nq6iFdfUgG2xAn3llowzOErGlqEnU-f2MJRMWN7a34GHNJE3q9--oqLXALdMMhlGUkzGuD3MNnDAgMBAAE",
+          "backup_eligible": false,
+          "key_class": "device_bound"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "outcome": "advanced",
+        "backed_up": false
+      }
+    },
+    {
+      "name": "rs256 1024-bit key is below the floor",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTAz",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcFAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOTNqR093aE54Q2VTNmhaRFpJQkxIOWRGU0UyZ25VM1FGWEd1dllUbEVWayIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "h2qEaOzPgJ4MMfM3g__srktRT1WhcSNW64Xrcn5JGnjWKjSfSvYgQtCmwCZtExotLVKnHfEAlqxMCuZGouWkVophgasaxqmKaJ1Q3EL_to3y6E7-6UHsz7Q0rmTr4sGJdI8l8lb1360BvZkxCPjZ9MhdkCDlKPFImuRHHbKb_xg"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T12:30:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T12:45:00Z\"}",
+        "last_modified_ms": 1791203460000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTAz",
+          "alg": -257,
+          "spki": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC4kibyrveF3IwXAPG7hh3Yewy3IDyTFLG4Yc7E_q4IiVAL1nB-DwLSa_jz7JQGqgblytlt4RrDJKXV7QFCU1B1SPK-g-U2OWqRa64Acr7kmSR9ecW2KyY9gTUeKiSAh60K2hVaO9NnDzccpYOrdnXPpW1VLVAVw18ily2TL8YF5wIDAQAB",
+          "backup_eligible": false,
+          "key_class": "device_bound"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "bad_key"
+      }
+    },
+    {
+      "name": "synced es256 key that never counts, backed up",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA0",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcdAAAAAA",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiWXRtS2M5Yk1yUjdpZUNTdEdVOHhJbC1HQ0Uxc1k0Uk5QaHVXMTJ1ZlJCMCIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCstOt7COkaUH4y-Gys_SrAv_jjK9i_Jig88bF41hgXlgIgIurItcONVNnUoiRiphSSNeszaSeYGnLDBVxHmeRhXRY"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T12:40:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T12:55:00Z\"}",
+        "last_modified_ms": 1791204060000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA0",
+          "alg": -7,
+          "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEI_DgBUZRFZCxlsXKQxC6exO-aE1WOoMGiekn96-5xWath6Px5sfdy5tWyedvRRNkJQUWKEGgYkujr7aRf7c2HQ",
+          "backup_eligible": true,
+          "key_class": "synced"
+        },
+        "mark": {
+          "last_counter": 0,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "outcome": "no_counter",
+        "backed_up": true
+      }
+    },
+    {
+      "name": "synced ed25519 key, counter rises, not yet backed up",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA1",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcNAAAABQ",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZVp0SF9rb2loTnZzV3ZJaU12azg0a19ROTVwV2F1T0RZOUF2VnBKR1pHYyIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "_1njMYsbKm4P93vOF4aqMbfLh81QFrsPki4MfOH9CE76j2wYfRoFPiJStFEX9WO-jMUEsfddNQprlrArQlsSCA"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T12:50:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T13:05:00Z\"}",
+        "last_modified_ms": 1791204660000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA1",
+          "alg": -8,
+          "spki": "MCowBQYDK2VwAyEAO04sfKDNlTnATKfxUVVTUZpwp_OkMNjsoZuyU5dPbqA",
+          "backup_eligible": true,
+          "key_class": "synced"
+        },
+        "mark": {
+          "last_counter": 4,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "outcome": "advanced",
+        "backed_up": false
+      }
+    },
+    {
+      "name": "synced rs256 key, falling counter is a copy",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA2",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcdAAAAAw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiS2ZxczBZU0FuQS1rOWU5ZEdYN0N2ODZxN253dGFxdkJmTmVVSUVET1J6MCIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "D13v8QbcydIcWmjOjvg4yTYUUbQV99vDIySN5UHaSNsSOEKEQoFsmnGvFtGHRPfXL5NG-p0ZQfxRz8gPbTgIEIiVITzdHlzuQNzqqtfIg5mD6KkXXJKekhIXTs7rWoPxun8gfmoUGovE-4ybZwWRNMxJmtncFPzqAxre2jPyoKv0LxM4m35BA7aUo6_bIr9JiaNVj1PEbsyVxrZX3i8R9LzFtOUDLEMH4B_NPBp6FcLHWIRV9VccBDBqQtD_T6f9eq3unR9PID2SKm1gLsZPJ-9Vp8NOR9xtvLEL3iL60VtEe3K5m8FcsdhlrZa5fb2g8M9hDBu5xzxjUdj0zTvtfg"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T13:00:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T13:15:00Z\"}",
+        "last_modified_ms": 1791205260000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA2",
+          "alg": -257,
+          "spki": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnIVJaOr9tUzSSiqpUgFqsqReKb9bV2uooLCetaU7FWb9L9MrLLpnRldjVVk88AuUH55_Os-nYTrDizc9_lrceQcx7b-IAxR_iYeH-J-iwAzpmj7dEHRl2uSukzZSvNXUcpcLL0sYgzQ7lJN12byrCvEbuGScmWZjQws6KDSxpZVrBA91TM7T4O2gC4zj5g_o6rw1Z4VnSz0f3Cifv-jn2f6mdEflD4kLBYSh-kO2coaaEm4X2MgVpz12V-WdjukQqQ99jihuK2CjzljpEEkDzLP_rGTkFwa0vYGxmzevAJizapMcW6FEiQan7YZ5ofn7DXelKP_aGRMb1FRFcENLPQIDAQAB",
+          "backup_eligible": true,
+          "key_class": "synced"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "outcome": "synced_copy",
+        "backed_up": true
+      }
+    },
+    {
+      "name": "synced key answers with BE clear",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA3",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcFAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZktwRkdta3NOdFY5eml0UFhQVWtOVndQYy1QVWNEaGlqaTQwN3BZRFQ3RSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCIFfVnsyXl53mFouexwptm9hqDiIrayC8jFuZ96gQhGR0AiAJvsYOzlsph_QAT7s_5YBuYUyHKUU2fiG2o7m_NoI_aA"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T13:10:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T13:25:00Z\"}",
+        "last_modified_ms": 1791205860000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA3",
+          "alg": -7,
+          "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVxvBfgYfQDXrjlLXgJg6ILSFNmV-QsIkNBXtVDVngOqvQ0ODshFLQ3598bBxhIHXlsPJ17Z27ELXMKOyk-KJ6g",
+          "backup_eligible": true,
+          "key_class": "synced"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "key_class_changed"
+      }
+    },
+    {
+      "name": "device-bound key answers with BE set",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA4",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcNAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibTdyakM4OUtWeENhYzFabHJOOE1TY1VzR295TGtXNTFBNkU2YlhGTkduRSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCOM9lozdPAOr-II6dqVBJl7ydqZtNHOKki5ZwwIe8eQQIgA2EK8_wnOKlZT_LxqGEteqWkf8pABkzpzEuU85KvDg4"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T13:20:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T13:35:00Z\"}",
+        "last_modified_ms": 1791206460000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA4",
+          "alg": -7,
+          "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmo3C-FYO5NgnKN-7XGSt1FqfuCvs9P_LrLQXidjquFUX2qxXzlk-GZd5RU_jJR45D_kUFHL-QvSXLjfsaJEwCg",
+          "backup_eligible": false,
+          "key_class": "device_bound"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "key_class_changed"
+      }
+    },
+    {
+      "name": "attested key answers with BE and BS set",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA5",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcdAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidFdISHI4UGFiRXlWbWloNmJ0WmhJUW9paU5mWjBjZjFtMUZIUkF5a1ZzayIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCIDhtONLpsobNzeyprs8ermslfOAM6sIxMAln0hV7f4NaAiBRK7a_Ts3DVHUQsv2c_aXbVC4B7o-35lbudkhufS_tbg"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T13:30:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T13:45:00Z\"}",
+        "last_modified_ms": 1791207060000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTA5",
+          "alg": -7,
+          "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUdDQjDcPVJMpcxpx9TnWNampn6j_kiAtQz9uogpB7JRdI1eHyZGRvQ9earJjRPlKBnODoRmehhn-U1Dl0i3-Gw",
+          "backup_eligible": false,
+          "key_class": "attested_hardware"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "key_class_changed"
+      }
+    },
+    {
+      "name": "BS set with BE clear is malformed",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTEw",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcVAAAACw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRzZHUjRzdElBU1djcWJlRjQ3NkI2ejZLSzBqRG54Um1fQ1laZE96U1E3cyIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCIHTJY19lEOZ3EBtg4yZq3fLaKajVsi8nSdpI2jLlouOpAiAq0RssLsDAdwrnTTHSK7RVrL7QtKyeqwdI32J5sKJYCQ"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T13:40:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T13:55:00Z\"}",
+        "last_modified_ms": 1791207660000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTEw",
+          "alg": -7,
+          "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFBHpj-Wte9DzN3CivDpD1aqHT1_nRiidIWgCtyUz9m-gLgE4VNc1LsYrAXWcSHNAm7bFxAUDXNNvrEE_Avta5w",
+          "backup_eligible": false,
+          "key_class": "device_bound"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "bad_authenticator_data"
+      }
+    },
+    {
+      "name": "device-bound key, falling counter after the mark, is a clone",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTEx",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcFAAAACQ",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZGxBWk4tM1ZfMFFBbnFGeTNNR2pDUHhuTTk4akJfTTZ1aXc3VlVULXBaQSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQDFoFOKvNjwk1-8sCpeT3-3AwhzhEYIQ18auVJS5drXIwIgPyKeLuddT2hDJDENq_lzSE_XLY4N1EyJf6xaa_CoFnI"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T13:50:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"veto\",\"link\":{\"anchor\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T14:05:00Z\"}",
+        "last_modified_ms": 1791208260000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTEx",
+          "alg": -7,
+          "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEh5XG8Eyy8sFcn5EnJ5wuf1Yqi3SBtjfd5buPybay8NrQZKu7XV1p4lPYzjxYAsYQVMWyXIxD1A-vp-dwNU4ZoQ",
+          "backup_eligible": false,
+          "key_class": "device_bound"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "key_cloned"
+      }
+    },
+    {
+      "name": "attested key, falling counter after the mark, is a clone",
+      "input": {
+        "sig": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTEy",
+          "authenticator_data": "riblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVcFAAAACQ",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOXFYWVZiaHNWMFRaaW4zdmNlUzFwekt0WmVDQVc4Q1J3YkNFZE1TRmFJUSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "jIUR43uier-od6iAEYG59cKiJs9JPPnBQ2CdDnHmKM2e9cXoE3x2G_Db5xt69yfpclZUjL65nhQKJy4pdPLhDA"
+        },
+        "body_c14n": "{\"actor\":\"k_01HZX3J8K9M2N4P6Q8R0S1T2V3\",\"created\":\"2026-10-05T14:00:00Z\",\"ctx\":\"wardensec.authority.v2\",\"epoch\":1,\"epoch_root\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"generation\":1,\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod-1\",\"kind\":\"suppress\",\"link\":{\"prev\":{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":7}},\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"note\":\"Signed by a keeper.\",\"sign_by\":\"2026-10-05T14:15:00Z\"}",
+        "last_modified_ms": 1791208860000,
+        "credential": {
+          "credential_id": "Zml4dHVyZS1jcmVkZW50aWFsLTEy",
+          "alg": -8,
+          "spki": "MCowBQYDK2VwAyEAQWO8ePNbJDmm1lYICsGtsvXn4B7rIAmZ8MoGiSDQ_qY",
+          "backup_eligible": false,
+          "key_class": "attested_hardware"
+        },
+        "mark": {
+          "last_counter": 10,
+          "last_counter_at": 1791201600000
+        },
+        "party": {
+          "rp_id": "sign.wd.example.test",
+          "origin": "https://sign.wd.example.test"
+        }
+      },
+      "expect": {
+        "refusal": "key_cloned"
+      }
+    }
+  ]
+}

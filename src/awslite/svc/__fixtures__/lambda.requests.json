@@ -1,0 +1,42 @@
+{
+  "GetFunctionConfiguration": {
+    "method": "GET",
+    "host": "lambda.eu-west-1.amazonaws.com",
+    "path": "/2015-03-31/functions/wardensec-witness-cycle/configuration",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetFunctionConfiguration by ARN with a qualifier": {
+    "method": "GET",
+    "host": "lambda.eu-west-1.amazonaws.com",
+    "path": "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aeu-west-1%3A111122223333%3Afunction%3Awardensec-witness-cycle/configuration",
+    "query": "Qualifier=%24LATEST",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetAlias": {
+    "method": "GET",
+    "host": "lambda.eu-west-1.amazonaws.com",
+    "path": "/2015-03-31/functions/wardensec-witness-cycle/aliases/live",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetPolicy for a version": {
+    "method": "GET",
+    "host": "lambda.eu-west-1.amazonaws.com",
+    "path": "/2015-03-31/functions/wardensec-witness-cycle/policy",
+    "query": "Qualifier=7",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  }
+}

@@ -1,0 +1,842 @@
+{
+  "name": "the pipeline mints users and changes the pool, support pages a little, sign-ups spread out, one refusal",
+  "rule_id": "V-020a",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "packs": [
+        "core",
+        "cognito"
+      ]
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000062-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "e81460bf2eaca0a24efb8fdf1c4400b3",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": true,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000063-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:21:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "e81460bf2eaca0a24efb8fdf1c4400b3",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": true,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000064-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:22:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "UpdateUserPoolClient",
+        "read_only": false,
+        "principal": {
+          "arn_h": "e81460bf2eaca0a24efb8fdf1c4400b3",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": true,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000048-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:30:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "ListUsers",
+        "read_only": true,
+        "principal": {
+          "arn_h": "f20f32bd83baf91febaa3a0186e93400",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "limit": 60
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000049-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:31:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "ListUsers",
+        "read_only": true,
+        "principal": {
+          "arn_h": "f20f32bd83baf91febaa3a0186e93400",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "limit": 60
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000050-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:32:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "ListUsers",
+        "read_only": true,
+        "principal": {
+          "arn_h": "f20f32bd83baf91febaa3a0186e93400",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "limit": 60
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000051-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:33:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "ListUsers",
+        "read_only": true,
+        "principal": {
+          "arn_h": "f20f32bd83baf91febaa3a0186e93400",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "limit": 60
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000052-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:34:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "ListUsers",
+        "read_only": true,
+        "principal": {
+          "arn_h": "f20f32bd83baf91febaa3a0186e93400",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5",
+          "limit": 60
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000053-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:20:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "67880721066c16381d62d01917b20fd7",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000054-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:21:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "d384b2968be0a16d3f549b5d0b0d9354",
+          "net_h": "9e6315b575452645a6015715848fb021"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000055-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:22:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "91600dc943904bf86796b9027ac43c42",
+          "net_h": "94c6699ed4d8ee6840d76f5a3dbf8764"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000056-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:23:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "c2358267e708f6f923d803c897ddaf12",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000057-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:24:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "d7b484093d1ed16174d6e96bc4dffe6f",
+          "net_h": "9e6315b575452645a6015715848fb021"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000058-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:25:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "c94a7c6627ccb2e30afab4ac71b191f1",
+          "net_h": "94c6699ed4d8ee6840d76f5a3dbf8764"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000059-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:26:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "e015c711888672d7e2879effac4865b8",
+          "net_h": "e336915ff179f536c8e8fff8480a5293"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000060-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:27:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "b09078ac85ca1f855167db6cae573bd9",
+          "net_h": "9e6315b575452645a6015715848fb021"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000061-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:28:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "SignUp",
+        "read_only": false,
+        "principal": {
+          "arn_h": "b23a6a8439c0dde5515893e7c90c1e32",
+          "handle": "user-7",
+          "type": "Unknown",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "3aa3efa35b220cea1b139d50bdd48908",
+          "net_h": "94c6699ed4d8ee6840d76f5a3dbf8764"
+        },
+        "ua_class": "console",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "clientId": "4fea1dc0ddeee9de8aec66f85a4bbb95"
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000065-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "16b323e653aad92d1c0d9f58256a2e19",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5"
+        },
+        "resources": [],
+        "error_code": "AccessDenied"
+      },
+      {
+        "tid": "t/00000066-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "cognito-idp.amazonaws.com",
+        "event_name": "AdminCreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "f20f32bd83baf91febaa3a0186e93400",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userPoolId": "3efebfa95ed410b119f38bdc0c3983f5"
+        },
+        "resources": [],
+        "invoked_by": "lambda.amazonaws.com"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0
+  }
+}

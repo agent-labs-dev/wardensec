@@ -1,0 +1,31 @@
+{
+  "name": "fold: a new act on a broken authority ledger",
+  "idea": "A roster the verifier cannot refresh could honour a revoked key.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "fold": {
+      "state": "ledger_broken",
+      "tampered": false
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 6,
+    "why": "ledger_broken"
+  }
+}

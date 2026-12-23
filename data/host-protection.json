@@ -1,0 +1,75 @@
+[
+  {
+    "surface": "EC2 instance network containment",
+    "watch": "Package and platform matching, instance reach, and GuardDuty instance identifiers are collected. The vulnerability view joins same-account, same-Region GuardDuty host activity strictly after a sealed prior vulnerable-package observation on a running instance launched before that observation, drafting only an exact held instance-isolation request.",
+    "defend": "The installed verifier observes the running instance, VPC, complete attached interfaces and security groups, metadata state, isolation group rules, and Auto Scaling group membership under a read-only session. The plan binds an exact VPC ARN for preparation, per-interface ARNs and verified isolation group for mutation and recovery, and an exact Auto Scaling group ARN when present; the instance-wide interface refusal remains intact. Offline round-trip apply, read-back, and signed early undo pass; live AWS sandbox proof remains pending.",
+    "missing": "Live AWS sandbox verification of the installed EC2 isolation round trip, read-back, and undo remains pending. Package remediation and external application health checks remain distinct from network containment.",
+    "native": "GuardDuty and EC2 provide the native signals and controls. The installed verifier performs an independent EC2 planning read, derives scoped VPC, per-interface, security-group, and Auto Scaling group sessions, and recovers the recorded interface groups and metadata setting.",
+    "supported": "Running, enrolled EC2 instances with readable package, reach, and GuardDuty evidence in the same account and Region, where all attached interfaces and the VPC read cleanly. Offline round-trip isolation and undo are proven; live AWS sandbox verification is still pending.",
+    "verification": "Read the instance hold, every attached interface and its groups, the absence of rules on the isolation group, the disabled metadata endpoint, and standby status when in an Auto Scaling group. Missing or incomplete interfaces fail closed and cannot establish containment.",
+    "health": "The action can interrupt legitimate traffic and metadata. Check workload health from outside the instance before containment and after undo.",
+    "rollback": "Use the action's signed time box and recorded inverse to restore the original interface groups and metadata setting.",
+    "remaining": "The vulnerable package remains installed. Previously tracked connections and traffic exempt from security-group filtering may remain.",
+    "verdict": "offline_proven",
+    "test": {
+      "file": "src/verifier/plans.e2e.test.ts",
+      "name": "observes, signs with two keepers, isolates every ENI and metadata under scoped sessions, reads back, and undoes cleanly"
+    }
+  },
+  {
+    "surface": "EC2 Inspector and Systems Manager coverage",
+    "watch": "Watch ranks running instances when Inspector is off by observed internet reach. It reports instances missing from a complete Systems Manager listing when Inspector coverage also leaves them unscanned.",
+    "defend": "EC2 isolation is available. Systems Manager patch guidance is advisory.",
+    "missing": "A signed patch action and live patch verification remain separate from the coverage checks.",
+    "native": "Reuse instance reach and complete Inspector and Systems Manager inventories. Systems Manager Patch Manager provides patch execution and compliance reads for enrolled hosts.",
+    "supported": "EC2 instances enrolled for each source, with readable account and Region coverage. Patch workflow requires Systems Manager registration.",
+    "verification": "Read Inspector status and Systems Manager inventory separately. Verify any patch with fresh package and compliance evidence.",
+    "health": "Check workload health after patching or rebooting.",
+    "rollback": "Use the workload's verified package rollback or image recovery procedure.",
+    "remaining": "Unread or unmanaged hosts remain a visibility gap. Advisory guidance alone is not mitigation.",
+    "verdict": "pending"
+  },
+  {
+    "surface": "ECS and Fargate task",
+    "watch": "Watch joins vulnerable image packages to a running task and container observed in the sealed prior scan. Open GuardDuty activity on that task and container can raise a case when it starts after the observation. The task interface, subnet path, security groups, load balancer and observed task role contribute to ranking.",
+    "defend": "The installed action catalogue has no reversible containment action for ECS-managed task interfaces.",
+    "missing": "An exact, reversible ECS containment control and live sandbox evidence are pending.",
+    "native": "ECS task and service descriptions, task ENIs and load-balancer targets can identify a workload. ECS service deployments can replace a vulnerable image with an approved immutable version.",
+    "supported": "A running task with a full task ARN, immutable image digest and a readable attachment. Runtime correlation also needs matching container identity and task creation time.",
+    "verification": "Read the running image digest and task role, confirm the interface and network path, and check GuardDuty activity against the prior scan.",
+    "health": "Check task and service health independently during incident response.",
+    "rollback": "Use the workload owner’s approved service recovery procedure.",
+    "remaining": "A vulnerable image can still run on other tasks. Traffic and role reach stay uncertain where the required inventory is incomplete.",
+    "verdict": "pending"
+  },
+  {
+    "surface": "Lambda function",
+    "watch": "Watch ties an Inspector package match to a numbered Lambda version when Inspector supplies the version and modification time. Open GuardDuty activity for that same version joins only after a sealed observation.",
+    "defend": "The action catalogue has no Lambda host containment action.",
+    "missing": "Live sandbox verification of the version-scoped join remains pending.",
+    "native": "GuardDuty Lambda details and Lambda configuration can establish function identity. Qualified versions and alias shifts can support recovery for alias-routed traffic.",
+    "supported": "A published Lambda version with matching modification time in Inspector and GuardDuty, read in one account and Region.",
+    "verification": "Read alias routing, deployed version and package evidence independently.",
+    "health": "Check invocation errors and concurrency during any shift.",
+    "rollback": "Restore the prior approved alias target.",
+    "remaining": "GuardDuty network activity can establish activity on a function version. It cannot identify the package or entry point used.",
+    "verdict": "pending"
+  },
+  {
+    "surface": "EKS cluster detection and pod action selection",
+    "watch": "The Kubernetes platform path already joins cluster-scoped GuardDuty evidence. Pod image reach is evaluated separately.",
+    "defend": "The case actor table can select pod isolation when the action is available. It otherwise offers a keeper task and holds any node isolation for approval.",
+    "missing": "Cluster-scoped activity does not by itself justify isolating a particular pod in response to a package match.",
+    "native": "Kubernetes workload identity and native NetworkPolicy can support exact pod isolation where the network implementation enforces it.",
+    "supported": "Cluster-scoped detection covers a known cluster. The repository test covers action selection. An installed isolation claim requires a supported target and verified live enforcement.",
+    "verification": "Use exact cluster and pod identifiers and read back enforced policy, then test network behavior before claiming mitigation.",
+    "health": "Read pod readiness and service endpoints before isolation and after recovery.",
+    "rollback": "Undo the isolation policy and marker through the existing action.",
+    "remaining": "Other pods and host networking are separate surfaces. Cluster evidence is not evidence against a particular pod.",
+    "verdict": "covered",
+    "test": {
+      "file": "src/verifier/judge/actor-acts.test.ts",
+      "name": "isolates a pod when the act is available; otherwise a keeper task and its node's isolation at critical"
+    }
+  }
+]

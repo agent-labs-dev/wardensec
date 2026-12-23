@@ -1,0 +1,845 @@
+{
+  "InstallerBoundary": {
+    "added": [
+      [
+        "Allow",
+        "s3:GetObjectVersion",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/runtime/*"
+        },
+        null,
+        []
+      ]
+    ],
+    "removed": [
+      [
+        "Allow",
+        "cloudformation:UpdateTerminationProtection",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ]
+    ],
+    "source": "infra/cloudformation/wardensec-base.yaml, InstallerBoundary, removal of UpdateTerminationProtection from the standing installer and the approved A11e version read"
+  },
+  "GateBoundary": {
+    "added": [
+      [
+        "Allow",
+        "s3:GetObjectVersion",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}/code/????????????????????????????????????????????????????????????????"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "lambda:InvokeFunction",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-applier*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "s3:GetObject",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/member-plans/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "s3:GetObjectVersion",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/member-plans/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "s3:ListBucket",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/member-plans/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "s3:ListBucketVersions",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/member-plans/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ListStackResources",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-gate/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ListStackResources",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ListStackResources",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+        },
+        null,
+        ["IsEcs"]
+      ],
+      [
+        "Allow",
+        "events:DescribeRule",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:AttachRolePolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        {
+          "ArnLike": {
+            "iam:PolicyARN": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-*"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:DetachRolePolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        {
+          "ArnLike": {
+            "iam:PolicyARN": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-*"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:TagRole",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        {
+          "ForAllValues:StringLike": {
+            "aws:TagKeys": "wardensec:window:*"
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:UntagRole",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        {
+          "ForAllValues:StringLike": {
+            "aws:TagKeys": "wardensec:window:*"
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:ListRoleTags",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      ["Allow", "iam:ListRoleTags", { "Fn::Sub": "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*" }, null, []],
+      [
+        "Allow",
+        "iam:ListAttachedRolePolicies",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:ListRolePolicies",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:GetPolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      ["Allow", "iam:GetPolicy", { "Fn::Sub": "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*" }, null, []],
+      [
+        "Allow",
+        "iam:GetPolicyVersion",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:GetPolicyVersion",
+        { "Fn::Sub": "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*" },
+        null,
+        []
+      ]
+    ],
+    "removed": [
+      [
+        "Allow",
+        "cloudformation:ContinueUpdateRollback",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ContinueUpdateRollback",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ContinueUpdateRollback",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ContinueUpdateRollback",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:CreateChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:CreateChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:CreateChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:CreateChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteStack",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteStack",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteStack",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DeleteStack",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ExecuteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ExecuteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ExecuteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:ExecuteChangeSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:SetStackPolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:SetStackPolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:SetStackPolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:SetStackPolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:UpdateStackInstances",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stackset/wardensec-member-defend:*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:PassRole",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "logs:DeleteLogGroup",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/*"
+        },
+        {
+          "StringEquals": {
+            "aws:PrincipalTag/wardensec:gate-bootstrap": "yes",
+            "aws:PrincipalArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "logs:DescribeLogStreams",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/*"
+        },
+        {
+          "StringEquals": {
+            "aws:PrincipalTag/wardensec:gate-bootstrap": "yes",
+            "aws:PrincipalArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "s3:DeleteBucket",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-*-${AWS::AccountId}-${InstallId}*"
+        },
+        {
+          "StringEquals": {
+            "aws:PrincipalTag/wardensec:gate-bootstrap": "yes",
+            "aws:PrincipalArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "s3:GetBucketTagging",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-*-${AWS::AccountId}-${InstallId}*"
+        },
+        {
+          "StringEquals": {
+            "aws:PrincipalTag/wardensec:gate-bootstrap": "yes",
+            "aws:PrincipalArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "s3:ListBucketVersions",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-*-${AWS::AccountId}-${InstallId}*"
+        },
+        {
+          "StringEquals": {
+            "aws:PrincipalTag/wardensec:gate-bootstrap": "yes",
+            "aws:PrincipalArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:AttachRolePolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        {
+          "ArnLike": {
+            "iam:PolicyARN": {
+              "Fn::If": [
+                "IsEcs",
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-?"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-?"
+                }
+              ]
+            }
+          },
+          "StringLike": {
+            "iam:PolicyARN": ["*1", "*2", "*3", "*4", "*5", "*6"]
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:DetachRolePolicy",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        {
+          "ArnLike": {
+            "iam:PolicyARN": {
+              "Fn::If": [
+                "IsEcs",
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-?"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-?"
+                }
+              ]
+            }
+          },
+          "StringLike": {
+            "iam:PolicyARN": ["*1", "*2", "*3", "*4", "*5", "*6"]
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:TagRole",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        {
+          "ForAllValues:StringLike": {
+            "aws:TagKeys": "wardensec:window:*"
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:UntagRole",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        {
+          "ForAllValues:StringLike": {
+            "aws:TagKeys": "wardensec:window:*"
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "iam:ListRoleTags",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:ListAttachedRolePolicies",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "iam:ListRolePolicies",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+        },
+        null,
+        []
+      ]
+    ],
+    "source": "infra/cloudformation/wardensec-boundaries.yaml GateBoundary, exact delta against the administrator-owned boundary; a change paged ListStackResources on the gate, hub and (ECS only) wardensec-ecs stacks; regional forwarding repair reads the three wardensec-trail* rules by name (events:DescribeRule); WINDOW-LEASE fuse statements and GateBoundary size compaction"
+  },
+  "ConsoleRole": {
+    "added": [
+      [
+        "Allow",
+        "s3:GetObject",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}/claims/applied/outcome/*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-defend/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-member-defend/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-cluster/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-gate/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-edge/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackEvents",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-address/*"
+        },
+        {
+          "StringEquals": {
+            "aws:ResourceTag/wardensec:install": {
+              "Ref": "InstallId"
+            }
+          }
+        },
+        []
+      ]
+    ],
+    "removed": [],
+    "source": "Adds, in infra/cloudformation/wardensec-hub.yaml ConsoleRole ApplierOutcomeRead and DeploymentEventRead and infra/cloudformation/wardensec-boundaries.yaml ConsoleBoundary"
+  },
+  "ApplierBoundary": {
+    "added": [
+      [
+        "Allow",
+        "s3:GetObject",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "s3:GetObjectVersion",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "s3:ListBucket",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        },
+        null,
+        []
+      ]
+    ],
+    "removed": [],
+    "source": "Direct signed submission, in infra/cloudformation/wardensec-applier.yaml ApplierBoundary, journal bucket ARN only. ListBucket distinguishes NoSuchKey from an unread receipt. The object actions do not authorize an object at this bucket-only ARN."
+  },
+  "ConsoleBoundary": {
+    "source": "Installed Settings member reviews require the two reads already granted by ConsoleRole MemberDeploymentRead.",
+    "added": [
+      [
+        "Allow",
+        "cloudformation:DescribeStackSet",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stackset/wardensec-member-defend:*"
+        },
+        null,
+        []
+      ],
+      [
+        "Allow",
+        "cloudformation:DescribeStackInstance",
+        {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stackset/wardensec-member-defend:*"
+        },
+        null,
+        []
+      ]
+    ],
+    "removed": []
+  }
+}

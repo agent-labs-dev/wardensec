@@ -1,0 +1,38 @@
+{
+  "page": "/docs/licensing",
+  "commands": ["warden license", "warden license check <file> [--hub <12 digits>]"],
+  "failures": [
+    "too_large",
+    "malformed",
+    "bad_prefix",
+    "bad_payload",
+    "unsupported_version",
+    "unknown_key",
+    "key_retired",
+    "bad_signature_format",
+    "bad_signature",
+    "invalid_fields",
+    "not_yet_valid",
+    "expired",
+    "wrong_hub_account",
+    "keys_unusable"
+  ],
+  "states": ["expired", "expiring", "invalid", "unlicensed", "valid"],
+  "expiring_days": 30,
+  "keys_horizon_notice_days": 90,
+  "max_term_days": 400,
+  "renewal_grace_hours": 72,
+  "built_in_keys": ["wd1-6540bc2b7d5f5437", "wd1-d6becec2301ceb35", "wdl-1ba581982fdae28c"],
+  "claims": [
+    {
+      "text": "The watch never depends on the license.",
+      "proven_by": "src/license/boot.test.ts",
+      "test": "never blocks a watch-only install: an expired or invalid license changes no exit code (above), and usage says so"
+    },
+    {
+      "text": "No license server, no fetch, no revocation list.",
+      "proven_by": "src/license/boot.test.ts",
+      "test": "imports no network module and calls no fetch"
+    }
+  ]
+}

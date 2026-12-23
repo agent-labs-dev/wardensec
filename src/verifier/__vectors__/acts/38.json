@@ -1,0 +1,37 @@
+{
+  "name": "quorum: an early revert as a standard act",
+  "idea": "Ending a containment early is always critical.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "set": [
+      [["intent"], "revert"],
+      [["act_ref"], "7777777777777777777777777777777777777777777777777777777777777777"],
+      [["plan", "intent"], "revert"]
+    ]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "live_act": {
+      "cls": "standard",
+      "started": "2026-10-09T11:30:00Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "class_mismatch"
+  }
+}

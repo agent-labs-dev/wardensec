@@ -1,0 +1,326 @@
+import { describe, expect, it } from "vitest";
+import { EvidenceSource } from "../../model/evidence.js";
+import { HttpError, ProxyTunnelError } from "../../net/http.js";
+import { ReceiptBuilder } from "../receipt.js";
+import { accessDenied, makeCtx, notFound, serverError, throttled } from "./__fixtures__/context.js";
+import { jsonReady, pageBytes, pageDigest, withoutMetadata } from "./json.js";
+import { absorb, absorbSingle, callOnce, type PageSpec, paginate, rawPage } from "./paginate.js";
+import { ApiCallBudget } from "./types.js";
+
+interface Page {
+  $metadata?: { httpStatusCode: number };
+  Items: string[];
+  Marker?: string;
+  IsTruncated?: boolean;
+}
+
+// Three pages, then exhaustion; every send is recorded.
+function threePages(fail?: (call: number) => Error | undefined) {
+  const sends: (string | undefined)[] = [];
+  const spec: PageSpec<Page> = {
+    api: "iam:ListUsers",
+    bucket: "iam/123456789012",
+    request: { MaxItems: 2 },
+    send: (token) => {
+      sends.push(token);
+      const err = fail?.(sends.length);
+      if (err) return Promise.reject(err);
+      const pages: Record<string, Page> = {
+        first: { $metadata: { httpStatusCode: 200 }, Items: ["a", "b"], IsTruncated: true, Marker: "m2" },
+        m2: { $metadata: { httpStatusCode: 200 }, Items: ["c", "d"], IsTruncated: true, Marker: "m3" },
+        m3: { $metadata: { httpStatusCode: 200 }, Items: ["e"], IsTruncated: false },
+      };
+      const page = pages[token ?? "first"];
+      return page ? Promise.resolve(page) : Promise.reject(new Error("bad token"));
+    },
+    nextToken: (o) => (o.IsTruncated ? o.Marker : undefined),
+    items: (o) => o.Items.length,
+  };
+  return { spec, sends };
+}
+
+function receiptFor(ctx: ReturnType<typeof makeCtx>["ctx"]) {
+  return new ReceiptBuilder("iam", { account: ctx.account, region: "global" }, ctx.clock);
+}
+
+describe("paginate", () => {
+  it("drains every page, hashes and counts each, and numbers the envelopes", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages();
+    const seen: number[] = [];
+    const outcome = await paginate(ctx, receipt, spec, (env) => {
+      seen.push(env.page);
+      expect(env.body).not.toHaveProperty("$metadata");
+      expect(env.response_sha256).toBe(pageDigest(env.body));
+      const page = rawPage("iam", ctx, spec, env);
+      expect(EvidenceSource.parse(page.source)).toEqual(page.source);
+      expect(page.source.request).toEqual({ MaxItems: 2 });
+    });
+    expect(outcome).toMatchObject({ pages: 3, items: 5, exhausted: true });
+    expect(outcome.stop).toBeUndefined();
+    expect(seen).toEqual([1, 2, 3]);
+    expect(sends).toEqual([undefined, "m2", "m3"]);
+    expect(receipt.counts).toMatchObject({ pages: 3, items: 5, api_calls: 3 });
+    expect(receipt.finish().status).toBe("OK");
+  });
+
+  it("rejects a repeated continuation token without counting the inventory complete", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec } = threePages();
+    const outcome = await paginate(
+      ctx,
+      receipt,
+      { ...spec, nextToken: () => "m2", maxPages: 5, rejectRepeatedTokens: true },
+      () => undefined,
+    );
+    absorb(receipt, outcome);
+    expect(outcome).toMatchObject({ pages: 2, exhausted: false, stop: "Error" });
+    expect(receipt.finish()).toMatchObject({
+      status: "PARTIAL",
+      reason: "ReadFailed",
+      next_token_exhausted: false,
+      errors: [{ api: "iam:ListUsers", code: "RepeatedPageToken", count: 1 }],
+    });
+  });
+
+  it("stops at the page budget and reports PaginationIncomplete", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const outcome = await paginate(ctx, receipt, { ...threePages().spec, maxPages: 2 }, () => undefined);
+    expect(outcome).toMatchObject({ pages: 2, items: 4, exhausted: false, stop: "PageBudget" });
+    absorb(receipt, outcome);
+    expect(receipt.finish()).toMatchObject({
+      status: "PARTIAL",
+      reason: "PaginationIncomplete",
+      next_token_exhausted: false,
+    });
+  });
+
+  it("stops when the account's API-call budget is spent (BudgetExhausted)", async () => {
+    const { ctx } = makeCtx({ budget: { api_calls: new ApiCallBudget(2) } });
+    const receipt = receiptFor(ctx);
+    const outcome = await paginate(ctx, receipt, threePages().spec, () => undefined);
+    expect(outcome).toMatchObject({ pages: 2, exhausted: false, stop: "ApiBudget" });
+    absorb(receipt, outcome);
+    expect(receipt.finish()).toMatchObject({ status: "PARTIAL", reason: "BudgetExhausted" });
+  });
+
+  it("stops before the first call when the deadline has passed; a primary API then FAILS", async () => {
+    const { ctx, clock } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const outcome = await paginate(
+      ctx,
+      receipt,
+      { ...threePages().spec, deadline_ms: clock.now() - 1 },
+      () => undefined,
+    );
+    expect(outcome).toMatchObject({ pages: 0, stop: "SecondsBudget" });
+    absorb(receipt, outcome, { primary: true });
+    expect(receipt.finish()).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
+    const exempt = await paginate(
+      ctx,
+      receiptFor(ctx),
+      { ...threePages().spec, deadline_ms: clock.now() - 1, exemptFromDeadline: true },
+      () => undefined,
+    );
+    expect(exempt.exhausted).toBe(true);
+  });
+
+  it("delivers the page that crosses the byte budget, then stops with ByteBudget", async () => {
+    const { ctx } = makeCtx({ budget: { bytes_per_collector: 10 } });
+    const receipt = receiptFor(ctx);
+    const outcome = await paginate(ctx, receipt, threePages().spec, () => undefined);
+    expect(outcome).toMatchObject({ pages: 1, exhausted: false, stop: "ByteBudget" });
+    absorb(receipt, outcome);
+    expect(receipt.finish()).toMatchObject({ status: "PARTIAL", reason: "ByteBudget" });
+  });
+
+  it("retries a throttle with backoff, slows the bucket, and succeeds", async () => {
+    const { ctx, clock } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages((call) => (call <= 2 ? throttled() : undefined));
+    const outcome = await paginate(ctx, receipt, spec, () => undefined);
+    expect(outcome).toMatchObject({ pages: 3, exhausted: true });
+    expect(sends).toHaveLength(5);
+    expect(clock.sleeps.filter((s) => s === 100 || s === 200)).toEqual([100, 200]);
+    expect(ctx.limiters.bucket(spec.bucket).currentRate).toBe(2);
+    expect(receipt.finish()).toMatchObject({
+      status: "OK",
+      api_calls: 5,
+      errors: [{ api: "iam:ListUsers", code: "ThrottlingException", count: 2 }],
+    });
+  });
+
+  it("gives up after maxAttempts throttles: PARTIAL(Throttled), pages kept, pagination not exhausted", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec } = threePages((call) => (call >= 2 ? throttled() : undefined));
+    const outcome = await paginate(ctx, receipt, spec, () => undefined);
+    expect(outcome).toMatchObject({ pages: 1, exhausted: false, stop: "Throttled", code: "ThrottlingException" });
+    absorb(receipt, outcome);
+    expect(receipt.finish()).toMatchObject({
+      status: "PARTIAL",
+      reason: "Throttled",
+      pages: 1,
+      api_calls: 4,
+      next_token_exhausted: false,
+      errors: [{ api: "iam:ListUsers", code: "ThrottlingException", count: 3 }],
+    });
+  });
+
+  it("does not retry AccessDenied; the action is recorded and a primary read FAILS", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages(() => accessDenied());
+    const outcome = await paginate(ctx, receipt, spec, () => undefined);
+    expect(outcome).toMatchObject({ pages: 0, stop: "AccessDenied", code: "AccessDeniedException" });
+    expect(sends).toHaveLength(1);
+    absorb(receipt, outcome, { primary: true, action: "iam:ListUsers" });
+    expect(receipt.finish()).toMatchObject({
+      status: "FAILED",
+      reason: "AccessDenied",
+      expected_actions_denied: ["iam:ListUsers"],
+    });
+  });
+
+  it("names no action for a denial the estate's layers refuse: the cause stays on the error, no allow set is asked to widen", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec } = threePages(() =>
+      accessDenied("AccessDeniedException", "with an explicit deny in a service control policy for iam:ListUsers"),
+    );
+    const outcome = await paginate(ctx, receipt, spec, () => undefined);
+    expect(outcome).toMatchObject({ pages: 0, stop: "AccessDenied", cause: "ScpDeny" });
+    absorb(receipt, outcome, { primary: true, action: "iam:ListUsers" });
+    expect(receipt.finish()).toMatchObject({
+      status: "FAILED",
+      reason: "AccessDenied",
+      expected_actions_denied: [],
+      errors: [{ api: "iam:ListUsers", code: "AccessDeniedException", count: 1, cause: "ScpDeny" }],
+    });
+    // A one-shot read carries its cause the same way.
+    const single = receiptFor(ctx);
+    const { spec: once } = threePages(() =>
+      accessDenied("AccessDeniedException", "with an explicit deny in a VPC endpoint policy for iam:ListUsers"),
+    );
+    const r = await callOnce(ctx, single, once);
+    expect(r).toMatchObject({ ok: false, stop: "AccessDenied", cause: "VpceDeny" });
+    absorbSingle(single, r, { action: "iam:ListUsers" });
+    expect(single.finish()).toMatchObject({ status: "PARTIAL", reason: "AccessDenied", expected_actions_denied: [] });
+  });
+
+  it("retries a transient server error and treats a persistent one as an incomplete pagination", async () => {
+    const { ctx } = makeCtx();
+    const ok = await paginate(
+      ctx,
+      receiptFor(ctx),
+      threePages((c) => (c === 1 ? serverError() : undefined)).spec,
+      () => undefined,
+    );
+    expect(ok).toMatchObject({ pages: 3, exhausted: true });
+    const receipt = receiptFor(ctx);
+    const bad = await paginate(ctx, receipt, threePages(() => serverError()).spec, () => undefined);
+    expect(bad).toMatchObject({ pages: 0, stop: "Error", code: "InternalFailure" });
+    absorb(receipt, bad);
+    // A call that failed is a failed read, not a truncated list: `PaginationIncomplete` is reserved for a next
+    // token that was never followed (the PageBudget case above), so the word still means something when it fires.
+    expect(receipt.finish()).toMatchObject({ status: "PARTIAL", reason: "ReadFailed" });
+  });
+
+  it("callOnce returns one envelope or a named stop; NotFound is left to the caller", async () => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const ok = await callOnce(ctx, receipt, { ...threePages().spec, body: (o) => ({ n: o.Items.length }) });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.env.body).toEqual({ n: 2 });
+    const missing = await callOnce(ctx, receipt, threePages(() => notFound()).spec);
+    expect(missing).toMatchObject({ ok: false, stop: "NotFound" });
+    absorbSingle(receipt, ok);
+    expect(receipt.finish().status).toBe("OK");
+  });
+});
+
+describe("json helpers", () => {
+  it("makes SDK output JSON-ready and hashes it canonically", () => {
+    const body = jsonReady({
+      when: new Date("2026-09-08T06:00:00Z"),
+      bytes: new Uint8Array([104, 105]),
+      gone: undefined,
+      nested: [1, { b: 2, a: 1 }],
+      nan: Number.NaN,
+      big: 10n,
+    });
+    expect(body).toEqual({
+      when: "2026-09-08T06:00:00.000Z",
+      bytes: "aGk=",
+      nested: [1, { b: 2, a: 1 }],
+      nan: null,
+      big: "10",
+    });
+    expect(pageDigest({ b: 1, a: 2 })).toBe(pageDigest({ a: 2, b: 1 }));
+    expect(pageBytes({ a: "é" })).toBe(Buffer.byteLength('{"a":"é"}'));
+    expect(withoutMetadata({ $metadata: { httpStatusCode: 200 }, x: 1 })).toEqual({ x: 1 });
+  });
+});
+
+// The egress proxy's own answers: a busy proxy is its passing state and is retried with the same bounded backoff,
+// inside the read's deadline, each refusal recorded by its closed code; a policy refusal is the allowlist's answer
+// and is never retried. Both clients' errors carry the code.
+describe("paginate through the egress proxy", () => {
+  const busy = () =>
+    new ProxyTunnelError("ProxyDenied", "CONNECT: proxy answered 503", 503, { refusal: "EGRESS_BUSY" });
+  const busyPlain = () => new HttpError("ProxyDenied", "proxy refused: 503", { status: 503, refusal: "EGRESS_BUSY" });
+  const refused = () =>
+    new ProxyTunnelError("ProxyDenied", "CONNECT: proxy answered 403", 403, { refusal: "EGRESS_HOST_REFUSED" });
+
+  for (const [client, make] of [
+    ["tunnel", busy],
+    ["plain", busyPlain],
+  ] as const) {
+    it(`retries a busy proxy (${client} client) with backoff, records each refusal, and reads the list whole`, async () => {
+      const { ctx, clock } = makeCtx();
+      const receipt = receiptFor(ctx);
+      const { spec, sends } = threePages((call) => (call <= 2 ? make() : undefined));
+      const outcome = await paginate(ctx, receipt, spec, () => undefined);
+      expect(outcome).toMatchObject({ pages: 3, exhausted: true });
+      expect(sends).toHaveLength(5);
+      expect(clock.sleeps.filter((ms) => ms === 100 || ms === 200)).toEqual([100, 200]);
+      expect(receipt.finish()).toMatchObject({
+        status: "OK",
+        api_calls: 5,
+        errors: [{ api: "iam:ListUsers", code: "EGRESS_BUSY", count: 2 }],
+      });
+    });
+  }
+
+  it("never retries a policy refusal, and the read is not complete", async () => {
+    const { ctx, clock } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages(() => refused());
+    const outcome = await paginate(ctx, receipt, spec, () => undefined);
+    expect(sends).toHaveLength(1);
+    expect(clock.sleeps.filter((ms) => ms === 100 || ms === 200)).toEqual([]);
+    expect(outcome).toMatchObject({ pages: 0, exhausted: false, code: "ProxyDenied" });
+    absorb(receipt, outcome, { primary: true, action: "iam:ListUsers" });
+    const r = receipt.finish();
+    expect(r.status).not.toBe("OK");
+    expect(r.errors).toEqual([{ api: "iam:ListUsers", code: "ProxyDenied", count: 1 }]);
+  });
+
+  it("stops retrying a busy proxy at the read's deadline: the list is not read, never complete", async () => {
+    const { ctx, clock } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages(() => busy());
+    const outcome = await paginate(ctx, receipt, { ...spec, deadline_ms: clock.now() + 150 }, () => undefined);
+    // One backoff fits before the deadline, the second would cross it, so the read stops there.
+    expect(sends).toHaveLength(2);
+    expect(outcome).toMatchObject({ pages: 0, exhausted: false, code: "EGRESS_BUSY" });
+    absorb(receipt, outcome, { primary: true, action: "iam:ListUsers" });
+    const r = receipt.finish();
+    expect(r.status).not.toBe("OK");
+    expect(r).toMatchObject({ pages: 0, next_token_exhausted: false });
+    expect(r.errors).toEqual([{ api: "iam:ListUsers", code: "EGRESS_BUSY", count: 2 }]);
+  });
+});

@@ -1,0 +1,25 @@
+{
+  "id": "ci-role-copied",
+  "name": "A CI role copied by the attacker",
+  "design": "5.1 A-3",
+  "seed": 1508,
+  "world": {
+    "kind": "ci_copy"
+  },
+  "expect": {
+    "status": "active_attack",
+    "cases": 1,
+    "lineage_actors_min": 2,
+    "linked_actors_max": 0,
+    "swarm": {
+      "present": false
+    },
+    "plan_request": {
+      "items_min": 1,
+      "only_lineage": true
+    },
+    "never_in_plan": ["deployer"],
+    "plan_within_min": 45,
+    "hold_min": 90
+  }
+}

@@ -1,0 +1,18 @@
+# The console's target group binding, only when the console's load balancer kind is
+# targetGroupBinding (console.loadBalancer.targetGroupBinding). No signer binding.
+{{- if .Values.console.loadBalancer.targetGroupBinding }}
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: wardensec-console
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  targetGroupARN: {{ .Values.console.loadBalancer.targetGroupArn | quote }}
+  targetType: ip
+  ipAddressType: ipv4
+  vpcID: {{ .Values.console.loadBalancer.vpcId | quote }}
+  serviceRef:
+    name: wardensec-console
+    port: 8080
+{{- end }}

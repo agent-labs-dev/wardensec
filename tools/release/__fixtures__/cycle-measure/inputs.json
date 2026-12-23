@@ -1,0 +1,81 @@
+{
+  "alpha4": {
+    "build": {
+      "kind": "ci",
+      "path": "jobs.json",
+      "run": 101,
+      "attempt": 1
+    },
+    "cut": {
+      "kind": "log",
+      "start": [
+        {
+          "path": "cut.txt",
+          "match": "^(?<at>[^ ]+) first cut action$",
+          "clock": "First cut action"
+        }
+      ],
+      "end": [
+        {
+          "path": "cut.txt",
+          "match": "^(?<at>[^ ]+) signed readback$",
+          "clock": "Signed readback"
+        },
+        {
+          "path": "cut.txt",
+          "match": "^(?<at>[^ ]+) cut command done$",
+          "clock": "Narrator completion"
+        }
+      ],
+      "note": "Elapsed wall time under box load"
+    },
+    "installEcs": {
+      "kind": "log",
+      "start": [
+        {
+          "path": "install.txt",
+          "match": "^(?<at>[^ ]+) install approved$",
+          "clock": "Approved install action"
+        }
+      ],
+      "end": [
+        {
+          "path": "install.txt",
+          "match": "^(?<at>[^ ]+) healthy readback$",
+          "clock": "Healthy readback"
+        }
+      ]
+    },
+    "removeEcs": {
+      "kind": "log",
+      "start": [
+        {
+          "path": "removal.txt",
+          "match": "^(?<time>[^ ]+) removal executed$",
+          "clock": "First removal action",
+          "dayFrom": "^(?<date>\\d{4}-\\d{2}-\\d{2})T00:00:00Z removal record$"
+        }
+      ],
+      "end": [
+        {
+          "path": "removal.txt",
+          "match": "^(?<at>[^ ]+) inventory readback$",
+          "clock": "Inventory readback"
+        },
+        {
+          "path": "removal.txt",
+          "match": "^(?<at>[^ ]+) uninstall exited$",
+          "clock": "Uninstall exit"
+        }
+      ]
+    }
+  },
+  "alpha5": {
+    "publication": {
+      "kind": "sitting",
+      "path": "sitting.json",
+      "rehearsalPath": "rehearsal.json",
+      "expectedCandidate": "1111111111111111111111111111111111111111"
+    }
+  }
+}

@@ -1,0 +1,542 @@
+{
+  "name": "objects rewritten under a customer key and 1,300 deleted from one bucket",
+  "rule_id": "V-027",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "trail-stream",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "flowlogs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000006-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "s3.amazonaws.com",
+        "event_name": "PutObject",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "bucketName": "res-40",
+          "bucketName_h": "ccb8d2c2e5a7499e0309ef69709388f3",
+          "sseCustomer.count": 1
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000007-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:41:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "s3.amazonaws.com",
+        "event_name": "PutObject",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "bucketName": "res-40",
+          "bucketName_h": "ccb8d2c2e5a7499e0309ef69709388f3",
+          "sseCustomer.count": 1
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000008-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:50:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "s3.amazonaws.com",
+        "event_name": "DeleteObjects",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "bucketName": "res-40",
+          "bucketName_h": "ccb8d2c2e5a7499e0309ef69709388f3",
+          "delete.objects": 700
+        },
+        "resources": []
+      },
+      {
+        "tid": "t/00000009-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T04:51:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "s3.amazonaws.com",
+        "event_name": "DeleteObjects",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": true,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "bucketName": "res-40",
+          "bucketName_h": "ccb8d2c2e5a7499e0309ef69709388f3",
+          "delete.objects": 600
+        },
+        "resources": []
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/2PQ7uRqHwEbN",
+        "ahash": "7029a9f2dc74188f9df20a9a526eee837ff6de4c8bc97ae650f3d68b2affbd41",
+        "vhash": "6f47813fdeeb83f32606a1a24bf2fce224ff13e809e4b0524e84683030181ca8",
+        "kind": "cloudtrail.trail",
+        "source": {
+          "api": "cloudtrail:DescribeTrails",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "02b71d20fa7bac82b625beaa465b5e5efe9c5e9d5430c673e0ee2fdbac8ed3fb",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::CloudTrail::Trail",
+          "stable_id_h": "4c3c301b928e5ba7f4abc1a54c4c4806",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "IsMultiRegionTrail": true,
+          "IsOrganizationTrail": true,
+          "LogFileValidationEnabled": true,
+          "IncludeGlobalServiceEvents": true,
+          "HomeRegion": "us-east-1",
+          "Status": {
+            "IsLogging": true
+          },
+          "S3BucketName_h": "50619d9d8f2dbb1f3f68ab5e3dd9b347",
+          "KmsKeyId_h": "76627a587e5745b52243a4723f9d8b6c",
+          "AdvancedEventSelectors": [
+            {
+              "FieldSelectors": [
+                {
+                  "Field": "eventCategory",
+                  "Equals": [
+                    "Management"
+                  ]
+                }
+              ]
+            },
+            {
+              "FieldSelectors": [
+                {
+                  "Field": "eventCategory",
+                  "Equals": [
+                    "Data"
+                  ]
+                },
+                {
+                  "Field": "resources.type",
+                  "Equals": [
+                    "AWS::S3::Object"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "volatile": {
+          "Status": {
+            "LatestDeliveryTime": "2026-09-08T05:55:00.000Z"
+          }
+        },
+        "untrusted": {
+          "material.Name": "STR#11"
+        },
+        "fingerprints": {},
+        "asset_class": "audit_log",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "event_families": [
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "families": [
+          {
+            "family": "object_data",
+            "status": "OK",
+            "names": [
+              {
+                "name": "GetObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "PutObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "CopyObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "CreateMultipartUpload",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "DeleteObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "DeleteObjects",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "InitiateMultipartUpload",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "UploadPart",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "UploadPartCopy",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "policy": {
+      "sensitive_buckets_h": [
+        "0bfb13d0f5254a0ac464e7f41945efae"
+      ]
+    }
+  },
+  "expect": {
+    "findings": 2,
+    "codes": [
+      "SSE_C_WRITE",
+      "DELETE_BURST"
+    ],
+    "severities": {
+      "SSE_C_WRITE": "high",
+      "DELETE_BURST": "high"
+    },
+    "facts": [
+      {
+        "code": "DELETE_BURST",
+        "objects": 1300,
+        "calls": 2
+      }
+    ],
+    "unobserved": false
+  }
+}

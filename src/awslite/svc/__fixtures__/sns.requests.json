@@ -1,0 +1,72 @@
+{
+  "Publish an alarm mail with a subject": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=Publish&Version=2010-03-31&Message=Install%20mark%3A%20ember%20ash%20vigil%20cinder%0ACode%3A%20RUN_WITHOUT_FOOTPRINT%20%28critical%29%0ASubject%3A%20run%2001JA6K1W9S3Q5T7V9X1Z3B5D7F%20%28full%29&TopicArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm&Subject=Warden%20witness%3A%20CRITICAL%20RUN_WITHOUT_FOOTPRINT",
+    "extra": {}
+  },
+  "Subscribe an email channel, asking for the subscription ARN": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=Subscribe&Version=2010-03-31&TopicArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm&Protocol=email&Endpoint=keeper%2Bwd%40example.com&ReturnSubscriptionArn=true",
+    "extra": {}
+  },
+  "Unsubscribe": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=Unsubscribe&Version=2010-03-31&SubscriptionArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm%3A2bcfbf39-05c3-41de-beaa-fcfcc21c8f55",
+    "extra": {}
+  },
+  "GetTopicAttributes": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetTopicAttributes&Version=2010-03-31&TopicArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm",
+    "extra": {}
+  },
+  "ListSubscriptionsByTopic with a token": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListSubscriptionsByTopic&Version=2010-03-31&TopicArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm&NextToken=tok%2F%2B%3D",
+    "extra": {}
+  },
+  "GetSubscriptionAttributes": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetSubscriptionAttributes&Version=2010-03-31&SubscriptionArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm%3A2bcfbf39-05c3-41de-beaa-fcfcc21c8f55",
+    "extra": {}
+  },
+  "GetDataProtectionPolicy": {
+    "method": "POST",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetDataProtectionPolicy&Version=2010-03-31&ResourceArn=arn%3Aaws%3Asns%3Aeu-west-1%3A111122223333%3Awardensec-witness-alarm",
+    "extra": {}
+  }
+}

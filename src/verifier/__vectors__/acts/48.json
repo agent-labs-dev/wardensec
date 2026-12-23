@@ -1,0 +1,45 @@
+{
+  "name": "control: a bridge renewal by one keeper",
+  "idea": "Baseline: one keeper keeps a critical containment alive for up to four hours.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical",
+    "set": [
+      [["intent"], "renew"],
+      [["act_ref"], "7777777777777777777777777777777777777777777777777777777777777777"],
+      [["plan", "intent"], "renew"],
+      [["plan", "items", 0, "time_box_s"], 3600]
+    ]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "live_act": {
+      "cls": "critical",
+      "started": "2026-10-09T06:00:00Z"
+    }
+  },
+  "expect": {
+    "outcome": "passed"
+  }
+}

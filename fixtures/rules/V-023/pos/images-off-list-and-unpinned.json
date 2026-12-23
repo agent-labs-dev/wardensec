@@ -1,0 +1,365 @@
+{
+  "name": "with the list empty, a Docker Hub image is off the organization's ECR, and two images run by tag",
+  "rule_id": "V-023",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "ecr",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/Ak953o2LiATu",
+        "ahash": "75fa32a0638dbe06f6fd73bbedb742bbe03cf724700f88859d2f382d729d0f0b",
+        "vhash": "56b4e74bea3b9ab63cf1ddb264373303d508076982a852a11e03abe8d5b532a9",
+        "kind": "k8s.pod",
+        "source": {
+          "api": "k8s:core/v1/pods",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "ad14ed33a81badfc8eb0049a2e10dd2ee448d7d9f72298c58037cf4da627a3cb",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "v1/Pod",
+          "stable_id_h": "27bcceb59be87facef9f943999b4977c",
+          "handle": "res-4"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "controller_kind": "ReplicaSet",
+          "system_namespace": false,
+          "spec": {
+            "containers": [
+              {
+                "image_h": "ff185a5f03fd64d5c5cdbc10e482c42a",
+                "image_registry_h": "85bd4e8e58a88a127f16cfff65d2a512",
+                "image_ecr_account": null,
+                "image_pinned": false,
+                "env": [],
+                "privileged": false
+              },
+              {
+                "image_h": "9fa869d95a402c31d10db141d7026b06",
+                "image_registry_h": "4b397c054f686eab73ae7ae5456a0596",
+                "image_ecr_account": "123456789012",
+                "image_pinned": true,
+                "env": [],
+                "privileged": false
+              }
+            ]
+          },
+          "running_digest_ids": [],
+          "running_digests_truncated": false
+        },
+        "volatile": {
+          "pod_count": 2,
+          "running_digests": []
+        },
+        "untrusted": {
+          "material.controller_name": "STR#2302"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/9MTCEPEV5Aba",
+        "ahash": "aa6edfcc5443f8b2eaca9b7d40cfe223f103d94f2dbbcb6df9417b6a64a9e3de",
+        "vhash": "61f308acfcf468e266c028996c3bb29f54aca02da6c4d6a08d5981b09986f9b6",
+        "kind": "k8s.pod",
+        "source": {
+          "api": "k8s:core/v1/pods",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "74c31cd245c7e7c0da5e29b5e4d929780a4df9b745b8bac7625ede47dac813e2",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "v1/Pod",
+          "stable_id_h": "e291bd9b7b61dac3f22c256a80847171",
+          "handle": "res-5"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "controller_kind": "ReplicaSet",
+          "system_namespace": false,
+          "spec": {
+            "containers": [
+              {
+                "image_h": "1111431b47bb05a3598e192b31b38438",
+                "image_registry_h": "4b397c054f686eab73ae7ae5456a0596",
+                "image_ecr_account": "123456789012",
+                "image_pinned": false,
+                "env": [],
+                "privileged": false
+              }
+            ]
+          },
+          "running_digest_ids": [],
+          "running_digests_truncated": false
+        },
+        "volatile": {
+          "pod_count": 2,
+          "running_digests": []
+        },
+        "untrusted": {
+          "material.controller_name": "STR#2302"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "check=image_off_allowlist": "medium",
+      "check=image_unpinned": "low"
+    },
+    "titles": [
+      "Workload runs an image from a registry outside the allowed list",
+      "Workload runs an image by tag, not by digest"
+    ],
+    "facts": [
+      {
+        "check": "image_off_allowlist",
+        "off_allowlist": 1,
+        "containers": 2,
+        "allowlist": "org_ecr"
+      },
+      {
+        "check": "image_unpinned",
+        "unpinned": 1,
+        "containers": 2
+      },
+      {
+        "check": "image_unpinned",
+        "unpinned": 1,
+        "containers": 1
+      }
+    ]
+  }
+}

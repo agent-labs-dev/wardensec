@@ -1,0 +1,393 @@
+{
+  "name": "the flow logs: one network walked hundreds of ports on the public host, and one address of it hammered SSH",
+  "rule_id": "V-017a",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "flowlogs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/HqWP6SuggtFR",
+        "ahash": "a9c4637e177306a7305a41cfb231b8a7b6491d518d8e7110b40ea651faf72c9a",
+        "vhash": "e0fb0cb23966efd49430e1c69aee0a45ae00402bb4c0386de9fe2bd9bdb2bd46",
+        "kind": "flow.source",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "017012e4cfebe3e39e2ff3253cb84cf0dfe2d38ae063561158ba730be29db4a6",
+          "request": {
+            "query": "source",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowSource",
+          "stable_id_h": "740b02519c2242e98c2224b7131088b8",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "7c964e9ce9ebe54d0ec2c021880ecee9",
+          "src_h": "e4eed27e34242eb8e001b87c325a7e58",
+          "net_h": "da77369957150fff8d56f38af46a723c",
+          "src_class": "unknown"
+        },
+        "volatile": {
+          "ports": 4120,
+          "refused_ports": 4106,
+          "flows": 4300,
+          "rejected": 4290,
+          "top_port": 22,
+          "bytes": 600,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Dp9ujaTMibAw",
+        "ahash": "412c7616e05a649c7300fcf2c675e4fb606bb10bb9d0f3aea0d9f2e87adffbfb",
+        "vhash": "c06d78c2c475d5b22ccc493818b9fa42205f3b7aaf460167155fea7e9ed11550",
+        "kind": "flow.source",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "9d8ea1a6c7bf44da03959352818fefc6cd795d63eb0cec4863af2e13e285ff8a",
+          "request": {
+            "query": "source",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowSource",
+          "stable_id_h": "0d7563861b295c9b480aaf8afb6a194a",
+          "handle": "res-2"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "7c964e9ce9ebe54d0ec2c021880ecee9",
+          "src_h": "7ad9e1cfc70e0e3050411b4d4f93ed82",
+          "net_h": "da77369957150fff8d56f38af46a723c",
+          "src_class": "unknown"
+        },
+        "volatile": {
+          "ports": 1,
+          "refused_ports": 0,
+          "flows": 820,
+          "rejected": 0,
+          "top_port": 22,
+          "bytes": 600,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/6p6ixdy9wtVz",
+        "ahash": "1de5e1ef7daabe68d21ba13f7f0207cb44a0b344c5a853326f5cc6d91755d437",
+        "vhash": "bd83fd6afd0a091b908b5742d9cd980c06188b35a8d3a166b4fd87fc5da6f581",
+        "kind": "flow.source",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "5af1bcf0a684774b0051a4ab27fd13ec00b4f421d75ccb918116950e30877819",
+          "request": {
+            "query": "source",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowSource",
+          "stable_id_h": "45188768024e7cd20e15595ca1991aa6",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "7c964e9ce9ebe54d0ec2c021880ecee9",
+          "src_h": "c7da4ee55d4c81b9a7e78a7f701cf117",
+          "net_h": "a63dcc4fa54ba6fd69cff3f1e68b9f23",
+          "src_class": "aws_cloud"
+        },
+        "volatile": {
+          "ports": 2,
+          "refused_ports": 0,
+          "flows": 64,
+          "rejected": 0,
+          "top_port": 443,
+          "bytes": 600,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 2,
+    "codes": [
+      "PORT_SCAN",
+      "BRUTE_FORCE"
+    ],
+    "severities": {
+      "PORT_SCAN": "medium",
+      "BRUTE_FORCE": "high"
+    },
+    "facts": [
+      {
+        "code": "PORT_SCAN",
+        "sources": 1,
+        "interfaces": 1,
+        "ports": 4120,
+        "refused_ports": 4106,
+        "flows": 4300,
+        "rejected": 4290,
+        "ip_class": "unknown"
+      },
+      {
+        "code": "BRUTE_FORCE",
+        "port": 22,
+        "flows": 820,
+        "accepted": 820,
+        "rejected": 0,
+        "interfaces": 1
+      }
+    ],
+    "titles": [
+      "Port scan against a public host from one network",
+      "Repeated connections to an admin or database port from one source"
+    ]
+  }
+}

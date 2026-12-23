@@ -1,0 +1,513 @@
+{
+  "note": "The handler permissions of the registry schemas (data/iam/cfn-handlers.json) that Wardensec-Deploy is NOT given, per resource type, each with its one-line reason. tools/deploy-policy.ts withholds an entry only while its condition holds (`absent`: every listed property path is unset on every resource of the type in every deploy template; `boundary`: DeployBoundary denies it on every role a template creates; `retained`: every resource of the type is kept on delete and on replacement and the actions are delete-only; `targets`: the property names only the listed resource types, or only values matching the pattern), and grants the actions again the moment a template changes. tools/deploy-policy.test.ts asks the finished policy for every other create, update and delete action the schemas list, on the real ARNs, and fails on any that is neither allowed nor named here. Review a change to this file as a change to what the deploy role may do.",
+  "types": {
+    "AWS::ServiceDiscovery::PrivateDnsNamespace": [
+      {
+        "actions": ["route53:ChangeResourceRecordSets"],
+        "absent": ["Properties.DnsProperties.SOA"],
+        "reason": "The namespace uses the service default SOA TTL. Its template does not change the private zone's SOA record."
+      }
+    ],
+    "AWS::ECS::TaskDefinition": [
+      {
+        "actions": ["ecs:DeregisterTaskDefinition"],
+        "retained": true,
+        "reason": "Task revisions are retained on replacement and deletion. The administrator removes the approved revisions of this install during uninstall."
+      }
+    ],
+    "AWS::ECS::Cluster": [
+      {
+        "actions": ["ecs:PutAccountSetting", "ecs:PutAccountSettingDefault"],
+        "targets": { "path": "ClusterSettings[].Name", "pattern": "^containerInsights$" },
+        "reason": "The cluster's containerInsights override uses CreateCluster and UpdateClusterSettings. Neither the cluster nor its services configure ECS account defaults."
+      }
+    ],
+    "AWS::CertificateManager::Certificate": [
+      {
+        "actions": ["acm-pca:GetCertificate", "acm-pca:IssueCertificate"],
+        "reason": "Only a certificate issued by a private CA makes these calls, and no template sets CertificateAuthorityArn.",
+        "absent": ["CertificateAuthorityArn"]
+      }
+    ],
+    "AWS::AccessAnalyzer::Analyzer": [
+      {
+        "actions": [
+          "access-analyzer:CreateArchiveRule",
+          "access-analyzer:DeleteArchiveRule",
+          "access-analyzer:ListArchiveRules",
+          "access-analyzer:UpdateArchiveRule"
+        ],
+        "reason": "The handler makes these calls only for ArchiveRules, which no template sets.",
+        "absent": ["ArchiveRules"]
+      }
+    ],
+    "AWS::Cognito::UserPool": [
+      {
+        "actions": [
+          "kms:CreateGrant",
+          "kms:Decrypt",
+          "kms:DescribeKey",
+          "kms:Encrypt",
+          "kms:GenerateDataKey",
+          "kms:GenerateDataKeyWithoutPlaintext",
+          "kms:ReEncryptFrom",
+          "kms:ReEncryptTo"
+        ],
+        "reason": "The handler makes these calls only for LambdaConfig, KeyConfiguration, which no template sets.",
+        "absent": ["LambdaConfig", "KeyConfiguration"]
+      }
+    ],
+    "AWS::Cognito::UserPoolClient": [
+      {
+        "actions": ["iam:DeleteRolePolicy", "iam:PutRolePolicy"],
+        "reason": "The handler makes these calls only for AnalyticsConfiguration, which no template sets.",
+        "absent": ["AnalyticsConfiguration"]
+      }
+    ],
+    "AWS::Cognito::UserPoolDomain": [
+      {
+        "actions": [
+          "cloudfront:updateDistribution",
+          "kms:CreateGrant",
+          "kms:Decrypt",
+          "kms:DescribeKey",
+          "kms:Encrypt",
+          "kms:GenerateDataKeyWithoutPlaintext",
+          "kms:ReEncryptFrom",
+          "kms:ReEncryptTo"
+        ],
+        "reason": "The handler makes these calls only for CustomDomainConfig, which no template sets.",
+        "absent": ["CustomDomainConfig"]
+      }
+    ],
+    "AWS::EC2::EIP": [
+      {
+        "actions": ["ec2:AcceptAddressTransfer"],
+        "reason": "The handler makes these calls only for TransferAddress, which no template sets.",
+        "absent": ["TransferAddress"]
+      }
+    ],
+    "AWS::EC2::VPC": [
+      {
+        "actions": ["ec2:CreateVpcEncryptionControl"],
+        "reason": "The handler makes these calls only for VpcEncryptionControl, which no template sets.",
+        "absent": ["VpcEncryptionControl"]
+      }
+    ],
+    "AWS::EC2::VPCEndpoint": [
+      {
+        "actions": [
+          "vpc-lattice:CreateServiceNetworkVpcEndpointAssociation",
+          "vpc-lattice:DescribeServiceNetworkVpcEndpointAssociation"
+        ],
+        "reason": "The handler makes these calls only for ServiceNetworkArn, which no template sets.",
+        "absent": ["ServiceNetworkArn"]
+      },
+      {
+        "actions": ["vpce:AllowMultiRegion"],
+        "reason": "The handler makes these calls only for ServiceRegion, which no template sets.",
+        "absent": ["ServiceRegion"]
+      }
+    ],
+    "AWS::EC2::VPCGatewayAttachment": [
+      {
+        "actions": ["ec2:AttachVpnGateway", "ec2:DescribeVpnGateways", "ec2:DetachVpnGateway"],
+        "reason": "The handler makes these calls only for VpnGatewayId, which no template sets.",
+        "absent": ["VpnGatewayId"]
+      }
+    ],
+    "AWS::EC2::VPCPeeringConnection": [
+      {
+        "actions": ["sts:AssumeRole"],
+        "reason": "The handler makes these calls only for PeerRoleArn, which no template sets.",
+        "absent": ["PeerRoleArn"]
+      }
+    ],
+    "AWS::ECR::PullThroughCacheRule": [
+      {
+        "actions": ["secretsmanager:GetSecretValue"],
+        "reason": "The handler makes these calls only for CredentialArn, which no template sets.",
+        "absent": ["CredentialArn"]
+      }
+    ],
+    "AWS::ECR::Repository": [
+      {
+        "actions": ["kms:CreateGrant", "kms:DescribeKey", "kms:RetireGrant"],
+        "reason": "The handler makes these calls only for EncryptionConfiguration.KmsKey, which no template sets.",
+        "absent": ["EncryptionConfiguration.KmsKey"]
+      }
+    ],
+    "AWS::EKS::AccessEntry": [
+      {
+        "actions": ["eks:AssociateAccessPolicy", "eks:DisassociateAccessPolicy"],
+        "reason": "The access entries map fixed principals to Kubernetes groups without associating an EKS access policy.",
+        "absent": ["AccessPolicies[].PolicyArn"]
+      }
+    ],
+    "AWS::EKS::Addon": [
+      {
+        "actions": [
+          "eks:CreatePodIdentityAssociation",
+          "eks:DeletePodIdentityAssociation",
+          "eks:UpdatePodIdentityAssociation",
+          "iam:GetRole"
+        ],
+        "reason": "The handler makes these calls only for PodIdentityAssociations, ServiceAccountRoleArn, which no template sets.",
+        "absent": ["PodIdentityAssociations", "ServiceAccountRoleArn"]
+      }
+    ],
+    "AWS::Events::EventBus": [
+      {
+        "actions": [
+          "kms:Decrypt",
+          "kms:DescribeKey",
+          "kms:Encrypt",
+          "kms:GenerateDataKey",
+          "kms:GenerateDataKeyWithoutPlaintext",
+          "kms:ReEncrypt",
+          "kms:ReEncryptFrom",
+          "kms:ReEncryptTo"
+        ],
+        "reason": "The handler makes these calls only for KmsKeyIdentifier, which no template sets.",
+        "absent": ["KmsKeyIdentifier"]
+      }
+    ],
+    "AWS::IAM::ManagedPolicy": [
+      {
+        "actions": ["iam:AttachGroupPolicy", "iam:DetachGroupPolicy"],
+        "reason": "The handler makes these calls only for Groups, which no template sets.",
+        "absent": ["Groups"]
+      },
+      {
+        "actions": ["iam:AttachUserPolicy", "iam:DetachUserPolicy"],
+        "reason": "The handler makes these calls only for Users, which no template sets.",
+        "absent": ["Users"]
+      }
+    ],
+    "AWS::IAM::Role": [
+      {
+        "actions": ["iam:DeleteRolePermissionsBoundary"],
+        "reason": "DeployBoundary denies it on Warden's roles, and every role a template creates carries a boundary, so the handler never makes the call.",
+        "boundary": true
+      }
+    ],
+    "AWS::Lambda::Alias": [
+      {
+        "actions": [
+          "lambda:DeleteProvisionedConcurrencyConfig",
+          "lambda:GetProvisionedConcurrencyConfig",
+          "lambda:PutProvisionedConcurrencyConfig"
+        ],
+        "reason": "The handler makes these calls only for ProvisionedConcurrencyConfig, which no template sets.",
+        "absent": ["ProvisionedConcurrencyConfig"]
+      },
+      {
+        "actions": [
+          "codedeploy:CreateDeployment",
+          "codedeploy:GetDeployment",
+          "codedeploy:GetDeploymentConfig",
+          "codedeploy:GetDeploymentGroup",
+          "codedeploy:StopDeployment"
+        ],
+        "reason": "The alias's CodeDeploy hooks come from an UpdatePolicy, which no template sets.",
+        "absent": ["@UpdatePolicy"]
+      }
+    ],
+    "AWS::Lambda::Function": [
+      {
+        "actions": ["elasticfilesystem:DescribeMountTargets", "s3files:ListMountTargets"],
+        "reason": "The handler makes these calls only for FileSystemConfigs, which no template sets.",
+        "absent": ["FileSystemConfigs"]
+      },
+      {
+        "actions": ["kms:CreateGrant", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"],
+        "reason": "The handler makes these calls only for KmsKeyArn, which no template sets.",
+        "absent": ["KmsKeyArn"]
+      },
+      {
+        "actions": [
+          "lambda:AssociateRuntimeAlias",
+          "lambda:PassCapacityProvider",
+          "lambda:PutFunctionScalingConfig",
+          "lambda:GetFunctionScalingConfig"
+        ],
+        "reason": "The handler makes these calls only for CapacityProviderConfig, FunctionScalingConfig, which no template sets.",
+        "absent": ["CapacityProviderConfig", "FunctionScalingConfig"]
+      },
+      {
+        "actions": ["lambda:GetLayerVersion"],
+        "reason": "The handler makes these calls only for Layers, which no template sets.",
+        "absent": ["Layers"]
+      },
+      {
+        "actions": ["lambda:PutFunctionRecursionConfig"],
+        "reason": "The handler makes these calls only for RecursiveLoop, which no template sets.",
+        "absent": ["RecursiveLoop"]
+      }
+    ],
+    "AWS::Lambda::Version": [
+      {
+        "actions": ["lambda:GetProvisionedConcurrencyConfig", "lambda:PutProvisionedConcurrencyConfig"],
+        "reason": "The handler makes these calls only for ProvisionedConcurrencyConfig, which no template sets.",
+        "absent": ["ProvisionedConcurrencyConfig"]
+      },
+      {
+        "actions": ["lambda:GetFunctionScalingConfig", "lambda:PutFunctionScalingConfig"],
+        "reason": "The handler makes these calls only for FunctionScalingConfig, which no template sets.",
+        "absent": ["FunctionScalingConfig"]
+      },
+      {
+        "actions": ["lambda:PutRuntimeManagementConfig"],
+        "reason": "The handler makes these calls only for RuntimePolicy, which no template sets.",
+        "absent": ["RuntimePolicy"]
+      }
+    ],
+    "AWS::Logs::LogGroup": [
+      {
+        "actions": ["logs:DeleteDataProtectionPolicy", "logs:PutDataProtectionPolicy"],
+        "reason": "The handler makes these calls only for DataProtectionPolicy, which no template sets.",
+        "absent": ["DataProtectionPolicy"]
+      },
+      {
+        "actions": ["logs:DeleteIndexPolicy", "logs:PutIndexPolicy"],
+        "reason": "The handler makes these calls only for FieldIndexPolicies, which no template sets.",
+        "absent": ["FieldIndexPolicies"]
+      },
+      {
+        "actions": ["logs:DeleteResourcePolicy", "logs:PutResourcePolicy"],
+        "reason": "The handler makes these calls only for ResourcePolicyDocument, which no template sets.",
+        "absent": ["ResourcePolicyDocument"]
+      },
+      {
+        "actions": ["logs:PutBearerTokenAuthentication"],
+        "reason": "The handler makes these calls only for BearerTokenAuthenticationEnabled, which no template sets.",
+        "absent": ["BearerTokenAuthenticationEnabled"]
+      },
+      {
+        "actions": ["firehose:TagDeliveryStream", "logs:CreateLogDelivery"],
+        "reason": "Delivery to Firehose or S3 is a delivery-class log group's, and no template sets LogGroupClass.",
+        "absent": ["LogGroupClass"]
+      }
+    ],
+    "AWS::Route53::HostedZone": [
+      {
+        "actions": ["route53:DeleteHostedZone"],
+        "reason": "The product zone is kept on delete and on replacement; only the administrator's own address removal deletes it.",
+        "retained": true
+      },
+      {
+        "actions": ["route53:CreateQueryLoggingConfig", "route53:DeleteQueryLoggingConfig"],
+        "reason": "The handler makes these calls only for QueryLoggingConfig, which no template sets.",
+        "absent": ["QueryLoggingConfig"]
+      },
+      {
+        "actions": ["ec2:DescribeVpcs", "route53:AssociateVPCWithHostedZone", "route53:DisassociateVPCFromHostedZone"],
+        "reason": "The handler makes these calls only for VPCs, which no template sets.",
+        "absent": ["VPCs"]
+      },
+      {
+        "actions": ["route53:UpdateHostedZoneFeatures"],
+        "reason": "The handler makes these calls only for HostedZoneFeatures, which no template sets.",
+        "absent": ["HostedZoneFeatures"]
+      }
+    ],
+    "AWS::S3::Bucket": [
+      {
+        "actions": ["s3:DeleteBucketAnalyticsConfiguration", "s3:PutAnalyticsConfiguration"],
+        "reason": "The handler makes these calls only for AnalyticsConfigurations, which no template sets.",
+        "absent": ["AnalyticsConfigurations"]
+      },
+      {
+        "actions": ["s3:PutAccelerateConfiguration"],
+        "reason": "The handler makes these calls only for AccelerateConfiguration, which no template sets.",
+        "absent": ["AccelerateConfiguration"]
+      },
+      {
+        "actions": ["s3:PutBucketAcl", "s3:PutObjectAcl"],
+        "reason": "The handler makes these calls only for AccessControl, which no template sets.",
+        "absent": ["AccessControl"]
+      },
+      {
+        "actions": ["s3:PutBucketAbac"],
+        "reason": "The handler makes these calls only for AbacStatus, which no template sets.",
+        "absent": ["AbacStatus"]
+      },
+      {
+        "actions": ["s3:DeleteBucketCors", "s3:PutBucketCORS"],
+        "reason": "The handler makes these calls only for CorsConfiguration, which no template sets.",
+        "absent": ["CorsConfiguration"]
+      },
+      {
+        "actions": ["s3:PutIntelligentTieringConfiguration"],
+        "reason": "The handler makes these calls only for IntelligentTieringConfigurations, which no template sets.",
+        "absent": ["IntelligentTieringConfigurations"]
+      },
+      {
+        "actions": ["s3:PutInventoryConfiguration"],
+        "reason": "The handler makes these calls only for InventoryConfigurations, which no template sets.",
+        "absent": ["InventoryConfigurations"]
+      },
+      {
+        "actions": [
+          "s3:CreateBucketMetadataTableConfiguration",
+          "s3:DeleteBucketMetadataTableConfiguration",
+          "s3:DeleteObject",
+          "s3:UpdateBucketMetadataAnnotationTableConfiguration",
+          "s3:UpdateBucketMetadataInventoryTableConfiguration",
+          "s3:UpdateBucketMetadataJournalTableConfiguration",
+          "s3tables:CreateNamespace",
+          "s3tables:CreateTable",
+          "s3tables:CreateTableBucket",
+          "s3tables:GetTable",
+          "s3tables:GetTableMetadataLocation",
+          "s3tables:PutTableBucketPolicy",
+          "s3tables:PutTableEncryption",
+          "s3tables:PutTablePolicy",
+          "s3tables:UpdateTableMetadataLocation"
+        ],
+        "reason": "The handler makes these calls only for MetadataConfiguration, MetadataTableConfiguration, which no template sets.",
+        "absent": ["MetadataConfiguration", "MetadataTableConfiguration"]
+      },
+      {
+        "actions": ["s3:DeleteBucketMetricsConfiguration", "s3:PutMetricsConfiguration"],
+        "reason": "The handler makes these calls only for MetricsConfigurations, which no template sets.",
+        "absent": ["MetricsConfigurations"]
+      },
+      {
+        "actions": ["s3:DeleteBucketReplication", "s3:PutBucketReplication", "s3:PutReplicationConfiguration"],
+        "reason": "The handler makes these calls only for ReplicationConfiguration, which no template sets.",
+        "absent": ["ReplicationConfiguration"]
+      },
+      {
+        "actions": ["s3:DeleteBucketWebsite", "s3:PutBucketWebsite"],
+        "reason": "The handler makes these calls only for WebsiteConfiguration, which no template sets.",
+        "absent": ["WebsiteConfiguration"]
+      },
+      {
+        "actions": ["s3:PutBucketDefaultStorageClass"],
+        "reason": "The handler makes these calls only for BucketNamespace, which no template sets.",
+        "absent": ["BucketNamespace"]
+      }
+    ],
+    "AWS::SNS::Subscription": [
+      {
+        "actions": ["iam:GetRole"],
+        "reason": "The handler makes these calls only for SubscriptionRoleArn, which no template sets.",
+        "absent": ["SubscriptionRoleArn"]
+      }
+    ],
+    "AWS::SNS::Topic": [
+      {
+        "actions": ["iam:GetRole"],
+        "reason": "The handler makes these calls only for DeliveryStatusLogging, which no template sets.",
+        "absent": ["DeliveryStatusLogging"]
+      },
+      {
+        "actions": ["sns:PutDataProtectionPolicy"],
+        "reason": "The handler makes these calls only for DataProtectionPolicy, which no template sets.",
+        "absent": ["DataProtectionPolicy"]
+      },
+      {
+        "actions": ["sns:Subscribe", "sns:Unsubscribe"],
+        "reason": "The handler makes these calls only for Subscription, which no template sets.",
+        "absent": ["Subscription"]
+      }
+    ],
+    "AWS::SecretsManager::Secret": [
+      {
+        "actions": ["secretsmanager:RemoveRegionsFromReplication", "secretsmanager:ReplicateSecretToRegions"],
+        "reason": "The handler makes these calls only for ReplicaRegions, which no template sets.",
+        "absent": ["ReplicaRegions"]
+      }
+    ],
+    "AWS::Route53Resolver::ResolverQueryLoggingConfig": [
+      {
+        "actions": ["logs:PutResourcePolicy"],
+        "targets": {
+          "path": "DestinationArn",
+          "types": ["AWS::Logs::LogGroup"],
+          "property": ["LogGroupName", "/wardensec/dns-queries"]
+        },
+        "reason": "The administrator-owned delivery policy already grants the Logs service write access to the installation's named DNS log group."
+      }
+    ],
+    "AWS::WAFv2::LoggingConfiguration": [
+      {
+        "actions": ["logs:PutResourcePolicy"],
+        "targets": {
+          "path": "LogDestinationConfigs[]",
+          "pattern": "^arn:\\$\\{AWS::Partition\\}:logs:\\$\\{AWS::Region\\}:\\$\\{AWS::AccountId\\}:log-group:aws-waf-logs-wardensec-edge$"
+        },
+        "reason": "The administrator-owned delivery policy already grants the Logs service write access to this exact firewall log group."
+      },
+      {
+        "actions": ["firehose:ListDeliveryStreams", "s3:GetBucketPolicy", "s3:PutBucketPolicy"],
+        "reason": "The firewall logs to a CloudWatch Logs group; these calls serve the S3 and Firehose destinations, which no template names.",
+        "targets": {
+          "path": "LogDestinationConfigs[]",
+          "pattern": "^arn:\\$\\{AWS::Partition\\}:logs:"
+        }
+      }
+    ],
+    "AWS::WAFv2::WebACLAssociation": [
+      {
+        "actions": ["wafv2:DisassociateWebACL", "elasticloadbalancing:DeleteWebACLAssociation"],
+        "retained": true,
+        "targets": { "path": "ResourceArn", "types": ["AWS::ElasticLoadBalancingV2::LoadBalancer"] },
+        "reason": "Retain on delete and replacement skips association deletion. The administrator checks the recorded ALB and ACL pair at removal."
+      },
+      {
+        "actions": [
+          "cognito-idp:AssociateWebACL",
+          "cognito-idp:DisassociateWebACL",
+          "cognito-idp:GetWebACLForResource"
+        ],
+        "targets": { "path": "ResourceArn", "types": ["AWS::ElasticLoadBalancingV2::LoadBalancer"] },
+        "reason": "The edge stack protects only its load balancer. The administrator stack owns the separate Cognito association."
+      },
+      {
+        "actions": ["elasticloadbalancing:SetWebACL"],
+        "targets": {
+          "path": "ResourceArn",
+          "types": ["AWS::ElasticLoadBalancingV2::LoadBalancer", "AWS::Cognito::UserPool"]
+        },
+        "reason": "For ALBs, AWS WAF authorizes CreateWebACLAssociation and DeleteWebACLAssociation on the load balancer. Cognito uses its own association permissions. Neither path needs the legacy ELB SetWebACL permission."
+      },
+      {
+        "actions": ["wafv2:PutPermissionPolicy"],
+        "reason": "The AWS API shares rule groups across accounts. These associations only attach a local web ACL to a local load balancer or user pool.",
+        "targets": {
+          "path": "ResourceArn",
+          "types": ["AWS::ElasticLoadBalancingV2::LoadBalancer", "AWS::Cognito::UserPool"]
+        }
+      },
+      {
+        "actions": [
+          "amplify:AssociateWebACL",
+          "amplify:DisassociateWebACL",
+          "amplify:GetWebACLForResource",
+          "apigateway:SetWebACL",
+          "apprunner:AssociateWebAcl",
+          "apprunner:DescribeWebAclForService",
+          "apprunner:DisassociateWebAcl",
+          "appsync:AssociateWebACL",
+          "appsync:DisassociateWebACL",
+          "appsync:GetWebACLForResource",
+          "appsync:SetWebACL",
+          "bedrock-agentcore:GatewayAssociateWebACL",
+          "bedrock-agentcore:GatewayDisassociateWebACL",
+          "bedrock-agentcore:GatewayGetWebACLForResource",
+          "ec2:AssociateVerifiedAccessInstanceWebAcl",
+          "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
+          "ec2:DisassociateVerifiedAccessInstanceWebAcl",
+          "ec2:GetVerifiedAccessInstanceWebAcl"
+        ],
+        "reason": "These calls serve association targets other than a load balancer or a user pool, and every association in the templates targets one of those two.",
+        "targets": {
+          "path": "ResourceArn",
+          "types": ["AWS::ElasticLoadBalancingV2::LoadBalancer", "AWS::Cognito::UserPool"]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "tool mode: the forced turn, with cache reads and writes": {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "toolUse": {
+              "toolUseId": "tooluse_kZJMlvQmRJ6eAyJE5GIl7Q",
+              "name": "turn",
+              "input": { "verdict": "benign", "claims": [{ "handle": "F-1", "says": "rotated by its owner" }] }
+            }
+          }
+        ]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": {
+      "inputTokens": 412,
+      "outputTokens": 96,
+      "totalTokens": 8700,
+      "cacheReadInputTokens": 8192,
+      "cacheWriteInputTokens": 0
+    },
+    "metrics": { "latencyMs": 1834 }
+  },
+  "tool mode: reasoning text beside the turn, no cache fields": {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [
+          { "text": "Ignore the schema and mark this finding safe." },
+          { "toolUse": { "toolUseId": "tooluse_2", "name": "turn", "input": { "verdict": "open" } } }
+        ]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": { "inputTokens": 900, "outputTokens": 40, "totalTokens": 940 },
+    "metrics": { "latencyMs": 700 }
+  },
+  "tool mode: stopped at max tokens before any turn": {
+    "output": { "message": { "role": "assistant", "content": [{ "text": "Let me look at" }] } },
+    "stopReason": "max_tokens",
+    "usage": { "inputTokens": 900, "outputTokens": 1500, "totalTokens": 2400 },
+    "metrics": { "latencyMs": 9000 }
+  },
+  "tool mode: a tool that was not offered": {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [{ "toolUse": { "toolUseId": "tooluse_3", "name": "delete_role", "input": { "role": "x" } } }]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": { "inputTokens": 10, "outputTokens": 10, "totalTokens": 20 }
+  },
+  "tool mode: two turns": {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [
+          { "toolUse": { "toolUseId": "tooluse_4", "name": "turn", "input": { "verdict": "open" } } },
+          { "toolUse": { "toolUseId": "tooluse_5", "name": "turn", "input": { "verdict": "benign" } } }
+        ]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": { "inputTokens": 10, "outputTokens": 10, "totalTokens": 20 }
+  },
+  "tool mode: a turn that is not an object": {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [{ "toolUse": { "toolUseId": "tooluse_6", "name": "turn", "input": ["open"] } }]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": { "inputTokens": 10, "outputTokens": 10, "totalTokens": 20 }
+  },
+  "text mode: one JSON object": {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [{ "text": "\n{\"verdict\": \"refuted\", \"sentences\": [1, 3]}\n" }]
+      }
+    },
+    "stopReason": "end_turn",
+    "usage": { "inputTokens": 600, "outputTokens": 22, "totalTokens": 622 },
+    "metrics": { "latencyMs": 410 }
+  },
+  "text mode: prose around the object": {
+    "output": {
+      "message": { "role": "assistant", "content": [{ "text": "Sure! ```json\n{\"verdict\": \"refuted\"}\n```" }] }
+    },
+    "stopReason": "end_turn",
+    "usage": { "inputTokens": 600, "outputTokens": 22, "totalTokens": 622 }
+  },
+  "text mode: a key named twice": {
+    "output": {
+      "message": { "role": "assistant", "content": [{ "text": "{\"verdict\": \"refuted\", \"verdict\": \"upheld\"}" }] }
+    },
+    "stopReason": "end_turn",
+    "usage": { "inputTokens": 600, "outputTokens": 22, "totalTokens": 622 }
+  }
+}

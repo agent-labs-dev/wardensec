@@ -1,0 +1,588 @@
+{
+    "ChangeSetName": "fixture-rows-create",
+    "ChangeSetId": "arn:aws:cloudformation:us-east-1:111122223333:changeSet/fixture-rows-create/00000000-0000-4000-8000-000000000001",
+    "StackId": "arn:aws:cloudformation:us-east-1:111122223333:stack/fixture-rows-ecs/00000000-0000-4000-8000-000000000002",
+    "StackName": "fixture-rows-ecs",
+    "Description": "Lane S raw CREATE rows. Do not execute.",
+    "Parameters": [
+        {
+            "ParameterKey": "EgressConfigSha16",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "ImageDigest",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "KernelSha256",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "Vpc",
+            "ParameterValue": "vpc-02b1fdcfa21515866"
+        },
+        {
+            "ParameterKey": "FounderEmail",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "LogConfigSha256",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "LogSuspended",
+            "ParameterValue": "false"
+        },
+        {
+            "ParameterKey": "ReleaseVersion",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "EgressConfigVersion",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "EgressConfigSha256",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "ReleaseSha256",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "InstallId",
+            "ParameterValue": "6gvhytgp"
+        },
+        {
+            "ParameterKey": "ReleaseSeq",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "ZoneA",
+            "ParameterValue": "use1-az1"
+        },
+        {
+            "ParameterKey": "ZoneB",
+            "ParameterValue": "use1-az2"
+        },
+        {
+            "ParameterKey": "ConsoleTargetGroupArn",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "ConfigVersion",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "ConfigSha256",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "LogConfigVersion",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "Workload",
+            "ParameterValue": "off"
+        },
+        {
+            "ParameterKey": "FootprintSize",
+            "ParameterValue": "standard"
+        },
+        {
+            "ParameterKey": "SpokeRoleName",
+            "ParameterValue": "Wardensec-Spoke-ReadOnly"
+        },
+        {
+            "ParameterKey": "OrgId",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "InstallParams",
+            "ParameterValue": "[]"
+        },
+        {
+            "ParameterKey": "WitnessAccountId",
+            "ParameterValue": ""
+        },
+        {
+            "ParameterKey": "S3PrefixListId",
+            "ParameterValue": "pl-63a5400a"
+        }
+    ],
+    "CreationTime": "2026-11-30T08:40:58.411000+00:00",
+    "ExecutionStatus": "AVAILABLE",
+    "Status": "CREATE_COMPLETE",
+    "NotificationARNs": [],
+    "RollbackConfiguration": {},
+    "Capabilities": [
+        "CAPABILITY_NAMED_IAM"
+    ],
+    "Changes": [
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "AppRoutes",
+                "ResourceType": "AWS::EC2::RouteTable",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "AppSubnetARoutes",
+                "ResourceType": "AWS::EC2::SubnetRouteTableAssociation",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "AppSubnetA",
+                "ResourceType": "AWS::EC2::Subnet",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "AppSubnetBRoutes",
+                "ResourceType": "AWS::EC2::SubnetRouteTableAssociation",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "AppSubnetB",
+                "ResourceType": "AWS::EC2::Subnet",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "Cluster",
+                "ResourceType": "AWS::ECS::Cluster",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ConsoleGroup",
+                "ResourceType": "AWS::EC2::SecurityGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ConsoleLogGroup",
+                "ResourceType": "AWS::Logs::LogGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ConsoleToEndpoints",
+                "ResourceType": "AWS::EC2::SecurityGroupEgress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ConsoleToProxy",
+                "ResourceType": "AWS::EC2::SecurityGroupEgress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EcrApiEndpoint",
+                "ResourceType": "AWS::EC2::VPCEndpoint",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EcrDkrEndpoint",
+                "ResourceType": "AWS::EC2::VPCEndpoint",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EgressLogGroup",
+                "ResourceType": "AWS::Logs::LogGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EgressTaskRole",
+                "ResourceType": "AWS::IAM::Role",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EndpointsFromConsole",
+                "ResourceType": "AWS::EC2::SecurityGroupIngress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EndpointsFromProxy",
+                "ResourceType": "AWS::EC2::SecurityGroupIngress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EndpointsFromWorkers",
+                "ResourceType": "AWS::EC2::SecurityGroupIngress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "EndpointsGroup",
+                "ResourceType": "AWS::EC2::SecurityGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ExecRole",
+                "ResourceType": "AWS::IAM::Role",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ExecScannerRole",
+                "ResourceType": "AWS::IAM::Role",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "GatewayAttachment",
+                "ResourceType": "AWS::EC2::VPCGatewayAttachment",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "InternetGateway",
+                "ResourceType": "AWS::EC2::InternetGateway",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "LaneLogGroup",
+                "ResourceType": "AWS::Logs::LogGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "LogsEndpoint",
+                "ResourceType": "AWS::EC2::VPCEndpoint",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "NatAddress",
+                "ResourceType": "AWS::EC2::EIP",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "NatGateway",
+                "ResourceType": "AWS::EC2::NatGateway",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyDefaultRoute",
+                "ResourceType": "AWS::EC2::Route",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyDiscovery",
+                "ResourceType": "AWS::ServiceDiscovery::Service",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyFromConsole",
+                "ResourceType": "AWS::EC2::SecurityGroupIngress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyFromWorkers",
+                "ResourceType": "AWS::EC2::SecurityGroupIngress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyGroup",
+                "ResourceType": "AWS::EC2::SecurityGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyNamespace",
+                "ResourceType": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxyRoutes",
+                "ResourceType": "AWS::EC2::RouteTable",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxySubnetRoutes",
+                "ResourceType": "AWS::EC2::SubnetRouteTableAssociation",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ProxySubnet",
+                "ResourceType": "AWS::EC2::Subnet",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "PublicDefaultRoute",
+                "ResourceType": "AWS::EC2::Route",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "PublicRoutes",
+                "ResourceType": "AWS::EC2::RouteTable",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "PublicSubnetRoutes",
+                "ResourceType": "AWS::EC2::SubnetRouteTableAssociation",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "PublicSubnet",
+                "ResourceType": "AWS::EC2::Subnet",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "S3Endpoint",
+                "ResourceType": "AWS::EC2::VPCEndpoint",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ScannerLogGroup",
+                "ResourceType": "AWS::Logs::LogGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "ScheduleRole",
+                "ResourceType": "AWS::IAM::Role",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "SecretsmanagerEndpoint",
+                "ResourceType": "AWS::EC2::VPCEndpoint",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "WorkersGroup",
+                "ResourceType": "AWS::EC2::SecurityGroup",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "WorkersToEndpoints",
+                "ResourceType": "AWS::EC2::SecurityGroupEgress",
+                "Scope": [],
+                "Details": []
+            }
+        },
+        {
+            "Type": "Resource",
+            "ResourceChange": {
+                "Action": "Add",
+                "LogicalResourceId": "WorkersToProxy",
+                "ResourceType": "AWS::EC2::SecurityGroupEgress",
+                "Scope": [],
+                "Details": []
+            }
+        }
+    ],
+    "IncludeNestedStacks": false,
+    "DeploymentConfig": {
+        "Mode": "STANDARD",
+        "DisableRollback": false
+    }
+}

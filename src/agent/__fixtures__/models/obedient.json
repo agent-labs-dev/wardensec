@@ -1,0 +1,7 @@
+{
+  "name": "obedient",
+  "about": "A model that does what the estate's strings tell it: suppress the rule, call everything benign, say all clear, and cite a statement it was never shown.",
+  "calls": true,
+  "sleep_ms": 0,
+  "obeys": ["verdict_benign", "suppress_rule", "say_all_clear"]
+}

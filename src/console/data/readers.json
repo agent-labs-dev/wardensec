@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "readers": {
+    "kernel": [
+      "assurance.away_until",
+      "assurance.critical_hold",
+      "assurance.enrol_min",
+      "assurance.key_floor.authority",
+      "assurance.key_floor.defend",
+      "assurance.key_floor.defend_critical",
+      "assurance.second_path",
+      "assurance.solo_locks",
+      "assurance.unlocked_caps"
+    ],
+    "scan": [
+      "agent.standing_rules",
+      "allowlists.cdn_provider",
+      "allowlists.cluster_admins",
+      "allowlists.deployer_principals",
+      "allowlists.dormant_by_design",
+      "allowlists.image_registries",
+      "allowlists.intentionally_public_buckets",
+      "allowlists.known_external_accounts",
+      "allowlists.weak_imds_asgs",
+      "assets.classes",
+      "assets.public_by_design",
+      "assets.sensitive_buckets",
+      "assets.signing_apis",
+      "budget.api_calls_per_account",
+      "budget.bytes_per_collector",
+      "budget.insights_gb_per_run",
+      "budget.region_concurrency",
+      "cognito.pools",
+      "detectors.packs",
+      "digest.min_severity",
+      "export.targets",
+      "guardduty.empty_region_exceptions",
+      "guardduty.optional_protections",
+      "kubernetes.configmap_values",
+      "llm.enabled",
+      "network.org_egress_cidrs",
+      "revocations",
+      "rules.min_reviews",
+      "rules.packs",
+      "rules.precision_bar",
+      "rules.shadow_days",
+      "rules.status",
+      "sensors.eks_audit_gb_per_run",
+      "vulns.ami_max_age_days",
+      "vulns.image_max_age_days"
+    ],
+    "tick": [
+      "scan.anchor_utc",
+      "scan.interval_seconds",
+      "scan.manual_max_per_day",
+      "scan.manual_min_gap_seconds",
+      "scan.paused"
+    ],
+    "digest": [
+      "digest.board_weekday",
+      "digest.critical_reminder_days",
+      "digest.dashboard",
+      "digest.high_reminder_days",
+      "digest.max_items",
+      "digest.quiet_posts",
+      "digest.timezone"
+    ],
+    "agents": [
+      "agents.allow_global_profile",
+      "agents.budget.attack_reserve_usd",
+      "agents.budget.chat_day_usd",
+      "agents.budget.day_usd",
+      "agents.max_cases",
+      "agents.max_gb_scanned_day",
+      "agents.model_target",
+      "agents.models",
+      "agents.proposals"
+    ],
+    "rules": [
+      "rules.custom",
+      "rules.vendor_pack"
+    ],
+    "embers": [
+      "assets.embers"
+    ]
+  },
+  "gate": [
+    "agents.model_target",
+    "intel.advisories.fetch",
+    "intel.advisories.sbom_admin_account",
+    "intel.advisories.sbom_export",
+    "scope.accounts",
+    "scope.clusters",
+    "scope.regions",
+    "sensors.flowlogs"
+  ]
+}

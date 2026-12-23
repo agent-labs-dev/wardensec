@@ -1,0 +1,155 @@
+# Remediation templates. One read-only or reversible step per id; the runbook of the same id
+# carries the detail. Never a mutating paste-command. This file supplies the default `next:` line the
+# digest renders (render/templates.ts loads it); `→` separates the read-only look from the reversible step.
+version: 1
+templates:
+  R-01:
+    for: [V-025, V-030]
+    step: "compare the live trust document, policy fingerprint or manifest to the rendered template (warden preflight); read-only"
+    read_only: true
+    reversible: true
+  R-02:
+    for: [V-001]
+    step: "Identify the credential type and owner. Check where the workload gets the value without displaying it."
+    read_only: true
+    reversible: true
+  R-03:
+    for: [V-002, V-019, V-024]
+    step: "Review the cited service state and recent changes. Verify the scope and effect before taking action."
+    read_only: true
+    reversible: true
+  R-04:
+    for: [V-004, V-016, V-035, V-040]
+    step: "GetAccessKeyLastUsed per key (read-only) → unknown owner: deactivate (not delete), watch 14 d"
+    read_only: false
+    reversible: true
+  R-05:
+    for: [V-003, V-028]
+    step: "Check the principal, its owner and its effective permissions against the approved access request."
+    read_only: true
+    reversible: true
+  R-06:
+    for: [V-008]
+    step: "Review the cited snapshot or database operation, its destination and the current access settings."
+    read_only: true
+    reversible: true
+  R-07:
+    for: [V-009]
+    step: "GetOpenIDConnectProvider / role trust document vs live EKS issuers and the org account list → remove or condition the trust by IaC; reversible"
+    read_only: false
+    reversible: true
+  R-08:
+    for: [V-007, V-010, V-033, V-036]
+    step: "GetPolicyVersion of the offending document → scope down by PR; reversible"
+    read_only: false
+    reversible: true
+  R-09:
+    for: [V-012, V-029, V-031]
+    step: "kubectl get clusterrolebinding -o yaml / DescribeAccessEntry → remove the binding or access policy through GitOps; reversible"
+    read_only: false
+    reversible: true
+  R-10:
+    for: [V-022]
+    step: "credential report row → enable MFA, deactivate the console password or root key (deactivate, not delete); reversible"
+    read_only: false
+    reversible: true
+  R-11:
+    for: [V-002, V-005, V-006]
+    step: "DescribeKey → CancelKeyDeletion decision within the waiting period; reversible"
+    read_only: false
+    reversible: true
+  R-12:
+    for: [V-011, V-011a, V-013, V-013a]
+    step: "DescribePolicy / GetInstanceMetadataDefaults / DescribeInstances(MetadataOptions) → set the org policy or IMDS defaults by IaC; reversible"
+    read_only: false
+    reversible: true
+  R-13:
+    for: [V-014, V-014a, V-015, V-015a, V-021, V-034, V-100]
+    step: "Read the cited resource settings and compare them with the approved configuration for that resource."
+    read_only: true
+    reversible: true
+  R-14:
+    for: [V-018, V-020, V-023, V-026, V-027, V-032, V-037, V-038, C1, C1h, C1b, C2, C3, C4, C5, C6, C7, C8, C9, receipts]
+    step: "Review the cited evidence and the scope of the read. Check the collection receipt for any gaps."
+    read_only: true
+    reversible: true
+  R-15:
+    for: [V-025]
+    step: "warden show (receipt) and the previous run's bundle → compare the declared gap's members; revert a Warden config change by PR, record an account change; read-only"
+    read_only: true
+    reversible: true
+  # V-041: `reversible` is a property of the step this file tells an operator to take, and for these two that step
+  # stops at the backup, the trust removal, the quarantine or the deactivation — each of which the backup undoes.
+  # The delete is a second pull request and is NOT reversible: a recreated role or user gets a new unique id, so a
+  # resource policy that named the old one holds a bare id it will never match again, and a key's secret and a
+  # password cannot be read back at all. The step names the delete rather than instructing it, and says so.
+  R-16:
+    for: [V-041]
+    step: "GetRole / GetSAMLProvider / GetOpenIDConnectProvider / GetInstanceProfile with the attached and inline policies, exported to a backup kept with the change → remove the trust statement, or quarantine the role with a deny-all inline policy by IaC and watch 14 d; reversible from the backup. The delete that follows is a second pull request and is not reversible: runbook R-16"
+    read_only: false
+    reversible: true
+  R-18:
+    for: [V-017a, V-017, V-043, V-052]
+    step: "warden show (the cited events), GetAccessKeyLastUsed and the credential report for the principal → decide person, machine or stolen credential; a stolen one is deactivated (not deleted) by IaC as R-17, a person's new network is recorded; read-only until then"
+    read_only: true
+    reversible: true
+  R-20:
+    for: [V-020a]
+    step: "warden show (the cited events) and AdminListUserAuthEvents / ListUsers for the pool (read-only) → decide pipeline, support tool or intruder; accounts minted by hand are disabled (AdminDisableUser, not deleted) by the owning team, a walked pool is treated as a customer-data incident, a changed pool is reverted by IaC; read-only until then"
+    read_only: true
+    reversible: true
+  R-21:
+    for: [V-019a]
+    step: "warden show for the cited GuardDuty finding, then the sensor rows the family names (the instance's flow-log rows, or the window's trail events for the counterpart check) → a sensor that should have seen it is a product gap to file; telemetry Warden does not read is a declared gap; nothing in your accounts changes"
+    read_only: true
+    reversible: true
+  R-22:
+    for: [V-044]
+    step: "warden show (the cited events and records) and the principal's other calls in the window → decide who wrote the text and why; a stolen credential is deactivated (not deleted) by IaC as R-17, the text is removed by the owning team through the code that writes the record; read-only until then"
+    read_only: true
+    reversible: true
+  R-23:
+    for: [V-045]
+    step: "warden show (the cited events) and the caller's other calls in the window → contain the caller's credential by IaC (deactivate, not delete; a role through quarantine); leave the ember untouched; read-only on the ember"
+    read_only: false
+    reversible: true
+  R-24:
+    for: [V-046]
+    step: "warden show for the cited record and the advisory → the fix unit the finding names: move the image to a fixed digest, the package to the fixed version or the engine to a fixed release, by IaC or GitOps (reversible); read-only until then"
+    read_only: false
+    reversible: true
+  R-25:
+    for: [V-047]
+    step: "warden show for the cited record, the advisory and the path → if your accounts show an attack, contain first by IaC (deactivate the workload identity's keys, isolate the workload; reversible) and read what the identity did; then move to the fixed version. A proven malicious package is an incident: stop the workload, keep its image for evidence"
+    read_only: false
+    reversible: true
+  R-26:
+    for: [V-048]
+    step: "warden show for the cited record and its dates → plan the upgrade to a supported version (cluster, engine, runtime, operating system, image) by IaC or GitOps in a change window; extended support costs money every month it runs (reversible until the old version is deleted)"
+    read_only: false
+    reversible: true
+  R-27:
+    for: [V-049]
+    step: "warden show for the cited record and the service's pending update → apply the update in the window the service allows, or confirm the scheduled one will run before its date; read-only until then"
+    read_only: false
+    reversible: true
+  R-28:
+    for: [V-050]
+    step: "warden show for the cited records and the group's count → turn the reading on or fix what stops it (Inspector for the resource type, the Systems Manager agent, ECR scanning, a pull-through cache), by IaC or in the console; the finding states the price; read-only until then"
+    read_only: false
+    reversible: true
+  R-29:
+    for: [V-051]
+    step: "warden show for the cited record and what uses it → narrow or remove the world-open rule, empty the default group, cancel an unplanned key deletion, turn on key rotation, minor upgrades, full recording and default volume encryption, by IaC; replacing a volume or an access key is a second, planned change; reversible"
+    read_only: false
+    reversible: true
+  R-19:
+    for: [V-014b]
+    step: "DescribeInstances(PublicIpAddress) + DescribeSecurityGroups(IpPermissions) → narrow the world-open rule to the ranges that need it, or take the public address away, by IaC; an Ingress gets its TLS block by GitOps; reversible"
+    read_only: false
+    reversible: true
+  R-17:
+    for: [V-041]
+    step: "credential report row and GetAccessKeyLastUsed per key, the user's policies and groups exported to a backup → deactivate the key or remove the console password by IaC and watch 14 d; reversible from the backup. Deleting the key, then the user, is a second pull request and is not reversible: runbook R-17"
+    read_only: false
+    reversible: true

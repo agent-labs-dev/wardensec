@@ -1,0 +1,356 @@
+{
+  "name": "an admin-only pool, an open one with verification and a second factor, and one whose clients were not read",
+  "rule_id": "V-020",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "cognito",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/ChGapzVH7baZ",
+        "ahash": "c4ef85f45b535bf647cc8addf0c6cca3a3e919375324c19c81319959bcebc715",
+        "vhash": "562bdc4e153b8cbf51be5b731339cda4dcfadeae1e50adc4d0b3ec6ebd3c717c",
+        "kind": "cognito.pool",
+        "source": {
+          "api": "cognito-idp:DescribeUserPool",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "a5a7ddb6c59498fbe697ab1d55d94c2255e995fdd425886245d37dc0734afa2a",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Cognito::UserPool",
+          "stable_id_h": "163c9ed7b7172ea2b8111bf35641c8fb",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "mfaConfiguration": "ON",
+          "selfSignup": false,
+          "autoVerifiedAttributes": 1,
+          "passwordMinLength": 10,
+          "passwordRequiredClasses": 4,
+          "deletionProtection": "ACTIVE",
+          "clientsRead": true,
+          "clients": [
+            {
+              "secretSet": true,
+              "passwordFlow": false,
+              "preventUserExistenceErrors": "ENABLED"
+            },
+            {
+              "secretSet": false,
+              "passwordFlow": false,
+              "preventUserExistenceErrors": "ENABLED"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#3301"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BZpKSZk8ejFy",
+        "ahash": "288a080c27c50c50d649043440ff37ddd4eef713bef9cba4ec933f79dd22bd92",
+        "vhash": "28f04dae2dbffeaf555342fa81e3ec12b462a374ba13a2afc937aff6dae682dc",
+        "kind": "cognito.pool",
+        "source": {
+          "api": "cognito-idp:DescribeUserPool",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "1a82ec062a254b5a0e24e380d34e43b078c02dbcf4ccc48fa735ebe3c64990a2",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Cognito::UserPool",
+          "stable_id_h": "672b618da2528728fa7c9e1d783515fc",
+          "handle": "res-4"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "mfaConfiguration": "OPTIONAL",
+          "selfSignup": true,
+          "autoVerifiedAttributes": 2,
+          "passwordMinLength": 10,
+          "passwordRequiredClasses": 4,
+          "deletionProtection": "ACTIVE",
+          "clientsRead": true,
+          "clients": [
+            {
+              "secretSet": false,
+              "passwordFlow": false,
+              "preventUserExistenceErrors": "ENABLED"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#3301"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/8peP3oohWLyi",
+        "ahash": "4cf23d2a9ae327c6bd3a119605672036ece5677fd8a78784e75463410eda371c",
+        "vhash": "3161710f6871670eaf44631cb0a33ad0a9e08dc7dfb9201c288a58a0f41739ab",
+        "kind": "cognito.pool",
+        "source": {
+          "api": "cognito-idp:DescribeUserPool",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "a1729e32a0a68f657197d5d59edcb35bf17f6b7dbdc6916abc6fe400fded737d",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Cognito::UserPool",
+          "stable_id_h": "c7f0815f0b18d16fbe908b07a9c6da35",
+          "handle": "res-5"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "mfaConfiguration": "ON",
+          "selfSignup": false,
+          "autoVerifiedAttributes": 1,
+          "passwordMinLength": 10,
+          "passwordRequiredClasses": 4,
+          "deletionProtection": "ACTIVE",
+          "clientsRead": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#3301"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0
+  }
+}

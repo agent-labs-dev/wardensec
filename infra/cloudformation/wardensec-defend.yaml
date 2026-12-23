@@ -1,0 +1,1946 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden Defend, hub account and home region (defend 3.1, 3.2, 3.19). Preparation and stand-down leave
+  the network in place until uninstall. The enclave: a network nothing else uses, so the verifier's credentials are worthless
+  anywhere else. Two private subnets, one public subnet with one NAT gateway and one Elastic IP (WD_DEFEND_EIP), a scoped
+  S3 gateway endpoint and an STS interface endpoint (private DNS off) for the verifier. On EKS, peering
+  routes only to the resident cluster's control-plane subnets. Every resource that can carry
+  a tag carries wardensec:defend-net=true, which SCP Wardensec-Defend-Hub statement ProtectDefendNetwork protects.
+  Applied by Wardensec-Deploy through setup act A17.
+
+Metadata:
+  # The authored half of A17's plan (tools/plan.ts); the derived half is read out of the resources below.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::EC2::VPC: >-
+          the enclave, a /24 network nothing else uses, so the verifier's credentials are worthless anywhere else.
+        AWS::EC2::Subnet: two private subnets for the verifier, the first also holding its STS endpoint, and one public subnet for the NAT gateway. None gives out public addresses.
+        AWS::EC2::InternetGateway: the enclave's own internet gateway, used only by the NAT gateway.
+        AWS::EC2::VPCGatewayAttachment: attaches that internet gateway to the enclave.
+        AWS::EC2::EIP: the NAT gateway's one public address. Every Defend action session is refused from anywhere else.
+        AWS::EC2::NatGateway: the enclave's one way out, so the verifier reaches AWS from one known address.
+        AWS::EC2::RouteTable: the enclave's private and public route tables.
+        AWS::EC2::Route: >-
+          the enclave's default routes and, on EKS, its routes to your cluster's control-plane subnets and nowhere else in your VPC,
+          and the matching return routes added to the control-plane subnets' route tables, to the enclave's private
+          half only.
+        AWS::EC2::SubnetRouteTableAssociation: ties each enclave subnet to its route table.
+        AWS::EC2::SecurityGroup: the verifier's security group and the STS endpoint's, which admits only the verifier on 443.
+        AWS::EC2::VPCEndpoint/Interface: >-
+          an STS endpoint with private DNS off, which admits only the verifier and only to assume the two Defend roles.
+        AWS::EC2::VPCEndpoint/Gateway: an S3 endpoint that admits only the verifier, and only to your state and authority buckets.
+        AWS::EC2::VPCPeeringConnection: >-
+          on EKS, a peering connection to your cluster's VPC, so the verifier reaches the control plane privately. It is routed
+          to the control-plane subnets and nothing else.
+        AWS::IAM::ManagedPolicy: the verifier's permissions boundary, exactly the union of what its role allows.
+        AWS::IAM::Role: >-
+          Wardensec-Defend-Verifier, trusted by Lambda for this one function. It changes nothing in your estate itself:
+          it reads its inputs, writes defend/ in your state bucket, echoes its ledger, pages, makes and mails the
+          confirmation words and assumes the two Defend roles, and every call it makes must come from the enclave.
+        AWS::KMS::Key: >-
+          the confirm key, an HMAC key that derives the words mailed to a keeper who confirms a critical act. Its policy
+          lets only the verifier's role make them and nobody check them, and only Wardensec-Deploy rewrite the policy,
+          grant on the key, or disable, delete or re-point it. Whoever can act as Wardensec-Deploy or run other code as
+          the verifier's role could change that; A17 names them first, and any write to the key or the verifier pages.
+        AWS::KMS::Alias: the confirm key's name, alias/wardensec-defend-confirm.
+        AWS::SNS::Topic: >-
+          wardensec-defend-confirm, the confirmation mail's only topic. Its subscribers are each keeper's confirmation
+          address, by e-mail only, so no shared room ever receives the words.
+        AWS::SNS::TopicPolicy: only the verifier publishes to the confirm topic, and only Wardensec-Deploy subscribes or changes it.
+        AWS::Logs::LogGroup: the verifier's own log, and /wardensec/ledger-defend, the echo of its undo ledger, each kept 400 days.
+        AWS::Lambda::Function: >-
+          the verifier, from this release's zip, in the enclave, with a pinned runtime. It acts only on a signed decision
+          the authority kernel accepts, and reverts what it did when the decision's box ends. The same zip also runs as
+          its intake, its plan builder and the standing orders' function, which judges an order's events as they arrive
+          and acts only inside an order a person signed.
+        AWS::Lambda::Version: >-
+          the verifier's published version, which AWS publishes only if the code hashes to the adopted release's
+          digest, so a zip swapped in the bucket never runs.
+        AWS::Lambda::Alias: live, the one name every wake source invokes.
+        AWS::Lambda::Permission: >-
+          lets your state bucket, the one-minute sweep, the trail rule and the order rule invoke the live aliases, and
+          nothing else.
+        AWS::Lambda::EventInvokeConfig: >-
+          the standing orders' function's delivery: a wake is never retried and is dropped after 60 seconds, so a flood
+          of events never queues hours of runs.
+        AWS::Events::Rule: >-
+          the one-minute sweep that wakes the verifier, the rule that fills its trail queue from the hub's trail bus,
+          the two rules that route the standing orders' fast-path events to its two order queues (named events,
+          which also wake the standing orders' function and the intake, and any write), the rule that copies every lane event into the verifier's own intake queue, wardensec-watch-defend, which pages on any change to the
+          verifier, its rules or the enclave, wardensec-defend-watch-confirm, which pages on any write to the confirm key, its alias or its topic,
+          wardensec-defend-acted-page, on the hub's trail bus, which pages on every write a Defend session makes in
+          an account of Defend's signed scope, from any Region, as each account's forwarder carries it there, and
+          wardensec-defend-watch-spoke, on the same bus, which pages on any change to an account's fence writer and on
+          any new version of the fixed policies Defend attaches.
+        AWS::SQS::Queue: >-
+          the verifier's trail queue and its two order queues, each encrypted, keeping a message one hour; and its intake queue, encrypted, keeping
+          a message four days, from which the verifier keeps its own index of every event the lane should have seen.
+        AWS::SQS::QueuePolicy: only its rule sends to each queue, and only the verifier reads any of them.
+        AWS::Logs::MetricFilter: the verifier's healthy tick and six counts for the dashboard, read from its ledger echo.
+        AWS::CloudWatch::Alarm: >-
+          Seven alarms to your pager. wardensec-defend-deadman reports no healthy tick for five minutes,
+          wardensec-defend-invocations reports too few invocations, and wardensec-defend-errors reports an invocation
+          error. wardensec-defend-intake-backlog and wardensec-defend-orders-stalled report an oldest event over
+          fifteen minutes in the intake queue or either order queue, respectively. wardensec-defend-orders-wakes
+          reports more than 600 standing-order events in an hour. wardensec-defend-creator-history reports a gap in
+          IAM creation-history generation health.
+      cost:
+        - line: the NAT gateway
+          unit: NAT gateway hour
+          countOf: AWS::EC2::NatGateway
+          count: 1
+          charge: fixed
+          note: AWS bills for gateway hours and data processed.
+        - line: the STS endpoint
+          unit: interface endpoint in one zone
+          countOf: AWS::EC2::VPCEndpoint/Interface
+          count: 1
+          charge: fixed
+          note: AWS bills for endpoint hours in the NAT gateway's zone and for data processed.
+        - line: the NAT's public address
+          unit: public IPv4 address hour
+          countOf: AWS::EC2::EIP
+          count: 1
+          charge: fixed
+          note: AWS bills for each hour the address is allocated.
+      failure:
+        - when: the create fails, including peering on EKS
+          leaves:
+            - the stack in ROLLBACK_COMPLETE
+            - >-
+              ConfirmKey, the Defend confirmation key, if it was created. It stays pending deletion until the
+              deletion date shown in AWS KMS, normally 30 days after rollback schedules its deletion.
+          recovery: delete the stack as the gate's refusal names; the gate's next ring creates it again.
+        - when: the verifier's version is refused because the zip in the release bucket does not hash to the adopted digest
+          leaves:
+            - >-
+              The stack rolls back. If it created ConfirmKey, the key stays pending deletion until the date
+              shown in AWS KMS.
+          recovery: republish the release's verifier zip, or adopt the release whose zip is in the bucket, then run A17 again.
+        - when: a delete leaves Wardensec-Defend-DenyAll or its boundary attached to a contained identity
+          leaves: [the stack in DELETE_FAILED, with the attached policy kept so the containment holds]
+          recovery: undo the live act from the console, then delete the stack again.
+
+Parameters:
+  DeployRoleSuffix: {Type: String, Default: "", AllowedValues: ["", V2]}
+  DeploymentStage:
+    Type: String
+    Default: active
+    AllowedValues: [prepare, active]
+    Description: Prepare allocates network values. The approved activation installs the verifier and its permissions.
+  ConfirmKeyArn: {Type: String, AllowedPattern: "^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36}$"}
+  Hosting:
+    Type: String
+    Default: eks
+    AllowedValues: [eks, ecs]
+    Description: Where this install runs, as set by the install service.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install this stack belongs to; every resource carries it as its wardensec:install tag.
+  HubVpcId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|vpc-([0-9a-f]{8}|[0-9a-f]{17}))$"
+    Description: The VPC peered with the enclave for the resident EKS control plane. Empty on ECS.
+  EnclaveCidr:
+    Type: String
+    Default: "10.255.0.0/24"
+    AllowedPattern: "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){2}\\.0/24$"
+    ConstraintDescription: a /24 network address
+    Description: >-
+      The enclave's own /24. Split into four /26: the first two are the private subnets (the verifier and the STS
+      endpoint), the third the public subnet (the NAT gateway), the fourth unused. On EKS, the gate picks a range
+      that clears the hub VPC routes. On ECS, the enclave uses the default range.
+  ClusterSubnetCidr1:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2})$"
+    Description: A subnet of the hub VPC that holds the resident cluster's control-plane interfaces (EKS DescribeCluster resourcesVpcConfig.subnetIds). The enclave routes to these subnets and nowhere else in the hub VPC.
+  ClusterSubnetCidr2:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2})$"
+    Description: A second control-plane subnet; empty = none.
+  ClusterSubnetCidr3:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2})$"
+    Description: A third control-plane subnet; empty = none.
+  ClusterSubnetCidr4:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2})$"
+    Description: A fourth control-plane subnet; empty = none.
+  ClusterRouteTable1:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|rtb-[0-9a-f]{8,17})$"
+    Description: The route table of the control-plane subnets, given the return route to the enclave's private subnets and nothing wider.
+  ClusterRouteTable2:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|rtb-[0-9a-f]{8,17})$"
+    Description: A second, different route table among the control-plane subnets; empty = they share one.
+  ClusterRouteTable3:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|rtb-[0-9a-f]{8,17})$"
+    Description: A third, different route table; empty = none.
+  ClusterRouteTable4:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|rtb-[0-9a-f]{8,17})$"
+    Description: A fourth, different route table; empty = none.
+  StateBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: The hub stack's StateBucketName output. The S3 endpoint admits the verifier to this bucket and the authority bucket only.
+  AuthorityBucket:
+    Type: String
+    AllowedPattern: "^wardensec-authority-[0-9]{12}-[a-z0-9-]{1,40}-g[0-9]{2,4}$"
+    Description: The hub stack's AuthorityBucketName output. The verifier folds authority from it.
+
+  Release:
+    Type: String
+    AllowedPattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]{1,32})?$"
+    ConstraintDescription: a release name such as v1.2.3 or v1.2.3-rc.1
+    Description: The adopted release (WD_RELEASE); A17 signs its releases/<Release>/wardensec-verifier.zip.
+  VerifierCodeSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[A-Za-z0-9+/]{43}=)$"
+    ConstraintDescription: Lambda's CodeSha256, the base64 of the zip's SHA-256 (44 characters)
+    Description: >-
+      The SHA-256 of the signed verifier zip, in Lambda's base64 form. A17 signs the release's zip only after it hashed
+      to the release's digest, then hashes what the signing job wrote. The version is published only if the function's
+      code hashes to this, so a zip swapped in the bucket is never live.
+  CodeSigningConfigArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:code-signing-config:csc-[a-z0-9]{17}$"
+    Description: >-
+      The hub stack's CodeSigningConfigArn output. Lambda refuses any verifier code this
+      account's own signing profile did not sign.
+  SignedCodeBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: The hub stack's SignedCodeBucketName output, where the signing job wrote the signed verifier zip.
+  VerifierSignedKey:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|code/[0-9a-f]{64})$"
+    Description: The verifier archive's content address in the protected deployment store.
+  VerifierSignedVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[A-Za-z0-9._+/=@~-]{1,1024})$"
+    Description: The exact protected version of the verifier archive verified by the applier.
+  VerifierRuntimeVersionArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-z-]*:lambda:[a-z0-9-]+::runtime:[0-9a-f]{64}$"
+    Description: The pinned nodejs22.x runtime version (RuntimeManagementConfig Manual); the runtime moves only when this does.
+  GenesisSha256:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{64}$"
+    Description: WD_GENESIS_SHA256, the authority genesis the verifier folds from.
+  SigningHost:
+    Type: String
+    MaxLength: 100
+    AllowedPattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    Description: WD_SIGNING_HOST, the signing address (sign.<ZoneName>) whose challenges the verifier checks.
+  ReserveConcurrency:
+    Type: String
+    Default: "no"
+    AllowedValues: ["yes", "no"]
+    Description: >-
+      "yes" reserves a concurrency of 1 for the verifier (defend 3.9). Only where the account keeps 100 or more unreserved
+      after it, as Lambda requires: A17 records the choice, which the Witness compares.
+      Nothing depends on it alone: every count is a compare-and-swap and every slot is single-use.
+  OrgId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|o-[a-z0-9]{10,32})$"
+    Description: The estate's organization, which the verifier may assume Defend roles in; empty = one account, no organization.
+  DefendAccounts:
+    Type: CommaDelimitedList
+    Default: ""
+    AllowedPattern: "^(|[0-9]{12})$"
+    Description: The accounts in Defend's effective scope, from the signed defend.enable; only their Defend writes page.
+
+Rules:
+  ProtectedCodeOnActivation:
+    RuleCondition: !Equals [!Ref DeploymentStage, active]
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref VerifierCodeSha256, ""]]
+          - !Not [!Equals [!Ref VerifierSignedKey, ""]]
+          - !Not [!Equals [!Ref VerifierSignedVersion, ""]]
+        AssertDescription: Active Defend requires the verified archive digest, object key and version.
+  # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+  # policies are sized for.
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+
+  ClusterNetworkOnEks:
+    RuleCondition: !Equals [!Ref Hosting, eks]
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref HubVpcId, ""]]
+          - !Not [!Equals [!Ref ClusterSubnetCidr1, ""]]
+          - !Not [!Equals [!Ref ClusterRouteTable1, ""]]
+        AssertDescription: EKS requires the cluster VPC, its first control-plane subnet range and its first route table.
+  NoClusterNetworkOnEcs:
+    RuleCondition: !Equals [!Ref Hosting, ecs]
+    Assertions:
+      - Assert: !And
+          - !Equals [!Ref HubVpcId, ""]
+          - !Equals [!Ref ClusterSubnetCidr1, ""]
+          - !Equals [!Ref ClusterSubnetCidr2, ""]
+          - !Equals [!Ref ClusterSubnetCidr3, ""]
+          - !Equals [!Ref ClusterSubnetCidr4, ""]
+          - !Equals [!Ref ClusterRouteTable1, ""]
+          - !Equals [!Ref ClusterRouteTable2, ""]
+          - !Equals [!Ref ClusterRouteTable3, ""]
+          - !Equals [!Ref ClusterRouteTable4, ""]
+        AssertDescription: ECS requires all cluster network settings to be empty.
+
+Conditions:
+  DefendActive: !Equals [!Ref DeploymentStage, active]
+  HasClusterNetwork: !Equals [!Ref Hosting, eks]
+  PrivateRoutes: !Or [!Condition HasClusterNetwork, !Condition DefendActive]
+  HasClusterSubnet2: !And [!Condition HasClusterNetwork, !Not [!Equals [!Ref ClusterSubnetCidr2, ""]]]
+  HasClusterSubnet3: !And [!Condition HasClusterNetwork, !Not [!Equals [!Ref ClusterSubnetCidr3, ""]]]
+  HasClusterSubnet4: !And [!Condition HasClusterNetwork, !Not [!Equals [!Ref ClusterSubnetCidr4, ""]]]
+  HasClusterRouteTable2: !And [!Condition HasClusterNetwork, !Not [!Equals [!Ref ClusterRouteTable2, ""]]]
+  HasClusterRouteTable3: !And [!Condition HasClusterNetwork, !Not [!Equals [!Ref ClusterRouteTable3, ""]]]
+  HasClusterRouteTable4: !And [!Condition HasClusterNetwork, !Not [!Equals [!Ref ClusterRouteTable4, ""]]]
+  Reserved: !Equals [!Ref ReserveConcurrency, "yes"]
+  HasOrg: !Not [!Equals [!Ref OrgId, ""]]
+
+Resources:
+  # ---- the enclave ---------------------------------------------------------------------------------------------------
+  # No other workload runs here. ProtectDefendNetwork refuses every EC2 write on a resource tagged
+  # wardensec:defend-net, every change to that exact tag key, and every instance, interface, endpoint or Lambda placed
+  # in this VPC, to everyone but Wardensec-Deploy. Routes, associations and rules carry no tag of their own: they are
+  # written through the route table or security group they belong to, which does. The healthy tick (defend 3.17)
+  # catches whatever the SCP misses within five minutes.
+  DefendVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref EnclaveCidr
+      # The verifier resolves the STS endpoint by its endpoint-specific name, which needs the VPC resolver; it needs
+      # no hostnames of its own.
+      EnableDnsSupport: true
+      EnableDnsHostnames: false
+      Tags:
+        - {Key: Name, Value: "wardensec-defend"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DefendVpc
+      CidrBlock: !Select [0, !Cidr [!Ref EnclaveCidr, 4, 6]]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-private-a"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Condition: PrivateRoutes
+    Properties:
+      VpcId: !Ref DefendVpc
+      CidrBlock: !Select [1, !Cidr [!Ref EnclaveCidr, 4, 6]]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-private-b"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # The NAT gateway's subnet. Nothing else is ever placed here, and no address is assigned on launch.
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Condition: DefendActive
+    Properties:
+      VpcId: !Ref DefendVpc
+      CidrBlock: !Select [2, !Cidr [!Ref EnclaveCidr, 4, 6]]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-public"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Condition: DefendActive
+    Properties:
+      Tags:
+        - {Key: Name, Value: "wardensec-defend"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Condition: DefendActive
+    Properties:
+      VpcId: !Ref DefendVpc
+      InternetGatewayId: !Ref InternetGateway
+
+  # WD_DEFEND_EIP: the one address every act-session call leaves from. The act guard, the verifier role's own deny
+  # and the Kubernetes role's policy admit this address; another cluster's public endpoint allowlists it.
+  NatAddress:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - {Key: Name, Value: "wardensec-defend"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Condition: DefendActive
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      ConnectivityType: public
+      SubnetId: !Ref PublicSubnet
+      AllocationId: !GetAtt NatAddress.AllocationId
+      Tags:
+        - {Key: Name, Value: "wardensec-defend"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Condition: DefendActive
+    Properties:
+      VpcId: !Ref DefendVpc
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-public"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    Condition: DefendActive
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: "0.0.0.0/0"
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: DefendActive
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  # Both private subnets share one table: the NAT for everything, the S3 gateway endpoint's prefix list, and the
+  # control-plane subnets through the peering connection.
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref DefendVpc
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-private"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  PrivateDefaultRoute:
+    Type: AWS::EC2::Route
+    Condition: DefendActive
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: "0.0.0.0/0"
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: PrivateRoutes
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: PrivateRoutes
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTable
+
+  # The verifier's one security group: no ingress, egress 443 only (defend 3.9). The STS endpoint, the NAT and the
+  # resident cluster's control plane are all reached on 443.
+  VerifierSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: "wardensec-defend-verifier"
+      GroupDescription: Warden Defend verifier; no ingress, egress 443 only
+      VpcId: !Ref DefendVpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: "0.0.0.0/0", Description: "AWS APIs through the NAT, the STS endpoint and cluster endpoints"}
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-verifier"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # Admits the verifier's security group on 443 and nothing else. The one egress rule is to the loopback address, which
+  # replaces the default allow-all: an endpoint answers, it never calls out.
+  StsEndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: "wardensec-defend-sts-endpoint"
+      GroupDescription: Warden Defend STS endpoint; 443 from the verifier security group only
+      VpcId: !Ref DefendVpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, SourceSecurityGroupId: !Ref VerifierSecurityGroup, Description: the verifier}
+      SecurityGroupEgress:
+        - {IpProtocol: "-1", CidrIp: "127.0.0.1/32", Description: no egress}
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-sts-endpoint"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # Private DNS is off, so no caller in this VPC reaches STS here by accident: the verifier addresses the endpoint by
+  # its endpoint-specific name (WD_STS_VPCE_DNS). The act and Kubernetes roles' trust requires aws:SourceVpce equal to
+  # this endpoint (defend 3.2; the first cloud run verifies the key is populated on a cross-account AssumeRole). The
+  # policy admits the verifier role, and only to the two Defend roles.
+  StsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref DefendVpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sts"
+      PrivateDnsEnabled: false
+      SubnetIds: [!Ref PrivateSubnetA]
+      SecurityGroupIds: [!Ref StsEndpointSecurityGroup]
+      PolicyDocument: !If
+        - DefendActive
+        -
+            {"Version":"2012-10-17","Statement":[
+             {"Sid":"VerifierAssumesDefendRoles","Effect":"Allow","Principal":"*",
+              "Action":["sts:AssumeRole","sts:TagSession","sts:SetSourceIdentity"],
+              "Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-Act", !If [HasClusterNetwork, !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-K8s", !Ref AWS::NoValue]],
+              "Condition":{"StringEquals": !If [HasOrg, {"aws:ResourceOrgID": !Ref OrgId}, !Ref AWS::NoValue],"ArnEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier"}}}]}
+        - {Version: "2012-10-17", Statement: [{Effect: Deny, Principal: "*", Action: "sts:*", Resource: "*"}]}
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-sts"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # The route to the state bucket. A gateway endpoint carries every S3 request from these subnets, so its policy is
+  # also the enclave's S3 egress: the verifier role, to the state and authority buckets, with the calls defend 3.3
+  # gives it. An assumed act session can only check or change its own account's named bucket setting.
+  # The endpoint does not grant the role any permission it lacks.
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref DefendVpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRouteTable]
+      PolicyDocument: !If
+        - DefendActive
+        -
+            {"Version":"2012-10-17","Statement":[
+             {"Sid":"VerifierObjects","Effect":"Allow","Principal":"*",
+              "Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObject"],
+              "Resource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucket}/*", !Sub "arn:${AWS::Partition}:s3:::${AuthorityBucket}/*"],
+              "Condition":{"ArnEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier"}}},
+             {"Sid":"ReadBucketBlock","Effect":"Allow","Principal":"*","Action":["s3:GetBucketPublicAccessBlock","s3:GetBucketPolicyStatus"],
+              "Resource": !Sub "arn:${AWS::Partition}:s3:::${!aws:PrincipalTag/wd-target}",
+              "Condition":{"ArnLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-Act"},
+                "StringEquals":{"aws:PrincipalAccount": !Ref DefendAccounts,"s3:ResourceAccount":"${aws:PrincipalAccount}",
+                  "aws:PrincipalTag/wd-instance": !Ref InstallId,"aws:PrincipalTag/wd-action":"aws.s3.bucket.block_public",
+                  "aws:PrincipalTag/wd-mode":"observe"}}},
+             {"Sid":"SetBucketBlock","Effect":"Allow","Principal":"*","Action":"s3:PutBucketPublicAccessBlock",
+              "Resource": !Sub "arn:${AWS::Partition}:s3:::${!aws:PrincipalTag/wd-target}",
+              "Condition":{"ArnLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-Act"},
+                "StringEquals":{"aws:PrincipalAccount": !Ref DefendAccounts,"s3:ResourceAccount":"${aws:PrincipalAccount}",
+                  "aws:PrincipalTag/wd-instance": !Ref InstallId,"aws:PrincipalTag/wd-action":"aws.s3.bucket.block_public",
+                  "aws:PrincipalTag/wd-mode":["act","revert"]}}},
+             {"Sid":"VerifierListings","Effect":"Allow","Principal":"*",
+              "Action":["s3:ListBucket","s3:ListBucketVersions"],
+              "Resource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucket}", !Sub "arn:${AWS::Partition}:s3:::${AuthorityBucket}"],
+              "Condition":{"ArnEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier"}}}]}
+        - {Version: "2012-10-17", Statement: [{Effect: Deny, Principal: "*", Action: "s3:*", Resource: "*"}]}
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-s3"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # Cluster reach: the hub VPC, routed only to the subnets holding the resident cluster's control-plane interfaces.
+  # The verifier finds those interfaces by DescribeNetworkInterfaces and connects with the cluster CA pinned, so no
+  # cross-VPC DNS is needed. Same account and region: the connection is accepted as it is made.
+  HubPeering:
+    Type: AWS::EC2::VPCPeeringConnection
+    Condition: HasClusterNetwork
+    Properties:
+      VpcId: !Ref DefendVpc
+      PeerVpcId: !Ref HubVpcId
+      Tags:
+        - {Key: Name, Value: "wardensec-defend-hub"}
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:defend-net", Value: "true"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  ClusterRoute1:
+    Type: AWS::EC2::Route
+    Condition: HasClusterNetwork
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: !Ref ClusterSubnetCidr1
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  ClusterRoute2:
+    Type: AWS::EC2::Route
+    Condition: HasClusterSubnet2
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: !Ref ClusterSubnetCidr2
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  ClusterRoute3:
+    Type: AWS::EC2::Route
+    Condition: HasClusterSubnet3
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: !Ref ClusterSubnetCidr3
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  ClusterRoute4:
+    Type: AWS::EC2::Route
+    Condition: HasClusterSubnet4
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: !Ref ClusterSubnetCidr4
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  # The return path, in the hub's own route tables: the first /25 of the enclave, which is exactly its two private
+  # subnets. The public subnet and the NAT are not reachable from the hub VPC.
+  ReturnRoute1:
+    Type: AWS::EC2::Route
+    Condition: HasClusterNetwork
+    Properties:
+      RouteTableId: !Ref ClusterRouteTable1
+      DestinationCidrBlock: !Select [0, !Cidr [!Ref EnclaveCidr, 2, 7]]
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  ReturnRoute2:
+    Type: AWS::EC2::Route
+    Condition: HasClusterRouteTable2
+    Properties:
+      RouteTableId: !Ref ClusterRouteTable2
+      DestinationCidrBlock: !Select [0, !Cidr [!Ref EnclaveCidr, 2, 7]]
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  ReturnRoute3:
+    Type: AWS::EC2::Route
+    Condition: HasClusterRouteTable3
+    Properties:
+      RouteTableId: !Ref ClusterRouteTable3
+      DestinationCidrBlock: !Select [0, !Cidr [!Ref EnclaveCidr, 2, 7]]
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  ReturnRoute4:
+    Type: AWS::EC2::Route
+    Condition: HasClusterRouteTable4
+    Properties:
+      RouteTableId: !Ref ClusterRouteTable4
+      DestinationCidrBlock: !Select [0, !Cidr [!Ref EnclaveCidr, 2, 7]]
+      VpcPeeringConnectionId: !Ref HubPeering
+
+  # ---- the verifier --------------------------------------------------------------------------------------------------
+  # Its ceiling: exactly the union of what its role allows and what Lambda needs to place it in the enclave, with the
+  # buckets named so the ceiling itself never reaches another bucket or writes outside defend/.
+
+  # Trusted by Lambda for this one function in this account. Defend 3.10 attaches AWSLambdaVPCAccessExecutionRole; that
+  # policy writes every log group in the account, the hub ledger included, so its two halves are written here instead:
+  # the interface calls Lambda places the function with, and this function's own log group. The role holds no estate write: it reads its inputs,
+  # writes defend/*, echoes the ledger, reads the trail queue, pages, and assumes the two Defend roles. Every call it
+  # makes itself must come from the enclave: the NAT's address or one of its two endpoints. Lambda's own interface,
+  # log and environment calls are made on its behalf from outside, so they are the deny's only exception, and the
+  # ledger group is held to the enclave on its own (defend 3.2; the first cloud run verifies the exact list).
+  VerifierRole:
+    Type: AWS::IAM::Role
+    Condition: DefendActive
+    Properties:
+      RoleName: "Wardensec-Defend-Verifier"
+      Description: The Defend verifier (defend 3.10); no estate write
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-Verifier"
+      AssumeRolePolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Sid":"ThisFunction","Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole",
+          "Condition":{"StringEquals":{"aws:SourceAccount": !Ref "AWS::AccountId"}}}]}
+      Policies:
+        - PolicyName: Verifier
+          PolicyDocument:
+            {"Version":"2012-10-17","Statement":[
+             {"Sid":"OnlyOwnFunction","Effect":"Deny","Action":"*","Resource":"*","Condition":{"Null":{"lambda:SourceFunctionArn":"false"},"ArnNotEquals":{"lambda:SourceFunctionArn": [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend", !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend-intake", !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend-plan", !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend-orders"]}}},
+             {"Sid":"DenyFunctionInterfaceChanges","Effect":"Deny","Action":["ec2:CreateNetworkInterface","ec2:DeleteNetworkInterface","ec2:DetachNetworkInterface","ec2:AssignPrivateIpAddresses","ec2:UnassignPrivateIpAddresses"],"Resource":"*",
+              "Condition":{"ArnEquals":{"lambda:SourceFunctionArn": [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend", !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend-intake", !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend-plan", !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend-orders"]}}},
+             {"Sid":"AssumeDefendRoles","Effect":"Allow","Condition": !If [HasOrg, {"StringEquals":{"aws:ResourceOrgID": !Ref OrgId}}, !Ref AWS::NoValue],"Action":["sts:AssumeRole","sts:TagSession","sts:SetSourceIdentity"],
+              "Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-Act", !If [HasClusterNetwork, !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-K8s", !Ref AWS::NoValue]]},
+             {"Sid":"AssumeOnlyInTheEstate","Effect":"Deny","Action":["sts:AssumeRole","sts:TagSession","sts:SetSourceIdentity"],"Resource":"*",
+              "Condition": !If [HasOrg, {"StringNotEqualsIfExists":{"aws:ResourceOrgID": !Ref OrgId}}, {"StringNotEqualsIfExists":{"aws:ResourceAccount": !Ref "AWS::AccountId"}}]},
+             {"Sid":"ReadInputs","Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion"],
+              "Resource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/console/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/proposals/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/runs/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/findings/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/license/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/defend/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/events/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/lane/rejects/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/lane/receipts/*",
+                          !Sub "arn:${AWS::Partition}:s3:::${AuthorityBucket}/*"]},
+             {"Sid":"ListVersions","Effect":"Allow","Action":"s3:ListBucketVersions",
+              "Resource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucket}", !Sub "arn:${AWS::Partition}:s3:::${AuthorityBucket}"]},
+             {"Sid":"ListIntakeAndLane","Effect":"Allow","Action":"s3:ListBucket","Resource": !Sub "arn:${AWS::Partition}:s3:::${StateBucket}"},
+             {"Sid":"WriteDefend","Effect":"Allow","Action":"s3:PutObject",
+              "Resource": !Sub "arn:${AWS::Partition}:s3:::${StateBucket}/wardensec/${InstallId}/defend/*"},
+             {"Sid":"HubRoleTags","Effect":"Allow","Action":"iam:ListRoleTags",
+              "Resource": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"},
+             {"Sid":"EchoLedger","Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],
+              "Resource":[!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger-defend",
+                          !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger-defend:*"]},
+             {"Sid":"TrailQueue","Effect":"Allow","Action":["sqs:ReceiveMessage","sqs:DeleteMessage"],"Resource":[!GetAtt TrailQueue.Arn, !GetAtt IntakeQueue.Arn, !GetAtt OrderQueue.Arn, !GetAtt OrderWideQueue.Arn]},
+             {"Sid":"Pager","Effect":"Allow","Action":"sns:Publish","Resource":[!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager", !Ref ConfirmTopic]},
+             {"Sid":"ConfirmWords","Effect":"Allow","Action":"kms:GenerateMac","Resource": !Ref ConfirmKeyArn},
+             {"Sid":"ConfirmMail","Effect":"Allow","Action":"sns:Publish","Resource": !Ref ConfirmTopic},
+             {"Sid":"GuardWalk","Effect":"Allow","Action":["organizations:DescribeOrganization","organizations:ListParents","organizations:ListPoliciesForTarget"],"Resource":"*"},
+             {"Sid":"ClusterInterfaces","Effect":"Allow","Action":"ec2:DescribeNetworkInterfaces","Resource":"*"},
+             {"Sid":"LambdaPlacement","Effect":"Allow","Action":["ec2:CreateNetworkInterface","ec2:DeleteNetworkInterface","ec2:DescribeSubnets",
+              "ec2:AssignPrivateIpAddresses","ec2:UnassignPrivateIpAddresses"],"Resource":"*"},
+             {"Sid":"OwnLog","Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],
+              "Resource":[!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-defend:*",
+                          !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-defend-intake:*",
+                          !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-defend-plan:*",
+                          !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-defend-orders:*"]},
+             {"Sid":"DecryptOwnEnvironment","Effect":"Allow","Action":"kms:Decrypt","Resource":"*",
+              "Condition":{"StringEquals":{"kms:ViaService": !Sub "lambda.${AWS::Region}.amazonaws.com"}}},
+             {"Sid":"OnlyFromTheEnclave","Effect":"Deny",
+              "NotAction":["ec2:AssignPrivateIpAddresses","ec2:CreateNetworkInterface","ec2:DeleteNetworkInterface","ec2:DescribeNetworkInterfaces",
+                           "ec2:DescribeSubnets","ec2:UnassignPrivateIpAddresses","kms:Decrypt","logs:CreateLogStream","logs:PutLogEvents"],
+              "Resource":"*",
+              "Condition":{"NotIpAddressIfExists":{"aws:SourceIp": !Sub "${NatAddress}/32"},"StringNotEqualsIfExists":{"aws:SourceVpce":[!Ref StsEndpoint, !Ref S3Endpoint]}}},
+             {"Sid":"LedgerOnlyFromTheEnclave","Effect":"Deny","Action":["logs:CreateLogStream","logs:PutLogEvents"],
+              "Resource":[!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger-defend",
+                          !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger-defend:*"],
+              "Condition":{"NotIpAddressIfExists":{"aws:SourceIp": !Sub "${NatAddress}/32"},"StringNotEqualsIfExists":{"aws:SourceVpce":[!Ref StsEndpoint, !Ref S3Endpoint]}}}]}
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  # ---- the mailed confirmation ----------------------------------------------------------------------------------------
+  # The confirmation words are the first 40 bits of an HMAC under this key (src/verifier/confirm.ts). Only the verifier
+  # role may compute a MAC, and only Wardensec-Deploy may rewrite the policy, grant on it, disable or delete the key, or
+  # move or delete its alias (both alias calls need permission on the key the alias names now, so this policy holds the
+  # alias): a broad secrets reader learns nothing, and whoever could compute words must first rewrite this policy. Every
+  # one of those calls pages (wardensec-defend-watch-confirm). The verifier names the key by its ARN
+  # (WD_CONFIRM_MAC_ARN), never the alias, and refuses a MAC whose answer names another key. No principal verifies a
+  # MAC: the verifier recomputes, so nothing may use this key as an oracle. The verifier is held by aws:PrincipalArn under
+  # the account principal, never named as a principal: KMS refuses a key policy whose principal does not exist yet, and
+  # the verifier's role refers to this key, so the key cannot wait for it. The role's own ConfirmWords grant is then
+  # what lets it compute.
+  # The CONFIRM mail's only topic. Its subscribers are each keeper's confirmation address, an e-mail subscription that
+  # A17 makes as Wardensec-Deploy, or the install gate (Wardensec-Gate) after a signed defend.enable, and confirms with
+  # authenticated unsubscribe; no webhook ever subscribes, since a shared room would hand the words to everyone in it.
+  # Only the verifier publishes, only Wardensec-Deploy and the gate subscribe, and only Wardensec-Deploy changes the
+  # topic; the console never subscribes; the Witness compares the subscriptions with the sealed channels
+  # (CONFIRM_CHANNEL_UNKNOWN).
+  ConfirmTopic:
+    Type: AWS::SNS::Topic
+    Condition: DefendActive
+    Properties:
+      TopicName: wardensec-defend-confirm
+      DisplayName: Warden
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  ConfirmTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Condition: DefendActive
+    Properties:
+      Topics: [!Ref ConfirmTopic]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"OnlyTheVerifierPublishes","Effect":"Deny","Principal":"*","Action":"sns:Publish","Resource": !Ref ConfirmTopic,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier"}}},
+         {"Sid":"OnlyDeployOrTheGateSubscribes","Effect":"Deny","Principal":"*","Action":"sns:Subscribe","Resource": !Ref ConfirmTopic,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn":[
+            !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}",
+            !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"]}}},
+         {"Sid":"OnlyDeployChangesTheTopic","Effect":"Deny","Principal":"*",
+          "Action":["sns:SetTopicAttributes","sns:AddPermission","sns:RemovePermission","sns:DeleteTopic"],"Resource": !Ref ConfirmTopic,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"}}}]}
+
+  VerifierLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DefendActive
+    Properties:
+      LogGroupName: "/aws/lambda/wardensec-defend"
+      RetentionInDays: 400
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  # The echo of the undo ledger, one canonical entry per line, and the verifier's tick. SCP Wardensec-Defend-Hub
+  # ProtectDefendLedger lets only the verifier role write it, and the role's own deny holds that write to the enclave,
+  # which is what makes the tick a statement by the verifier. The ledger of record is defend/ledger/ in the state bucket.
+  LedgerDefendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DefendActive
+    Properties:
+      LogGroupName: "/wardensec/ledger-defend"
+      RetentionInDays: 400
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  # Node 22, arm64, 512 MB, 120 s, no layers, no function URL, no event source mapping, in the enclave (defend 3.9).
+  # Code signing Enforce: the code is the release's zip as this account's own profile signed it.
+  # The environment is fixed by this template and holds no secret; src/verifier/inputs.ts refuses any other WD_ name.
+  VerifierFunction:
+    Type: AWS::Lambda::Function
+    Condition: DefendActive
+    DependsOn: VerifierLogGroup
+    Properties:
+      FunctionName: "wardensec-defend"
+      Description: Warden Defend verifier; acts only on a signed decision the judge accepts
+      Runtime: nodejs22.x
+      RuntimeManagementConfig:
+        UpdateRuntimeOn: Manual
+        RuntimeVersionArn: !Ref VerifierRuntimeVersionArn
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 512
+      Timeout: 120
+      Role: !GetAtt VerifierRole.Arn
+      CodeSigningConfigArn: !Ref CodeSigningConfigArn
+      ReservedConcurrentExecutions: !If [Reserved, 1, !Ref "AWS::NoValue"]
+      VpcConfig:
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+        SecurityGroupIds: [!Ref VerifierSecurityGroup]
+      Code:
+        S3Bucket: !Sub "wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        S3Key: !Ref VerifierSignedKey
+        S3ObjectVersion: !Ref VerifierSignedVersion
+      Environment:
+        Variables:
+          WD_INSTALL_ID: !Ref InstallId
+          WD_STATE_BUCKET: !Ref StateBucket
+          WD_AUTHORITY_BUCKET: !Ref AuthorityBucket
+          WD_HUB_ACCOUNT: !Ref "AWS::AccountId"
+          WD_SIGNING_HOST: !Ref SigningHost
+          WD_GENESIS_SHA256: !Ref GenesisSha256
+          WD_RELEASE: !Ref Release
+          WD_DEFEND_EIP: !Ref NatAddress
+          WD_HOSTING: !If [HasClusterNetwork, !Ref AWS::NoValue, !Ref Hosting]
+          WD_STS_VPCE_DNS: !Select [1, !Split [":", !Select [0, !GetAtt StsEndpoint.DnsEntries]]]
+          WD_TRAIL_QUEUE: !GetAtt TrailQueue.Arn
+          WD_INTAKE_QUEUE: !GetAtt IntakeQueue.Arn
+          WD_ORDER_QUEUE: !GetAtt OrderQueue.Arn
+          WD_ORDER_WIDE_QUEUE: !GetAtt OrderWideQueue.Arn
+          WD_PAGER_TOPIC: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          WD_CONFIRM_MAC_ARN: !Ref ConfirmKeyArn
+          NODE_OPTIONS: "--disallow-code-generation-from-strings"
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: product, Value: wardensec}
+
+  # Pinned by AWS: published only if the function's code hashes to the adopted release's digest. A version snapshots
+  # code and environment, so its Description carries every input either varies by; any change replaces it and the
+  # alias moves with it. Longest: 44 + 42 + 64 + 100 + separators, inside the 256 a Description may hold.
+  VerifierVersion:
+    Type: AWS::Lambda::Version
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref VerifierFunction
+      CodeSha256: !Ref VerifierCodeSha256
+      Description: !Sub "c${VerifierCodeSha256} r${Release} g${GenesisSha256} h${SigningHost}"
+
+  # Every wake source targets this alias and nothing else.
+  VerifierAlias:
+    Type: AWS::Lambda::Alias
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref VerifierFunction
+      FunctionVersion: !GetAtt VerifierVersion.Version
+      Name: live
+      Description: The adopted verifier; every wake source invokes this alias
+
+  # The three wake sources (defend 3.9), each only "look now": the handler reads nothing from the payload. SCP
+  # Wardensec-Defend-Hub DenyInvokeDefend refuses every principal's invoke; service principals are not bound by it.
+  InvokeByStateBucket:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref VerifierAlias
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub "arn:${AWS::Partition}:s3:::${StateBucket}"
+
+  SweepRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-sweep"
+      Description: Wakes the Defend verifier every minute
+      ScheduleExpression: "rate(1 minute)"
+      State: ENABLED
+      Targets: [{Arn: !Ref VerifierAlias, Id: verifier}]
+
+  InvokeBySweep:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref VerifierAlias
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !GetAtt SweepRule.Arn
+
+  # AWS-delivered events for the fast path: one hour, encrypted, and nobody but the
+  # hub rule may send and nobody but the verifier may take a message off it.
+  TrailQueue:
+    Type: AWS::SQS::Queue
+    Condition: DefendActive
+    Properties:
+      QueueName: "wardensec-defend-trail"
+      MessageRetentionPeriod: 3600
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  TrailQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: DefendActive
+    Properties:
+      Queues: [!Ref TrailQueue]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"TheHubRule","Effect":"Allow","Principal":{"Service":"events.amazonaws.com"},"Action":"sqs:SendMessage","Resource": !GetAtt TrailQueue.Arn,
+          "Condition":{"ArnEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-trail-in"}}},
+         {"Sid":"NoOtherSender","Effect":"Deny","Principal":"*","Action":"sqs:SendMessage","Resource": !GetAtt TrailQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-trail-in"}}},
+         {"Sid":"NoOtherReader","Effect":"Deny","Principal":"*","Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:ChangeMessageVisibility","sqs:PurgeQueue"],"Resource": !GetAtt TrailQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !GetAtt VerifierRole.Arn}}}]}
+
+  TrailRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-trail-in"
+      Description: Carries the follow triggers from the hub trail bus to the Defend queue and wakes the verifier intake
+      EventBusName: "wardensec-trail"
+      # AssumeRole is logged read-only, and a bus rule matches a read-only event only in this state; the one such event
+      # the bus carries under these names is an assumption of the hub's StackSets administration role.
+      State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS
+      # Only a successful call whose name is in the closed follow-trigger list. The bus carries every
+      # write of the estate, refused calls included, so a broader pattern would sell a verifier sweep per call to any
+      # key. Lambda's CloudTrail names carry the API date (CreateFunction20150331). Its reader applies the full test.
+      # The wake goes to the intake, which takes follow on its own concurrency, so a swarm's
+      # events never wait behind a plan tranche the act function is running.
+      EventPattern:
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],
+         "detail":{"errorCode":[{"exists":false}],"eventName":[
+           "CreateUser","CreateAccessKey","CreateRole","CreateLoginProfile","RunInstances",
+           "CreateOpenIDConnectProvider","CreateSAMLProvider","UpdateAssumeRolePolicy",
+           "CreateFunction",{"prefix":"CreateFunction20"},
+           "UpdateFunctionConfiguration",{"prefix":"UpdateFunctionConfiguration20"},
+           "CreateEventSourceMapping",{"prefix":"CreateEventSourceMapping20"},
+           "CreateServiceSpecificCredential","CreateAccessEntry","AttachRolePolicy","PutRolePolicy",
+           "CreateVirtualMFADevice","EnableMFADevice",
+           "AssumeRole","AssumeRoleWithWebIdentity","GetSessionToken","GetFederationToken"]}}
+      Targets:
+        - {Arn: !GetAtt TrailQueue.Arn, Id: queue}
+        - {Arn: !Ref IntakeAlias, Id: intake}
+
+  InvokeByTrail:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref IntakeAlias
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !GetAtt TrailRule.Arn
+
+  # Every lane event, mirrored into a queue the scanner can never read or delete from. The
+  # verifier's intake keeps an event-id index from it under its own prefix: a step is now-eligible only on
+  # events in that index, and an indexed event the lane never persisted is LANE_SUPPRESSED.
+  IntakeQueue:
+    Type: AWS::SQS::Queue
+    Condition: DefendActive
+    Properties:
+      QueueName: "wardensec-defend-intake"
+      MessageRetentionPeriod: 345600
+      VisibilityTimeout: 300
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  IntakeQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: DefendActive
+    Properties:
+      Queues: [!Ref IntakeQueue]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"TheIntakeRule","Effect":"Allow","Principal":{"Service":"events.amazonaws.com"},"Action":"sqs:SendMessage","Resource": !GetAtt IntakeQueue.Arn,
+          "Condition":{"ArnEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-intake-in"}}},
+         {"Sid":"NoOtherSender","Effect":"Deny","Principal":"*","Action":"sqs:SendMessage","Resource": !GetAtt IntakeQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-intake-in"}}},
+         {"Sid":"NoOtherReader","Effect":"Deny","Principal":"*","Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:ChangeMessageVisibility","sqs:PurgeQueue"],"Resource": !GetAtt IntakeQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !GetAtt VerifierRole.Arn}}}]}
+
+  IntakeRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-intake-in"
+      Description: Copies every lane event from the hub trail bus to the verifier's intake queue
+      EventBusName: "wardensec-trail"
+      State: ENABLED
+      EventPattern:
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail","AWS Console Sign In via CloudTrail"]}
+      Targets:
+        - {Arn: !GetAtt IntakeQueue.Arn, Id: intake}
+
+  # ---- the verifier's intake -------------------------------------------------------------------------------------------
+  # The second verifier function: the verifier's own signed zip and role, its own entry (index.intake), reserved
+  # concurrency 1, in the enclave. Once a minute it reads the intake queue, holds every event to DEF 3.14 step 3, keeps
+  # the event-id to SHA-256 index under defend/intake/, and raises LANE_SUPPRESSED for an indexed event the lane never
+  # kept (src/verifier/intake/). It writes nothing else and never acts.
+  IntakeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DefendActive
+    Properties:
+      LogGroupName: "/aws/lambda/wardensec-defend-intake"
+      RetentionInDays: 400
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  IntakeFunction:
+    Type: AWS::Lambda::Function
+    Condition: DefendActive
+    DependsOn: IntakeLogGroup
+    Properties:
+      FunctionName: "wardensec-defend-intake"
+      Description: Warden Defend verifier intake; indexes authentic lane events and detects a suppressed lane
+      Runtime: nodejs22.x
+      RuntimeManagementConfig:
+        UpdateRuntimeOn: Manual
+        RuntimeVersionArn: !Ref VerifierRuntimeVersionArn
+      Architectures: [arm64]
+      Handler: index.intake
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt VerifierRole.Arn
+      CodeSigningConfigArn: !Ref CodeSigningConfigArn
+      ReservedConcurrentExecutions: !If [Reserved, 1, !Ref "AWS::NoValue"]
+      VpcConfig:
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+        SecurityGroupIds: [!Ref VerifierSecurityGroup]
+      Code:
+        S3Bucket: !Sub "wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        S3Key: !Ref VerifierSignedKey
+        S3ObjectVersion: !Ref VerifierSignedVersion
+      Environment:
+        Variables:
+          WD_INSTALL_ID: !Ref InstallId
+          WD_STATE_BUCKET: !Ref StateBucket
+          WD_AUTHORITY_BUCKET: !Ref AuthorityBucket
+          WD_HUB_ACCOUNT: !Ref "AWS::AccountId"
+          WD_SIGNING_HOST: !Ref SigningHost
+          WD_GENESIS_SHA256: !Ref GenesisSha256
+          WD_RELEASE: !Ref Release
+          WD_DEFEND_EIP: !Ref NatAddress
+          WD_HOSTING: !If [HasClusterNetwork, !Ref AWS::NoValue, !Ref Hosting]
+          WD_STS_VPCE_DNS: !Select [1, !Split [":", !Select [0, !GetAtt StsEndpoint.DnsEntries]]]
+          WD_TRAIL_QUEUE: !GetAtt TrailQueue.Arn
+          WD_INTAKE_QUEUE: !GetAtt IntakeQueue.Arn
+          WD_ORDER_QUEUE: !GetAtt OrderQueue.Arn
+          WD_ORDER_WIDE_QUEUE: !GetAtt OrderWideQueue.Arn
+          WD_PAGER_TOPIC: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          WD_CONFIRM_MAC_ARN: !Ref ConfirmKeyArn
+          NODE_OPTIONS: "--disallow-code-generation-from-strings"
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: product, Value: wardensec}
+
+  IntakeVersion:
+    Type: AWS::Lambda::Version
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref IntakeFunction
+      CodeSha256: !Ref VerifierCodeSha256
+      Description: !Sub "c${VerifierCodeSha256} r${Release} g${GenesisSha256} h${SigningHost}"
+
+  IntakeAlias:
+    Type: AWS::Lambda::Alias
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref IntakeFunction
+      FunctionVersion: !GetAtt IntakeVersion.Version
+      Name: live
+      Description: The adopted verifier intake; its schedule invokes this alias
+
+  IntakeScheduleRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-intake-wake"
+      Description: Wakes the Defend verifier intake every minute
+      ScheduleExpression: "rate(1 minute)"
+      State: ENABLED
+      Targets: [{Arn: !Ref IntakeAlias, Id: intake}]
+
+  InvokeIntakeBySchedule:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref IntakeAlias
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !GetAtt IntakeScheduleRule.Arn
+
+  # verifier-plan, the plan rebuilder. The verifier's own signed zip under its
+  # entry index.plan, the verifier's role and environment, in the enclave, on a concurrency of its own (reserved 1 with
+  # ReserveConcurrency), so rebuilding plans for many cases never delays wardensec-defend, which executes signed ones.
+  # It builds plans and moves the current-plan pointer; it starts no effect (no hand runs in it).
+  PlanLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DefendActive
+    Properties:
+      LogGroupName: "/aws/lambda/wardensec-defend-plan"
+      RetentionInDays: 400
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  PlanFunction:
+    Type: AWS::Lambda::Function
+    Condition: DefendActive
+    DependsOn: PlanLogGroup
+    Properties:
+      FunctionName: "wardensec-defend-plan"
+      Description: Warden Defend verifier-plan; rebuilds expired unsigned plans and builds remainders, never executes one
+      Runtime: nodejs22.x
+      RuntimeManagementConfig:
+        UpdateRuntimeOn: Manual
+        RuntimeVersionArn: !Ref VerifierRuntimeVersionArn
+      Architectures: [arm64]
+      Handler: index.plan
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt VerifierRole.Arn
+      CodeSigningConfigArn: !Ref CodeSigningConfigArn
+      ReservedConcurrentExecutions: !If [Reserved, 1, !Ref "AWS::NoValue"]
+      VpcConfig:
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+        SecurityGroupIds: [!Ref VerifierSecurityGroup]
+      Code:
+        S3Bucket: !Sub "wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        S3Key: !Ref VerifierSignedKey
+        S3ObjectVersion: !Ref VerifierSignedVersion
+      Environment:
+        Variables:
+          WD_INSTALL_ID: !Ref InstallId
+          WD_STATE_BUCKET: !Ref StateBucket
+          WD_AUTHORITY_BUCKET: !Ref AuthorityBucket
+          WD_HUB_ACCOUNT: !Ref "AWS::AccountId"
+          WD_SIGNING_HOST: !Ref SigningHost
+          WD_GENESIS_SHA256: !Ref GenesisSha256
+          WD_RELEASE: !Ref Release
+          WD_DEFEND_EIP: !Ref NatAddress
+          WD_HOSTING: !If [HasClusterNetwork, !Ref AWS::NoValue, !Ref Hosting]
+          WD_STS_VPCE_DNS: !Select [1, !Split [":", !Select [0, !GetAtt StsEndpoint.DnsEntries]]]
+          WD_TRAIL_QUEUE: !GetAtt TrailQueue.Arn
+          WD_INTAKE_QUEUE: !GetAtt IntakeQueue.Arn
+          WD_ORDER_QUEUE: !GetAtt OrderQueue.Arn
+          WD_ORDER_WIDE_QUEUE: !GetAtt OrderWideQueue.Arn
+          WD_PAGER_TOPIC: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          WD_CONFIRM_MAC_ARN: !Ref ConfirmKeyArn
+          NODE_OPTIONS: "--disallow-code-generation-from-strings"
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: product, Value: wardensec}
+
+  PlanVersion:
+    Type: AWS::Lambda::Version
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref PlanFunction
+      CodeSha256: !Ref VerifierCodeSha256
+      Description: !Sub "c${VerifierCodeSha256} r${Release} g${GenesisSha256} h${SigningHost}"
+
+  PlanAlias:
+    Type: AWS::Lambda::Alias
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref PlanFunction
+      FunctionVersion: !GetAtt PlanVersion.Version
+      Name: live
+      Description: The adopted verifier-plan; its schedule invokes this alias
+
+  PlanScheduleRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-plan-wake"
+      Description: Wakes the Defend verifier-plan every minute
+      ScheduleExpression: "rate(1 minute)"
+      State: ENABLED
+      Targets: [{Arn: !Ref PlanAlias, Id: plan}]
+
+  InvokePlanBySchedule:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref PlanAlias
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !GetAtt PlanScheduleRule.Arn
+
+  # Trust class aws: AWS writes AWS/SQS. An intake that is unwired, failing, disabled or out-flooded leaves the queue's
+  # oldest message to age; past 15 minutes the lane comparison is behind and nobody is told, so this pages.
+  IntakeBacklogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+        TrustedPaths: [C11]
+    Properties:
+      AlarmName: "wardensec-defend-intake-backlog"
+      AlarmDescription: >-
+        The Defend verifier intake has left an event on its queue for more than 15 minutes. Until it catches up,
+        Defend's own event index is behind and a suppressed lane is not detected. Usually the intake function failed,
+        its schedule was disabled, or a flood outran it. First read: the last defend.intake line in
+        /aws/lambda/wardensec-defend-intake. Runbook: R-14. Runbooks are in your Warden console; warden status prints its address.
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - {Name: QueueName, Value: "wardensec-defend-intake"}
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 900
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  # The standing orders' fast path (defend 3.14): the one forwarder already carries every write of the
+  # estate to the hub bus, so Defend adds only these rules and their queues (off means absent). The patterns are
+  # generated (tools/forward-pattern.ts orderRulePattern and defendOrderPattern; tools/order-wake.test.ts holds them),
+  # over fields AWS writes, in two lanes. The named lane carries the events night watch's clause (V-004's
+  # CreateAccessKey) and the bundled templates' triggers name; the wide lane carries the rows that hold on any write
+  # (V-017a off-host), which every instance role's writes reach. The verifier drains the named lane first, so a flood
+  # of instance-role writes can never age a key mint past its order's age bound. The wide lane wakes nothing; the named
+  # lane wakes only the orders function (reserved 1, below), so routed calls buy at most one invocation in flight and
+  # never the verifier's: the one-minute sweep judges at most 200 a sweep across both and never waits on a wake.
+  # It reads them whether or not an order is in force: with none, each event is deleted
+  # unread, ten to a call and past that cap for the first thirty seconds of the sweep, so a large estate's routed writes
+  # do not age while no order exists. Each rule routes only once the sweep can invoke the verifier and its queue admits
+  # the rule. With an order in force, an estate that routes more than 200 a minute pages: judging is behind.
+  OrderQueue:
+    Type: AWS::SQS::Queue
+    Condition: DefendActive
+    Properties:
+      QueueName: "wardensec-defend-orders"
+      MessageRetentionPeriod: 3600
+      VisibilityTimeout: 300
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  OrderQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: DefendActive
+    Properties:
+      Queues: [!Ref OrderQueue]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"TheOrderRule","Effect":"Allow","Principal":{"Service":"events.amazonaws.com"},"Action":"sqs:SendMessage","Resource": !GetAtt OrderQueue.Arn,
+          "Condition":{"ArnEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-orders-in"}}},
+         {"Sid":"NoOtherSender","Effect":"Deny","Principal":"*","Action":"sqs:SendMessage","Resource": !GetAtt OrderQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-orders-in"}}},
+         {"Sid":"NoOtherReader","Effect":"Deny","Principal":"*","Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:ChangeMessageVisibility","sqs:PurgeQueue"],"Resource": !GetAtt OrderQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !GetAtt VerifierRole.Arn}}}]}
+
+  # The named lane's pattern is generated from night watch's named clause and every bundled template's trigger events
+  # (tools/forward-pattern.ts orderRulePattern; tools/order-wake.test.ts holds them equal). Beside the queue it wakes
+  # the orders function, which judges at once, and the intake, which indexes the trigger the judging rewitnesses. Both
+  # wakes are only "look now": no retry, and a wake older than 60 s is dropped, since the sweep reads the same queue
+  # every minute.
+  OrderRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    DependsOn: [OrderQueuePolicy, InvokeBySweep]
+    Properties:
+      Name: "wardensec-defend-orders-in"
+      Description: Routes the standing orders' named events from the hub trail bus to the order queue, and wakes the orders function and the intake
+      EventBusName: "wardensec-trail"
+      State: ENABLED
+      EventPattern:
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"$or":[
+          {"eventSource":["cloudtrail.amazonaws.com"],"eventName":["DeleteTrail","PutEventSelectors","StopLogging","UpdateTrail"]},
+          {"eventSource":["events.amazonaws.com"],"eventName":["DeleteRule","DisableRule","PutRule"],"requestParameters":{"name":[{"prefix":"wardensec-"}]}},
+          {"eventSource":["events.amazonaws.com"],"eventName":["PutTargets","RemoveTargets"],"requestParameters":{"rule":[{"prefix":"wardensec-"}]}},
+          {"eventSource":["iam.amazonaws.com"],"eventName":["AddUserToGroup","AttachGroupPolicy","AttachRolePolicy","AttachUserPolicy",
+            "CreateAccessKey","CreateLoginProfile","CreatePolicyVersion","CreateRole","CreateUser","EnableMFADevice","PutGroupPolicy",
+            "PutRolePolicy","PutUserPolicy","SetDefaultPolicyVersion","UpdateAssumeRolePolicy","UpdateLoginProfile"]}]}}
+      Targets:
+        - {Arn: !GetAtt OrderQueue.Arn, Id: orders}
+        - {Arn: !Ref OrdersAlias, Id: orders-wake, RetryPolicy: {MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 60}}
+        - {Arn: !Ref IntakeAlias, Id: intake, RetryPolicy: {MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 60}}
+
+  InvokeOrdersByRule:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref OrdersAlias
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !GetAtt OrderRule.Arn
+
+  InvokeIntakeByOrders:
+    Type: AWS::Lambda::Permission
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref IntakeAlias
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !GetAtt OrderRule.Arn
+
+  # ---- the orders function: the order rule's direct wake (standing orders, U7) -----------------------------------------
+  # The verifier's own signed zip under its entry index.orders, the verifier's role and environment, in the enclave,
+  # reserved concurrency 1. It runs baked, fold, tamper and step 9 only, over the named order queue, long polled for up
+  # to 50 s, and carries out each firing's act inline; it writes no tick and runs no other step, so the one-minute sweep
+  # stays the backstop and the only record of health. Reserved 1 with no retry and a 60 s age: a flood of matching
+  # events buys at most one invocation in flight, and the wakes past it are dropped (wardensec-defend-orders-wakes pages
+  # past 600 an hour).
+  OrdersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DefendActive
+    Properties:
+      LogGroupName: "/aws/lambda/wardensec-defend-orders"
+      RetentionInDays: 400
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  OrdersFunction:
+    Type: AWS::Lambda::Function
+    Condition: DefendActive
+    DependsOn: OrdersLogGroup
+    Properties:
+      FunctionName: "wardensec-defend-orders"
+      Description: Warden Defend standing orders' direct wake; judges the order queue at once and acts only inside a signed order
+      Runtime: nodejs22.x
+      RuntimeManagementConfig:
+        UpdateRuntimeOn: Manual
+        RuntimeVersionArn: !Ref VerifierRuntimeVersionArn
+      Architectures: [arm64]
+      Handler: index.orders
+      MemorySize: 512
+      Timeout: 120
+      Role: !GetAtt VerifierRole.Arn
+      CodeSigningConfigArn: !Ref CodeSigningConfigArn
+      ReservedConcurrentExecutions: !If [Reserved, 1, !Ref "AWS::NoValue"]
+      VpcConfig:
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+        SecurityGroupIds: [!Ref VerifierSecurityGroup]
+      Code:
+        S3Bucket: !Sub "wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+        S3Key: !Ref VerifierSignedKey
+        S3ObjectVersion: !Ref VerifierSignedVersion
+      Environment:
+        Variables:
+          WD_INSTALL_ID: !Ref InstallId
+          WD_STATE_BUCKET: !Ref StateBucket
+          WD_AUTHORITY_BUCKET: !Ref AuthorityBucket
+          WD_HUB_ACCOUNT: !Ref "AWS::AccountId"
+          WD_SIGNING_HOST: !Ref SigningHost
+          WD_GENESIS_SHA256: !Ref GenesisSha256
+          WD_RELEASE: !Ref Release
+          WD_DEFEND_EIP: !Ref NatAddress
+          WD_HOSTING: !If [HasClusterNetwork, !Ref AWS::NoValue, !Ref Hosting]
+          WD_STS_VPCE_DNS: !Select [1, !Split [":", !Select [0, !GetAtt StsEndpoint.DnsEntries]]]
+          WD_TRAIL_QUEUE: !GetAtt TrailQueue.Arn
+          WD_INTAKE_QUEUE: !GetAtt IntakeQueue.Arn
+          WD_ORDER_QUEUE: !GetAtt OrderQueue.Arn
+          WD_ORDER_WIDE_QUEUE: !GetAtt OrderWideQueue.Arn
+          WD_PAGER_TOPIC: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          WD_CONFIRM_MAC_ARN: !Ref ConfirmKeyArn
+          NODE_OPTIONS: "--disallow-code-generation-from-strings"
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: product, Value: wardensec}
+
+  OrdersVersion:
+    Type: AWS::Lambda::Version
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref OrdersFunction
+      CodeSha256: !Ref VerifierCodeSha256
+      Description: !Sub "c${VerifierCodeSha256} r${Release} g${GenesisSha256} h${SigningHost}"
+
+  OrdersAlias:
+    Type: AWS::Lambda::Alias
+    Condition: DefendActive
+    Properties:
+      FunctionName: !Ref OrdersFunction
+      FunctionVersion: !GetAtt OrdersVersion.Version
+      Name: live
+      Description: The adopted orders function; the order rule invokes this alias
+
+  # The wake's own asynchronous delivery: no retry, and a wake that waited past 60 s (behind the one in flight) is
+  # dropped, never queued for hours.
+  OrdersInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: DefendActive
+    DependsOn: OrdersAlias
+    Properties:
+      FunctionName: !Ref OrdersFunction
+      Qualifier: live
+      MaximumRetryAttempts: 0
+      MaximumEventAgeInSeconds: 60
+
+  OrderWideQueue:
+    Type: AWS::SQS::Queue
+    Condition: DefendActive
+    Properties:
+      QueueName: "wardensec-defend-orders-wide"
+      MessageRetentionPeriod: 3600
+      VisibilityTimeout: 300
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  OrderWideQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: DefendActive
+    Properties:
+      Queues: [!Ref OrderWideQueue]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"TheOrderRule","Effect":"Allow","Principal":{"Service":"events.amazonaws.com"},"Action":"sqs:SendMessage","Resource": !GetAtt OrderWideQueue.Arn,
+          "Condition":{"ArnEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-orders-wide-in"}}},
+         {"Sid":"NoOtherSender","Effect":"Deny","Principal":"*","Action":"sqs:SendMessage","Resource": !GetAtt OrderWideQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:SourceArn": !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-trail/wardensec-defend-orders-wide-in"}}},
+         {"Sid":"NoOtherReader","Effect":"Deny","Principal":"*","Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:ChangeMessageVisibility","sqs:PurgeQueue"],"Resource": !GetAtt OrderWideQueue.Arn,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !GetAtt VerifierRole.Arn}}}]}
+
+  OrderWideRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    DependsOn: [OrderWideQueuePolicy, InvokeBySweep]
+    Properties:
+      Name: "wardensec-defend-orders-wide-in"
+      Description: Routes the any-write standing-order clauses' events from the hub trail bus to the verifier's wide order queue
+      EventBusName: "wardensec-trail"
+      State: ENABLED
+      EventPattern:
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],"detail":{"userIdentity":{"sessionContext":{"ec2RoleDelivery":[{"exists":true}]},"invokedBy":[{"exists":false}]}}}
+      Targets:
+        - {Arn: !GetAtt OrderWideQueue.Arn, Id: orders-wide}
+
+  # ---- silence and drift are loud (defend 3.17) ------------------------------------------------------------------------
+  # The tick: written only at the end of a sweep that read the head by version, assumed one act role in observe mode
+  # and, in the first sweep of each hour, wrote and read back the probe. Only a healthy one counts.
+  TickFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-tick"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "tick" && $.healthy IS TRUE }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendTick, MetricValue: "1"}
+
+  # Six dashboard-only counts: no alarm reads them, because anyone who can write embedded metrics can add
+  # points to them. The ledger in the state bucket is the record; these draw it.
+  AppliedFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-applied"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "applied" }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendApplied, MetricValue: "1"}
+
+  RevertedFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-reverted"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "reverted" }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendReverted, MetricValue: "1"}
+
+  RefusedFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-refused"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "refused" }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendRefused, MetricValue: "1"}
+
+  RevertFailedFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-revert-failed"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "revert_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendRevertFailed, MetricValue: "1"}
+
+  DeviationFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-deviation"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "deviation" }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendDeviation, MetricValue: "1"}
+
+  SweepMsFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-sweep-ms"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "tick" && $.ms >= 0 }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendSweepMs, MetricValue: "$.ms", Unit: Milliseconds}
+
+  # The mailed confirmation's two dashboard counts, from the verifier's `confirm` lines (src/verifier/confirm.ts
+  # confirmLine): the time from an act's signature to its accepted confirmation, and every confirmation that failed
+  # (a mail not sent, wrong words, an act voided). No line carries a word.
+  ConfirmLatencyFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-confirm-latency"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "confirm" && $.outcome = "accepted" && $.latency_ms >= 0 }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendConfirmLatencyMs, MetricValue: "$.latency_ms", Unit: Milliseconds}
+
+  ConfirmFailedFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-confirm-failed"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "confirm" && ($.outcome = "send_failed" || $.outcome = "wrong_words" || $.outcome = "voided") }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendConfirmFailed, MetricValue: "1"}
+
+  # Held acts still waiting (metric defend_holds_pending), from each tick's `holds_pending` (src/verifier/hold.ts
+  # holdsPending): a dashboard gauge, never an alarm's input. The held records in the state bucket are the record.
+  HoldsPendingFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: DefendActive
+    Properties:
+      FilterName: "wardensec-defend-holds-pending"
+      LogGroupName: !Ref LedgerDefendLogGroup
+      FilterPattern: '{ $.kind = "tick" && $.holds_pending >= 0 }'
+      MetricTransformations:
+        - {MetricNamespace: Wardensec/Defend, MetricName: WardensecDefendHoldsPending, MetricValue: "$.holds_pending"}
+
+  # Trust class convenience: it fires on absence, so added points could hold it quiet. Its trusted paths are
+  # wardensec-defend-invocations, which AWS writes, and the scanner's control C11 (DEFEND_VERIFIER_SILENT).
+  DeadmanAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: convenience
+        TrustedPaths: [wardensec-defend-invocations, C11]
+    Properties:
+      AlarmName: "wardensec-defend-deadman"
+      AlarmDescription: >-
+        The Defend verifier has written no healthy tick for five minutes. Until it does, no act is carried out, no
+        containment is renewed, and a box that ends is not reverted on time: Defend is not able to act. Usually the
+        enclave lost its NAT or an endpoint, an act role cannot be assumed, or the head could not be read. First read:
+        the last tick line in /wardensec/ledger-defend, which names the failed checks, then the function's own log
+        group /aws/lambda/wardensec-defend. Runbook: R-01. Runbooks are in your Warden console; warden status prints its address.
+      Namespace: Wardensec/Defend
+      MetricName: WardensecDefendTick
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  # Trust class aws: AWS writes AWS/Lambda, and no customer can publish into it. The sweep rule alone invokes the alias
+  # five times in five minutes; fewer than three means the rule, the alias or the function is gone or disabled.
+  InvocationsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-defend-invocations"
+      AlarmDescription: >-
+        The Defend verifier's live alias was invoked fewer than three times in five minutes, though the sweep rule alone
+        wakes it every minute. Nothing is sweeping, so nothing is acted on, renewed or reverted. This is the dead-man
+        AWS writes: added log lines cannot hold it quiet. First read: aws events describe-rule --name
+        wardensec-defend-sweep, then aws lambda get-alias --function-name wardensec-defend --name live.
+        Runbook: R-01. Runbooks are in your Warden console; warden status prints its address.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - {Name: FunctionName, Value: "wardensec-defend"}
+        - {Name: Resource, Value: "wardensec-defend:live"}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  CreatorHistoryGapAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: convenience
+        TrustedPaths: [Wardensec/DefendCreatorHistoryGap]
+    Properties:
+      AlarmName: "wardensec-defend-creator-history"
+      AlarmDescription: >-
+        IAM creation history has no current generation, is stale or disputed, or successive builds failed, so
+        standing orders that rest on who created a key, user or role cannot be judged. First read: Standing orders in
+        Settings in your Warden console (warden status prints its address), then the scanner's selfcheck.defend lines.
+      Namespace: Wardensec
+      MetricName: DefendCreatorHistoryGap
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  # Principle 6: a stalled or flooded order queue is never silent. AWS writes the metric; nothing Warden logs can
+  # hold it quiet. An event older than the order's age bound cannot fire, so fifteen minutes in either lane
+  # pages.
+  OrderQueueStalledAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-defend-orders-stalled"
+      AlarmDescription: >-
+        The oldest event in one of the Defend verifier's order queues has waited more than fifteen minutes. The
+        verifier reads both queues every minute whether or not an order is in force, so it is not sweeping, its sweeps
+        stop before the queues (a ledger that does not fold, or a tampered prefix), or more events are routed than it
+        drains; standing orders are not being judged in time.
+        Find the two queue URLs.
+
+        aws sqs get-queue-url --queue-name wardensec-defend-orders
+
+        aws sqs get-queue-url --queue-name wardensec-defend-orders-wide
+
+        Replace <queue-url> with each URL in turn.
+
+        aws sqs get-queue-attributes --queue-url <queue-url> --attribute-names All
+
+        Runbook: R-01. Runbooks are in your Warden console; warden status prints its address.
+      Metrics:
+        - Id: named
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/SQS
+              MetricName: ApproximateAgeOfOldestMessage
+              Dimensions:
+                - {Name: QueueName, Value: "wardensec-defend-orders"}
+            Period: 300
+            Stat: Maximum
+        - Id: wide
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/SQS
+              MetricName: ApproximateAgeOfOldestMessage
+              Dimensions:
+                - {Name: QueueName, Value: "wardensec-defend-orders-wide"}
+            Period: 300
+            Stat: Maximum
+        - Id: oldest
+          ReturnData: true
+          Expression: "MAX([named, wide])"
+          Label: Oldest order event, either lane
+      EvaluationPeriods: 1
+      Threshold: 900
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  # Trust class aws: AWS writes AWS/Events. Each event the order rule matches is one wake of the orders function; past
+  # 600 in an hour most wakes are dropped behind the one in flight, and the estate is making the standing orders'
+  # events faster than a person would expect.
+  OrdersWakesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-defend-orders-wakes"
+      AlarmDescription: >-
+        The order rule matched more than 600 events in one hour, so the standing orders' function was woken more
+        often than it runs and most wakes were dropped. Every event still reaches the order queue and is judged there.
+        Usually a deploy or an attack is making many IAM, trail or rule changes at once. First read: aws cloudwatch
+        get-metric-statistics for MatchedEvents of the rule wardensec-defend-orders-in on the bus wardensec-trail, then
+        the defend.standing.drained lines in /aws/lambda/wardensec-defend-orders. Runbook: R-01. Runbooks are in your Warden console; warden status prints its address.
+      Namespace: AWS/Events
+      MetricName: MatchedEvents
+      Dimensions:
+        - {Name: EventBusName, Value: "wardensec-trail"}
+        - {Name: RuleName, Value: "wardensec-defend-orders-in"}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 600
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  ErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: DefendActive
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-defend-errors"
+      AlarmDescription: >-
+        The Defend verifier's live alias failed three or more invocations in five minutes: it threw or timed out rather
+        than ending a sweep. A sweep that ends, healthy or not, is not an error. First read: the function's log group
+        /aws/lambda/wardensec-defend for the last REPORT lines and the error before each. Runbook: R-01. Runbooks are in your Warden console; warden status prints its address.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - {Name: FunctionName, Value: "wardensec-defend"}
+        - {Name: Resource, Value: "wardensec-defend:live"}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+      OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
+
+  # Pages on any change to the verifier, its rules, the state bucket's notifications or the enclave's own resources
+  # (defend 3.9 item 4). CloudTrail names Lambda calls with the API version as a suffix, so each is a prefix. IAM
+  # changes to the verifier role arrive in the global region, where the hub's global watcher covers Wardensec-* roles.
+  DefendWatcherRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-watch-defend"
+      Description: Any change to the Defend verifier, its rules, the state bucket notifications or the enclave
+      State: ENABLED
+      EventPattern:
+        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
+            {"prefix":"PutFunctionConcurrency"},{"prefix":"DeleteFunctionConcurrency"},{"prefix":"DeleteFunction"},
+            {"prefix":"PutFunctionCodeSigningConfig"},{"prefix":"DeleteFunctionCodeSigningConfig"},{"prefix":"UpdateAlias"},{"prefix":"PublishVersion"},{"prefix":"PutRuntimeManagementConfig"},
+            {"prefix":"PutFunctionEventInvokeConfig"},{"prefix":"UpdateFunctionEventInvokeConfig"}],
+            "requestParameters":{"functionName":[{"prefix":"wardensec-defend"},{"wildcard":"*:function:wardensec-defend*"}]}}},
+          {"source":["aws.events"],"detail":{"eventName":["PutRule","DeleteRule","DisableRule","EnableRule"],
+            "requestParameters":{"name":[{"prefix":"wardensec-defend"},"wardensec-watch-defend"]}}},
+          {"source":["aws.events"],"detail":{"eventName":["PutTargets","RemoveTargets"],
+            "requestParameters":{"rule":[{"prefix":"wardensec-defend"},"wardensec-watch-defend"]}}},
+          {"source":["aws.s3"],"detail":{"eventName":["PutBucketNotification"],"requestParameters":{"bucketName":[!Ref StateBucket]}}},
+          {"source":["aws.ec2"],"detail":{"requestParameters":{"$or":[
+            {"vpcId":[!Ref DefendVpc]},
+            {"routeTableId":[!Ref PrivateRouteTable, !Ref PublicRouteTable]},
+            {"groupId":[!Ref VerifierSecurityGroup, !Ref StsEndpointSecurityGroup]},
+            {"resourcesSet":{"items":{"resourceId":[!Ref DefendVpc, !Ref PrivateSubnetA, !Ref PrivateSubnetB,
+              !Ref PublicSubnet, !Ref PrivateRouteTable, !Ref PublicRouteTable, !Ref VerifierSecurityGroup, !Ref StsEndpointSecurityGroup, !Ref NatGateway]}}}]}}}]}
+      Targets:
+        - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: watch-defend. Someone changed Defend''s verifier, its rules, the state bucket''s notifications or Defend''s network. Next: if you or Warden did not make this change, open runbook R-defend-path in your Warden console; warden status prints its address."'
+
+  # Every write a Defend session makes in an account of Defend's signed scope pages, out of band of the verifier, from
+  # every Region. Each account's member forwarder carries the CloudTrail event to the hub's trail bus, the one
+  # hub-bound path, and a forwarded event keeps the account and Region AWS recorded it in. The pattern pins that
+  # account to the signed scope, and PutEvents refuses an aws. source from any caller, so only an event AWS recorded in
+  # such an account pages. A dry run answers Client.DryRunOperation and is not a write. The hub stack, which this
+  # stack follows, makes the bus, and a rule on it is a wardensec-trail* rule the organisation guard protects.
+  ActedPageRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-acted-page"
+      Description: Pages on every write a Defend session makes in an account of Defend's scope, from any Region
+      EventBusName: "wardensec-trail"
+      State: ENABLED
+      EventPattern:
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],"account": !Ref DefendAccounts,
+         "detail":{"readOnly":[false],
+           "userIdentity":{"sessionContext":{"sessionIssuer":{"arn":[{"wildcard":"arn:*:iam::*:role/Wardensec-Defend-*"}]}}},
+           "$or":[{"errorCode":[{"exists":false}]},{"errorCode":[{"anything-but":"Client.DryRunOperation"}]}]}}
+      Targets:
+        - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: defend-acted-page. Defend made a change in one of your accounts. Next: read what it changed and why in runbook defend-ledger in your Warden console; warden status prints its address."'
+
+  # Pages on what would loosen Defend in an account of its scope, by anyone, from the trail bus as ActedPageRule reads
+  # it: any change to the account's fence writer (its code, configuration, signing config, versions, alias or
+  # permissions), a function created with the writer's role, and any new or deleted version of the fixed policies Defend
+  # attaches (DenyAll, its boundary form, the perimeter), however the call cases their ARN. A rewritten version would
+  # leave the attachment in place and the re-assertion reading it as held, and an account held by re-assertion has no
+  # SCP to refuse it, so this page is that mode's alarm. Its name starts wardensec-defend, so wardensec-watch-defend pages when it is disabled or retargeted.
+  SpokeWatcherRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-watch-spoke"
+      Description: Any change to a Defend account's fence writer or to the fixed policies Defend attaches
+      EventBusName: "wardensec-trail"
+      State: ENABLED
+      EventPattern:
+        {"detail-type":["AWS API Call via CloudTrail"],"account": !Ref DefendAccounts,"$or":[
+          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"PutFunctionCodeSigningConfig"},
+            {"prefix":"DeleteFunctionCodeSigningConfig"},{"prefix":"PublishVersion"},{"prefix":"UpdateAlias"},{"prefix":"AddPermission"},{"prefix":"DeleteFunction"}],
+            "requestParameters":{"functionName":[{"prefix":"wardensec-fence-writer"},{"wildcard":"*:function:wardensec-fence-writer*"}]}}},
+          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"CreateFunction"}],"requestParameters":{"role":[{"suffix":":role/Wardensec-Defend-FenceWriter"}]}}},
+          {"source":["aws.iam"],"detail":{"eventName":["CreatePolicyVersion","SetDefaultPolicyVersion","DeletePolicyVersion","DeletePolicy"],
+            "requestParameters":{"policyArn":[{"suffix":{"equals-ignore-case":":policy/wardensec/Wardensec-Defend-DenyAll"}},{"suffix":{"equals-ignore-case":":policy/wardensec/Wardensec-Defend-DenyAllBoundary"}},
+              {"suffix":{"equals-ignore-case":":policy/wardensec/Wardensec-Defend-Perimeter"}}]}}}]}
+      Targets:
+        - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: defend-watch-spoke. Someone changed Defend''s fence writer or a fixed policy Defend attaches, in one of your accounts. Next: if you or Warden did not make this change, open runbook R-defend-path in your Warden console; warden status prints its address."'
+
+  # Pages on any write to the confirm key, its alias or the confirm topic: a
+  # key-policy rewrite, a grant, a disabled or deleted key, a moved alias, a new subscriber or a changed subscription.
+  # Its own rule, so each pattern stays inside EventBridge's default 2,048-character quota with no increase asked of the
+  # customer. KMS names the key in the record's resources whatever form the caller used; an alias call names the alias.
+  # Its name starts wardensec-defend, so wardensec-watch-defend pages when it is disabled, rewritten or retargeted.
+  # One Subscribe does not page: the install gate's own, made while it applies a signed record (or genesis's
+  # choice after the A17 readback), which names that record in its User-Agent (wardensec-gate/defend-apply/<id>).
+  # Any other caller, or the gate without that name, pages; the gate's journal holds the same id to compare.
+  ConfirmWatcherRule:
+    Type: AWS::Events::Rule
+    Condition: DefendActive
+    Properties:
+      Name: "wardensec-defend-watch-confirm"
+      Description: Any write to the Defend confirmation key, its alias or its topic, but the install gate's Subscribe naming the record it applies
+      State: ENABLED
+      EventPattern:
+        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+          {"source":["aws.kms"],"detail":{"eventName":["PutKeyPolicy","UpdateAlias","DeleteAlias","CreateGrant","DisableKey","ScheduleKeyDeletion","UpdateKeyDescription"],
+            "resources":{"ARN":[!Ref ConfirmKeyArn]}}},
+          {"source":["aws.kms"],"detail":{"eventName":["CreateAlias","UpdateAlias","DeleteAlias"],"requestParameters":{"aliasName":["alias/wardensec-defend-confirm"]}}},
+          {"source":["aws.sns"],"detail":{"eventName":["SetTopicAttributes","AddPermission","RemovePermission","DeleteTopic"],
+            "requestParameters":{"topicArn":[!Ref ConfirmTopic]}}},
+          {"source":["aws.sns"],"detail":{"eventName":["Subscribe"],"requestParameters":{"topicArn":[!Ref ConfirmTopic]},
+            "userIdentity":{"arn":[{"anything-but":{"prefix": !Sub "arn:${AWS::Partition}:sts::${AWS::AccountId}:assumed-role/Wardensec-Gate/"}}]}}},
+          {"source":["aws.sns"],"detail":{"eventName":["Subscribe"],"requestParameters":{"topicArn":[!Ref ConfirmTopic]},"userIdentity":{"arn":[{"exists":false}]}}},
+          {"source":["aws.sns"],"detail":{"eventName":["Subscribe"],"requestParameters":{"topicArn":[!Ref ConfirmTopic]},"userAgent":[{"anything-but":{"prefix":"wardensec-gate/defend-apply/"}}]}},
+          {"source":["aws.sns"],"detail":{"eventName":["Subscribe"],"requestParameters":{"topicArn":[!Ref ConfirmTopic]},"userAgent":[{"exists":false}]}},
+          {"source":["aws.sns"],"detail":{"eventName":["SetSubscriptionAttributes","Unsubscribe"],
+            "requestParameters":{"subscriptionArn":[{"prefix": !Sub "${ConfirmTopic}:"}]}}}]}
+      Targets:
+        - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: defend-watch-confirm. Someone changed Defend''s confirmation key, its alias or its topic. Next: if you or Warden did not make this change, open runbook R-defend-path in your Warden console; warden status prints its address."'
+
+Outputs:
+  DefendVpcId:
+    Description: The enclave VPC (DEFEND_VPC_ID in SCP Wardensec-Defend-Hub).
+    Value: !Ref DefendVpc
+  DefendEip:
+    Description: WD_DEFEND_EIP, the NAT gateway's one public address. Allowlist it on another cluster's public endpoint.
+    Value: !Ref NatAddress
+  DefendStsVpce:
+    Description: The STS endpoint id the Defend roles' trust requires as aws:SourceVpce.
+    Value: !Ref StsEndpoint
+  DefendStsVpceDns:
+    Description: WD_STS_VPCE_DNS, the STS endpoint's endpoint-specific regional name.
+    Value: !Select [1, !Split [":", !Select [0, !GetAtt StsEndpoint.DnsEntries]]]
+  DefendS3Vpce:
+    Description: The S3 gateway endpoint id.
+    Value: !Ref S3Endpoint
+  VerifierSecurityGroupId:
+    Description: On EKS, add this source to the cluster security group for inbound TCP 443. Remove the rule before uninstall.
+    Value: !Ref VerifierSecurityGroup
+  HubPeeringId:
+    Condition: HasClusterNetwork
+    Description: The connection to the resident cluster VPC.
+    Value: !Ref HubPeering
+  VerifierSubnetIds:
+    Condition: PrivateRoutes
+    Description: The two private subnets the verifier runs in.
+    Value: !Join [",", [!Ref PrivateSubnetA, !Ref PrivateSubnetB]]
+  VerifierAliasArn:
+    Condition: DefendActive
+    Description: The live alias every wake source invokes; the hub's state bucket notifies it (DefendEnabled).
+    Value: !Ref VerifierAlias
+  VerifierRoleArn:
+    Condition: DefendActive
+    Description: Wardensec-Defend-Verifier, the one principal the Defend roles trust.
+    Value: !GetAtt VerifierRole.Arn
+  TrailQueueArn:
+    Condition: DefendActive
+    Description: WD_TRAIL_QUEUE.
+    Value: !GetAtt TrailQueue.Arn

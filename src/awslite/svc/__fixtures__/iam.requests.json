@@ -1,0 +1,122 @@
+{
+  "GetRole": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetRole&Version=2010-05-08&RoleName=Wardensec-Witness-Reader",
+    "extra": {}
+  },
+  "ListRoles from a marker": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListRoles&Version=2010-05-08&PathPrefix=%2F&Marker=m%2B1%2F%3D",
+    "extra": {}
+  },
+  "ListRoleTags": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListRoleTags&Version=2010-05-08&RoleName=Wardensec-Witness-Reader",
+    "extra": {}
+  },
+  "ListAttachedRolePolicies": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListAttachedRolePolicies&Version=2010-05-08&RoleName=Wardensec-Witness-Reader&Marker=abc",
+    "extra": {}
+  },
+  "ListRolePolicies": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListRolePolicies&Version=2010-05-08&RoleName=Wardensec-Witness-Reader",
+    "extra": {}
+  },
+  "GetRolePolicy": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetRolePolicy&Version=2010-05-08&RoleName=Wardensec-Witness-Reader&PolicyName=Plane",
+    "extra": {}
+  },
+  "GetPolicy": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetPolicy&Version=2010-05-08&PolicyArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec-witness-reader",
+    "extra": {}
+  },
+  "GetPolicyVersion": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetPolicyVersion&Version=2010-05-08&PolicyArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec-witness-reader&VersionId=v3",
+    "extra": {}
+  },
+  "GetAccountSummary": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetAccountSummary&Version=2010-05-08",
+    "extra": {}
+  },
+  "GetAccountAuthorizationDetails: users, roles and local policies": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetAccountAuthorizationDetails&Version=2010-05-08&Filter.member.1=User&Filter.member.2=Role&Filter.member.3=LocalManagedPolicy&Marker=n2",
+    "extra": {}
+  },
+  "GenerateCredentialReport": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GenerateCredentialReport&Version=2010-05-08",
+    "extra": {}
+  },
+  "GetCredentialReport": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetCredentialReport&Version=2010-05-08",
+    "extra": {}
+  }
+}

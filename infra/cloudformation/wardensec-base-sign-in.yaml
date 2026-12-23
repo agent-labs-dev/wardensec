@@ -1,0 +1,949 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Administrator-owned sign-in firewall and branding, and the Pod Identity links on EKS.
+Parameters:
+  ConsoleHostname: {Type: String, AllowedPattern: "^[a-z0-9.-]{1,253}$"}
+  InstallId: {Type: String, AllowedPattern: "^[a-z2-7]{8}$"}
+  LedgerKeyArn: {Type: String, AllowedPattern: "^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36}$"}
+  EdgeClientId: {Type: String, AllowedPattern: "^[a-z0-9]{1,128}$"}
+  EdgeDomain: {Type: String, AllowedPattern: "^wardensec-edge-[a-z2-7]{8}$"}
+  EdgeUserPoolId: {Type: String, AllowedPattern: "^[a-z0-9-]+_[A-Za-z0-9]+$"}
+  AuditorIamUser:
+    Type: String
+    Default: ""
+    MaxLength: 542
+    AllowedPattern: '^$|^arn:aws:iam::[0-9]{12}:user/[A-Za-z0-9+=.@_/-]{1,512}(,arn:aws:iam::[0-9]{12}:user/[A-Za-z0-9+=.@_/-]{1,512})*$'
+  OperatorRoles: {Type: String, AllowedValues: ["create", "existing"], Default: existing}
+  OperatorPermissionSets: {Type: String, Default: "", AllowedPattern: "^$|^\\*$|^[A-Za-z0-9_+=.@-]{1,32}(,[A-Za-z0-9_+=.@-]{1,32}){0,3}$"}
+  Hosting: {Type: String, Default: ecs, AllowedValues: [eks, ecs]}
+  ClusterName: {Type: String, Default: "", AllowedPattern: "^$|^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$"}
+Rules:
+  # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+  # policies are sized for.
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+  OperatorTrustExplicit:
+    RuleCondition: !And [!Equals [!Ref OperatorRoles, "create"], !Equals [!Ref AuditorIamUser, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref OperatorPermissionSets, ""]]
+        AssertDescription: "Creating the auditor role requires named Identity Center permission sets or explicit '*' for account-wide sign-in."
+
+  ClusterOnEks:
+    RuleCondition: !Equals [!Ref Hosting, eks]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ClusterName, ""]]
+        AssertDescription: With Hosting eks the Pod Identity links name the cluster Warden runs in.
+
+Conditions:
+  MakeOperatorRoles: !Equals [!Ref OperatorRoles, "create"]
+  UseAuditorIamUser: !Not [!Equals [!Ref AuditorIamUser, ""]]
+  HasOperatorSets: !Not [!Equals [!Ref OperatorPermissionSets, ""]]
+  OperatorSetsNamed: !And [!Not [!Equals [!Ref OperatorPermissionSets, ""]], !Not [!Equals [!Ref OperatorPermissionSets, "*"]]]
+  IsEks: !Equals [!Ref Hosting, eks]
+
+Resources:
+  LogsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Warden operational logs
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"AccountAdministration","Effect":"Allow","Principal":{"AWS": !Sub "arn:aws:iam::${AWS::AccountId}:root"},"Action":"kms:*","Resource":"*"},
+         {"Sid":"CloudWatchLogsOperational","Effect":"Allow","Principal":{"Service": !Sub "logs.${AWS::Region}.amazonaws.com"},
+          "Action":["kms:Encrypt*","kms:Decrypt*","kms:ReEncrypt*","kms:GenerateDataKey*","kms:Describe*"],"Resource":"*",
+          "Condition":{"ArnLike":{"kms:EncryptionContext:aws:logs:arn":[
+            !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/gate",
+            !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/dns-queries"]}}}]}
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  AuditorRole:
+    Type: AWS::IAM::Role
+    Condition: MakeOperatorRoles
+    Properties:
+      RoleName: wardensec-auditor
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - HasOperatorSets
+            - Sid: IdentityCenterSignIns
+              Effect: Allow
+              Principal: {AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"}
+              Action: "sts:AssumeRole"
+              Condition:
+                ArnLike: {"aws:PrincipalArn": !If [OperatorSetsNamed, !Split [",", !Sub ["${Path}AWSReservedSSO_${S0}_????????????????,${Path}*/AWSReservedSSO_${S0}_????????????????,${Path}AWSReservedSSO_${S1}_????????????????,${Path}*/AWSReservedSSO_${S1}_????????????????,${Path}AWSReservedSSO_${S2}_????????????????,${Path}*/AWSReservedSSO_${S2}_????????????????,${Path}AWSReservedSSO_${S3}_????????????????,${Path}*/AWSReservedSSO_${S3}_????????????????", {Path: !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/", S0: !Select [0, !Split [",", !Sub "${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets}"]], S1: !Select [1, !Split [",", !Sub "${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets}"]], S2: !Select [2, !Split [",", !Sub "${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets}"]], S3: !Select [3, !Split [",", !Sub "${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets},${OperatorPermissionSets}"]]}]], !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/*"]}
+            - !Ref AWS::NoValue
+          - !If
+            - UseAuditorIamUser
+            - Sid: IamUserWithMfa
+              Effect: Allow
+              Principal: {AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"}
+              Action: sts:AssumeRole
+              Condition:
+                ArnEquals: {aws:PrincipalArn: !Split [",", !Ref AuditorIamUser]}
+                Bool: {aws:MultiFactorAuthPresent: "true"}
+            - !Ref AWS::NoValue
+      Policies:
+        - PolicyName: ReadSignedHistory
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SignedRecords
+                Effect: Allow
+                Action: ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g*"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g*/*"
+              - Sid: RunLedger
+                Effect: Allow
+                Action: ["logs:DescribeLogStreams", "logs:GetLogEvents"]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger/${InstallId}:*"
+              - Sid: ReadEncryptedLedger
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref LedgerKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "logs.${AWS::Region}.amazonaws.com"
+                    kms:EncryptionContext:aws:logs:arn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger/${InstallId}"
+              - Sid: RunRecords
+                Effect: Allow
+                Action: ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/*"
+              - Sid: GenesisCommitment
+                Effect: Allow
+                Action: iam:ListRoleTags
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"
+              - Sid: ReaderConfiguration
+                Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource:
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-base/*"
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+  # Embedded EKS: for the scanner and the console, a pod role and its Pod Identity link, owned by the administrator
+  # rather than Wardensec-Deploy. A pod role trusts Pod Identity for this cluster, namespace and ServiceAccount and may
+  # do one thing, become its attested role, which the hub creates and tags exactly as on the default hosting. Names
+  # outside Wardensec-* keep every standing Warden role off these roles; the links carry no ownership tag. Setup
+  # records each link and reads it back on resume, readback and removal (src/setup/pod-identity.ts).
+  # One boundary per pod role, each admitting only its own hop, so neither pod role can become the other's role.
+  ScannerPodBoundary:
+    Condition: IsEks
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: wardensec-pod-boundary-scanner
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["sts:AssumeRole","sts:TagSession"],
+          "Resource": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"}]}
+
+  ConsolePodBoundary:
+    Condition: IsEks
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: wardensec-pod-boundary-console
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["sts:AssumeRole","sts:TagSession"],
+          "Resource": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Console"}]}
+
+  ScannerPodRole:
+    Condition: IsEks
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: wardensec-pod-scanner
+      Description: Warden pod role. It may only become Wardensec-Hub-ReadOnly, for the scanner's ServiceAccount.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Ref ScannerPodBoundary
+      AssumeRolePolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"pods.eks.amazonaws.com"},"Action":["sts:AssumeRole","sts:TagSession"],
+          "Condition":{"StringEquals":{"aws:RequestTag/eks-cluster-arn": !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}",
+            "aws:RequestTag/kubernetes-namespace":"wardensec","aws:RequestTag/kubernetes-service-account":"wardensec"}}}]}
+      Policies:
+        - PolicyName: BecomeAttestedRole
+          PolicyDocument:
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["sts:AssumeRole","sts:TagSession"],
+              "Resource": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"}]}
+
+  ScannerPodIdentity:
+    Condition: IsEks
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName: !Ref ClusterName
+      Namespace: wardensec
+      ServiceAccount: wardensec
+      RoleArn: !GetAtt ScannerPodRole.Arn
+      # EKS makes the hop to the attested role itself and hands the pod that role's credentials.
+      TargetRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"
+
+  ConsolePodRole:
+    Condition: IsEks
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: wardensec-pod-console
+      Description: Warden pod role. It may only become Wardensec-Console, for the console's ServiceAccount.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Ref ConsolePodBoundary
+      AssumeRolePolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"pods.eks.amazonaws.com"},"Action":["sts:AssumeRole","sts:TagSession"],
+          "Condition":{"StringEquals":{"aws:RequestTag/eks-cluster-arn": !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}",
+            "aws:RequestTag/kubernetes-namespace":"wardensec","aws:RequestTag/kubernetes-service-account":"wardensec-console"}}}]}
+      Policies:
+        - PolicyName: BecomeAttestedRole
+          PolicyDocument:
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["sts:AssumeRole","sts:TagSession"],
+              "Resource": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Console"}]}
+
+  ConsolePodIdentity:
+    Condition: IsEks
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName: !Ref ClusterName
+      Namespace: wardensec
+      ServiceAccount: wardensec-console
+      RoleArn: !GetAtt ConsolePodRole.Arn
+      # EKS makes the hop to the attested role itself and hands the pod that role's credentials.
+      TargetRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Console"
+
+  SignerBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Boundary-Signer
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-signer:*"
+          - Effect: Allow
+            Action: kms:Decrypt
+            Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/defend/heartbeat.json"
+
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: "wardensec-edge"
+      Description: Warden edge firewall - IP reputation, known bad inputs and two rate rules
+      Scope: REGIONAL
+      # WAFv2 refuses a description outside ^[\w+=:#@/\-,\.][\w+=:#@/\-,\.\s]+[\w+=:#@/\-,\.]$ (no semicolon).
+      # Warden edge firewall - IP reputation, known bad inputs and two rate rules
+      DefaultAction: {Allow: {}}
+      VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: "wardensec-edge"}
+      CustomResponseBodies:
+        SignInRestart:
+          ContentType: TEXT_HTML
+          Content: '<!doctype html><html lang="en"><meta charset="utf-8"><title>Restart sign-in</title><p>Finish sign-in in the tab where you started, or <a href="/?restart-sign-in=1" rel="noreferrer">start again from Warden</a>.</p></html>'
+        ConsoleSignInRestart:
+          ContentType: TEXT_HTML
+          Content: '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Restart sign-in</title><p>This sign-in is incomplete or has expired.</p><a href="/sign-in/restart/0" rel="noreferrer">Restart sign-in</a></html>'
+      Rules:
+        - Name: IpReputation
+          Priority: 0
+          OverrideAction: {None: {}}
+          Statement:
+            ManagedRuleGroupStatement: {VendorName: AWS, Name: AWSManagedRulesAmazonIpReputationList}
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: ip-reputation}
+        - Name: KnownBadInputs
+          Priority: 1
+          OverrideAction: {None: {}}
+          Statement:
+            ManagedRuleGroupStatement: {VendorName: AWS, Name: AWSManagedRulesKnownBadInputsRuleSet}
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: known-bad-inputs}
+        - Name: RatePerAddress
+          Priority: 2
+          Action: {Block: {}}
+          Statement:
+            RateBasedStatement: {Limit: 1000, EvaluationWindowSec: 300, AggregateKeyType: IP}
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: rate-per-address}
+        - Name: SignInRatePerAddress
+          Priority: 3
+          Action: {Block: {}}
+          Statement:
+            RateBasedStatement:
+              Limit: 100
+              EvaluationWindowSec: 300
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                OrStatement:
+                  Statements:
+                    - ByteMatchStatement:
+                        SearchString: /oauth2/
+                        FieldToMatch: {UriPath: {}}
+                        PositionalConstraint: STARTS_WITH
+                        TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                    - ByteMatchStatement:
+                        SearchString: /login
+                        FieldToMatch: {UriPath: {}}
+                        PositionalConstraint: STARTS_WITH
+                        TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: sign-in-rate-per-address}
+        # WAF can recognize incomplete requests. Only the listener can validate state, cookies and OAuth codes.
+        - Name: ConsoleSignInRestart
+          Priority: 4
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 400
+                CustomResponseBodyKey: ConsoleSignInRestart
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Referrer-Policy, Value: no-referrer}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - NotStatement:
+                    Statement:
+                      RegexMatchStatement:
+                        RegexString: '^/(?:signed-out$|sign-in/restart(?:/|$))'
+                        FieldToMatch: {UriPath: {}}
+                        TextTransformations: [{Priority: 0, Type: NONE}]
+                - OrStatement:
+                    Statements:
+                      - AndStatement:
+                          Statements:
+                            - ByteMatchStatement:
+                                SearchString: /oauth2/idpresponse
+                                FieldToMatch: {UriPath: {}}
+                                PositionalConstraint: EXACTLY
+                                TextTransformations: [{Priority: 0, Type: NONE}]
+                            - OrStatement:
+                                Statements:
+                                  - NotStatement:
+                                      Statement:
+                                        ByteMatchStatement:
+                                          SearchString: GET
+                                          FieldToMatch: {Method: {}}
+                                          PositionalConstraint: EXACTLY
+                                          TextTransformations: [{Priority: 0, Type: NONE}]
+                                  - NotStatement:
+                                      Statement:
+                                        RegexMatchStatement:
+                                          RegexString: '(?:^|;[ \t]*)AWSALBAuthNonce=[^; \t]+'
+                                          FieldToMatch: {SingleHeader: {Name: cookie}}
+                                          TextTransformations: [{Priority: 0, Type: NONE}]
+                                  - SizeConstraintStatement:
+                                      Size: 0
+                                      ComparisonOperator: GT
+                                      FieldToMatch: {SingleQueryArgument: {Name: error}}
+                                      TextTransformations: [{Priority: 0, Type: NONE}]
+                                  - NotStatement:
+                                      Statement:
+                                        SizeConstraintStatement:
+                                          Size: 0
+                                          ComparisonOperator: GT
+                                          FieldToMatch: {SingleQueryArgument: {Name: code}}
+                                          TextTransformations: [{Priority: 0, Type: NONE}]
+                                  - NotStatement:
+                                      Statement:
+                                        SizeConstraintStatement:
+                                          Size: 0
+                                          ComparisonOperator: GT
+                                          FieldToMatch: {SingleQueryArgument: {Name: state}}
+                                          TextTransformations: [{Priority: 0, Type: NONE}]
+                      - RegexMatchStatement:
+                          RegexString: '(?:^|;[ \t]*)WardensecConsoleAuth(?:-[0-3])?=(?:[ \t]*(?:;|$)|[^;]*%[0-9a-fA-F]{2})'
+                          FieldToMatch: {SingleHeader: {Name: cookie}}
+                          TextTransformations: [{Priority: 0, Type: NONE}]
+                      - AndStatement:
+                          Statements:
+                            - RegexMatchStatement:
+                                RegexString: '(?:^|;[ \t]*)WardensecConsoleAuth-[1-3]='
+                                FieldToMatch: {SingleHeader: {Name: cookie}}
+                                TextTransformations: [{Priority: 0, Type: NONE}]
+                            - NotStatement:
+                                Statement:
+                                  RegexMatchStatement:
+                                    RegexString: '(?:^|;[ \t]*)WardensecConsoleAuth-0='
+                                    FieldToMatch: {SingleHeader: {Name: cookie}}
+                                    TextTransformations: [{Priority: 0, Type: NONE}]
+                      - AndStatement:
+                          Statements:
+                            - ByteMatchStatement:
+                                SearchString: /
+                                FieldToMatch: {UriPath: {}}
+                                PositionalConstraint: EXACTLY
+                                TextTransformations: [{Priority: 0, Type: NONE}]
+                            - RegexMatchStatement:
+                                RegexString: '(?:^|;[ \t]*)AWSALBAuthNonce=[^; \t]+'
+                                FieldToMatch: {SingleHeader: {Name: cookie}}
+                                TextTransformations: [{Priority: 0, Type: NONE}]
+                            - NotStatement:
+                                Statement:
+                                  RegexMatchStatement:
+                                    RegexString: '(?:^|;[ \t]*)WardensecConsoleAuth(?:-0)?=[^; \t]+'
+                                    FieldToMatch: {SingleHeader: {Name: cookie}}
+                                    TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-sign-in-restart}
+        # WAF permits only one Set-Cookie per response. Each same-origin navigation advances one step.
+        - Name: ConsoleRestartStep0
+          Priority: 5
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 302
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Location, Value: /sign-in/restart/1}
+                  - {Name: Set-Cookie, Value: "WardensecConsoleAuth=; Max-Age=0; Path=/; Secure; HttpOnly"}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - ByteMatchStatement:
+                    SearchString: /sign-in/restart/0
+                    FieldToMatch: {UriPath: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: GET
+                    FieldToMatch: {Method: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: same-origin
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-site}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: document
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-dest}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-restart-step-0}
+        - Name: ConsoleRestartStep1
+          Priority: 6
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 302
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Location, Value: /sign-in/restart/2}
+                  - {Name: Set-Cookie, Value: "WardensecConsoleAuth-0=; Max-Age=0; Path=/; Secure; HttpOnly"}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - ByteMatchStatement:
+                    SearchString: /sign-in/restart/1
+                    FieldToMatch: {UriPath: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: GET
+                    FieldToMatch: {Method: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: same-origin
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-site}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: document
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-dest}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-restart-step-1}
+        - Name: ConsoleRestartStep2
+          Priority: 7
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 302
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Location, Value: /sign-in/restart/3}
+                  - {Name: Set-Cookie, Value: "WardensecConsoleAuth-1=; Max-Age=0; Path=/; Secure; HttpOnly"}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - ByteMatchStatement:
+                    SearchString: /sign-in/restart/2
+                    FieldToMatch: {UriPath: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: GET
+                    FieldToMatch: {Method: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: same-origin
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-site}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: document
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-dest}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-restart-step-2}
+        - Name: ConsoleRestartStep3
+          Priority: 8
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 302
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Location, Value: /sign-in/restart/4}
+                  - {Name: Set-Cookie, Value: "WardensecConsoleAuth-2=; Max-Age=0; Path=/; Secure; HttpOnly"}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - ByteMatchStatement:
+                    SearchString: /sign-in/restart/3
+                    FieldToMatch: {UriPath: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: GET
+                    FieldToMatch: {Method: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: same-origin
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-site}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: document
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-dest}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-restart-step-3}
+        - Name: ConsoleRestartStep4
+          Priority: 9
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 302
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Location, Value: /sign-in/restart/5}
+                  - {Name: Set-Cookie, Value: "WardensecConsoleAuth-3=; Max-Age=0; Path=/; Secure; HttpOnly"}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - ByteMatchStatement:
+                    SearchString: /sign-in/restart/4
+                    FieldToMatch: {UriPath: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: GET
+                    FieldToMatch: {Method: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: same-origin
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-site}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: document
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-dest}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-restart-step-4}
+        - Name: ConsoleRestartStep5
+          Priority: 10
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 302
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Location, Value: !Sub "https://${EdgeDomain}.auth.${AWS::Region}.amazoncognito.com/logout?client_id=${EdgeClientId}&logout_uri=https%3A%2F%2F${ConsoleHostname}%2F"}
+                  - {Name: Set-Cookie, Value: "AWSALBAuthNonce=; Max-Age=0; Path=/; Secure; HttpOnly"}
+          Statement:
+            AndStatement:
+              Statements:
+                - ByteMatchStatement:
+                    SearchString: !Ref ConsoleHostname
+                    FieldToMatch: {SingleHeader: {Name: host}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: LOWERCASE}]
+                - ByteMatchStatement:
+                    SearchString: /sign-in/restart/5
+                    FieldToMatch: {UriPath: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: GET
+                    FieldToMatch: {Method: {}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: same-origin
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-site}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - ByteMatchStatement:
+                    SearchString: document
+                    FieldToMatch: {SingleHeader: {Name: sec-fetch-dest}}
+                    PositionalConstraint: EXACTLY
+                    TextTransformations: [{Priority: 0, Type: NONE}]
+                - NotStatement:
+                    Statement:
+                      RegexMatchStatement:
+                        RegexString: '(?:^|;[ \t]*)WardensecConsoleAuth(?:-[0-3])?='
+                        FieldToMatch: {SingleHeader: {Name: cookie}}
+                        TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: console-restart-step-5}
+        # Keep a second visit to the console root from replacing an in-progress sign-in cookie.
+        # An explicit restart starts a fresh ALB sign-in with all the same checks.
+        - Name: SignInRestart
+          Priority: 11
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 400
+                CustomResponseBodyKey: SignInRestart
+                ResponseHeaders:
+                  - {Name: Cache-Control, Value: no-store}
+                  - {Name: Referrer-Policy, Value: no-referrer}
+          Statement:
+            OrStatement:
+              Statements:
+                - AndStatement:
+                    Statements:
+                      - ByteMatchStatement:
+                          SearchString: /oauth2/idpresponse
+                          FieldToMatch: {UriPath: {}}
+                          PositionalConstraint: EXACTLY
+                          TextTransformations: [{Priority: 0, Type: NONE}]
+                      - NotStatement:
+                          Statement:
+                            RegexMatchStatement:
+                              RegexString: '(?:^|;[ ]*)AWSALBAuthNonce=[^; ]+'
+                              FieldToMatch: {SingleHeader: {Name: cookie}}
+                              TextTransformations: [{Priority: 0, Type: NONE}]
+                - AndStatement:
+                    Statements:
+                      - ByteMatchStatement:
+                          SearchString: /
+                          FieldToMatch: {UriPath: {}}
+                          PositionalConstraint: EXACTLY
+                          TextTransformations: [{Priority: 0, Type: NONE}]
+                      - RegexMatchStatement:
+                          RegexString: '(?:^|;[ ]*)AWSALBAuthNonce=[^; ]+'
+                          FieldToMatch: {SingleHeader: {Name: cookie}}
+                          TextTransformations: [{Priority: 0, Type: NONE}]
+                      - NotStatement:
+                          Statement:
+                            RegexMatchStatement:
+                              RegexString: '(?:^|;[ ]*)Wardensec(?:Console|Signer)Auth(?:-[0-9]+)?=[^; ]+'
+                              FieldToMatch: {SingleHeader: {Name: cookie}}
+                              TextTransformations: [{Priority: 0, Type: NONE}]
+                      - NotStatement:
+                          Statement:
+                            ByteMatchStatement:
+                              SearchString: "1"
+                              FieldToMatch: {SingleQueryArgument: {Name: restart-sign-in}}
+                              PositionalConstraint: EXACTLY
+                              TextTransformations: [{Priority: 0, Type: NONE}]
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: sign-in-restart}
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  ManagedLoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref EdgeUserPoolId
+      ClientId: !Ref EdgeClientId
+      UseCognitoProvidedValues: false
+      ReturnMergedResources: false
+      Settings:
+        categories:
+          global:
+            colorSchemeMode: DARK
+            pageFooter:
+              enabled: true
+            pageHeader:
+              enabled: true
+            spacingDensity: REGULAR
+          form:
+            displayGraphics: true
+            instructions:
+              enabled: true
+            languageSelector:
+              enabled: false
+            location:
+              horizontal: CENTER
+              vertical: CENTER
+            sessionTimerDisplay: NONE
+        components:
+          alert:
+            borderRadius: 2
+            darkMode:
+              error:
+                backgroundColor: 18202eff
+                borderColor: f0904aff
+            lightMode:
+              error:
+                backgroundColor: 18202eff
+                borderColor: f0904aff
+          favicon:
+            enabledTypes: [SVG]
+          form:
+            backgroundImage:
+              enabled: false
+            borderRadius: 2
+            logo:
+              enabled: true
+              formInclusion: IN
+              location: CENTER
+              position: TOP
+            darkMode:
+              backgroundColor: 111722ff
+              borderColor: 273143ff
+            lightMode:
+              backgroundColor: 111722ff
+              borderColor: 273143ff
+          pageBackground:
+            image:
+              enabled: false
+            darkMode:
+              color: 0a0e14ff
+            lightMode:
+              color: 0a0e14ff
+          pageText:
+            darkMode:
+              bodyColor: ece8dfff
+              descriptionColor: a4aab6ff
+              headingColor: ece8dfff
+            lightMode:
+              bodyColor: ece8dfff
+              descriptionColor: a4aab6ff
+              headingColor: ece8dfff
+          phoneNumberSelector:
+            displayType: TEXT
+          primaryButton:
+            darkMode:
+              active:
+                backgroundColor: ece8dfff
+                textColor: 0a0e14ff
+              defaults:
+                backgroundColor: ece8dfff
+                textColor: 0a0e14ff
+              disabled:
+                backgroundColor: 18202eff
+                borderColor: 273143ff
+              hover:
+                backgroundColor: ffffffff
+                textColor: 0a0e14ff
+            lightMode:
+              active:
+                backgroundColor: ece8dfff
+                textColor: 0a0e14ff
+              defaults:
+                backgroundColor: ece8dfff
+                textColor: 0a0e14ff
+              disabled:
+                backgroundColor: 18202eff
+                borderColor: 273143ff
+              hover:
+                backgroundColor: ffffffff
+                textColor: 0a0e14ff
+          secondaryButton:
+            darkMode:
+              active:
+                backgroundColor: 18202eff
+                borderColor: ece8dfff
+                textColor: ece8dfff
+              defaults:
+                backgroundColor: 0a0e14ff
+                borderColor: 5a6578ff
+                textColor: ece8dfff
+              hover:
+                backgroundColor: 18202eff
+                borderColor: ece8dfff
+                textColor: ece8dfff
+            lightMode:
+              active:
+                backgroundColor: 18202eff
+                borderColor: ece8dfff
+                textColor: ece8dfff
+              defaults:
+                backgroundColor: 0a0e14ff
+                borderColor: 5a6578ff
+                textColor: ece8dfff
+              hover:
+                backgroundColor: 18202eff
+                borderColor: ece8dfff
+                textColor: ece8dfff
+        componentClasses:
+          buttons:
+            borderRadius: 2
+          divider:
+            darkMode:
+              borderColor: 273143ff
+            lightMode:
+              borderColor: 273143ff
+          dropDown:
+            borderRadius: 2
+            darkMode:
+              defaults:
+                itemBackgroundColor: 111722ff
+              hover:
+                itemBackgroundColor: 18202eff
+                itemBorderColor: 5a6578ff
+                itemTextColor: ece8dfff
+              match:
+                itemBackgroundColor: 18202eff
+                itemTextColor: ece8dfff
+            lightMode:
+              defaults:
+                itemBackgroundColor: 111722ff
+              hover:
+                itemBackgroundColor: 18202eff
+                itemBorderColor: 5a6578ff
+                itemTextColor: ece8dfff
+              match:
+                itemBackgroundColor: 18202eff
+                itemTextColor: ece8dfff
+          focusState:
+            darkMode:
+              borderColor: ece8dfff
+            lightMode:
+              borderColor: ece8dfff
+          idpButtons:
+            icons:
+              enabled: false
+          input:
+            borderRadius: 2
+            darkMode:
+              defaults:
+                backgroundColor: 0a0e14ff
+                borderColor: 5a6578ff
+              placeholderColor: a4aab6ff
+            lightMode:
+              defaults:
+                backgroundColor: 0a0e14ff
+                borderColor: 5a6578ff
+              placeholderColor: a4aab6ff
+          inputDescription:
+            darkMode:
+              textColor: a4aab6ff
+            lightMode:
+              textColor: a4aab6ff
+          inputLabel:
+            darkMode:
+              textColor: ece8dfff
+            lightMode:
+              textColor: ece8dfff
+          link:
+            darkMode:
+              defaults:
+                textColor: ece8dfff
+              hover:
+                textColor: ffffffff
+            lightMode:
+              defaults:
+                textColor: ece8dfff
+              hover:
+                textColor: ffffffff
+          optionControls:
+            darkMode:
+              defaults:
+                backgroundColor: 0a0e14ff
+                borderColor: 5a6578ff
+              selected:
+                backgroundColor: ece8dfff
+                foregroundColor: 0a0e14ff
+            lightMode:
+              defaults:
+                backgroundColor: 0a0e14ff
+                borderColor: 5a6578ff
+              selected:
+                backgroundColor: ece8dfff
+                foregroundColor: 0a0e14ff
+          statusIndicator:
+            darkMode:
+              error:
+                backgroundColor: 18202eff
+                borderColor: f0904aff
+                indicatorColor: f0904aff
+              pending:
+                indicatorColor: a4aab6ff
+              success:
+                backgroundColor: 111722ff
+                borderColor: ece8dfff
+                indicatorColor: ece8dfff
+              warning:
+                backgroundColor: 18202eff
+                borderColor: f0904aff
+                indicatorColor: f0904aff
+            lightMode:
+              error:
+                backgroundColor: 18202eff
+                borderColor: f0904aff
+                indicatorColor: f0904aff
+              pending:
+                indicatorColor: a4aab6ff
+              success:
+                backgroundColor: 111722ff
+                borderColor: ece8dfff
+                indicatorColor: ece8dfff
+              warning:
+                backgroundColor: 18202eff
+                borderColor: f0904aff
+                indicatorColor: f0904aff
+      Assets:
+        - Category: FORM_LOGO
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: !Base64 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20957 5374\"><g transform=\"scale(2) translate(0 2058.5)\"><g transform=\"translate(0 -1859) scale(35.75)\"><path fill=\"#ECE8DF\" d=\"M2.335 44A32 32 0 1 1 61.665 44H59.495A30 30 0 1 0 4.505 44Z M3.733 47A32 32 0 0 0 60.267 47H57.981A30 30 0 0 1 6.019 47Z\"/><path fill=\"#1C2533\" d=\"M6.702 44A28 28 0 1 1 57.298 44Z M8.357 47A28 28 0 0 0 55.643 47Z\"/><path fill=\"#8CC8F5\" d=\"M21 44V21A14.6 14.6 0 0 1 43 21V44Z\"/></g><g transform=\"translate(3109.5 0)\"><path fill=\"#ECE8DF\" d=\"M1106 -1151 700 12H545L121 -1350L-35 -1397V-1430H655V-1397L480 -1352L792 -299L717 -239L1124 -1442H1286L1727 -292L1669 -284L1945 -1350L1767 -1398V-1430H2180V-1398L2027 -1347L1654 12H1499L1044 -1125ZM2674.0 -655 2676.0 -607Q2571.0 -571 2505.5 -538.0Q2440.0 -505 2405.5 -470.5Q2371.0 -436 2358.0 -396.5Q2345.0 -357 2345.0 -309Q2345.0 -226 2383.5 -187.0Q2422.0 -148 2481.0 -148Q2523.0 -148 2554.5 -165.0Q2586.0 -182 2603.5 -216.5Q2621.0 -251 2621.0 -304V-774Q2621.0 -862 2575.0 -910.0Q2529.0 -958 2436.0 -958Q2389.0 -958 2347.5 -952.5Q2306.0 -947 2280.0 -937L2325.0 -990Q2319.0 -932 2312.0 -889.0Q2305.0 -846 2295.5 -816.5Q2286.0 -787 2274.0 -771Q2258.0 -751 2228.0 -738.5Q2198.0 -726 2162.0 -726Q2116.0 -726 2092.0 -742.5Q2068.0 -759 2068.0 -790Q2068.0 -834 2112.0 -879.0Q2156.0 -924 2228.0 -962.5Q2300.0 -1001 2387.5 -1024.5Q2475.0 -1048 2563.0 -1048Q2690.0 -1048 2766.5 -1011.5Q2843.0 -975 2877.5 -907.5Q2912.0 -840 2912.0 -749V-192Q2912.0 -164 2921.0 -146.5Q2930.0 -129 2946.5 -121.0Q2963.0 -113 2985.0 -113Q3013.0 -113 3040.5 -121.0Q3068.0 -129 3097.0 -147V-105Q3021.0 -27 2957.0 -1.5Q2893.0 24 2816.0 24Q2745.0 24 2703.0 -4.0Q2661.0 -32 2642.0 -88.5Q2623.0 -145 2620.0 -231L2630.0 -225Q2611.0 -145 2572.0 -90.0Q2533.0 -35 2478.0 -6.0Q2423.0 23 2356.0 23Q2218.0 23 2138.5 -46.5Q2059.0 -116 2059.0 -240Q2059.0 -303 2081.0 -353.0Q2103.0 -403 2166.0 -448.0Q2229.0 -493 2351.5 -542.5Q2474.0 -592 2674.0 -655ZM3854.0 -1044Q3906.0 -1044 3936.5 -1012.5Q3967.0 -981 3967.0 -929Q3967.0 -864 3925.0 -819.5Q3883.0 -775 3821.0 -775Q3786.0 -775 3758.0 -781.5Q3730.0 -788 3702.0 -795.0Q3674.0 -802 3638.0 -802Q3609.0 -802 3584.5 -794.0Q3560.0 -786 3537.5 -771.0Q3515.0 -756 3492.0 -732L3491.0 -778Q3572.0 -868 3627.5 -921.0Q3683.0 -974 3722.5 -1000.5Q3762.0 -1027 3792.5 -1035.5Q3823.0 -1044 3854.0 -1044ZM3518.0 -850V-62L3657.0 -30V0H3108.0V-30L3227.0 -62V-806Q3214.0 -818 3198.0 -831.0Q3182.0 -844 3158.0 -865.0Q3134.0 -886 3097.0 -919V-944L3505.0 -1055H3518.0ZM4706.0 -799Q4706.0 -886 4654.5 -938.0Q4603.0 -990 4520.0 -990Q4445.0 -990 4391.5 -944.0Q4338.0 -898 4309.5 -801.5Q4281.0 -705 4281.0 -551Q4281.0 -406 4309.0 -316.0Q4337.0 -226 4393.5 -185.0Q4450.0 -144 4537.0 -144Q4602.0 -144 4657.0 -165.5Q4712.0 -187 4759.0 -238L4768.0 -212Q4709.0 -140 4660.5 -94.0Q4612.0 -48 4569.5 -22.0Q4527.0 4 4486.0 14.0Q4445.0 24 4403.0 24Q4272.0 24 4177.0 -37.0Q4082.0 -98 4030.0 -207.5Q3978.0 -317 3978.0 -462Q3978.0 -603 4020.5 -712.0Q4063.0 -821 4140.5 -896.0Q4218.0 -971 4323.5 -1009.5Q4429.0 -1048 4554.0 -1048Q4616.0 -1048 4677.5 -1040.0Q4739.0 -1032 4798.0 -1014.5Q4857.0 -997 4910.0 -969L4706.0 -952V-1253Q4694.0 -1261 4666.0 -1280.5Q4638.0 -1300 4605.0 -1323.0Q4572.0 -1346 4543.0 -1366V-1390L4992.0 -1488H5005.0L4997.0 -1307V-136Q5006.0 -131 5024.5 -121.5Q5043.0 -112 5065.5 -101.0Q5088.0 -90 5110.0 -79.0Q5132.0 -68 5148.0 -59V-34L4733.0 33H4718.0L4706.0 -130ZM5705.0 -1048Q5824.0 -1048 5909.0 -1000.5Q5994.0 -953 6043.0 -862.5Q6092.0 -772 6101.0 -642H5429.0V-714H5964.0L5834.0 -668Q5826.0 -786 5806.5 -855.5Q5787.0 -925 5754.0 -955.5Q5721.0 -986 5672.0 -986Q5610.0 -986 5565.5 -949.0Q5521.0 -912 5498.0 -831.0Q5475.0 -750 5475.0 -619Q5475.0 -460 5514.0 -362.0Q5553.0 -264 5629.0 -219.5Q5705.0 -175 5815.0 -175Q5870.0 -175 5919.0 -188.0Q5968.0 -201 6013.5 -230.0Q6059.0 -259 6100.0 -305L6121.0 -288Q6054.0 -171 5986.0 -103.0Q5918.0 -35 5843.5 -5.5Q5769.0 24 5680.0 24Q5538.0 24 5428.0 -36.0Q5318.0 -96 5256.0 -211.5Q5194.0 -327 5194.0 -492Q5194.0 -642 5253.0 -768.5Q5312.0 -895 5426.0 -971.5Q5540.0 -1048 5705.0 -1048ZM6596.0 -829V-60L6711.0 -30V0H6186.0V-30L6305.0 -62V-806Q6288.0 -821 6258.0 -849.5Q6228.0 -878 6175.0 -919V-944L6583.0 -1055H6596.0ZM6844.0 -30 6959.0 -60V-682Q6959.0 -741 6940.0 -778.0Q6921.0 -815 6883.0 -833.0Q6845.0 -851 6785.0 -851Q6725.0 -851 6669.0 -834.5Q6613.0 -818 6564.0 -795L6556.0 -814Q6634.0 -889 6690.0 -935.0Q6746.0 -981 6790.5 -1004.5Q6835.0 -1028 6877.5 -1036.0Q6920.0 -1044 6972.0 -1044Q7113.0 -1044 7182.0 -966.5Q7251.0 -889 7251.0 -734V-62L7369.0 -30V0H6844.0Z\"/></g></g></svg>"
+        - Category: FAVICON_SVG
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: !Base64 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path fill=\"#ECE8DF\" d=\"M2.335 44A32 32 0 1 1 61.665 44Z M4.287 48A32 32 0 0 0 59.713 48Z\"/><path fill=\"#0E1320\" d=\"M20 44L20 20L24 20L24 16L40 16L40 20L44 20L44 44Z\"/></svg>"
+
+Outputs:
+  EdgeWebAclArn: {Value: !GetAtt WebAcl.Arn}
+  LogsKeyArn: {Value: !GetAtt LogsKey.Arn}
+  AuditorRoleArn: {Condition: MakeOperatorRoles, Value: !GetAtt AuditorRole.Arn}
+  ScannerAssociationArn: {Condition: IsEks, Value: !GetAtt ScannerPodIdentity.AssociationArn}
+  ConsoleAssociationArn: {Condition: IsEks, Value: !GetAtt ConsolePodIdentity.AssociationArn}

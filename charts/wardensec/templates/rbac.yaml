@@ -1,0 +1,268 @@
+# The Kubernetes identities and their rights. Each person or function reaches
+# the cluster as a group its access entry names, and each group is bound here and nowhere else:
+# - wardensec-gate, the gate's hands: get, list, patch and update namespace wardensec; read the named admission
+#   policies; get and list only every role and binding here and the policies' bindings, which the cluster administrator's
+#   reviewed manifest creates and the gate verifies; in namespace wardensec, get, list, create, patch and update the
+#   chart's other namespaced kinds. No bind, escalate or delete anywhere.
+# - wardensec-breakglass: bound to the gate's roles, so a signed, time-boxed person can do what the gate can.
+# - wardensec-retire, the retire function's kube half: read named cluster objects and retain them for the administrator; get,
+#   list and delete the chart's namespaced kinds. No create, patch or update.
+# - wardensec-installers: read only: the named cluster-scoped objects; in wardensec the chart's kinds, pods, pod logs, jobs; no Secret.
+# The namespaced Roles carry no wardensec- name, which the guard refuses for any Role. The scanner's one namespaced
+# grant, Role and RoleBinding scanner-runs (get and list the Jobs of its own namespace, for the stopped-run sweep), is
+# held by the guard to exactly this form.
+# The scanner's cluster read, ClusterRole and ClusterRoleBinding wardensec-reader, and the console's one grant, Role and
+# RoleBinding console-reads, are each held by the guard to their form; the cluster administrator's manifest creates
+# them, and the gate reads them by name and refuses any difference.
+# No role here grants pods/exec, pods/attach or pods/portforward (insider I10).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wardensec-gate
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-defend-guard], verbs: [get]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterroles, clusterrolebindings], resourceNames: [wardensec-defend], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], resourceNames: [wardensec], verbs: [get, list, patch, update]}
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies], resourceNames: [wardensec-guard, wardensec-guard-connect, wardensec-images, wardensec-namespace], verbs: [get, list]}
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicybindings], resourceNames: [wardensec-guard, wardensec-guard-connect, wardensec-images, wardensec-namespace], verbs: [get, list]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterroles], resourceNames: [wardensec-gate, wardensec-retire, wardensec-installer-read, wardensec-reader], verbs: [get, list]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterrolebindings], resourceNames: [wardensec-gate, wardensec-breakglass, wardensec-retire, wardensec-installer-read, wardensec-reader], verbs: [get, list]}
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-guard-shared], verbs: [get, list]}
+  # Adoption reads of the API server's own Service and EndpointSlice (default/kubernetes), by name, get only.
+  - {apiGroups: [""], resources: [services], resourceNames: [kubernetes], verbs: [get]}
+  - {apiGroups: ["discovery.k8s.io"], resources: [endpointslices], resourceNames: [kubernetes], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wardensec-gate
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wardensec-gate}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-gate}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wardensec-breakglass
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wardensec-gate}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-breakglass}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: ["apps"], resources: [replicasets], verbs: [list]}
+  - {apiGroups: ["batch"], resources: [jobs], verbs: [list]}
+  - {apiGroups: [""], resources: [configmaps, serviceaccounts, services, resourcequotas], verbs: [get, list, create, patch, update]}
+  - {apiGroups: ["apps"], resources: [deployments], verbs: [get, list, create, patch, update]}
+  - {apiGroups: ["batch"], resources: [cronjobs], verbs: [get, list, create, patch, update]}
+  - {apiGroups: ["policy"], resources: [poddisruptionbudgets], verbs: [get, list, create, patch, update]}
+  - {apiGroups: ["networking.k8s.io"], resources: [networkpolicies], verbs: [get, list, create, patch, update]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [roles, rolebindings], verbs: [get, list]}
+  - {apiGroups: ["external-secrets.io"], resources: [externalsecrets, secretstores], verbs: [get, list, create, patch, update]}
+  - {apiGroups: ["elbv2.k8s.aws"], resources: [targetgroupbindings], verbs: [get, list, create, patch, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-gate}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-breakglass}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wardensec-retire
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-defend-guard], verbs: [get, delete]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterroles, clusterrolebindings], resourceNames: [wardensec-defend], verbs: [get, delete]}
+  - {apiGroups: [""], resources: [namespaces], resourceNames: [wardensec], verbs: [get]}
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-guard, wardensec-guard-connect, wardensec-images], verbs: [get]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterroles], resourceNames: [wardensec-gate, wardensec-installer-read, wardensec-reader], verbs: [get]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterrolebindings], resourceNames: [wardensec-gate, wardensec-breakglass, wardensec-installer-read, wardensec-reader], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wardensec-retire
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wardensec-retire}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-retire}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: retire
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: [""], resources: [configmaps, serviceaccounts, services, resourcequotas], verbs: [get, list, delete]}
+  - {apiGroups: ["apps"], resources: [deployments], verbs: [get, list, delete]}
+  - {apiGroups: ["apps"], resources: [replicasets], verbs: [list]}
+  - {apiGroups: ["apps"], resources: [deployments/scale], resourceNames: [wardensec-console, wardensec-egress, wardensec-lane, wardensec-preview], verbs: [patch]}
+  - {apiGroups: ["batch"], resources: [cronjobs], resourceNames: [wardensec, wardensec-preview], verbs: [patch]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: ["batch"], resources: [jobs], verbs: [list]}
+  - {apiGroups: ["batch"], resources: [cronjobs], verbs: [get, list, delete]}
+  - {apiGroups: ["policy"], resources: [poddisruptionbudgets], verbs: [get, list, delete]}
+  - {apiGroups: ["networking.k8s.io"], resources: [networkpolicies], verbs: [get, list, delete]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [roles, rolebindings], verbs: [get, list, delete]}
+  - {apiGroups: ["external-secrets.io"], resources: [externalsecrets, secretstores], verbs: [get, list, delete]}
+  - {apiGroups: ["elbv2.k8s.aws"], resources: [targetgroupbindings], verbs: [get, list, delete]}
+  # The EKS pod security group policy is the cluster administrator's, removed by eks-access-remove: list only, so
+  # the namespace discovery sees it.
+  - {apiGroups: ["vpcresources.k8s.aws"], resources: [securitygrouppolicies], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: retire
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: retire}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-retire}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wardensec-installer-read
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-defend-guard], verbs: [get]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterroles, clusterrolebindings], resourceNames: [wardensec-defend], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], resourceNames: [wardensec], verbs: [get, list]}
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-guard-shared], verbs: [get, list]}
+  - {apiGroups: ["admissionregistration.k8s.io"], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [wardensec-guard, wardensec-guard-connect, wardensec-images, wardensec-namespace], verbs: [get, list]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterroles], resourceNames: [wardensec-gate, wardensec-retire, wardensec-installer-read, wardensec-reader], verbs: [get, list]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [clusterrolebindings], resourceNames: [wardensec-gate, wardensec-breakglass, wardensec-retire, wardensec-installer-read, wardensec-reader], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wardensec-installer-read
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wardensec-installer-read}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-installers}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: installer-read
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: [""], resources: [configmaps, serviceaccounts, services, resourcequotas], verbs: [get, list]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - {apiGroups: ["apps"], resources: [deployments], verbs: [get, list]}
+  - {apiGroups: ["batch"], resources: [jobs], verbs: [get, list]}
+  - {apiGroups: ["batch"], resources: [cronjobs], verbs: [get, list]}
+  - {apiGroups: ["policy"], resources: [poddisruptionbudgets], verbs: [get, list]}
+  - {apiGroups: ["networking.k8s.io"], resources: [networkpolicies], verbs: [get, list]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: [roles, rolebindings], verbs: [get, list]}
+  - {apiGroups: ["external-secrets.io"], resources: [externalsecrets, secretstores], verbs: [get, list]}
+  - {apiGroups: ["elbv2.k8s.aws"], resources: [targetgroupbindings], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: installer-read
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: installer-read}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-installers}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scanner-runs
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: ["batch"], resources: ["jobs"], verbs: ["get", "list"]}
+  # The lane's Lease. Create has no name to scope it by; get and update only Lease wardensec-lane.
+  - {apiGroups: ["coordination.k8s.io"], resources: ["leases"], verbs: ["create"]}
+  - {apiGroups: ["coordination.k8s.io"], resources: ["leases"], resourceNames: ["wardensec-lane"], verbs: ["get", "update"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: scanner-runs
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: scanner-runs}
+subjects:
+  - {kind: ServiceAccount, name: wardensec, namespace: wardensec}
+---
+# What the scanner may read of the cluster it runs in: get and list, no Secret, no subresource, no core-group wildcard,
+# no API-group wildcard (apiGroups '*' covers the core group), no aggregation (the guard's wardensec-reader rule). The non-core API groups are the discovery
+# collector's CLUSTERROLE_GROUPS (src/collectors/k8s/discovery.ts); kubernetes.crd_groups in config extends what it
+# asks, never what this role grants.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wardensec-reader
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, pods, services, endpoints, serviceaccounts, configmaps]
+    verbs: [get, list]
+  - {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets, replicasets], verbs: [get, list]}
+  - {apiGroups: [batch], resources: [cronjobs, jobs], verbs: [get, list]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses, networkpolicies], verbs: [get, list]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles, clusterrolebindings, roles, rolebindings], verbs: [get, list]}
+  - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings, validatingwebhookconfigurations, mutatingwebhookconfigurations], verbs: [get, list]}
+  - {apiGroups: [external-secrets.io], resources: [externalsecrets], verbs: [get, list]}
+  - {apiGroups: [elbv2.k8s.aws], resources: [targetgroupbindings], verbs: [get, list]}
+  - nonResourceURLs: ["/metrics", "/version", "/readyz", "/livez", "/apis", "/apis/*", "/api", "/api/*"]
+    verbs: [get]
+---
+# The one binding of the scanner's ServiceAccount cluster-wide (the guard refuses any other).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wardensec-reader
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wardensec-reader}
+subjects:
+  - {kind: ServiceAccount, name: wardensec, namespace: wardensec}
+---
+# The console's one Kubernetes grant: the scan CronJob's schedule and the active Jobs, so the status bar can say when
+# the next run is and whether one is in progress (src/console/kube.ts). Never a write; the guard holds this Role to
+# exactly these two rules and its binding to exactly this subject.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-reads
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+  - {apiGroups: ["batch"], resources: ["jobs"], verbs: ["get", "list"]}
+  - {apiGroups: ["batch"], resources: ["cronjobs"], resourceNames: ["wardensec"], verbs: ["get"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-reads
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: console-reads}
+subjects:
+  - {kind: ServiceAccount, name: wardensec-console, namespace: wardensec}

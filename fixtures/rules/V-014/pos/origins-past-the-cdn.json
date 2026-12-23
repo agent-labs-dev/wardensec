@@ -1,0 +1,776 @@
+{
+  "name": "with a CDN declared, a world-open web origin, load balancer and Ingress are each HIGH",
+  "rule_id": "V-014",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/3s59MjA2oHsZ",
+        "ahash": "2f9d49ea619f1000608a1f50ef2f7722020be3b80309999bb0ac222ce4752d1f",
+        "vhash": "805b697d62cdfe7d460e9f2bc2cc78ac4ffb1eaf1a095138876d83cd9e1dbc60",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ec2:DescribeInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "ee3ba8de9df88ec82ebe81fc027852310e4a002c64c093f3425860f86b46ab31",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "87e01c9f44a885a3e2ca772a3d6aed0a",
+          "handle": "res-12"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "InstanceType": "t3.micro",
+          "State": {
+            "Name": "running"
+          },
+          "ImageId_h": "6af54e0ea07c6310902e8d448dbd9d81",
+          "MetadataOptions": {
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 1,
+            "HttpEndpoint": "enabled"
+          },
+          "SubnetId_h": "031d413d15a83d38d53eed4b5337a4fd",
+          "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468",
+          "SecurityGroups": [
+            {
+              "GroupId_h": "0f9ae620edfcde458b8e168ef50585d2"
+            }
+          ],
+          "LaunchTime": "2026-08-01T00:00:00.000Z",
+          "PublicIpAddress_h": "ad31fcf221e3adc9e68373fd3e2fb187"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Tags[0].Key": "STR#0201",
+          "material.Tags[0].Value": "STR#0202"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/8ZzyR4PcX1zq",
+        "ahash": "48b264d3ac37a10e818d519e4f54a714bc8e235107a8cef5828cfe1be69a8a1c",
+        "vhash": "7c2d7055f04b042c84a63de754cdcc818c05ae792ff2d435395415cbdbc9f00d",
+        "kind": "ec2.security_group",
+        "source": {
+          "api": "ec2:DescribeSecurityGroups",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "e263faa33c8375436cfd30718327ca647d3fe12db1e02cd34e789b58114e7c65",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::SecurityGroup",
+          "stable_id_h": "0f9ae620edfcde458b8e168ef50585d2",
+          "handle": "res-13"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "GroupId_h": "0f9ae620edfcde458b8e168ef50585d2",
+          "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468",
+          "OwnerId_h": "2a33349e7e606a8ad2e30e3c84521f93",
+          "IpPermissions": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 443,
+              "ToPort": 443,
+              "IpRanges": [
+                {
+                  "CidrIp": "0.0.0.0/0",
+                  "CidrIp_v4prefixlen": 0
+                }
+              ],
+              "Ipv6Ranges": [
+                {
+                  "CidrIpv6": "::/0",
+                  "CidrIpv6_v6prefixlen": 0
+                }
+              ]
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.GroupName": "STR#0101",
+          "material.Description": "STR#0102"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/PJU8qvsyqi8b",
+        "ahash": "803ad23735c885e06ba4105b0a5415acd90107c211b900d97751f1c42520dd74",
+        "vhash": "c98f58be509cb92fe55585580b0c47dbbbd5f90539b3c3af3187714c89aa787a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ec2:DescribeInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "015637e3df671efb5ba75ad80cb3858851bde1904abf525e413f1314b308d3d6",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "26b4b70818279abecbdc895342375b0d",
+          "handle": "res-14"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "InstanceType": "t3.micro",
+          "State": {
+            "Name": "running"
+          },
+          "ImageId_h": "6af54e0ea07c6310902e8d448dbd9d81",
+          "MetadataOptions": {
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 1,
+            "HttpEndpoint": "enabled"
+          },
+          "SubnetId_h": "031d413d15a83d38d53eed4b5337a4fd",
+          "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468",
+          "SecurityGroups": [
+            {
+              "GroupId_h": "4e744d4a5277f89feda331c2d9853f7a"
+            }
+          ],
+          "LaunchTime": "2026-08-01T00:00:00.000Z",
+          "PublicIpAddress_h": "0446e88aa1e8e5b762fe303c792a97dd"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Tags[0].Key": "STR#0201",
+          "material.Tags[0].Value": "STR#0202"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/J7ymGqAuLtwz",
+        "ahash": "27ff2185c885f969eefd06fba7796567971dd4c2b2861603f54209ec5974a9d7",
+        "vhash": "612d59abe1ff5ee7fcf934f85471ca3789c93d591867668960a7492307cfed2a",
+        "kind": "ec2.security_group",
+        "source": {
+          "api": "ec2:DescribeSecurityGroups",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "038ca97473080fa27ff534d20d24aa06246927758f7fdc1647db72d4b04606cb",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::SecurityGroup",
+          "stable_id_h": "4e744d4a5277f89feda331c2d9853f7a",
+          "handle": "res-15"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "GroupId_h": "4e744d4a5277f89feda331c2d9853f7a",
+          "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468",
+          "OwnerId_h": "2a33349e7e606a8ad2e30e3c84521f93",
+          "IpPermissions": [
+            {
+              "IpProtocol": "tcp",
+              "FromPort": 443,
+              "ToPort": 443,
+              "IpRanges": [
+                {
+                  "CidrIp_h": "92ef61ff01d324a544f0d32cfbfe5dbd",
+                  "CidrIp_v4prefixlen": 24
+                }
+              ]
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.GroupName": "STR#0101",
+          "material.Description": "STR#0102"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7piAuvrzTMLk",
+        "ahash": "c80b5293d931d1dbe2457cc2154d6cba9d208412b4c240b0be11ec0780273397",
+        "vhash": "f7d376ce4fb4f42a0ecf45364a9c99a7d2dcc21d4748d03cb954a1642f55c737",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ec2:DescribeInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "02451a121ba22ea64b800a7b68e3e10720b0bfa0430435e1588fae8c266a4dcb",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "c8fd90b2daf73846e55515f53d2fe587",
+          "handle": "res-16"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "InstanceType": "t3.micro",
+          "State": {
+            "Name": "running"
+          },
+          "ImageId_h": "6af54e0ea07c6310902e8d448dbd9d81",
+          "MetadataOptions": {
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 1,
+            "HttpEndpoint": "enabled"
+          },
+          "SubnetId_h": "031d413d15a83d38d53eed4b5337a4fd",
+          "VpcId_h": "6a81450ef0f2e9afdecf6d7f2dbcf468",
+          "SecurityGroups": [
+            {
+              "GroupId_h": "0f9ae620edfcde458b8e168ef50585d2"
+            }
+          ],
+          "LaunchTime": "2026-08-01T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Tags[0].Key": "STR#0201",
+          "material.Tags[0].Value": "STR#0202"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/369J2ixqAdao",
+        "ahash": "db73e4066352f7e1f2993e37cd746b764911d4ed7dd3e0a08a8161048892b1c7",
+        "vhash": "4567d419273a805e6590cce5d315cca7cc534b86dc0e3d4448359582045e406f",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "0510202033819efb7127c897741260d68943fa8ab430e8e1121c24bceb982208",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "837524777d10926215980a27b04bdc50",
+          "handle": "res-17"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP",
+              "node_port": 30443
+            },
+            {
+              "port": 80,
+              "protocol": "TCP",
+              "node_port": 30080
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BMymc9LzA51v",
+        "ahash": "a383fc669efbd93d9a84f67d44ee93bd0d38e77aeae016a9d0e5eaf5713326e6",
+        "vhash": "202677fd4a414bdfc1828b73dabe372e692316f09d606536537e7ffa92185a28",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "5f198b28979f4fbae8002c042bed47b8c19a615fb3033883677d347597cc0ee5",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "266f5b99e89743909783df84c8f109f6",
+          "handle": "res-18"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP",
+              "node_port": 30443
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [
+            "203.0.113.0/24"
+          ],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7L8L9YHyrgEi",
+        "ahash": "c8c50366668352d60fd4806da8885ef730f74fc27ecc26cbabf8054093428949",
+        "vhash": "e61ba56e3e2c56cbc2e1b51912ddd3ce64e20ca488a0d01f1bffcb6918a8fe87",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "08908010f7ef309d113cccbf87365d836fd17d876ff1407dd3df8c8945f7d4b4",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "201cdac2239ce34d8ba11b5f9bc11e48",
+          "handle": "res-19"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP",
+              "node_port": 30443
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": true
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4zA9HGXJ1YUC",
+        "ahash": "df4e2fd9524fbbf087540fb5c0c85eb6c056e80de179decf76779c043f91e524",
+        "vhash": "cec54107b250b0dfe2b68d771494df5f83b9fcb76f9187f2793838cd1d345d10",
+        "kind": "k8s.ingress",
+        "source": {
+          "api": "k8s:ingresses",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "cd84c0db162d30c5194eb0dd6d06a985fb992033348bc5f6ab8424e453e7b10f",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Ingress",
+          "stable_id_h": "e613886b6571541ec26821ba2a31841e",
+          "handle": "res-20"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "tls": true,
+          "tls_hosts_count": 1,
+          "rules_count": 1,
+          "paths_count": 1,
+          "has_default_backend": false,
+          "wildcard_host": false,
+          "path_types": [
+            "Prefix"
+          ],
+          "alb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.hosts[0]": "STR#0301",
+          "material.name": "STR#0302"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/GaK9WfPptscz",
+        "ahash": "952fbf282ac537dee3844e805e9371646d9f274448875a69c7396b947fb03e14",
+        "vhash": "51f0effbc937aa4944b4ab0eb4e783b2d20c66932c80a093b6ea0ac2f6cfe477",
+        "kind": "k8s.ingress",
+        "source": {
+          "api": "k8s:ingresses",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "d50e7152d816bbaddeac99c6b943652dfa3e58896b51567a55305666fa09bba3",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Ingress",
+          "stable_id_h": "adbbfe862e6385fb78d2e54bcadd7a1b",
+          "handle": "res-21"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "tls": true,
+          "tls_hosts_count": 1,
+          "rules_count": 1,
+          "paths_count": 1,
+          "has_default_backend": false,
+          "wildcard_host": false,
+          "path_types": [
+            "Prefix"
+          ],
+          "alb_scheme": "internet-facing",
+          "is_self": false,
+          "source_ranges": [
+            "198.51.100.0/24"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.hosts[0]": "STR#0301",
+          "material.name": "STR#0302"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Dt6gkohAJHpt",
+        "ahash": "5473696dd9911096bebaa13bf1a22d0f4bebc7761136cba69087e63b344b72ad",
+        "vhash": "215442523e80006975066d8f2d23962f57e03380051a4f963c6877b886c6bf7c",
+        "kind": "k8s.ingress",
+        "source": {
+          "api": "k8s:ingresses",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "631cb6147d0c5a564bddb7ea84e3f0b75391be680fe2f9862a0e441d5c519ac8",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Ingress",
+          "stable_id_h": "624196b640ab90f1e7be0546c227bfdc",
+          "handle": "res-22"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "tls": true,
+          "tls_hosts_count": 1,
+          "rules_count": 1,
+          "paths_count": 1,
+          "has_default_backend": false,
+          "wildcard_host": false,
+          "path_types": [
+            "Prefix"
+          ],
+          "alb_scheme": "internal",
+          "is_self": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.hosts[0]": "STR#0301",
+          "material.name": "STR#0302"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "policy": {
+      "allowlists": {
+        "cdn_provider": "cloudfront"
+      }
+    }
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "*": "high"
+    },
+    "titles": [
+      "Origin instance reachable from the internet past the declared CDN",
+      "Load balancer reachable from the internet past the declared CDN",
+      "Ingress reachable from the internet past the declared CDN"
+    ],
+    "facts": [
+      {
+        "check": "cdn_bypass_instance",
+        "cdn_provider": "cloudfront",
+        "web_ports": 1,
+        "world_ipv6": true
+      },
+      {
+        "check": "cdn_bypass_service",
+        "cdn_provider": "cloudfront",
+        "web_ports": 2,
+        "source_ranges": 0
+      },
+      {
+        "check": "cdn_bypass_ingress",
+        "cdn_provider": "cloudfront",
+        "source_ranges": 0
+      }
+    ]
+  }
+}

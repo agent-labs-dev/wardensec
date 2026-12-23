@@ -1,0 +1,31 @@
+{
+  "name": "fold: a new act on a rolled-back ledger",
+  "idea": "A ledger rolled back to before a keeper's removal.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "fold": {
+      "state": "anchor_rollback",
+      "tampered": false
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 6,
+    "why": "anchor_rollback"
+  }
+}

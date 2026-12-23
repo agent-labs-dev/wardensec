@@ -1,0 +1,385 @@
+{
+  "name": "pages answering neither clause are UNOBSERVED findings naming the eks collector, never clean",
+  "rule_id": "V-014a",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/BXGfZBJKxLzh",
+        "ahash": "7e5598fc9b60d4092ae6cc4d819799dd21d033057b5209e7e950250cc39a14de",
+        "vhash": "5920db103befa3040df4882d18022bc91046a4ad69642b8d24a63010a471e405",
+        "kind": "eks.cluster",
+        "source": {
+          "api": "eks:DescribeCluster",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "0567e8006f243441bc19cf408ee14143b0f0320dd7c100e6411ee239ee4f9eaf",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EKS::Cluster",
+          "stable_id_h": "a474b30a351e374cb7bc9842aed69742",
+          "handle": "res-7"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "arn_h": "a474b30a351e374cb7bc9842aed69742",
+          "version": "1.33",
+          "platformVersion": "eks.5",
+          "status": "ACTIVE",
+          "roleArn_h": "eab5f801dc768c1671db529d85f9efac",
+          "createdAt": "2026-01-02T03:04:05.000Z",
+          "resourcesVpcConfig": {
+            "endpointPrivateAccess": true,
+            "publicAccessCidrs": [
+              "0.0.0.0/0"
+            ],
+            "publicAccessCidrs_v4prefixlen": [
+              0
+            ],
+            "vpcId_h": "76fe229ea73c5b6e2caf82b73e91dcfd",
+            "subnetIds_h": [
+              "89dde8aa5591c5634a31400a7e5655a8",
+              "d21df76b9a72b6fd648e8b2b06f8a65c"
+            ],
+            "clusterSecurityGroupId_h": "b59d7724ab587c727bba4d1f4219217a"
+          },
+          "logging": {
+            "clusterLogging": [
+              {
+                "types": [
+                  "api",
+                  "audit",
+                  "authenticator"
+                ],
+                "enabled": true
+              }
+            ]
+          },
+          "identity": {
+            "oidc": {
+              "issuer_h": "c99e17155f2d14d7fdda645df537dad4"
+            }
+          },
+          "accessConfig": {
+            "authenticationMode": "API",
+            "bootstrapClusterCreatorAdminPermissions": false
+          },
+          "kubernetesNetworkConfig": {
+            "ipFamily": "ipv4"
+          },
+          "upgradePolicy": {
+            "supportType": "STANDARD"
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#0001",
+          "material.tags[0].Key": "STR#0002",
+          "material.tags[0].Value": "STR#0003"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Ft96eSpjEaWT",
+        "ahash": "6a56261f8806e0a3a7ff35d0378a7be7c2c29aa9d9e1f6b54e3eca2d48b6f07f",
+        "vhash": "0a8f473908ccfba73cbaf6bc984f83f8560b275aeade865d2adfee181fb9fd64",
+        "kind": "eks.cluster",
+        "source": {
+          "api": "eks:DescribeCluster",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "b73395b681d19cf6310d7635f3731b831e509a5d16405452ca862161b0359c39",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EKS::Cluster",
+          "stable_id_h": "f60e85995115cb6400950dbc9fac7023",
+          "handle": "res-8"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "arn_h": "f60e85995115cb6400950dbc9fac7023",
+          "version": "1.33",
+          "platformVersion": "eks.5",
+          "status": "ACTIVE",
+          "roleArn_h": "eab5f801dc768c1671db529d85f9efac",
+          "createdAt": "2026-01-02T03:04:05.000Z",
+          "resourcesVpcConfig": {
+            "endpointPublicAccess": true,
+            "endpointPrivateAccess": true,
+            "vpcId_h": "20466200c1582f9c225a73c9485718d5",
+            "subnetIds_h": [
+              "f3cb90a51750a6e1480f1a206cab1182",
+              "fc888e76af99c29521a6bd3b555555e4"
+            ],
+            "clusterSecurityGroupId_h": "9d6da32663f81b80beac8f8ff2db07d3"
+          },
+          "logging": {
+            "clusterLogging": [
+              {
+                "types": [
+                  "api",
+                  "audit",
+                  "authenticator"
+                ],
+                "enabled": true
+              }
+            ]
+          },
+          "identity": {
+            "oidc": {
+              "issuer_h": "72700958d6ae23d9a4d87a65a0dca5e3"
+            }
+          },
+          "accessConfig": {
+            "authenticationMode": "API",
+            "bootstrapClusterCreatorAdminPermissions": false
+          },
+          "kubernetesNetworkConfig": {
+            "ipFamily": "ipv4"
+          },
+          "upgradePolicy": {
+            "supportType": "STANDARD"
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#0001",
+          "material.tags[0].Key": "STR#0002",
+          "material.tags[0].Value": "STR#0003"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 2,
+    "severities": {
+      "decidable=false": "high"
+    },
+    "facts": [
+      {
+        "decidable": false,
+        "undecided_check": "endpoint_public_access",
+        "collector": "eks"
+      },
+      {
+        "decidable": false,
+        "undecided_check": "public_access_cidrs_any",
+        "collector": "eks"
+      }
+    ],
+    "titles": [
+      "EKS API endpoint exposure undecidable from evidence"
+    ]
+  }
+}

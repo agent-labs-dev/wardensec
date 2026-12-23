@@ -1,0 +1,432 @@
+{
+  "iam GetUser": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetUser&Version=2010-05-08&UserName=ci-deployer",
+    "extra": {}
+  },
+  "iam ListUserTags": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListUserTags&Version=2010-05-08&UserName=ci-deployer&Marker=m1",
+    "extra": {}
+  },
+  "iam ListAttachedUserPolicies": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListAttachedUserPolicies&Version=2010-05-08&UserName=ci-deployer",
+    "extra": {}
+  },
+  "iam ListAccessKeys": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListAccessKeys&Version=2010-05-08&UserName=ci-deployer",
+    "extra": {}
+  },
+  "iam GetAccessKeyLastUsed": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetAccessKeyLastUsed&Version=2010-05-08&AccessKeyId=WDKYIOSFODNN7EXAMPLE",
+    "extra": {}
+  },
+  "iam ListInstanceProfilesForRole": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ListInstanceProfilesForRole&Version=2010-05-08&RoleName=app-backend",
+    "extra": {}
+  },
+  "iam GetLoginProfile": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetLoginProfile&Version=2010-05-08&UserName=ci-deployer",
+    "extra": {}
+  },
+  "iam AttachRolePolicy": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=AttachRolePolicy&Version=2010-05-08&RoleName=app-backend&PolicyArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec%2FWardensec-Defend-DenyAll",
+    "extra": {}
+  },
+  "iam DetachRolePolicy": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DetachRolePolicy&Version=2010-05-08&RoleName=app-backend&PolicyArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec%2FWardensec-Defend-DenyAll",
+    "extra": {}
+  },
+  "iam AttachUserPolicy": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=AttachUserPolicy&Version=2010-05-08&UserName=ci-deployer&PolicyArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec%2FWardensec-Defend-DenyAll",
+    "extra": {}
+  },
+  "iam DetachUserPolicy": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DetachUserPolicy&Version=2010-05-08&UserName=ci-deployer&PolicyArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec%2FWardensec-Defend-DenyAll",
+    "extra": {}
+  },
+  "iam PutRolePermissionsBoundary": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=PutRolePermissionsBoundary&Version=2010-05-08&RoleName=app-backend&PermissionsBoundary=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec%2FWardensec-Defend-DenyAllBoundary",
+    "extra": {}
+  },
+  "iam DeleteRolePermissionsBoundary": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DeleteRolePermissionsBoundary&Version=2010-05-08&RoleName=app-backend",
+    "extra": {}
+  },
+  "iam PutUserPermissionsBoundary": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=PutUserPermissionsBoundary&Version=2010-05-08&UserName=ci-deployer&PermissionsBoundary=arn%3Aaws%3Aiam%3A%3A111122223333%3Apolicy%2Fwardensec%2FWardensec-Defend-DenyAllBoundary",
+    "extra": {}
+  },
+  "iam DeleteUserPermissionsBoundary": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DeleteUserPermissionsBoundary&Version=2010-05-08&UserName=ci-deployer",
+    "extra": {}
+  },
+  "iam TagRole": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=TagRole&Version=2010-05-08&RoleName=app-backend&Tags.member.1.Key=wardensec-held&Tags.member.1.Value=0123456789ab",
+    "extra": {}
+  },
+  "iam UntagRole": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=UntagRole&Version=2010-05-08&RoleName=app-backend&TagKeys.member.1=wardensec-held",
+    "extra": {}
+  },
+  "iam TagUser": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=TagUser&Version=2010-05-08&UserName=ci-deployer&Tags.member.1.Key=wardensec-key-held&Tags.member.1.Value=0123456789ab",
+    "extra": {}
+  },
+  "iam UntagUser": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=UntagUser&Version=2010-05-08&UserName=ci-deployer&TagKeys.member.1=wardensec-key-held",
+    "extra": {}
+  },
+  "iam UpdateAccessKey": {
+    "method": "POST",
+    "host": "iam.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=UpdateAccessKey&Version=2010-05-08&AccessKeyId=WDKYIOSFODNN7EXAMPLE&Status=Inactive&UserName=ci-deployer",
+    "extra": {}
+  },
+  "ec2 DescribeInstances": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeInstances&Version=2016-11-15&InstanceId.1=i-0abc1234def567890&NextToken=t1",
+    "extra": {}
+  },
+  "ec2 DescribeNetworkInterfaces by filter": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeNetworkInterfaces&Version=2016-11-15&MaxResults=100&Filter.1.Name=attachment.instance-id&Filter.1.Value.1=i-0abc1234def567890&Filter.2.Name=tag%3Awardensec%3Aisolation&Filter.2.Value.1=vpc-0123abcd4567ef890",
+    "extra": {}
+  },
+  "ec2 DescribeNetworkInterfaces by id": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeNetworkInterfaces&Version=2016-11-15&NetworkInterfaceId.1=eni-0a1b2c3d4e5f60718",
+    "extra": {}
+  },
+  "ec2 DescribeSecurityGroups": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeSecurityGroups&Version=2016-11-15&GroupId.1=sg-0fedcba9876543210&NextToken=t2&Filter.1.Name=vpc-id&Filter.1.Value.1=vpc-0123abcd4567ef890",
+    "extra": {}
+  },
+  "ec2 DescribeSecurityGroupRules": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeSecurityGroupRules&Version=2016-11-15&Filter.1.Name=group-id&Filter.1.Value.1=sg-0fedcba9876543210&MaxResults=100",
+    "extra": {}
+  },
+  "ec2 DescribeAddresses": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeAddresses&Version=2016-11-15&Filter.1.Name=instance-id&Filter.1.Value.1=i-0abc1234def567890",
+    "extra": {}
+  },
+  "ec2 DescribeNatGateways": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeNatGateways&Version=2016-11-15&Filter.1.Name=vpc-id&Filter.1.Value.1=vpc-0123abcd4567ef890&MaxResults=100",
+    "extra": {}
+  },
+  "ec2 CreateSecurityGroup with its tags": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=CreateSecurityGroup&Version=2016-11-15&GroupDescription=Warden%20isolation%20group&GroupName=wardensec-isolation&VpcId=vpc-0123abcd4567ef890&TagSpecification.1.ResourceType=security-group&TagSpecification.1.Tag.1.Key=wardensec%3Aisolation&TagSpecification.1.Tag.1.Value=vpc-0123abcd4567ef890",
+    "extra": {}
+  },
+  "ec2 RevokeSecurityGroupEgress by rule id": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=RevokeSecurityGroupEgress&Version=2016-11-15&GroupId=sg-0fedcba9876543210&SecurityGroupRuleId.1=sgr-0aa11bb22cc33dd44",
+    "extra": {}
+  },
+  "ec2 CreateTags": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=CreateTags&Version=2016-11-15&ResourceId.1=i-0abc1234def567890&Tag.1.Key=wardensec%3Aisolated&Tag.1.Value=0123456789ab",
+    "extra": {}
+  },
+  "ec2 CreateTags as a dry run": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=CreateTags&Version=2016-11-15&ResourceId.1=i-0abc1234def567890&Tag.1.Key=wardensec%3Aisolated&Tag.1.Value=0123456789ab&DryRun=true",
+    "extra": {}
+  },
+  "ec2 DeleteTags with its value": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DeleteTags&Version=2016-11-15&ResourceId.1=i-0abc1234def567890&Tag.1.Key=wardensec%3Aisolated&Tag.1.Value=0123456789ab",
+    "extra": {}
+  },
+  "ec2 DeleteTags by key as a dry run": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DeleteTags&Version=2016-11-15&ResourceId.1=i-0abc1234def567890&DryRun=true&Tag.1.Key=wardensec%3Aisolated",
+    "extra": {}
+  },
+  "ec2 RevokeSecurityGroupEgress as a dry run": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=RevokeSecurityGroupEgress&Version=2016-11-15&GroupId=sg-0fedcba9876543210&SecurityGroupRuleId.1=sgr-0aa11bb22cc33dd44&DryRun=true",
+    "extra": {}
+  },
+  "ec2 CreateSecurityGroup as a dry run": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=CreateSecurityGroup&Version=2016-11-15&GroupDescription=Warden%20isolation%20group&GroupName=wardensec-isolation&VpcId=vpc-0123abcd4567ef890&TagSpecification.1.ResourceType=security-group&TagSpecification.1.Tag.1.Key=wardensec%3Aisolation&TagSpecification.1.Tag.1.Value=vpc-0123abcd4567ef890&DryRun=true",
+    "extra": {}
+  },
+  "ec2 ModifyNetworkInterfaceAttribute groups": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ModifyNetworkInterfaceAttribute&Version=2016-11-15&NetworkInterfaceId=eni-0a1b2c3d4e5f60718&SecurityGroupId.1=sg-0fedcba9876543210",
+    "extra": {}
+  },
+  "ec2 ModifyNetworkInterfaceAttribute groups as a dry run": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ModifyNetworkInterfaceAttribute&Version=2016-11-15&NetworkInterfaceId=eni-0a1b2c3d4e5f60718&DryRun=true&SecurityGroupId.1=sg-0123456789abcdef0&SecurityGroupId.2=sg-0fedcba9876543210",
+    "extra": {}
+  },
+  "ec2 ModifyInstanceMetadataOptions endpoint off": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ModifyInstanceMetadataOptions&Version=2016-11-15&InstanceId=i-0abc1234def567890&HttpEndpoint=disabled",
+    "extra": {}
+  },
+  "ec2 ModifyInstanceMetadataOptions restore every option, as a dry run": {
+    "method": "POST",
+    "host": "ec2.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ModifyInstanceMetadataOptions&Version=2016-11-15&InstanceId=i-0abc1234def567890&HttpTokens=required&HttpPutResponseHopLimit=2&HttpEndpoint=enabled&DryRun=true&HttpProtocolIpv6=disabled&InstanceMetadataTags=enabled",
+    "extra": {}
+  },
+  "autoscaling DescribeAutoScalingInstances": {
+    "method": "POST",
+    "host": "autoscaling.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeAutoScalingInstances&Version=2011-01-01&InstanceIds.member.1=i-0abc1234def567890",
+    "extra": {}
+  },
+  "autoscaling DescribeAutoScalingGroups": {
+    "method": "POST",
+    "host": "autoscaling.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeAutoScalingGroups&Version=2011-01-01&AutoScalingGroupNames.member.1=web-asg&NextToken=n1",
+    "extra": {}
+  },
+  "autoscaling EnterStandby above the minimum": {
+    "method": "POST",
+    "host": "autoscaling.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=EnterStandby&Version=2011-01-01&InstanceIds.member.1=i-0abc1234def567890&AutoScalingGroupName=web-asg&ShouldDecrementDesiredCapacity=true",
+    "extra": {}
+  },
+  "autoscaling ExitStandby": {
+    "method": "POST",
+    "host": "autoscaling.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ExitStandby&Version=2011-01-01&InstanceIds.member.1=i-0abc1234def567890&AutoScalingGroupName=web-asg",
+    "extra": {}
+  }
+}

@@ -1,0 +1,637 @@
+[
+  {
+    "operation": "Administrator base repair",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/base-update.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "StackName",
+      "TemplateBody"
+    ]
+  },
+  {
+    "operation": "Administrator base repair",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/base-update.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "StackName",
+      "TemplateBody"
+    ]
+  },
+  {
+    "operation": "Administrator bootstrap creation",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/index.test.ts",
+    "changeSetType": "CREATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Administrator bootstrap creation",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/index.test.ts",
+    "changeSetType": "CREATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "StackName",
+      "TemplateBody"
+    ]
+  },
+  {
+    "operation": "Administrator installation service update",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/base-update.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Administrator installation service update",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/base-update.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Applier activation",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-start.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": ["Capabilities", "ChangeSetName", "ChangeSetType", "ClientToken", "Parameters", "StackName", "TemplateBody"]
+  },
+  {
+    "operation": "Applier activation",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-resume.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": ["Capabilities", "ChangeSetName", "ChangeSetType", "ClientToken", "Parameters", "StackName", "TemplateBody"]
+  },
+  {
+    "operation": "Applier activation",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/registry-approval.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": ["Capabilities", "ChangeSetName", "ChangeSetType", "ClientToken", "Parameters", "StackName", "TemplateBody"]
+  },
+  {
+    "operation": "Bootstrap close",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-start.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Bootstrap close",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-resume.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Bootstrap close",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/registry-approval.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Edge protection",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/edge-door.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "StackName",
+      "UsePreviousTemplate"
+    ]
+  },
+  {
+    "operation": "Existing stack retry",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/deployment.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": ["ChangeSetName", "ChangeSetType", "ClientToken", "Parameters", "RoleARN", "StackName", "TemplateURL"]
+  },
+  {
+    "operation": "Gate hub update",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-start.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Gate hub update",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-resume.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Gate hub update",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/registry-approval.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Initial CREATE retry",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/deployment.test.ts",
+    "changeSetType": "CREATE",
+    "keys": [
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "Tags",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Load balancer protection",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-start.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Load balancer protection",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-resume.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Load balancer protection",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/registry-approval.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Organization administrator access",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/org/admin-door.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "StackName",
+      "UsePreviousTemplate"
+    ]
+  },
+  {
+    "operation": "Proof drill outside installation",
+    "hosting": "shared",
+    "transport": "query",
+    "source": "src/proof/drill/aws.test.ts",
+    "changeSetType": "CREATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "StackName",
+      "Tags",
+      "TemplateBody",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Release seal",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-start.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateBody"
+    ]
+  },
+  {
+    "operation": "Release seal",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-resume.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateBody"
+    ]
+  },
+  {
+    "operation": "Release seal",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/registry-approval.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateBody"
+    ]
+  },
+  {
+    "operation": "Retiring and stopped uninstall",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/uninstall/ecs-stopped.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "UsePreviousTemplate"
+    ]
+  },
+  {
+    "operation": "Retiring and stopped uninstall",
+    "hosting": "eks",
+    "transport": "sdk",
+    "source": "src/setup/uninstall/stopped.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "UsePreviousTemplate"
+    ]
+  },
+  {
+    "operation": "Saved CREATE replay",
+    "hosting": "shared",
+    "transport": "sdk",
+    "source": "src/setup/bootstrap/deployment.test.ts",
+    "changeSetType": "CREATE",
+    "keys": [
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "Tags",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Signed adoption",
+    "hosting": "ecs",
+    "transport": "query",
+    "source": "src/gate/handler.adopt-ecs.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Signed rollback",
+    "hosting": "ecs",
+    "transport": "query",
+    "source": "src/gate/handler.adopt-ecs.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Signed rollback",
+    "hosting": "eks",
+    "transport": "query",
+    "source": "src/gate/handler.adopt-ecs.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Signed vacant-stack creation",
+    "hosting": "shared",
+    "transport": "query",
+    "source": "src/applier/vacant-proposal.test.ts",
+    "changeSetType": "CREATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "Tags",
+      "TemplateURL",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Signed upgrade",
+    "hosting": "ecs",
+    "transport": "query",
+    "source": "src/gate/handler.adopt-ecs.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Signed upgrade",
+    "hosting": "eks",
+    "transport": "query",
+    "source": "src/gate/handler.adopt-ecs.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Action",
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "IncludeNestedStacks",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL",
+      "Version"
+    ]
+  },
+  {
+    "operation": "Workload enablement",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-start.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  },
+  {
+    "operation": "Workload enablement",
+    "hosting": "ecs",
+    "transport": "sdk",
+    "source": "src/setup/registry-protected-resume.test.ts",
+    "changeSetType": "UPDATE",
+    "keys": [
+      "Capabilities",
+      "ChangeSetName",
+      "ChangeSetType",
+      "ClientToken",
+      "Description",
+      "Parameters",
+      "RoleARN",
+      "StackName",
+      "TemplateURL"
+    ]
+  }
+]

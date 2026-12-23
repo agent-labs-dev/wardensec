@@ -1,0 +1,44 @@
+{
+  "name": "quorum: a keeper confirming their own act",
+  "idea": "The second rendering must come from a second keeper.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "a2"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "a2",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "pending_quorum"
+  }
+}

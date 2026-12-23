@@ -1,0 +1,48 @@
+{
+  // Build configuration: emits src -> dist (tests excluded). Type-checking of tests uses tsconfig.test.json.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "useUnknownInCatchVariables": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "declaration": false,
+    "types": ["node"]
+  },
+  // src/setup is the OTHER tree (setup design §1.1): it is built by tsconfig.setup.json into setup-dist/ and copied
+  // to /opt/wardensec, never into dist/. Excluding it here is what makes "the deployed image cannot read the setup
+  // code" a statement about a file that is not there, rather than one about an import nobody wrote.
+  // src/testing/apiserver.ts runs the local API server for the envtests (D-K5); it spawns processes, which nothing in
+  // the image may do, so it is built for the tests only and never reaches dist/.
+  // The session gate holds the Defend tests' sessions to their policies with the IAM evaluator in tools/ (F169); it and
+  // the harnesses that import it (the replay, the verifier world and its requests) are test support, checked by
+  // tsconfig.test.json, and never reach dist/.
+  "include": ["src"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.typecheck.ts",
+    "src/**/__fixtures__/**",
+    "src/setup/**",
+    "src/testing/apiserver.ts",
+    "src/verifier/testing/session-gate.ts",
+    "src/replay/defend.ts",
+    "src/testing/verifier-world.ts",
+    "src/verifier/testing/requests.ts"
+  ]
+}

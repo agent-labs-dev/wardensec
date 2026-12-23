@@ -1,0 +1,13 @@
+[
+  { "status": 403, "type": "AccessDeniedException", "code": "AGENT_DENIED_UNNAMED" },
+  { "status": 404, "type": "ResourceNotFoundException", "code": "AGENT_MODEL_UNAVAILABLE" },
+  { "status": 400, "type": "ValidationException", "code": "AGENT_MODEL_UNAVAILABLE" },
+  { "status": 429, "type": "ModelNotReadyException", "code": "AGENT_MODEL_UNAVAILABLE" },
+  { "status": 429, "type": "ThrottlingException", "code": "AGENT_THROTTLED" },
+  { "status": 400, "type": "ServiceQuotaExceededException", "code": "AGENT_THROTTLED" },
+  { "status": 424, "type": "ModelErrorException", "code": "AGENT_PROVIDER_ERROR" },
+  { "status": 408, "type": "ModelTimeoutException", "code": "AGENT_PROVIDER_ERROR" },
+  { "status": 500, "type": "InternalServerException", "code": "AGENT_PROVIDER_ERROR" },
+  { "status": 503, "type": "ServiceUnavailableException", "code": "AGENT_PROVIDER_ERROR" },
+  { "status": 403, "type": "UnrecognizedClientException", "code": "AGENT_PROVIDER_ERROR" }
+]

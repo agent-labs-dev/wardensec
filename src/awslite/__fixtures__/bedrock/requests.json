@@ -1,0 +1,52 @@
+{
+  "ListFoundationModels, text models on demand": {
+    "method": "GET",
+    "host": "bedrock.eu-west-1.amazonaws.com",
+    "path": "/foundation-models",
+    "query": "byInferenceType=ON_DEMAND&byOutputModality=TEXT",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "ListInferenceProfiles, system-defined, second page": {
+    "method": "GET",
+    "host": "bedrock.eu-west-1.amazonaws.com",
+    "path": "/inference-profiles",
+    "query": "nextToken=eyJwYWdlIjogMn0%3D&type=SYSTEM_DEFINED",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetInferenceProfile by id": {
+    "method": "GET",
+    "host": "bedrock.eu-west-1.amazonaws.com",
+    "path": "/inference-profiles/eu.anthropic.claude-sonnet-4-5-20250929-v1%3A0",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetInferenceProfile by ARN: the ARN is one path label": {
+    "method": "GET",
+    "host": "bedrock.eu-west-1.amazonaws.com",
+    "path": "/inference-profiles/arn%3Aaws%3Abedrock%3Aeu-west-1%3A111122223333%3Ainference-profile%2Feu.anthropic.claude-sonnet-4-5-20250929-v1%3A0",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  },
+  "GetModelInvocationLoggingConfiguration": {
+    "method": "GET",
+    "host": "bedrock.eu-west-1.amazonaws.com",
+    "path": "/logging/modelinvocations",
+    "query": "",
+    "contentType": null,
+    "target": null,
+    "body": "",
+    "extra": {}
+  }
+}

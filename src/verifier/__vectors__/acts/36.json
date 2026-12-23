@@ -1,0 +1,28 @@
+{
+  "name": "quorum: a cancelled act",
+  "idea": "A keeper cancelled the act while it waited; the rest of its quorum cannot revive it.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "cancelled": true
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "cancelled"
+  }
+}

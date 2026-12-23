@@ -1,0 +1,544 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden's Defend roles and regional resources for the hub and administrator-enrolled member accounts.
+  The signed Defend setting decides DefendEnabled. When off, the global region keeps the policies that
+  containment may still use. The hub base and each member administrator own their respective fixed session cutoff policies.
+  The act role trusts only the hub verifier through the enclave endpoint with declared session tags.
+  The Kubernetes role describes its cluster. The member stack forwards Defend writes to the hub's pager.
+
+Metadata:
+  # The authored half of this stack's plan (tools/plan.ts); the derived half is read out of the resources below.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::IAM::Role: >-
+          three roles. Only the hub's verifier may
+          assume Wardensec-Defend-Act, from the enclave, with declared session tags; Wardensec-Defend-K8s describes one cluster and
+          maps into it; Wardensec-Defend-FenceWriter is the fence writer's own role, which alone attaches and detaches
+          Warden's deny policy.
+        AWS::Lambda::Function: >-
+          wardensec-fence-writer, from this release's zip as your own signing profile signed it, under this account's
+          own code signing config, with a pinned runtime. It checks the target principal and the act's hold, then attaches or detaches
+          Warden's deny policy.
+        AWS::Lambda::Version: >-
+          the fence writer's published version, which AWS publishes only if the code hashes to the signed zip's digest.
+        AWS::Lambda::CodeSigningConfig: >-
+          wardensec-fence-writer's code signing config, set to Enforce: Lambda refuses any fence-writer code your own
+          signing profile (the hub's) did not sign.
+        AWS::Lambda::Alias: live, the one name the act role may invoke.
+        AWS::Logs::LogGroup: the fence writer's log, kept a year.
+        AWS::WAFv2::IPSet: >-
+          with block sets on only (a signed defend.settings choice, off by default): two empty web firewall IP sets per
+          region, wardensec-block-v4 and wardensec-block-v6 (and a CloudFront pair in us-east-1). Defend adds an
+          address only on a signed act. They stop an address reaching a web app whose web ACL you point at them, not AWS
+          API calls; Warden never edits a web ACL.
+        AWS::IAM::ManagedPolicy: >-
+          the act role's guard, boundary and permission policies, the Kubernetes and fence writer
+          roles' boundaries, the fixed quarantine policy and its boundary form, and the fixed perimeter policy. The administrator's base stack provides Warden's deny policy for session cutoffs.
+        AWS::CloudFormation::WaitConditionHandle: >-
+          an empty placeholder in a Region that holds nothing else of Defend's (outside the global region, an account
+          Defend is off in), since a stack must hold one resource. It holds nothing and costs nothing.
+      failure:
+        - when: >-
+            the stack is deleted by hand under the deploy role while a contained identity still carries
+            Wardensec-Defend-DenyAll or the perimeter (the uninstall plan refuses while any Defend item is live)
+          leaves: [the stack in DELETE_FAILED, the containment in force]
+          recovery: undo the live act from the console, then delete the stack again.
+        - when: >-
+            a StackSet operation deletes this account's instance by hand while a contained identity still carries
+            Wardensec-Defend-DenyAll or the perimeter
+          leaves: ["the containment possibly released: CloudFormation may detach a policy before it deletes it"]
+          recovery: undo every live act from the console before an account leaves the StackSet.
+
+Parameters:
+  Hosting:
+    Type: String
+    Default: eks
+    AllowedValues: [eks, ecs]
+    Description: Where the hub install runs, as set by the install service.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install this stack belongs to; every resource carries it as its wardensec:install tag.
+  DefendEnabled:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Description: >-
+      Yes only for an account the effective signed defend.enable record names. No default, on purpose: the setup
+      submits it explicitly on every create and update.
+  GlobalRegion:
+    Type: String
+    AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+    Description: "us-east-1 for the aws partition: the one region per account where the roles and the fixed policies are created."
+  EstateEgressCidrs:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      The estate's own public egress addresses (/32), read from the inventory. The perimeter policy refuses a fenced
+      role's credentials used from any other public address; empty leaves that statement out.
+  HubAccountId:
+    Type: String
+    AllowedPattern: "^[0-9]{12}$"
+    Description: The hub account, whose Wardensec-Defend-Verifier alone may assume the two roles here.
+  HubRegion:
+    Type: String
+    AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+    Description: The hub's home region, where wardensec-pager is.
+  DefendEip:
+    Type: String
+    AllowedPattern: "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$"
+    Description: The Defend stack's DefendEip output (WD_DEFEND_EIP); the public egress address of the enclave.
+  DefendStsVpce:
+    Type: String
+    AllowedPattern: "^vpce-[0-9a-f]{8,17}$"
+    Description: The Defend stack's DefendStsVpce output; the roles here trust the verifier only through this endpoint.
+  DefendS3Vpce:
+    Type: String
+    AllowedPattern: "^vpce-[0-9a-f]{8,17}$"
+    Description: The Defend stack's DefendS3Vpce output for same-region bucket controls.
+  ReleaseBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: The bucket the adopted release was published to.
+  Release:
+    Type: String
+    AllowedPattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]{1,32})?$"
+    ConstraintDescription: a release name such as v1.2.3 or v1.2.3-rc.1
+    Description: The adopted release; the fence writer's zip is releases/<Release>/wardensec-fence-writer.zip.
+  FenceWriterCodeSha256:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+/]{43}=$"
+    ConstraintDescription: Lambda's CodeSha256, the base64 of the zip's SHA-256 (44 characters)
+    Description: >-
+      The SHA-256 of the signed fence writer zip, in Lambda's base64 form. Setup signs the release's zip only after it
+      hashed to the release's digest, then hashes what the signing job wrote. The version is published only if the
+      function's code hashes to this, so a zip swapped in the bucket is never live.
+  # The fence writer runs only code the install's own profile signed.
+  SigningProfileVersionArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-z-]*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[a-zA-Z0-9_]{2,64}/[a-zA-Z0-9]{10}$"
+    Description: >-
+      The hub's signing profile version (wardensec-hub.yaml CodeSigningProfile): the one publisher this account's code
+      signing config trusts.
+  SignedCodeBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: Retained for StackSet parameter compatibility. The fence writer uses the protected deployment bucket.
+  FenceWriterSignedKey:
+    Type: String
+    AllowedPattern: "^member-code/[0-9a-f]{64}$"
+    Description: The content address of the signed fence writer archive in the protected deployment store.
+  FenceWriterSignedVersion:
+    Type: String
+    MinLength: 1
+    MaxLength: 1024
+    AllowedPattern: "^[A-Za-z0-9._+/=@~-]{1,1024}$"
+    Description: The exact S3 object version of the protected archive verified by the applier.
+  BlockSets:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: >-
+      Yes only when the signed defend.settings record turns block sets on; then this region gets
+      Warden's two empty WAF IP sets.
+  MemberExecutionRoleName:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|Wardensec-MemberExec)$"
+    Description: The administrator-enrolled member execution role, empty for the hub and legacy members.
+  FencePolicyArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|arn:aws:iam::[0-9]{12}:policy/wardensec/Wardensec-Defend-Fence-[a-z2-7]{8})$"
+    Description: The account-local deny policy ARN verified and recorded at member administrator enrollment.
+  ProtectedPrincipals:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      Exact role and user ARNs the fence writer never fences beyond Warden's own and AWS's: the signed
+      break-glass identities and the roles that may use the deploy role.
+
+Rules:
+  # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+  # policies are sized for.
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+  PinnedWriterVersion:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref FenceWriterSignedVersion, "null"]]
+        AssertDescription: The fence writer requires an immutable S3 object version.
+  DefendRequiresProtectedPrincipal:
+    RuleCondition: !Equals [!Ref DefendEnabled, "yes"]
+    Assertions:
+      - Assert:
+          Fn::Not:
+            - Fn::Contains: [!Ref ProtectedPrincipals, ""]
+        AssertDescription: Defend needs at least one verified protected IAM principal.
+
+Conditions:
+  HubAccount: !Equals [!Ref HubAccountId, !Ref "AWS::AccountId"]
+  DefendOn: !Equals [!Ref DefendEnabled, "yes"]
+  IamHere: !Equals [!Ref "AWS::Region", !Ref GlobalRegion]
+  DefendIam: !And [!Condition DefendOn, !Condition IamHere]
+  MemberExecutionEnrolled: !Equals [!Ref MemberExecutionRoleName, !Sub "Wardensec-MemberExec"]
+  FenceAvailable: !Or
+    - !Condition HubAccount
+    - !And
+      - !Not [!Equals [!Ref FencePolicyArn, ""]]
+      - !Condition MemberExecutionEnrolled
+  LocalDefendBoundaries: !And [!Not [!Condition HubAccount], !Not [!Condition MemberExecutionEnrolled]]
+  LocalDefendIam: !And [!Condition LocalDefendBoundaries, !Condition DefendIam]
+  LocalDefendK8sIam: !And [!Condition LocalDefendBoundaries, !Condition DefendK8sIam]
+  FenceWriterIam: !And [!Condition DefendIam, !Condition FenceAvailable]
+  HubFenceWriterIam: !And [!Condition HubAccount, !Condition FenceWriterIam]
+  DefendK8sIam: !And [!Condition DefendIam, !Equals [!Ref Hosting, eks]]
+  HasEgress: !Not [!Equals [!Join ["", !Ref EstateEgressCidrs], ""]]
+  BlockSetsOn: !And [!Condition DefendOn, !Equals [!Ref BlockSets, "yes"]]
+  BlockSetsCloudFront: !And [!Condition BlockSetsOn, !Equals [!Ref "AWS::Region", "us-east-1"]]
+  HasProtected: !Not [!Equals [!Join ["", !Ref ProtectedPrincipals], ""]]
+  # Lambda takes its code only from a bucket in the function's own region, and the release is published in the hub's
+  # region, so the fence writer runs there; its role is IAM's, made in the global region with the rest.
+  FenceWriterHere: !And [!Condition DefendOn, !Condition FenceAvailable, !Equals [!Ref "AWS::Region", !Ref HubRegion]]
+  HubFenceWriterHere: !And [!Condition HubAccount, !Condition FenceWriterHere]
+  # A stack must hold one resource: the placeholder stands wherever nothing else is made. The containment policies
+  # stand wherever IamHere, whatever DefendEnabled, so the global region never needs it.
+  NothingElseHere: !Not [!Or [!Condition IamHere, !Condition FenceWriterHere, !Condition BlockSetsOn]]
+
+Resources:
+  # A stack must hold one resource. In a Region that holds no IAM, no fence writer and no block set (every Region but
+  # the global one when DefendEnabled is "no"), this free placeholder is all there is.
+  Anchor:
+    Type: AWS::CloudFormation::WaitConditionHandle
+    Condition: NothingElseHere
+
+  # The only policies Defend ever attaches to contain an identity: a contained role or user gets DenyAll, or
+  # DenyAllBoundary when it is at its managed-policy quota, and a perimetered role gets Perimeter (below). Deleting one
+  # can detach it from every identity it contains, so these three follow the global region alone, never DefendEnabled:
+  # turning Defend off, or an account leaving the signed scope, removes the act role and leaves every containment in
+  # force. Only the stack's deletion removes them, and the uninstall plan refuses while any Defend item is live.
+  DenyAll:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: IamHere
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-DenyAll"
+      Path: "/wardensec/"
+      Description: Attached by Defend to contain a principal; denies everything
+      PolicyDocument: {"Version":"2012-10-17","Statement":[{"Sid":"WardensecDefendContained","Effect":"Deny","Action":"*","Resource":"*"}]}
+
+  DenyAllBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: IamHere
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-DenyAllBoundary"
+      Path: "/wardensec/"
+      Description: Set by Defend as a permissions boundary to contain a principal; allows nothing
+      PolicyDocument: {"Version":"2012-10-17","Statement":[{"Sid":"WardensecDefendBoundaryContained","Effect":"Deny","Action":"*","Resource":"*"}]}
+
+  # ---- BEGIN GENERATED by tools/gen-defend-spoke.ts: do not edit by hand ----
+
+  ActBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: LocalDefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Boundary-Defend-Act"
+      Path: "/"
+      Description: "Exactly the actions the act role's permission policy allows (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"DefendActions","Effect":"Allow","Action":["autoscaling:DescribeAutoScalingGroups","autoscaling:DescribeAutoScalingInstances","autoscaling:EnterStandby","autoscaling:ExitStandby","cloudtrail:LookupEvents","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DeleteTags","ec2:DescribeAddresses","ec2:DescribeImageAttribute","ec2:DescribeImages","ec2:DescribeInstances","ec2:DescribeNatGateways","ec2:DescribeNetworkInterfaces","ec2:DescribeSecurityGroupRules","ec2:DescribeSecurityGroups","ec2:DescribeSnapshotAttribute","ec2:DescribeSnapshots","ec2:DescribeTags","ec2:ModifyImageAttribute","ec2:ModifyInstanceMetadataOptions","ec2:ModifyNetworkInterfaceAttribute","ec2:ModifySecurityGroupRules","ec2:ModifySnapshotAttribute","ec2:RevokeSecurityGroupEgress","ecs:DescribeTasks","eks:AssociateAccessPolicy","eks:DescribeAccessEntry","eks:DescribeAddon","eks:DescribeCluster","eks:DescribeNodegroup","eks:DisassociateAccessPolicy","eks:ListAccessEntries","eks:ListAssociatedAccessPolicies","eks:TagResource","eks:UntagResource","eks:UpdateAccessEntry","elasticloadbalancing:DescribeListeners","elasticloadbalancing:DescribeSSLPolicies","elasticloadbalancing:DescribeTags","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","elasticloadbalancing:ModifyListener","iam:AttachRolePolicy","iam:AttachUserPolicy","iam:DeleteRolePermissionsBoundary","iam:DeleteUserPermissionsBoundary","iam:DetachRolePolicy","iam:DetachUserPolicy","iam:GetAccessKeyLastUsed","iam:GetLoginProfile","iam:GetPolicy","iam:GetPolicyVersion","iam:GetRole","iam:GetUser","iam:ListAccessKeys","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies","iam:ListInstanceProfilesForRole","iam:ListRoleTags","iam:ListUserTags","iam:PutRolePermissionsBoundary","iam:PutUserPermissionsBoundary","iam:TagRole","iam:TagUser","iam:UntagRole","iam:UntagUser","iam:UpdateAccessKey","lambda:InvokeFunction","s3:GetBucketPolicyStatus","s3:GetBucketPublicAccessBlock","s3:PutBucketPublicAccessBlock","wafv2:GetIPSet","wafv2:GetWebACL","wafv2:ListWebACLs","wafv2:UpdateIPSet"],"Resource":"*"}]}'
+
+  ActGuard:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: DefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Guard-Act"
+      Path: "/wardensec/"
+      Description: "Denies what no Defend session may do, whatever its session policy says (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"NoUntaggedSession","Effect":"Deny","Action":"*","Resource":"*","Condition":{"Null":{"aws:PrincipalTag/wd-action":"true"}}},{"Sid":"ObserveAndConfirmOnlyRead","Effect":"Deny","NotAction":["iam:GetRole","iam:GetUser","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies","iam:ListAccessKeys","iam:GetAccessKeyLastUsed","iam:ListInstanceProfilesForRole","iam:ListRoleTags","iam:ListUserTags","iam:GetLoginProfile","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies","iam:GetPolicy","iam:GetPolicyVersion","ecs:DescribeTasks","ec2:DescribeInstances","ec2:DescribeNetworkInterfaces","ec2:DescribeSecurityGroups","ec2:DescribeSecurityGroupRules","ec2:DescribeAddresses","ec2:DescribeNatGateways","autoscaling:DescribeAutoScalingInstances","autoscaling:DescribeAutoScalingGroups","eks:DescribeCluster","eks:ListAccessEntries","eks:DescribeAccessEntry","eks:ListAssociatedAccessPolicies","eks:DescribeNodegroup","eks:DescribeAddon","s3:GetBucketPublicAccessBlock","s3:GetBucketPolicyStatus","wafv2:GetIPSet","wafv2:ListWebACLs","wafv2:GetWebACL","ec2:DescribeSnapshotAttribute","ec2:DescribeSnapshots","ec2:DescribeImageAttribute","ec2:DescribeImages","ec2:DescribeTags","elasticloadbalancing:DescribeListeners","elasticloadbalancing:DescribeTags","elasticloadbalancing:DescribeSSLPolicies","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","cloudtrail:LookupEvents"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-mode":["observe","confirm"]}}},{"Sid":"DryRunOnly","Effect":"Deny","Action":["autoscaling:EnterStandby","autoscaling:ExitStandby"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-mode":"dryrun"}}},{"Sid":"NeverSelf","Effect":"Deny","NotAction":["iam:Get*","iam:List*"],"Resource":["arn:${AWS::Partition}:iam::*:role/Wardensec-*","arn:${AWS::Partition}:iam::*:role/wardensec/IAM","arn:${AWS::Partition}:iam::*:role/wardensec-*","arn:${AWS::Partition}:iam::*:role/aws-service-role/*","arn:${AWS::Partition}:iam::*:role/aws-reserved/*","arn:${AWS::Partition}:iam::*:role/OrganizationAccountAccessRole","arn:${AWS::Partition}:iam::*:policy/wardensec/*"]},{"Sid":"NeverWardenListener","Effect":"Deny","Action":"elasticloadbalancing:ModifyListener","Resource":"arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:listener/*/wardensec-*/*/*"},{"Sid":"NeverDestroy","Effect":"Deny","Action":["iam:Create*","iam:PassRole","ec2:Terminate*","ec2:Stop*","ec2:Authorize*","s3:Delete*","s3:PutBucketPolicy","s3:PutObject*","sts:*","autoscaling:Delete*","autoscaling:Terminate*","autoscaling:Update*","autoscaling:SetDesiredCapacity","eks:Delete*","eks:Create*"],"Resource":"*"},{"Sid":"NeverOutsideCatalogue","Effect":"Deny","NotAction":["autoscaling:DescribeAutoScalingGroups","autoscaling:DescribeAutoScalingInstances","autoscaling:EnterStandby","autoscaling:ExitStandby","cloudtrail:LookupEvents","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DeleteTags","ec2:DescribeAddresses","ec2:DescribeImageAttribute","ec2:DescribeImages","ec2:DescribeInstances","ec2:DescribeNatGateways","ec2:DescribeNetworkInterfaces","ec2:DescribeSecurityGroupRules","ec2:DescribeSecurityGroups","ec2:DescribeSnapshotAttribute","ec2:DescribeSnapshots","ec2:DescribeTags","ec2:ModifyImageAttribute","ec2:ModifyInstanceMetadataOptions","ec2:ModifyNetworkInterfaceAttribute","ec2:ModifySecurityGroupRules","ec2:ModifySnapshotAttribute","ec2:RevokeSecurityGroupEgress","ecs:DescribeTasks","eks:AssociateAccessPolicy","eks:DescribeAccessEntry","eks:DescribeAddon","eks:DescribeCluster","eks:DescribeNodegroup","eks:DisassociateAccessPolicy","eks:ListAccessEntries","eks:ListAssociatedAccessPolicies","eks:TagResource","eks:UntagResource","eks:UpdateAccessEntry","elasticloadbalancing:DescribeListeners","elasticloadbalancing:DescribeSSLPolicies","elasticloadbalancing:DescribeTags","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","elasticloadbalancing:ModifyListener","iam:AttachRolePolicy","iam:AttachUserPolicy","iam:DeleteRolePermissionsBoundary","iam:DeleteUserPermissionsBoundary","iam:DetachRolePolicy","iam:DetachUserPolicy","iam:GetAccessKeyLastUsed","iam:GetLoginProfile","iam:GetPolicy","iam:GetPolicyVersion","iam:GetRole","iam:GetUser","iam:ListAccessKeys","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies","iam:ListInstanceProfilesForRole","iam:ListRoleTags","iam:ListUserTags","iam:PutRolePermissionsBoundary","iam:PutUserPermissionsBoundary","iam:TagRole","iam:TagUser","iam:UntagRole","iam:UntagUser","iam:UpdateAccessKey","lambda:InvokeFunction","s3:GetBucketPolicyStatus","s3:GetBucketPublicAccessBlock","s3:PutBucketPublicAccessBlock","wafv2:GetIPSet","wafv2:GetWebACL","wafv2:ListWebACLs","wafv2:UpdateIPSet"],"Resource":"*"},{"Sid":"OnlyFromTheEnclave","Effect":"Deny","Action":"*","Resource":"*","Condition":{"NotIpAddressIfExists":{"aws:SourceIp":"${DefendEip}/32"},"StringNotEqualsIfExists":{"aws:SourceVpce":["${DefendStsVpce}","${DefendS3Vpce}"]}}}]}'
+
+  ActActions1:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: DefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Actions-1"
+      Path: "/wardensec/"
+      Description: "Part 1 of 5 of the act role's permission policy, one Allow per action and mode (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"ReadTarget","Effect":"Allow","Action":["iam:GetRole","iam:GetUser","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies","iam:ListAccessKeys","iam:GetAccessKeyLastUsed","iam:ListInstanceProfilesForRole","iam:ListRoleTags","iam:ListUserTags","iam:GetLoginProfile"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine","aws.iam.access_key.deactivate","aws.iam.role.fence","aws.iam.user.fence","aws.iam.role.perimeter"],"aws:PrincipalTag/wd-mode":["observe","act","revert"]}}},{"Sid":"ReadPolicyDocs","Effect":"Allow","Action":["iam:GetPolicy","iam:GetPolicyVersion"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAll","arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAllBoundary"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine"],"aws:PrincipalTag/wd-mode":["observe","act","revert"]}}},{"Sid":"ReadPerimeter","Effect":"Allow","Action":["iam:GetPolicy","iam:GetPolicyVersion"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Perimeter","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.perimeter"],"aws:PrincipalTag/wd-mode":["observe","act","revert"]}}},{"Sid":"ReadEc2","Effect":"Allow","Action":["ec2:DescribeInstances","ec2:DescribeNetworkInterfaces","ec2:DescribeSecurityGroups","ec2:DescribeSecurityGroupRules","ec2:DescribeAddresses","ec2:DescribeNatGateways","autoscaling:DescribeAutoScalingInstances","autoscaling:DescribeAutoScalingGroups"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["observe","prepare","dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"ReadEks","Effect":"Allow","Action":["eks:DescribeCluster","eks:ListAccessEntries","eks:DescribeAccessEntry","eks:ListAssociatedAccessPolicies","eks:DescribeNodegroup","eks:DescribeAddon"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine","aws.ec2.instance.isolate","aws.eks.access_entry.suspend"],"aws:PrincipalTag/wd-mode":["observe","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"ReadS3","Effect":"Allow","Action":["s3:GetBucketPublicAccessBlock","s3:GetBucketPolicyStatus"],"Resource":"arn:${AWS::Partition}:s3:::${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.s3.bucket.block_public"],"aws:PrincipalTag/wd-mode":["observe","act","revert"],"s3:ResourceAccount":"${AWS::AccountId}"}}},{"Sid":"Confirm","Effect":"Allow","Action":["cloudtrail:LookupEvents"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine","aws.iam.access_key.deactivate","aws.ec2.instance.isolate","aws.s3.bucket.block_public","aws.eks.access_entry.suspend","aws.iam.role.fence","aws.iam.user.fence","aws.iam.role.perimeter","aws.wafv2.ipset.block","aws.ec2.snapshot.unshare","aws.ec2.image.unshare","aws.elbv2.listener.set_tls_policy","aws.ecs.task.isolate"],"aws:PrincipalTag/wd-mode":["observe","confirm"]}}},{"Sid":"CreationHistory","Effect":"Allow","Action":["cloudtrail:LookupEvents"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.creation_history.read"],"aws:PrincipalTag/wd-mode":["confirm"],"aws:RequestedRegion":"us-east-1"}}},{"Sid":"QuarantineAttach","Effect":"Allow","Action":["iam:AttachRolePolicy","iam:AttachUserPolicy"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine"],"aws:PrincipalTag/wd-mode":["act"]},"ArnEquals":{"iam:PolicyARN":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAll"}}},{"Sid":"QuarantineDetach","Effect":"Allow","Action":["iam:DetachRolePolicy","iam:DetachUserPolicy"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine"],"aws:PrincipalTag/wd-mode":["act","revert"]},"ArnEquals":{"iam:PolicyARN":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAll"}}},{"Sid":"QuarantineBoundary","Effect":"Allow","Action":["iam:PutRolePermissionsBoundary","iam:PutUserPermissionsBoundary"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine"],"aws:PrincipalTag/wd-mode":["act"]},"ArnEquals":{"iam:PermissionsBoundary":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAllBoundary"}}}]}'
+
+  ActActions2:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: DefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Actions-2"
+      Path: "/wardensec/"
+      Description: "Part 2 of 5 of the act role's permission policy, one Allow per action and mode (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"QuarantineBoundaryRevert","Effect":"Allow","Action":["iam:PutRolePermissionsBoundary","iam:PutUserPermissionsBoundary","iam:DeleteRolePermissionsBoundary","iam:DeleteUserPermissionsBoundary"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine"],"aws:PrincipalTag/wd-mode":["revert"]},"Null":{"aws:ResourceTag/wardensec-held":"false"}}},{"Sid":"QuarantineHold","Effect":"Allow","Action":["iam:TagRole","iam:UntagRole","iam:TagUser","iam:UntagUser"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine"],"aws:PrincipalTag/wd-mode":["act","revert"]},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-held"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"HeldKeyStatus","Effect":"Allow","Action":["iam:UpdateAccessKey"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.access_key.deactivate"],"aws:PrincipalTag/wd-mode":["act","revert"]},"Null":{"aws:ResourceTag/wardensec-key-held":"false"}}},{"Sid":"BlockSetRead","Effect":"Allow","Action":["wafv2:GetIPSet"],"Resource":["arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-block-v4/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-block-v6/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.wafv2.ipset.block"],"aws:PrincipalTag/wd-mode":["observe","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"BlockSetAcls","Effect":"Allow","Action":["wafv2:ListWebACLs","wafv2:GetWebACL"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.wafv2.ipset.block"],"aws:PrincipalTag/wd-mode":["observe"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"BlockSet","Effect":"Allow","Action":["wafv2:UpdateIPSet"],"Resource":["arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-block-v4/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-block-v6/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.wafv2.ipset.block"],"aws:PrincipalTag/wd-mode":["act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"ShareRead","Effect":"Allow","Action":["ec2:DescribeSnapshotAttribute","ec2:DescribeSnapshots","ec2:DescribeImageAttribute","ec2:DescribeImages","ec2:DescribeTags"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.snapshot.unshare","aws.ec2.image.unshare"],"aws:PrincipalTag/wd-mode":["observe","dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"UnshareHold","Effect":"Allow","Action":["ec2:CreateTags","ec2:DeleteTags"],"Resource":["arn:${AWS::Partition}:ec2:*::snapshot/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:ec2:*::image/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.snapshot.unshare","aws.ec2.image.unshare"],"aws:PrincipalTag/wd-mode":["dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-unshared"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"Unshare","Effect":"Allow","Action":["ec2:ModifySnapshotAttribute","ec2:ModifyImageAttribute"],"Resource":["arn:${AWS::Partition}:ec2:*::snapshot/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:ec2:*::image/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.snapshot.unshare","aws.ec2.image.unshare"],"aws:PrincipalTag/wd-mode":["dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"Null":{"aws:ResourceTag/wardensec-unshared":"false"}}},{"Sid":"PerimeterAttach","Effect":"Allow","Action":["iam:AttachRolePolicy"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.perimeter"],"aws:PrincipalTag/wd-mode":["act"]},"ArnEquals":{"iam:PolicyARN":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Perimeter"}}},{"Sid":"PerimeterDetach","Effect":"Allow","Action":["iam:DetachRolePolicy"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.perimeter"],"aws:PrincipalTag/wd-mode":["act","revert"]},"ArnEquals":{"iam:PolicyARN":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Perimeter"}}},{"Sid":"PerimeterHold","Effect":"Allow","Action":["iam:TagRole","iam:UntagRole"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.perimeter"],"aws:PrincipalTag/wd-mode":["act","revert"]},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-perimeter"]},"Null":{"aws:TagKeys":"false"}}}]}'
+
+  ActActions3:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: DefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Actions-3"
+      Path: "/wardensec/"
+      Description: "Part 3 of 5 of the act role's permission policy, one Allow per action and mode (defend 3.10)"
+      PolicyDocument: !Sub ['{"Version":"2012-10-17","Statement":[{"Sid":"FenceRead","Effect":"Allow","Action":["iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["observe","act","revert"]}}},{"Sid":"FenceReadDocument","Effect":"Allow","Action":["iam:GetPolicy","iam:GetPolicyVersion"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-${InstanceName}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["observe","act","revert"]}}},{"Sid":"FenceHold","Effect":"Allow","Action":["iam:TagRole","iam:UntagRole","iam:TagUser","iam:UntagUser"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["act","revert"]},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-fenced"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"FenceWriter","Effect":"Allow","Action":["lambda:InvokeFunction"],"Resource":"arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer:live","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["act","revert"]}}},{"Sid":"FenceRecoveryMarker","Effect":"Allow","Action":["iam:TagRole","iam:TagUser"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["revert"]},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-fence-removing"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"FenceRecoveryUntag","Effect":"Allow","Action":["iam:UntagRole","iam:UntagUser"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["revert"]},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-fenced","wardensec-fence-removing"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"FenceReady","Effect":"Allow","Action":["lambda:InvokeFunction"],"Resource":"arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer:ready","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["act"]}}},{"Sid":"FenceRecovery","Effect":"Allow","Action":["lambda:InvokeFunction"],"Resource":"arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer:recovery","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.role.fence","aws.iam.user.fence"],"aws:PrincipalTag/wd-mode":["revert"]}}},{"Sid":"DeactivateHold","Effect":"Allow","Action":["iam:TagUser","iam:UntagUser"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.iam.access_key.deactivate"],"aws:PrincipalTag/wd-mode":["act","revert"]},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec-key-held"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"IsolationPrepareVpc","Effect":"Allow","Action":["ec2:CreateSecurityGroup"],"Resource":"arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:vpc/${!aws:PrincipalTag/wd-vpc}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["prepare"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"IsolationPrepareGroup","Effect":"Allow","Action":["ec2:CreateSecurityGroup"],"Resource":"arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["prepare"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","aws:RequestTag/wardensec:isolation":"${!aws:PrincipalTag/wd-vpc}"},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec:isolation"]}}},{"Sid":"IsolationPrepareTag","Effect":"Allow","Action":["ec2:CreateTags"],"Resource":"arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["prepare"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","ec2:CreateAction":"CreateSecurityGroup","aws:RequestTag/wardensec:isolation":"${!aws:PrincipalTag/wd-vpc}"}}},{"Sid":"IsolationPrepareSeal","Effect":"Allow","Action":["ec2:RevokeSecurityGroupEgress"],"Resource":"arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["prepare"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","aws:ResourceTag/wardensec:isolation":"${!aws:PrincipalTag/wd-vpc}"}}}]}', {InstanceName: !Ref InstallId}]
+
+  ActActions4:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: DefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Actions-4"
+      Path: "/wardensec/"
+      Description: "Part 4 of 5 of the act role's permission policy, one Allow per action and mode (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"IsolateHold","Effect":"Allow","Action":["ec2:CreateTags","ec2:DeleteTags"],"Resource":["arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:instance/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:network-interface/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec:isolated"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"Isolate","Effect":"Allow","Action":["ec2:ModifyNetworkInterfaceAttribute","ec2:ModifyInstanceMetadataOptions"],"Resource":["arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:instance/${!aws:PrincipalTag/wd-target}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:network-interface/${!aws:PrincipalTag/wd-target}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"IsolateGroup","Effect":"Allow","Action":["ec2:ModifyNetworkInterfaceAttribute"],"Resource":"arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["dryrun","act"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"Null":{"aws:ResourceTag/wardensec:isolation":"false"}}},{"Sid":"IsolateRevertGroups","Effect":"Allow","Action":["ec2:ModifyNetworkInterfaceAttribute"],"Resource":["arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-1}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-2}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-3}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-4}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-5}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-6}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-7}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-8}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-9}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-10}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-11}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-12}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-13}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-14}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-15}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-16}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"Standby","Effect":"Allow","Action":["autoscaling:EnterStandby","autoscaling:ExitStandby"],"Resource":"arn:${AWS::Partition}:autoscaling:*:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${!aws:PrincipalTag/wd-asg}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ec2.instance.isolate"],"aws:PrincipalTag/wd-mode":["act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"BlockPublic","Effect":"Allow","Action":["s3:PutBucketPublicAccessBlock"],"Resource":"arn:${AWS::Partition}:s3:::${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.s3.bucket.block_public"],"aws:PrincipalTag/wd-mode":["act","revert"],"s3:ResourceAccount":"${AWS::AccountId}"}}},{"Sid":"SuspendHold","Effect":"Allow","Action":["eks:TagResource","eks:UntagResource"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:access-entry/${!aws:PrincipalTag/wd-cluster}/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.eks.access_entry.suspend"],"aws:PrincipalTag/wd-mode":["act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"ForAllValues:StringEquals":{"aws:TagKeys":["wardensec:suspended"]},"Null":{"aws:TagKeys":"false"}}},{"Sid":"SuspendEntry","Effect":"Allow","Action":["eks:UpdateAccessEntry"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:access-entry/${!aws:PrincipalTag/wd-cluster}/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.eks.access_entry.suspend"],"aws:PrincipalTag/wd-mode":["act"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"StringLike":{"eks:username":"wardensec-suspended:*"},"Null":{"eks:kubernetesGroups":"true"}}},{"Sid":"SuspendPolicies","Effect":"Allow","Action":["eks:DisassociateAccessPolicy"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:access-entry/${!aws:PrincipalTag/wd-cluster}/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.eks.access_entry.suspend"],"aws:PrincipalTag/wd-mode":["act"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}}]}'
+
+  ActActions5:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: DefendIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Actions-5"
+      Path: "/wardensec/"
+      Description: "Part 5 of 5 of the act role's permission policy, one Allow per action and mode (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"RestoreEntry","Effect":"Allow","Action":["eks:UpdateAccessEntry"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:access-entry/${!aws:PrincipalTag/wd-cluster}/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.eks.access_entry.suspend"],"aws:PrincipalTag/wd-mode":["revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"Null":{"aws:ResourceTag/wardensec:suspended":"false"}}},{"Sid":"RestorePolicies","Effect":"Allow","Action":["eks:AssociateAccessPolicy"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:access-entry/${!aws:PrincipalTag/wd-cluster}/*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.eks.access_entry.suspend"],"aws:PrincipalTag/wd-mode":["revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","eks:policyArn":["${!aws:PrincipalTag/wd-eksp-1}","${!aws:PrincipalTag/wd-eksp-2}","${!aws:PrincipalTag/wd-eksp-3}","${!aws:PrincipalTag/wd-eksp-4}"]},"Null":{"aws:ResourceTag/wardensec:suspended":"false"}}},{"Sid":"ReadTask","Effect":"Allow","Action":["ecs:DescribeTasks"],"Resource":"arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task/*/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ecs.task.isolate"],"aws:PrincipalTag/wd-mode":["observe"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"ReadTaskNetwork","Effect":"Allow","Action":["ec2:DescribeNetworkInterfaces","ec2:DescribeSecurityGroups","ec2:DescribeSecurityGroupRules"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ecs.task.isolate"],"aws:PrincipalTag/wd-mode":["observe"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"TaskGroup","Effect":"Allow","Action":["ec2:ModifySecurityGroupRules"],"Resource":"arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/${!aws:PrincipalTag/wd-sg-1}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ecs.task.isolate"],"aws:PrincipalTag/wd-mode":["act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","aws:ResourceTag/wardensec:ecs-task":"${!aws:PrincipalTag/wd-target}"},"Null":{"aws:ResourceTag/wardensec:install":"true","aws:ResourceTag/wardensec:isolation":"true"}}},{"Sid":"TaskRules","Effect":"Allow","Action":["ec2:ModifySecurityGroupRules"],"Resource":["arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group-rule/${!aws:PrincipalTag/wd-sg-2}","arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group-rule/${!aws:PrincipalTag/wd-sg-3}"],"Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.ecs.task.isolate"],"aws:PrincipalTag/wd-mode":["act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","aws:ResourceTag/wardensec:ecs-task":"${!aws:PrincipalTag/wd-target}"},"Null":{"aws:ResourceTag/wardensec:install":"true"}}},{"Sid":"ReadListenerPolicy","Effect":"Allow","Action":["elasticloadbalancing:DescribeListeners","elasticloadbalancing:DescribeTags","elasticloadbalancing:DescribeSSLPolicies","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.elbv2.listener.set_tls_policy"],"aws:PrincipalTag/wd-mode":["observe"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"}}},{"Sid":"SetListenerPolicy","Effect":"Allow","Action":["elasticloadbalancing:ModifyListener"],"Resource":"arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:listener/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.elbv2.listener.set_tls_policy"],"aws:PrincipalTag/wd-mode":["act"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","aws:ResourceTag/wardensec:tls-policy":"unmanaged"},"ForAllValues:StringEquals":{"elasticloadbalancing:SecurityPolicy":["ELBSecurityPolicy-TLS13-1-3-CNSA2-INTEROP1-FIPS-PQ-2026-07","ELBSecurityPolicy-TLS13-1-3-PQ-2025-09","ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"]},"Null":{"elasticloadbalancing:SecurityPolicy":"false"}}},{"Sid":"RestoreListenerPolicy","Effect":"Allow","Action":["elasticloadbalancing:ModifyListener"],"Resource":"arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:listener/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["aws.elbv2.listener.set_tls_policy"],"aws:PrincipalTag/wd-mode":["revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}","aws:ResourceTag/wardensec:tls-policy":"unmanaged"},"ForAllValues:StringLike":{"elasticloadbalancing:SecurityPolicy":"ELBSecurityPolicy-*"},"Null":{"elasticloadbalancing:SecurityPolicy":"false"}}}]}'
+
+  ActRole:
+    Type: AWS::IAM::Role
+    Condition: DefendIam
+    Properties:
+      RoleName: "Wardensec-Defend-Act"
+      Description: "Defend's hands in this account (defend 3.10); one credential per call, in one mode, confined by its session policy"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !If [HubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-Act", !If [LocalDefendBoundaries, !Ref ActBoundary, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-MemberAct"]]
+      AssumeRolePolicyDocument: !Sub ['{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:RequestTag/wd-instance":"${InstanceName}","aws:RequestTag/wd-mode":["observe","prepare","dryrun","act","revert","confirm"],"aws:RequestTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine","aws.iam.access_key.deactivate","aws.ec2.instance.isolate","aws.s3.bucket.block_public","aws.eks.access_entry.suspend","k8s.pod.isolate","k8s.node.cordon","k8s.cronjob.suspend","aws.iam.role.fence","aws.iam.user.fence","aws.iam.role.perimeter","aws.wafv2.ipset.block","aws.ec2.snapshot.unshare","aws.ec2.image.unshare","aws.elbv2.listener.set_tls_policy","aws.ecs.task.isolate","aws.iam.creation_history.read"],"aws:SourceVpce":"${DefendStsVpce}"},"StringLike":{"sts:RoleSessionName":["wd-o-*","wd-x-*","wd-d-*","wd-a-*","wd-r-*","wd-c-*"],"sts:SourceIdentity":"wd-defend-*"},"ForAllValues:StringEquals":{"aws:TagKeys":["wd-instance","wd-mode","wd-action","wd-act","wd-region","wd-target","wd-vpc","wd-asg","wd-cluster","wd-sg-1","wd-sg-2","wd-sg-3","wd-sg-4","wd-sg-5","wd-sg-6","wd-sg-7","wd-sg-8","wd-sg-9","wd-sg-10","wd-sg-11","wd-sg-12","wd-sg-13","wd-sg-14","wd-sg-15","wd-sg-16","wd-eksp-1","wd-eksp-2","wd-eksp-3","wd-eksp-4"]},"Null":{"aws:RequestTag/wd-act":"false","aws:RequestTag/wd-target":"false","aws:RequestTag/wd-region":"false"}}},{"Effect":"Allow","Principal":{"AWS":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"},"Action":"sts:TagSession","Condition":{"StringEquals":{"aws:RequestTag/wd-instance":"${InstanceName}","aws:SourceVpce":"${DefendStsVpce}"},"Null":{"aws:RequestTag/wd-action":"false"}}},{"Effect":"Allow","Principal":{"AWS":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"},"Action":"sts:SetSourceIdentity","Condition":{"StringEquals":{"aws:SourceVpce":"${DefendStsVpce}"},"StringLike":{"sts:SourceIdentity":"wd-defend-*"}}}]}', {InstanceName: !Ref InstallId}]
+      ManagedPolicyArns: [!Ref ActGuard, !Ref ActActions1, !Ref ActActions2, !Ref ActActions3, !Ref ActActions4, !Ref ActActions5]
+      Policies:
+        - PolicyName: NeverProtectedNamed
+          PolicyDocument: {"Version":"2012-10-17","Statement":[{"Sid":"NeverProtectedNamed","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:AttachUserPolicy","iam:Put*PermissionsBoundary","iam:Tag*"],"Resource": !If [HasProtected, !Ref ProtectedPrincipals, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec/none-named"]}]}
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  K8sBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: LocalDefendK8sIam
+    Properties:
+      ManagedPolicyName: "Wardensec-Boundary-Defend-K8s"
+      Path: "/"
+      Description: "The Kubernetes role's ceiling: cluster and network interface reads (defend 3.10)"
+      PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"DefendK8sCeiling","Effect":"Allow","Action":["eks:DescribeCluster","ec2:DescribeNetworkInterfaces"],"Resource":"*"}]}'
+
+  K8sRole:
+    Type: AWS::IAM::Role
+    Condition: DefendK8sIam
+    Properties:
+      RoleName: "Wardensec-Defend-K8s"
+      Description: "Defend's Kubernetes identity (defend 3.10); no AWS write, confined in the cluster by RBAC and admission"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !If [HubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-K8s", !If [LocalDefendBoundaries, !Ref K8sBoundary, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-MemberK8s"]]
+      AssumeRolePolicyDocument: !Sub ['{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:RequestTag/wd-instance":"${InstanceName}","aws:RequestTag/wd-mode":["observe","prepare","dryrun","act","revert","confirm"],"aws:RequestTag/wd-action":["aws.iam.role.quarantine","aws.iam.user.quarantine","aws.iam.access_key.deactivate","aws.ec2.instance.isolate","aws.s3.bucket.block_public","aws.eks.access_entry.suspend","k8s.pod.isolate","k8s.node.cordon","k8s.cronjob.suspend","aws.iam.role.fence","aws.iam.user.fence","aws.iam.role.perimeter","aws.wafv2.ipset.block","aws.ec2.snapshot.unshare","aws.ec2.image.unshare","aws.elbv2.listener.set_tls_policy"],"aws:SourceVpce":"${DefendStsVpce}"},"StringLike":{"sts:RoleSessionName":["wd-o-*","wd-x-*","wd-d-*","wd-a-*","wd-r-*","wd-c-*"],"sts:SourceIdentity":"wd-defend-*"},"ForAllValues:StringEquals":{"aws:TagKeys":["wd-instance","wd-mode","wd-action","wd-act","wd-region","wd-target","wd-vpc","wd-asg","wd-cluster","wd-sg-1","wd-sg-2","wd-sg-3","wd-sg-4","wd-sg-5","wd-sg-6","wd-sg-7","wd-sg-8","wd-sg-9","wd-sg-10","wd-sg-11","wd-sg-12","wd-sg-13","wd-sg-14","wd-sg-15","wd-sg-16","wd-eksp-1","wd-eksp-2","wd-eksp-3","wd-eksp-4"]},"Null":{"aws:RequestTag/wd-action":"false","aws:RequestTag/wd-act":"false","aws:RequestTag/wd-target":"false","aws:RequestTag/wd-region":"false"}}},{"Effect":"Allow","Principal":{"AWS":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"},"Action":"sts:TagSession","Condition":{"StringEquals":{"aws:RequestTag/wd-instance":"${InstanceName}","aws:SourceVpce":"${DefendStsVpce}"},"Null":{"aws:RequestTag/wd-action":"false"}}},{"Effect":"Allow","Principal":{"AWS":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"},"Action":"sts:SetSourceIdentity","Condition":{"StringEquals":{"aws:SourceVpce":"${DefendStsVpce}"},"StringLike":{"sts:SourceIdentity":"wd-defend-*"}}}]}', {InstanceName: !Ref InstallId}]
+      Policies:
+        - PolicyName: DescribeCluster
+          PolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Sid":"DescribeInterfaces","Effect":"Allow","Action":["ec2:DescribeNetworkInterfaces"],"Resource":"*","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["k8s.pod.isolate","k8s.node.cordon","k8s.cronjob.suspend"],"aws:PrincipalTag/wd-mode":["observe","dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"IpAddress":{"aws:SourceIp":"${DefendEip}/32"}}},{"Sid":"DescribeCluster","Effect":"Allow","Action":["eks:DescribeCluster"],"Resource":"arn:${AWS::Partition}:eks:*:${AWS::AccountId}:cluster/${!aws:PrincipalTag/wd-target}","Condition":{"StringEquals":{"aws:PrincipalTag/wd-action":["k8s.pod.isolate","k8s.node.cordon","k8s.cronjob.suspend"],"aws:PrincipalTag/wd-mode":["observe","dryrun","act","revert"],"aws:PrincipalTag/wd-region":"${!aws:RequestedRegion}"},"IpAddress":{"aws:SourceIp":"${DefendEip}/32"}}}]}'
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  FenceWriterRole:
+    Type: AWS::IAM::Role
+    Condition: FenceWriterIam
+    Properties:
+      RoleName: "Wardensec-Defend-FenceWriter"
+      Description: "The fence writer's own role; attaches and detaches Warden's deny policy, never on a protected principal"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !If [HubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-FenceWriter", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Defend-MemberWriter"]
+      AssumeRolePolicyDocument: !Sub '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:SourceAccount":"${AWS::AccountId}"}}}]}'
+      Policies:
+        - PolicyName: FenceWriter
+          PolicyDocument: !Sub ['{"Version":"2012-10-17","Statement":[{"Sid":"Fence","Effect":"Allow","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:AttachUserPolicy","iam:DetachUserPolicy"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/*"],"Condition":{"ArnEquals":{"iam:PolicyARN":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-${InstanceName}"}}},{"Sid":"FenceReadDocument","Effect":"Allow","Action":["iam:GetPolicy","iam:GetPolicyVersion"],"Resource":"arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-${InstanceName}"},{"Sid":"HoldRead","Effect":"Allow","Action":["iam:GetRole","iam:GetUser","iam:ListRoleTags","iam:ListUserTags","iam:ListAttachedRolePolicies","iam:ListAttachedUserPolicies"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/*"]},{"Sid":"NeverProtected","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:AttachUserPolicy","iam:DetachUserPolicy"],"Resource":["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-*","arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec-*","arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/*","arn:${AWS::Partition}:iam::${AWS::AccountId}:role/OrganizationAccountAccessRole","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/Wardensec-*","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/wardensec-*","arn:${AWS::Partition}:iam::${AWS::AccountId}:user/wardensec/*"]},{"Sid":"OnlyOwnFunction","Effect":"Deny","Action":"*","Resource":"*","Condition":{"Null":{"lambda:SourceFunctionArn":"false"},"ArnNotEquals":{"lambda:SourceFunctionArn":"arn:${AWS::Partition}:lambda:${HubRegion}:${AWS::AccountId}:function:wardensec-fence-writer"}}},{"Sid":"IamRequiresFunction","Effect":"Deny","Action":"iam:*","Resource":"*","Condition":{"Null":{"lambda:SourceFunctionArn":"true"}}},{"Sid":"Log","Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],"Resource":"arn:${AWS::Partition}:logs:${HubRegion}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-fence-writer:*"},{"Sid":"DecryptOwnEnvironment","Effect":"Allow","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:ViaService":"lambda.${HubRegion}.amazonaws.com"}}}]}', {InstanceName: !Ref InstallId}]
+        - PolicyName: NeverProtectedNamed
+          PolicyDocument: {"Version":"2012-10-17","Statement":[{"Sid":"NeverProtectedNamed","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:AttachUserPolicy","iam:DetachUserPolicy"],"Resource": !If [HasProtected, !Ref ProtectedPrincipals, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec/none-named"]}]}
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: wardensec:install, Value: !Ref InstallId}
+
+  # ---- END GENERATED ----
+
+  # The perimeter (`WardensecPerimeter`, named Wardensec-Defend-Perimeter so the Defend guard
+  # policies protect it like every other Defend name): the fixed policy the perimeter act attaches, by this ARN only. Rendered
+  # here under the deploy role, never by the verifier. It denies a role's credentials used outside where they belong:
+  # an instance credential away from its own VPC or private address, and any call from a public address outside the
+  # estate's egress set, unless an AWS service makes it for the principal. Like DenyAll it stays while Defend is off.
+  Perimeter:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: IamHere
+    Properties:
+      ManagedPolicyName: "Wardensec-Defend-Perimeter"
+      Path: "/wardensec/"
+      Description: Attached by Defend's perimeter act; refuses a role's credentials used outside the estate
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"WardensecInstanceVpc","Effect":"Deny","Action":"*","Resource":"*",
+          "Condition":{"Null":{"aws:ec2InstanceSourceVPC":"false"},"StringNotEqualsIfExists":{"aws:SourceVpc":"${aws:ec2InstanceSourceVPC}"},"BoolIfExists":{"aws:ViaAWSService":"false"}}},
+         {"Sid":"WardensecInstanceAddress","Effect":"Deny","Action":"*","Resource":"*",
+          "Condition":{"Null":{"aws:ec2InstanceSourcePrivateIPv4":"false"},"StringNotEqualsIfExists":{"aws:VpcSourceIp":"${aws:ec2InstanceSourcePrivateIPv4}"},"BoolIfExists":{"aws:ViaAWSService":"false"}}},
+         !If [HasEgress,
+          {"Sid":"WardensecEstateEgress","Effect":"Deny","Action":"*","Resource":"*",
+           "Condition":{"Null":{"aws:SourceVpc":"true"},"NotIpAddressIfExists":{"aws:SourceIp": !Ref EstateEgressCidrs},"BoolIfExists":{"aws:ViaAWSService":"false"}}},
+          !Ref "AWS::NoValue"]]}
+
+  # The signed writer in the hub region attaches and detaches this account's fixed policy.
+  FenceWriterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: FenceWriterHere
+    Properties:
+      LogGroupName: "/aws/lambda/wardensec-fence-writer"
+      RetentionInDays: 365
+
+  # Enforce: an unsigned zip, or one signed by any other profile, is refused at create and at every code update.
+  FenceWriterCodeSigningConfig:
+    Type: AWS::Lambda::CodeSigningConfig
+    Condition: HubFenceWriterHere
+    Properties:
+      Description: Warden's fence writer runs only code signed by this install's own signing profile
+      AllowedPublishers:
+        SigningProfileVersionArns: [!Ref SigningProfileVersionArn]
+      CodeSigningPolicies:
+        UntrustedArtifactOnDeployment: Enforce
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: product, Value: wardensec}
+
+  FenceWriterFunction:
+    Type: AWS::Lambda::Function
+    Condition: FenceWriterHere
+    DependsOn: FenceWriterLogGroup
+    Properties:
+      FunctionName: "wardensec-fence-writer"
+      Description: Attaches and detaches the fixed Warden deny policy
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 30
+      Role: !If
+        - FenceWriterIam
+        - !GetAtt FenceWriterRole.Arn
+        - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-FenceWriter"
+      CodeSigningConfigArn: !If
+        - HubAccount
+        - !GetAtt FenceWriterCodeSigningConfig.CodeSigningConfigArn
+        - Fn::ImportValue: !Sub "wardensec-member-fence-admin-signing-config-arn-${InstallId}"
+      Code:
+        S3Bucket: !Sub "wardensec-templates-${HubAccountId}-${HubRegion}-${InstallId}"
+        S3Key: !Ref FenceWriterSignedKey
+        S3ObjectVersion: !Ref FenceWriterSignedVersion
+      Environment:
+        Variables:
+          WD_INSTALL_ID: !Ref InstallId
+          WD_FENCE_POLICY_ARN: !If
+            - HubAccount
+            - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-${InstallId}"
+            - Fn::ImportValue: !Sub "wardensec-member-fence-admin-policy-arn-${InstallId}"
+          WD_FENCE_ENROLLED_ARN: !If [HubAccount, !Ref "AWS::NoValue", !Ref FencePolicyArn]
+          WD_PROTECTED_PRINCIPALS: !Join [",", !Ref ProtectedPrincipals]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: product, Value: wardensec}
+
+  FenceWriterVersion:
+    Type: AWS::Lambda::Version
+    Condition: FenceWriterHere
+    Properties:
+      FunctionName: !Ref FenceWriterFunction
+      CodeSha256: !Ref FenceWriterCodeSha256
+      Description: !Sub "c${FenceWriterCodeSha256} r${Release}"
+
+  FenceWriterAlias:
+    Type: AWS::Lambda::Alias
+    Condition: FenceWriterHere
+    Properties:
+      FunctionName: !Ref FenceWriterFunction
+      FunctionVersion: !GetAtt FenceWriterVersion.Version
+      Name: live
+      Description: The adopted fence writer; the act role invokes this alias only
+
+  FenceWriterRecoveryAlias:
+    Type: AWS::Lambda::Alias
+    Condition: FenceWriterHere
+    Properties:
+      FunctionName: !Ref FenceWriterFunction
+      FunctionVersion: !GetAtt FenceWriterVersion.Version
+      Name: recovery
+
+  FenceWriterReadyAlias:
+    Type: AWS::Lambda::Alias
+    Condition: FenceWriterHere
+    DependsOn: [FenceWriterAlias, FenceWriterRecoveryAlias]
+    Properties:
+      FunctionName: !Ref FenceWriterFunction
+      FunctionVersion: !GetAtt FenceWriterVersion.Version
+      Name: ready
+
+  # The block sets: opt-in, empty when made. Defend's act adds and removes single
+  # addresses with the set's lock token; this stack never lists any, so an update leaves the live list alone.
+  BlockSetV4:
+    Type: AWS::WAFv2::IPSet
+    Condition: BlockSetsOn
+    Properties:
+      Name: "wardensec-block-v4"
+      Description: Warden block set; addresses Defend blocks on a signed act. Reference it from your web ACL
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses: []
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  BlockSetV6:
+    Type: AWS::WAFv2::IPSet
+    Condition: BlockSetsOn
+    Properties:
+      Name: "wardensec-block-v6"
+      Description: Warden block set; addresses Defend blocks on a signed act. Reference it from your web ACL
+      Scope: REGIONAL
+      IPAddressVersion: IPV6
+      Addresses: []
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  BlockSetCloudFrontV4:
+    Type: AWS::WAFv2::IPSet
+    Condition: BlockSetsCloudFront
+    Properties:
+      Name: "wardensec-block-v4"
+      Description: Warden block set; addresses Defend blocks on a signed act. Reference it from your web ACL
+      Scope: CLOUDFRONT
+      IPAddressVersion: IPV4
+      Addresses: []
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  BlockSetCloudFrontV6:
+    Type: AWS::WAFv2::IPSet
+    Condition: BlockSetsCloudFront
+    Properties:
+      Name: "wardensec-block-v6"
+      Description: Warden block set; addresses Defend blocks on a signed act. Reference it from your web ACL
+      Scope: CLOUDFRONT
+      IPAddressVersion: IPV6
+      Addresses: []
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+Outputs:
+  ActRoleArn:
+    Condition: DefendIam
+    Description: Wardensec-Defend-Act, the role the verifier assumes for every AWS call here.
+    Value: !GetAtt ActRole.Arn
+  K8sRoleArn:
+    Condition: DefendK8sIam
+    Description: Wardensec-Defend-K8s, the principal of each cluster's Defend access entry.
+    Value: !GetAtt K8sRole.Arn

@@ -1,0 +1,30 @@
+# Every ConfigMap the pods read is named by the first
+# sixteen hex of the SHA-256 of its content (src/chart/render.ts configSha16: the data map as canonical JSON, keys
+# sorted) and is immutable. The gate computes each data map and its name from the release and the value sources; pod
+# templates reference the hashed name, so a pod of one release never reads another release's config.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wardensec-config-{{ .Values.configMaps.config.sha16 }}
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/config: config, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+immutable: true
+data: {{ .Values.configMaps.config.data | toJson }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wardensec-log-config-{{ .Values.configMaps.logConfig.sha16 }}
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/config: log-config, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+immutable: true
+data: {{ .Values.configMaps.logConfig.data | toJson }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wardensec-egress-config-{{ .Values.configMaps.egressConfig.sha16 }}
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/config: egress-config, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+immutable: true
+data: {{ .Values.configMaps.egressConfig.data | toJson }}

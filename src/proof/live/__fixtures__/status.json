@@ -1,0 +1,135 @@
+{
+  "note": "Run states and the exact lines `proof status` prints for each, at the instant given. Made-up accounts.",
+  "cases": [
+    {
+      "name": "ordered, before its window, never ticked",
+      "now": "2026-11-02T08:00:00Z",
+      "state": {
+        "run": "r7k2m9q4",
+        "phase": "ordered",
+        "window": { "start": "2026-11-02T09:00:00Z", "end": "2026-11-02T15:00:00Z" },
+        "ceiling_usd": 500,
+        "anchor": "lake",
+        "heartbeat_at": null,
+        "spend_usd": null,
+        "stop": null,
+        "safety_breach": false,
+        "scope": { "accounts": ["111122223333", "444455556666"], "clusters": [] },
+        "stopped_at": null,
+        "listers": [],
+        "history": []
+      },
+      "lines": [
+        "phase: ordered",
+        "spend: not metered, ceiling 500.00 USD (your view only; public copy says only whether the run stayed within it)",
+        "window: opens in 1h 00m (2026-11-02T09:00:00Z to 2026-11-02T15:00:00Z)",
+        "runner: has not ticked yet",
+        "kill switch: not pulled (proof stop r7k2m9q4 stops the run; no signature)",
+        "lister: not run yet"
+      ]
+    },
+    {
+      "name": "running and metered",
+      "now": "2026-11-02T12:00:00Z",
+      "state": {
+        "run": "r7k2m9q4",
+        "phase": "running",
+        "window": { "start": "2026-11-02T09:00:00Z", "end": "2026-11-02T15:00:00Z" },
+        "ceiling_usd": 500,
+        "anchor": "lake",
+        "heartbeat_at": "2026-11-02T11:58:30Z",
+        "spend_usd": 123.4,
+        "stop": null,
+        "safety_breach": false,
+        "scope": { "accounts": ["111122223333", "444455556666"], "clusters": [] },
+        "stopped_at": null,
+        "listers": [],
+        "history": [
+          { "at": "2026-11-02T09:00:05Z", "from": "ordered", "to": "deploying" },
+          { "at": "2026-11-02T09:20:00Z", "from": "deploying", "to": "running" }
+        ]
+      },
+      "lines": [
+        "phase: running since 2026-11-02T09:20:00Z",
+        "spend: 123.40 of 500.00 USD ceiling (24%) (your view only; public copy says only whether the run stayed within it)",
+        "window: 3h 00m left, closes 2026-11-02T15:00:00Z",
+        "runner: last scan 1m 30s ago",
+        "kill switch: not pulled (proof stop r7k2m9q4 stops the run; no signature)",
+        "lister: not run yet"
+      ]
+    },
+    {
+      "name": "stopped by a person, fenced, the lister found one thing and a held store",
+      "now": "2026-11-02T12:40:30Z",
+      "state": {
+        "run": "r7k2m9q4",
+        "phase": "teardown",
+        "window": { "start": "2026-11-02T09:00:00Z", "end": "2026-11-02T15:00:00Z" },
+        "ceiling_usd": 500,
+        "anchor": "lake",
+        "heartbeat_at": "2026-11-02T12:40:00Z",
+        "spend_usd": 130,
+        "stop": { "by": "person", "reason": "stopped by keeper-1", "at": "2026-11-02T12:10:00Z" },
+        "safety_breach": false,
+        "scope": { "accounts": ["111122223333", "444455556666"], "clusters": [] },
+        "stopped_at": "2026-11-02T12:10:20Z",
+        "listers": [
+          {
+            "at": "2026-11-02T12:39:00Z",
+            "clean": false,
+            "left": ["arn:aws:iam::444455556666:role/wardensec-proof/foothold-r7k2m9q4-1"],
+            "held": ["arn:aws:cloudtrail:us-east-1:111122223333:eventdatastore/abc"]
+          }
+        ],
+        "history": [
+          { "at": "2026-11-02T12:10:00Z", "from": "running", "to": "stopping" },
+          { "at": "2026-11-02T12:11:00Z", "from": "stopping", "to": "teardown" },
+          { "at": "2026-11-02T12:38:00Z", "from": "teardown", "to": "listing" },
+          { "at": "2026-11-02T12:39:00Z", "from": "listing", "to": "teardown" }
+        ]
+      },
+      "lines": [
+        "phase: teardown since 2026-11-02T12:39:00Z",
+        "spend: 130.00 of 500.00 USD ceiling (26%) (your view only; public copy says only whether the run stayed within it)",
+        "window: 2h 19m left, closes 2026-11-02T15:00:00Z",
+        "runner: last scan 30s ago",
+        "kill switch: pulled by person at 2026-11-02T12:10:00Z: stopped by keeper-1; Proof-Stop fenced the run at 2026-11-02T12:10:20Z",
+        "lister at 2026-11-02T12:39:00Z: 1 left behind, teardown goes round again",
+        "  left: arn:aws:iam::444455556666:role/wardensec-proof/foothold-r7k2m9q4-1",
+        "  held: arn:aws:cloudtrail:us-east-1:111122223333:eventdatastore/abc deleting (AWS 7-day hold)"
+      ]
+    },
+    {
+      "name": "ended after a sentinel stop",
+      "now": "2026-11-02T16:00:00Z",
+      "state": {
+        "run": "r7k2m9q4",
+        "phase": "ended",
+        "window": { "start": "2026-11-02T09:00:00Z", "end": "2026-11-02T15:00:00Z" },
+        "ceiling_usd": 500,
+        "anchor": "trail",
+        "heartbeat_at": "2026-11-02T10:30:00Z",
+        "spend_usd": null,
+        "stop": {
+          "by": "sentinel",
+          "reason": "SAFETY BREACH: a proof role wrote s3 bucket payments",
+          "at": "2026-11-02T10:00:00Z"
+        },
+        "safety_breach": true,
+        "scope": { "accounts": ["111122223333"], "clusters": [] },
+        "stopped_at": "2026-11-02T10:00:09Z",
+        "listers": [{ "at": "2026-11-02T10:29:00Z", "clean": true, "left": [], "held": [] }],
+        "history": [{ "at": "2026-11-02T10:29:00Z", "from": "listing", "to": "ended" }]
+      },
+      "lines": [
+        "phase: ended since 2026-11-02T10:29:00Z",
+        "SAFETY BREACH: a proof principal wrote outside the run; this run is never publishable",
+        "spend: not metered, ceiling 500.00 USD (your view only; public copy says only whether the run stayed within it)",
+        "window: closed 2026-11-02T15:00:00Z (1h 00m ago)",
+        "runner: last scan 5h 30m ago",
+        "kill switch: pulled by sentinel at 2026-11-02T10:00:00Z: SAFETY BREACH: a proof role wrote s3 bucket payments; Proof-Stop fenced the run at 2026-11-02T10:00:09Z",
+        "lister at 2026-11-02T10:29:00Z: left behind: nothing"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "signature: a revoked credential",
+  "idea": "A revoked key keeps its private half; it must not count.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a",
+          "state": "revoked"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "not_keeper"
+  }
+}

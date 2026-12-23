@@ -1,0 +1,45 @@
+{
+  "name": "quorum: a terminal plan with no terminal signature",
+  "idea": "Two passkey renderings do not stand in for the terminal one.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical",
+    "set": [[["plan", "terminal_required"], true]]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "policy": {
+    "assurance.second_path": "terminal"
+  },
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "b",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "pending_quorum"
+  }
+}

@@ -1,0 +1,258 @@
+# Default deny for the namespace, then one policy per pod shape, ported from the deploy
+# templates without the signer. Every address is a value the gate reads: the API
+# server's ClusterIP, the control-plane IPs, the VPC endpoints' own interface IPs (Secrets Manager's among them), the
+# AWS-owned S3 prefix list and the edge subnets.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wardensec-default-deny
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wardensec-scanner
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  podSelector:
+    matchLabels: {app: wardensec}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - ipBlock: {cidr: {{ .Values.network.apiServerClusterIp }}/32}
+{{- range $x := .Values.network.controlPlaneIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.vpceIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.s3PrefixCidrs }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - podSelector:
+            matchLabels: {app: wardensec-egress}
+      ports:
+        - {protocol: TCP, port: 3128}
+---
+# The event lane (wardensec-lane, one replica, the scanner's ServiceAccount) is its own
+# workload with the scanner's egress exactly and no ingress; it governs Deployment wardensec-lane (lane.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wardensec-lane
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  podSelector:
+    matchLabels: {app: wardensec-lane}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - ipBlock: {cidr: {{ .Values.network.apiServerClusterIp }}/32}
+{{- range $x := .Values.network.controlPlaneIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.vpceIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.s3PrefixCidrs }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - podSelector:
+            matchLabels: {app: wardensec-egress}
+      ports:
+        - {protocol: TCP, port: 3128}
+---
+# The customer-rule preview (wardensec-preview, one pod at a time, the scanner's ServiceAccount)
+# is its own workload with the lane's egress exactly and no ingress; it governs the pods of Deployment wardensec-preview
+# (preview.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wardensec-preview
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  podSelector:
+    matchLabels: {app: wardensec-preview}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - ipBlock: {cidr: {{ .Values.network.apiServerClusterIp }}/32}
+{{- range $x := .Values.network.controlPlaneIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.vpceIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.s3PrefixCidrs }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - podSelector:
+            matchLabels: {app: wardensec-egress}
+      ports:
+        - {protocol: TCP, port: 3128}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wardensec-console
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  podSelector:
+    matchLabels: {app: wardensec-console}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+{{- range $x := .Values.console.edgeSubnetCidrs }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - ipBlock: {cidr: {{ .Values.network.apiServerClusterIp }}/32}
+{{- range $x := .Values.network.controlPlaneIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - podSelector:
+            matchLabels: {app: wardensec-egress}
+      ports:
+        - {protocol: TCP, port: 3128}
+    - to:
+{{- range $x := .Values.network.s3PrefixCidrs }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+{{- range $x := .Values.network.vpceIps }}
+        - ipBlock: {cidr: {{ $x }}}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wardensec-egress
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  podSelector:
+    matchLabels: {app: wardensec-egress}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: wardensec}
+        - podSelector:
+            matchLabels: {app: wardensec-console}
+        - podSelector:
+            matchLabels: {app: wardensec-lane}
+        - podSelector:
+            matchLabels: {app: wardensec-preview}
+      ports:
+        - {protocol: TCP, port: 3128}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8]
+      ports:
+        - {protocol: TCP, port: 443}

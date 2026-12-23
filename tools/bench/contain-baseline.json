@@ -1,0 +1,5 @@
+{
+  "basis": "assumed",
+  "p95": { "detect_to_plan": 37, "detection_lag": 5400, "sequential_aws_calls": 79, "sign_to_now_tranche": 188 },
+  "v": 1
+}

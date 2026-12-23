@@ -1,0 +1,790 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden organization stack (distribution 3.11.6: offered only when an organization exists, a single
+  account is complete without it). Run by the organization's administrator in the management account, in us-east-1.
+  It attaches the guard's hub copy and the install guard to the hub account and the guard's member copy to the target
+  OUs, adds the no-data resource control policy and the read delegation, and deploys wardensec-member to every account
+  of the target OUs except the hub by a service-managed StackSet. Every policy here is the release's own document
+  (infra/org), rendered with this estate's names; tools/org-template.test.ts holds them equal.
+Metadata:
+  Wardensec:
+    Plan:
+      notes:
+        AWS::Organizations::Policy: >-
+          four organization policies: the guard's hub copy and the install guard on the hub account, the guard's
+          member copy on the target OUs, and the no-data resource control policy on both. They deny; they grant
+          nothing. Count your own policies first: an account or OU holds at most five service control policies.
+        AWS::Organizations::ResourcePolicy: >-
+          lets the hub's read role, and nothing else in the hub, read the organization's structure and policies.
+        AWS::CloudFormation::StackSet: >-
+          wardensec-member in every account of the target OUs except the hub, in the regions you name: a read role
+          that writes nothing, and the forwarder that carries each account's CloudTrail writes to the hub.
+Parameters:
+  DeployRoleSuffix: {Type: String, Default: "", AllowedValues: ["", V2]}
+  HubAccountId:
+    Type: String
+    AllowedPattern: "^[0-9]{12}$"
+    Description: The hub account, as genesis records it.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install id, as the base stack's output names it.
+  HubRegion:
+    Type: String
+    AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+    Description: The hub cluster's region.
+  ClusterName:
+    Type: String
+    AllowedPattern: "^([0-9A-Za-z][A-Za-z0-9_-]{0,99})?$"
+    Description: >-
+      The hub cluster, whose audit log group the guard keeps. Empty when the hub runs on ECS: there is no cluster, and
+      the member read roles then trust the hub role without its Pod Identity session tags.
+  GlobalRegion:
+    Type: String
+    AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+    Description: The one region per account where the read role and its policies are created.
+  ReconEnabled:
+    Type: String
+    Default: "no"
+    AllowedValues: ["yes", "no"]
+    Description: Enables the ten selected management reads for enrolled StackSet instances after cost review.
+  # The member that administers Inspector, when the SBOM export is on there; the install gate derives it.
+  SbomExportAccount:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9]{12})?$"
+    ConstraintDescription: empty, or a 12-digit account id
+    Description: The member account whose stack makes the SBOM export role; empty for none.
+  TargetOus:
+    Type: CommaDelimitedList
+    Description: The OUs whose accounts Warden watches; the guard's member copy attaches to each.
+  CallAs:
+    Type: String
+    Default: SELF
+    AllowedValues: [SELF, DELEGATED_ADMIN]
+    Description: SELF in the management account; DELEGATED_ADMIN from a delegated StackSets administrator.
+  SpokeRoleName:
+    Type: String
+    Default: Wardensec-Spoke-ReadOnly
+    AllowedPattern: "^Wardensec-[\\w+=,.@-]{1,14}$"
+  TrailLogGroupName:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9_./#-]{1,58}$"
+  ReuseEndpointIds:
+    Type: CommaDelimitedList
+    Description: "The hub's VPC endpoint ids, from its outputs (ConfineToEstate)."
+  NatEgressCidrs:
+    Type: CommaDelimitedList
+    Description: "The NAT addresses, each a /32, from the hub stack's outputs (ConfineToEstate)."
+  # Derived by the install gate (src/gate/derived/accounts.ts): every account scope.accounts has ever
+  # included, so the member StackSet's targets only grow. Never typed; the defaults are the release's `all`.
+  MemberAccountFilter:
+    Type: String
+    Default: DIFFERENCE
+    AllowedValues: [DIFFERENCE, INTERSECTION, NONE]
+    Description: Derived. DIFFERENCE takes the listed accounts and the hub away; INTERSECTION keeps only them; NONE, none.
+  MemberAccounts:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: Derived. The accounts the filter names, never the hub.
+  # The flow-log sensor's bucket, as the hub stack names it: the hub's scanner may read it and its Athena results, by
+  # name, and nothing else through Athena. Empty, and no document names one.
+  FlowLogBucket:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: The hub's flow-log bucket, the same value as the hub stack's FlowLogBucket; empty when the sensor has none.
+  # The organisation's door: until this time (UTC), the hub account's principals may make the deploy window's four calls
+  # on role/Wardensec-Deploy, rotate either hub fuse, change wardensec-hub, wardensec-gate and wardensec-edge by change
+  # set, and delete wardensec-edge and wardensec-address (the install guard); each statement is a deny that binds once
+  # aws:CurrentTime is after it. Set only by `warden org --admin-door`, two hours ahead; the default is closed.
+  AdminDoorUntil:
+    Type: String
+    Default: "1970-01-01T00:00:00Z"
+    AllowedPattern: "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+    ConstraintDescription: an ISO 8601 UTC time, YYYY-MM-DDThh:mm:ssZ
+    Description: When the organization's door closes (UTC); in the past, it is closed.
+Conditions:
+  MemberNone: !Equals [!Ref MemberAccountFilter, NONE]
+  MemberOnly: !Equals [!Ref MemberAccountFilter, INTERSECTION]
+  MemberListed: !Not [!Equals [!Join [",", !Ref MemberAccounts], ""]]
+  # The member StackSet deploys to the IAM region first, where each member's forward role is made, then the hub's
+  # region, whose rules name that role (one region when they are the same).
+  OneRegion: !Equals [!Ref HubRegion, !Ref GlobalRegion]
+  HasFlowLogBucket: !Not [!Equals [!Ref FlowLogBucket, ""]]
+Resources:
+  # The guard's hub copy: no StackSet role is exempt anywhere, because nothing of Warden's reaches the hub by
+  # StackSet and a StackSet aimed at the hub's OU runs there as stacksets-exec-* (3.11.6, H6).
+  #
+  # ConfineS3AndChain (both copies) admits this install's own buckets by one pattern, wardensec-*-<hub>-<install id>*
+  # (state, authority in every generation, advisories, release, spool), and a read Athena makes for the scanner
+  # (aws:CalledViaFirst): the flow-log bucket and the sensor's results bucket, which the hub boundary and ReadExtras name
+  # exactly. Wardensec-NoData admits the authority records and the same Athena reads.
+  #
+  # The deploy window (both copies): ProtectRoles keeps every write of Warden's roles but AttachRolePolicy,
+  # DetachRolePolicy, TagRole and UntagRole, which the next statements hold. On Warden's roles they take only a
+  # Wardensec-Deploy-* policy and wardensec:window:* keys; those policies and keys go on role/Wardensec-Deploy alone;
+  # and only the gate and retire make them, or, while the organisation's door is open, the hub account's principals.
+  GuardHubPolicy:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: Wardensec-Guard-Hub
+      Description: Warden guard, hub copy
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: [!Ref HubAccountId]
+      Content: {"Version":"2012-10-17","Statement":[
+         {"Sid":"ProtectRoles","Effect":"Deny","Action":["iam:CreateRole", "iam:PutRole*", "iam:DeleteRole*", "iam:UpdateRole", "iam:UpdateRoleDescription", "iam:UpdateAssumeRolePolicy", "iam:CreatePolicy", "iam:DeletePolicy", "iam:SetDefaultPolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:policy/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]}}},
+         {"Sid":"ProtectDeployWindow","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:TagRole","iam:UntagRole"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]},"DateGreaterThan":{"aws:CurrentTime":!Ref AdminDoorUntil}}},
+         {"Sid":"DeployWindowPolicies","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"],"iam:PolicyARN":!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*"}}},
+         {"Sid":"DeployWindowTags","Effect":"Deny","Action":["iam:TagRole","iam:UntagRole"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]},"ForAnyValue:StringNotLike":{"aws:TagKeys":"wardensec:window:*"}}},
+         {"Sid":"DeployPoliciesOnDeployOnly","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy"],"NotResource":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}","Condition":{"ArnLike":{"iam:PolicyARN":!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*"}}},
+         {"Sid":"WindowTagsOnDeployOnly","Effect":"Deny","Action":["iam:TagRole","iam:UntagRole"],"NotResource":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}","Condition":{"ForAnyValue:StringLike":{"aws:TagKeys":"wardensec:window:*"}}},
+         {"Sid":"ProtectPolicyVersions","Effect":"Deny","Action":["iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Applier*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Boundary*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Defend*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deny*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy*-?",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Gate*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-ReadExtras*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Sbom*",!Sub "arn:${AWS::Partition}:iam::*:policy/wardensec/*",!Sub "arn:${AWS::Partition}:iam::*:policy/wardensec-*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]}}},
+         {"Sid":"ProtectFuseVersions","Effect":"Deny","Action":["iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Fuse",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Ecs-Fuse"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate-Retire",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier-Fuse"]},"DateGreaterThan":{"aws:CurrentTime":!Ref AdminDoorUntil}}},
+         {"Sid":"OnlyFuseVersions","Effect":"Deny","Action":["iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"NotResource":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Fuse",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Ecs-Fuse"],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate-Retire",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier-Fuse"]}}},
+         {"Sid":"RequireBoundary","Effect":"Deny","Action":"iam:CreateRole","Resource": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*","Condition":{"ArnNotLikeIfExists":{"iam:PermissionsBoundary":[!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Boundary", !Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Boundary-*"]}}},
+         {"Sid":"ConfinePrincipals","Effect":"Deny","Resource":"*","Action":["secretsmanager:*GetSecretValue","ssm:GetParameter*","kms:Sign","kms:GenerateDataKey*","kms:CreateGrant","lambda:GetFunction*","lambda:Invoke*","ecr:GetDownloadUrlForLayer","ecr:BatchGetImage","dynamodb:GetItem","dynamodb:Scan","dynamodb:Query","cognito-idp:ListUsers","ec2:GetPasswordData","ec2:DescribeInstanceAttribute","ec2:DescribeLaunchTemplateVersions","cloudformation:GetTemplate*","ecs:DescribeTaskDefinition","batch:DescribeJobDefinitions","config:Select*","config:*ResourceConfig*","identitystore:*","iam:Create*","iam:Attach*","iam:Put*","iam:Update*","iam:Delete*","sts:GetFederationToken"],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}},
+         {"Sid":"ConfineToEstate","Effect":"Deny","Action":"*","Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},"StringNotEqualsIfExists":{"aws:SourceVpce": !Ref ReuseEndpointIds},"NotIpAddressIfExists":{"aws:SourceIp": !Ref NatEgressCidrs},"BoolIfExists":{"aws:ViaAWSService":"false"}}},
+         {"Sid":"ConfineS3AndChain","Effect":"Deny","Action":["s3:GetObject*","s3:ListBucket","sts:AssumeRole*","sqs:ReceiveMessage","cloudformation:DescribeStacks"],"NotResource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-*-${HubAccountId}-${InstallId}*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Model-*", !Sub "arn:${AWS::Partition}:sqs:*:*:wardensec-lane*", !Sub "arn:${AWS::Partition}:cloudformation:*:${HubAccountId}:stack/wardensec-hub/*", !Sub "arn:${AWS::Partition}:cloudformation:*:${HubAccountId}:stack/wardensec-ecs/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-athena-${HubAccountId}-*-${InstallId}*", !If [HasFlowLogBucket, !Sub "arn:${AWS::Partition}:s3:::${FlowLogBucket}", !Ref "AWS::NoValue"], !If [HasFlowLogBucket, !Sub "arn:${AWS::Partition}:s3:::${FlowLogBucket}/*", !Ref "AWS::NoValue"]],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}},
+         {"Sid":"ProtectStateLedgerAndAlarms","Effect":"Deny","Action":["s3:PutBucket*","s3:DeleteBucket*","s3:PutLifecycleConfiguration","s3:BypassGovernanceRetention","logs:Delete*","logs:PutRetentionPolicy","logs:PutMetricFilter","cloudwatch:DeleteAlarms","cloudwatch:DisableAlarmActions","cloudwatch:PutMetricAlarm","events:DeleteRule","events:DisableRule","events:PutRule","events:PutTargets","events:RemoveTargets","sns:DeleteTopic","sns:Unsubscribe","sns:SetTopicAttributes"],"Resource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-state-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-spool-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-release-*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/wardensec/ledger*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/wardensec/gate*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/eks/${ClusterName}/cluster*", !Sub "arn:${AWS::Partition}:cloudwatch:*:*:alarm:wardensec-*", !Sub "arn:${AWS::Partition}:events:*:*:rule/wardensec-watch-*", !Sub "arn:${AWS::Partition}:events:*:*:rule/wardensec-trail*", !Sub "arn:${AWS::Partition}:sns:*:*:wardensec-pager*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]}}},
+         {"Sid":"ProtectNotary","Effect":"Deny","NotAction":["lambda:Get*","lambda:List*","lambda:Invoke*"],"Resource":[!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-authority-notary*", !Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-signer*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]}}}]}
+  # The guard's member copy: the StackSet exemption stays only on the statements whose resources wardensec-member
+  # deploys, and NoStackSetOnDefend keeps service-managed StackSets off Defend's roles, policies and boundaries. It also
+  # exempts the self-managed AWSCloudFormationStackSetExecutionRole there: an estate whose management account
+  # is off limits deploys wardensec-member and wardensec-member-defend as the hub's SELF_MANAGED StackSets. The hub
+  # inherits this copy too, and its own copy exempts neither. That role's trust is the account's own, so Wardensec-NoData's
+  # OnlyTheHubBecomesStackSetExec lets only the hub's StackSets administration role become it.
+  GuardMemberPolicy:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: Wardensec-Guard-Member
+      Description: Warden guard, member copy
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: !Ref TargetOus
+      Content: {"Version":"2012-10-17","Statement":[
+         {"Sid":"ProtectRoles","Effect":"Deny","Action":["iam:CreateRole", "iam:PutRole*", "iam:DeleteRole*", "iam:UpdateRole", "iam:UpdateRoleDescription", "iam:UpdateAssumeRolePolicy", "iam:CreatePolicy", "iam:DeletePolicy", "iam:SetDefaultPolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:policy/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}", !Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*", !Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-MemberExec"]}}},
+         {"Sid":"ProtectDeployWindow","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:TagRole","iam:UntagRole"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*",!Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]},"DateGreaterThan":{"aws:CurrentTime":!Ref AdminDoorUntil}}},
+         {"Sid":"DeployWindowHubOnly","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:TagRole","iam:UntagRole","iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*Fuse"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*",!Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole"]},"StringNotEquals":{"aws:PrincipalAccount":!Ref HubAccountId}}},
+         {"Sid":"DeployWindowPolicies","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*",!Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole"],"iam:PolicyARN":!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*"}}},
+         {"Sid":"DeployWindowTags","Effect":"Deny","Action":["iam:TagRole","iam:UntagRole"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*",!Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole"]},"ForAnyValue:StringNotLike":{"aws:TagKeys":"wardensec:window:*"}}},
+         {"Sid":"DeployPoliciesOnDeployOnly","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy"],"NotResource":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}","Condition":{"ArnLike":{"iam:PolicyARN":!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy-*"}}},
+         {"Sid":"WindowTagsOnDeployOnly","Effect":"Deny","Action":["iam:TagRole","iam:UntagRole"],"NotResource":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}","Condition":{"ForAnyValue:StringLike":{"aws:TagKeys":"wardensec:window:*"}}},
+         {"Sid":"ProtectPolicyVersions","Effect":"Deny","Action":["iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Applier*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Boundary*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Defend*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deny*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Deploy*-?",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Gate*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-ReadExtras*",!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Sbom*",!Sub "arn:${AWS::Partition}:iam::*:policy/wardensec/*",!Sub "arn:${AWS::Partition}:iam::*:policy/wardensec-*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*",!Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-MemberExec"]}}},
+         {"Sid":"ProtectFuseVersions","Effect":"Deny","Action":["iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Fuse",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Ecs-Fuse"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate-Retire",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier-Fuse"]},"DateGreaterThan":{"aws:CurrentTime":!Ref AdminDoorUntil}}},
+         {"Sid":"OnlyFuseVersions","Effect":"Deny","Action":["iam:CreatePolicyVersion","iam:DeletePolicyVersion"],"NotResource":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Fuse",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:policy/Wardensec-Deploy-Ecs-Fuse"],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Gate-Retire",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier-Fuse"]}}},
+         {"Sid":"RequireBoundary","Effect":"Deny","Action":"iam:CreateRole","Resource": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*","Condition":{"ArnNotLikeIfExists":{"iam:PermissionsBoundary":[!Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Boundary", !Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-Boundary-*"]}}},
+         {"Sid":"ConfinePrincipals","Effect":"Deny","Resource":"*","Action":["secretsmanager:*GetSecretValue","ssm:GetParameter*","kms:Sign","kms:GenerateDataKey*","kms:CreateGrant","lambda:GetFunction*","lambda:Invoke*","ecr:GetDownloadUrlForLayer","ecr:BatchGetImage","dynamodb:GetItem","dynamodb:Scan","dynamodb:Query","cognito-idp:ListUsers","ec2:GetPasswordData","ec2:DescribeInstanceAttribute","ec2:DescribeLaunchTemplateVersions","cloudformation:GetTemplate*","ecs:DescribeTaskDefinition","batch:DescribeJobDefinitions","config:Select*","config:*ResourceConfig*","identitystore:*","iam:Create*","iam:Attach*","iam:Put*","iam:Update*","iam:Delete*","sts:GetFederationToken"],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}},
+         {"Sid":"ConfineToEstate","Effect":"Deny","Action":"*","Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},"StringNotEqualsIfExists":{"aws:SourceVpce": !Ref ReuseEndpointIds},"NotIpAddressIfExists":{"aws:SourceIp": !Ref NatEgressCidrs},"BoolIfExists":{"aws:ViaAWSService":"false"}}},
+         {"Sid":"ConfineS3AndChain","Effect":"Deny","Action":["s3:GetObject*","s3:ListBucket","sts:AssumeRole*","sqs:ReceiveMessage","cloudformation:DescribeStacks"],"NotResource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-*-${HubAccountId}-${InstallId}*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Model-*", !Sub "arn:${AWS::Partition}:sqs:*:*:wardensec-lane*", !Sub "arn:${AWS::Partition}:cloudformation:*:${HubAccountId}:stack/wardensec-hub/*", !Sub "arn:${AWS::Partition}:cloudformation:*:${HubAccountId}:stack/wardensec-ecs/*"],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},"StringNotEqualsIfExists":{"aws:CalledViaFirst":"athena.amazonaws.com"}}},
+         {"Sid":"ProtectStateLedgerAndAlarms","Effect":"Deny","Action":["s3:PutBucket*","s3:DeleteBucket*","s3:PutLifecycleConfiguration","s3:BypassGovernanceRetention","logs:Delete*","logs:PutRetentionPolicy","logs:PutMetricFilter","cloudwatch:DeleteAlarms","cloudwatch:DisableAlarmActions","cloudwatch:PutMetricAlarm","events:DeleteRule","events:DisableRule","events:PutRule","events:PutTargets","events:RemoveTargets","sns:DeleteTopic","sns:Unsubscribe","sns:SetTopicAttributes"],"Resource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-state-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-spool-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-release-*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/wardensec/ledger*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/wardensec/gate*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/eks/${ClusterName}/cluster*", !Sub "arn:${AWS::Partition}:cloudwatch:*:*:alarm:wardensec-*", !Sub "arn:${AWS::Partition}:events:*:*:rule/wardensec-watch-*", !Sub "arn:${AWS::Partition}:events:*:*:rule/wardensec-trail*", !Sub "arn:${AWS::Partition}:sns:*:*:wardensec-pager*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}", !Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*", !Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole"]}}},
+         {"Sid":"ProtectNotary","Effect":"Deny","NotAction":["lambda:Get*","lambda:List*","lambda:Invoke*"],"Resource":[!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-authority-notary*", !Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-signer*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]}}},
+         {"Sid":"NoStackSetOnDefend","Effect":"Deny","Action":"*","Resource": !Sub "arn:${AWS::Partition}:iam::*:*Wardensec-*Defend-*","Condition":{"ArnLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*"}}}]}
+  # The install guard. OnlyGateDrivesStacks names Warden's stacks by family rather than wardensec-*, so that the one
+  # stack launched by hand, wardensec-flowlogs (the optional flow-log sensor, in the bucket's region), stays the
+  # launcher's to update and remove; tools/policy/org-guard.test.ts holds every stack the gate, the installer and the
+  # StackSets drive inside a family. The door's four stacks are split out of their families by verb (a stack ARN is
+  # stack/<name>/<id>, so stack/wardensec-hub?*/* is the hub family less wardensec-hub itself), so that AdminDoor admits
+  # the hub account's principals to exactly its change sets and front-door removal while the organisation's door is open.
+  InstallGuardPolicy:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: Wardensec-Install-Guard
+      Description: Warden install guard
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: [!Ref HubAccountId]
+      Content: {"Version":"2012-10-17","Statement":[
+         {"Sid":"OnlyGateDrivesStacks","Effect":"Deny","Action":["cloudformation:CreateChangeSet","cloudformation:ExecuteChangeSet","cloudformation:CreateStack","cloudformation:UpdateStack","cloudformation:DeleteStack","cloudformation:SetStackPolicy","cloudformation:UpdateTerminationProtection","cloudformation:ContinueUpdateRollback","cloudformation:RollbackStack","cloudformation:CancelUpdateStack","cloudformation:TagResource","cloudformation:UntagResource","cloudformation:CreateStackRefactor","cloudformation:ExecuteStackRefactor"],"Resource":[!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-address?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-base*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-boundaries/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-cluster*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-defend*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-ecs/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-edge?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-gate?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-hub?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-member*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-org*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-release*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-spoke*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]}}},
+         {"Sid":"OnlyReviewerStagesEcsNetwork","Effect":"Deny","Action":["cloudformation:CreateChangeSet","cloudformation:TagResource","cloudformation:DeleteChangeSet"],"Resource":!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-ecs-network/*","Condition":{"ArnNotLike":{"aws:PrincipalArn":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-EcsBootstrap"}}},
+         {"Sid":"EcsNetworkReviewOnly","Effect":"Deny","Action":["cloudformation:ExecuteChangeSet","cloudformation:CreateStack","cloudformation:UpdateStack","cloudformation:DeleteStack","cloudformation:SetStackPolicy","cloudformation:UpdateTerminationProtection","cloudformation:ContinueUpdateRollback","cloudformation:RollbackStack","cloudformation:CancelUpdateStack","cloudformation:UntagResource","cloudformation:CreateStackRefactor","cloudformation:ExecuteStackRefactor"],"Resource":!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-ecs-network/*"},
+         {"Sid":"OnlyGateDrivesTheDoorStacks","Effect":"Deny","Action":["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:SetStackPolicy", "cloudformation:ContinueUpdateRollback", "cloudformation:RollbackStack", "cloudformation:CancelUpdateStack", "cloudformation:TagResource", "cloudformation:UntagResource", "cloudformation:CreateStackRefactor", "cloudformation:ExecuteStackRefactor"],"Resource":[!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-address/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-edge/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-gate/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-hub/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]}}},
+         {"Sid":"OnlyGateChangesTheAddress","Effect":"Deny","Action":["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"],"Resource": !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-address/*","Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]}}},
+         {"Sid":"OnlyGateDeletesHubAndGate","Effect":"Deny","Action":["cloudformation:DeleteStack", "cloudformation:UpdateTerminationProtection"],"Resource":[!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-gate/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-hub/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]}}},
+         {"Sid":"AdminDoor","Effect":"Deny","Action":["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteStack", "cloudformation:UpdateTerminationProtection"],"Resource":[!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-address/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-edge/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-gate/*", !Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-hub/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]},"DateGreaterThan":{"aws:CurrentTime": !Ref AdminDoorUntil}}},
+         {"Sid":"OnlyGatePassesDeploy","Effect":"Deny","Action":"iam:PassRole","Resource": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}","Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]}}},
+         {"Sid":"OnlyDeployPassesOwnRoles","Effect":"Deny","Action":"iam:PassRole","Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate*",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-EcsBootstrap",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Authority-Notary",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Checks",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Advisories-Fetch",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Sbom-Export",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-signer"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"}}},
+         {"Sid":"ProtectGate","Effect":"Deny","Action":["lambda:UpdateFunctionCode","lambda:UpdateFunctionConfiguration","lambda:PublishVersion","lambda:CreateAlias","lambda:UpdateAlias","lambda:DeleteAlias","lambda:AddPermission","lambda:RemovePermission","lambda:DeleteFunction","lambda:PutFunctionConcurrency","lambda:DeleteFunctionConcurrency","lambda:PutRuntimeManagementConfig","lambda:CreateFunctionUrlConfig","lambda:UpdateFunctionUrlConfig","lambda:PutFunctionEventInvokeConfig"],"Resource":[!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate*",!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-ecs-bootstrap",!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-ecs-bootstrap:*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"}}},
+         {"Sid":"ProtectAccessEntryGroups","Effect":"Deny","Action":["eks:CreateAccessEntry","eks:UpdateAccessEntry"],"Resource":"*","Condition":{"ForAnyValue:StringLike":{"eks:kubernetesGroups":"wardensec-*"},"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"}}},
+         {"Sid":"ProtectAccessEntryNames","Effect":"Deny","Action":"eks:CreateAccessEntry","Resource":"*","Condition":{"StringLike":{"eks:username":"wardensec-*"},"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"}}},
+         {"Sid":"ProtectAccessEntryNamesUpdate","Effect":"Deny","Action":"eks:UpdateAccessEntry","Resource":"*","Condition":{"StringLike":{"eks:username":"wardensec-*"},"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-Act"]}}},
+         {"Sid":"ProtectAccessEntryNamesAct","Effect":"Deny","Action":"eks:UpdateAccessEntry","Resource":"*","Condition":{"StringLike":{"eks:username":"wardensec-*"},"StringNotLike":{"eks:username":"wardensec-suspended:*"},"ArnLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Defend-Act"}}},
+         {"Sid":"ProtectAccessEntries","Effect":"Deny","Action":["eks:UpdateAccessEntry","eks:DeleteAccessEntry","eks:AssociateAccessPolicy","eks:DisassociateAccessPolicy"],"Resource": !Sub "arn:${AWS::Partition}:eks:*:*:access-entry/*/role/*/Wardensec-*/*","Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"}}},
+         {"Sid":"ProtectStackSetExec","Effect":"Deny","Action":["iam:CreateRole","iam:DeleteRole*","iam:PutRole*","iam:UpdateRole*","iam:UpdateAssumeRolePolicy","iam:AttachRolePolicy","iam:DetachRolePolicy","iam:TagRole","iam:UntagRole"],"Resource": !Sub "arn:${AWS::Partition}:iam::*:role/stacksets-exec-*"},
+         {"Sid":"OnlyNamedInvokeHands","Effect":"Deny","Action":"lambda:InvokeFunction","Resource": !Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate-kube*","Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate"}}},
+         {"Sid":"OnlyNamedInvokeRetireHands","Effect":"Deny","Action":"lambda:InvokeFunction","Resource": !Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate-retire-kube*","Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"}}},
+         {"Sid":"OnlyNamedInvokeGate","Effect":"Deny","Action":"lambda:InvokeFunction","Resource":[!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate", !Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate:*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Installer", !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Scheduler"]}}},
+         {"Sid":"OnlyInstallerInvokesEcsBootstrap","Effect":"Deny","Action":"lambda:InvokeFunction","Resource":[!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-ecs-bootstrap",!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-ecs-bootstrap:*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Installer"}}},
+         {"Sid":"OnlyNamedInvokeRetire","Effect":"Deny","Action":"lambda:InvokeFunction","Resource":[!Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate-retire", !Sub "arn:${AWS::Partition}:lambda:*:*:function:wardensec-gate-retire:*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Installer"}}},
+         {"Sid":"ProtectReleaseStore","Effect":"Deny","Action":["s3:ReplicateObject","s3:ReplicateDelete","s3:ReplicateTags"],"Resource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-release-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-state-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-*"]},
+         {"Sid":"ProtectReleaseImages","Effect":"Deny","Action":["ecr:PutLifecyclePolicy","ecr:DeleteLifecyclePolicy","ecr:StartLifecyclePolicyPreview","ecr:ReplicateImage"],"Resource": !Sub "arn:${AWS::Partition}:ecr:*:*:repository/wardensec/*","Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"}}}]}
+  NoDataPolicy:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: Wardensec-NoData
+      Description: Warden never reads data
+      Type: RESOURCE_CONTROL_POLICY
+      TargetIds: !Split [",", !Join [",", [!Ref HubAccountId, !Join [",", !Ref TargetOus]]]]
+      Content: {"Version":"2012-10-17","Statement":[
+         {"Sid":"WardensecNeverReadsData","Effect":"Deny","Principal":"*","Action":["s3:GetObject","s3:GetObjectVersion","secretsmanager:GetSecretValue","secretsmanager:BatchGetSecretValue","kms:Sign","kms:GenerateDataKey","kms:GenerateDataKeyWithoutPlaintext","kms:GenerateDataKeyPair","kms:GenerateDataKeyPairWithoutPlaintext","sqs:ReceiveMessage"],"NotResource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-state-${HubAccountId}-${InstallId}/wardensec/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-release-${HubAccountId}-${InstallId}/gate/runtime/*", !Sub "arn:${AWS::Partition}:sqs:*:*:wardensec-lane*", !Sub "arn:${AWS::Partition}:s3:::wardensec-advisories-*", !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${HubAccountId}-${InstallId}-g*/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-athena-${HubAccountId}-*-${InstallId}*/*", !If [HasFlowLogBucket, !Sub "arn:${AWS::Partition}:s3:::${FlowLogBucket}/*", !Ref "AWS::NoValue"]],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}},
+         {"Sid":"OnlyTheScannerReadsFlowLogs","Effect":"Deny","Principal":"*","Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-athena-${HubAccountId}-*-${InstallId}*/*", !If [HasFlowLogBucket, !Sub "arn:${AWS::Partition}:s3:::${FlowLogBucket}/*", !Ref "AWS::NoValue"]],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},"ArnNotEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"}}},
+         {"Sid":"OnlyAthenaReadsFlowLogs","Effect":"Deny","Principal":"*","Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":[!Sub "arn:${AWS::Partition}:s3:::wardensec-athena-${HubAccountId}-*-${InstallId}*/*", !If [HasFlowLogBucket, !Sub "arn:${AWS::Partition}:s3:::${FlowLogBucket}/*", !Ref "AWS::NoValue"]],"Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},"StringNotEqualsIfExists":{"aws:CalledViaFirst":"athena.amazonaws.com"}}},
+          {"Sid":"WardensecDecryptsOnlyTheSbomExport","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},"StringNotLikeIfExists":{"kms:EncryptionContext:aws:s3:arn": !Sub "arn:${AWS::Partition}:s3:::wardensec-advisories-*/sbom/*",
+            "kms:EncryptionContext:aws:logs:arn": !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger/${InstallId}"}}},
+          {"Sid":"WardensecLedgerContextOnlyThroughLogs","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]},
+            "StringLike":{"kms:EncryptionContext:aws:logs:arn": !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger/${InstallId}"},"StringNotEqualsIfExists":{"kms:ViaService": !Sub "logs.${HubRegion}.amazonaws.com"}}},
+         {"Sid":"OnlyTheHubBecomesStackSetExec","Effect":"Deny","Principal":"*","Action":"sts:AssumeRole*","Resource": !Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole","Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/AWSCloudFormationStackSetAdministrationRole"}}}]}
+  Delegation:
+    Type: AWS::Organizations::ResourcePolicy
+    Properties:
+      Content: {"Version":"2012-10-17","Statement":[
+         {"Sid":"WardensecHubReadsOrganization","Effect":"Allow","Principal":{"AWS": !Ref HubAccountId},"Action":["organizations:DescribeOrganization","organizations:DescribeAccount","organizations:DescribeOrganizationalUnit","organizations:DescribePolicy","organizations:DescribeEffectivePolicy","organizations:ListAccounts","organizations:ListAccountsForParent","organizations:ListRoots","organizations:ListOrganizationalUnitsForParent","organizations:ListChildren","organizations:ListParents","organizations:ListPolicies","organizations:ListPoliciesForTarget","organizations:ListTargetsForPolicy","organizations:ListAWSServiceAccessForOrganization","organizations:ListDelegatedAdministrators","organizations:ListDelegatedServicesForAccount","organizations:ListTagsForResource"],"Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"}}},
+         {"Sid":"WardensecDefendGuardWalk","Effect":"Allow","Principal":{"AWS": !Ref HubAccountId},"Action":["organizations:DescribeOrganization","organizations:ListParents","organizations:ListPoliciesForTarget"],"Resource":"*","Condition":{"ArnEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"}}}]}
+  # wardensec-member in every account of the target OUs but the hub, whose read role and forwarder
+  # the hub stack makes through the gate. The body is the release's wardensec-member.yaml, byte for byte.
+  MemberStackSet:
+    Type: AWS::CloudFormation::StackSet
+    Properties:
+      StackSetName: wardensec-member
+      Description: Warden member
+      PermissionModel: SERVICE_MANAGED
+      CallAs: !Ref CallAs
+      AutoDeployment: {Enabled: true, RetainStacksOnAccountRemoval: false}
+      ManagedExecution: {Active: true}
+      Capabilities: [CAPABILITY_NAMED_IAM]
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentPercentage: 25
+        RegionConcurrencyType: SEQUENTIAL
+        RegionOrder: !If [OneRegion, [!Ref GlobalRegion], [!Ref GlobalRegion, !Ref HubRegion]]
+      Parameters:
+        - {ParameterKey: InstallId, ParameterValue: !Ref InstallId}
+        - {ParameterKey: HubAccountId, ParameterValue: !Ref HubAccountId}
+        - {ParameterKey: HubRegion, ParameterValue: !Ref HubRegion}
+        - {ParameterKey: HubClusterName, ParameterValue: !Ref ClusterName}
+        - {ParameterKey: SpokeRoleName, ParameterValue: !Ref SpokeRoleName}
+        - {ParameterKey: TrailLogGroupName, ParameterValue: !Ref TrailLogGroupName}
+        - {ParameterKey: StateBucketName, ParameterValue: !Sub "wardensec-state-${HubAccountId}-${InstallId}"}
+        - {ParameterKey: VpceIds, ParameterValue: !Join [",", !Ref ReuseEndpointIds]}
+        - {ParameterKey: NatEgressCidrs, ParameterValue: !Join [",", !Ref NatEgressCidrs]}
+        - {ParameterKey: GlobalRegion, ParameterValue: !Ref GlobalRegion}
+        - {ParameterKey: ReconEnabled, ParameterValue: !Ref ReconEnabled}
+        - {ParameterKey: SbomExportAccount, ParameterValue: !Ref SbomExportAccount}
+      # Every account scope.accounts has ever included, the hub never (its read role is the hub stack's): DIFFERENCE
+      # takes the hub and the listed accounts away from the target OUs, INTERSECTION keeps only the listed ones.
+      StackInstancesGroup: !If
+        - MemberNone
+        - !Ref AWS::NoValue
+        - - DeploymentTargets:
+              OrganizationalUnitIds: !Ref TargetOus
+              Accounts: !If
+                - MemberOnly
+                - !Ref MemberAccounts
+                - !If
+                  - MemberListed
+                  - !Split [",", !Join [",", [!Ref HubAccountId, !Join [",", !Ref MemberAccounts]]]]
+                  - [!Ref HubAccountId]
+              AccountFilterType: !If [MemberOnly, INTERSECTION, DIFFERENCE]
+            Regions: !If [OneRegion, [!Ref GlobalRegion], [!Ref GlobalRegion, !Ref HubRegion]]
+      TemplateBody: |
+        AWSTemplateFormatVersion: "2010-09-09"
+        Description: >-
+          Warden member, the watch half of every watched account. One stack per
+          account and enabled region: a StackSet with an organization, plain stacks per region without. In the global region it
+          holds the fixed-name read role, trusting the exact hub role under aws:PrincipalTag + SourceIdentity, with the same
+          Allow/Deny/boundary as the hub minus State, Ledger, Chain and SelfCheck (Regions stays), and the simulator the blast
+          radius needs, and the forward role. In every region it holds the forwarder and the integrity rule
+          that carry the account's CloudTrail writes to the hub bus. Defend lives in
+          wardensec-member-defend, so watching never needs Defend's parameters and Defend off is a stack that does not exist.
+        Metadata:
+          # The authored half of this act's plan (tools/plan.ts). The derived half - what it creates, what it keeps, the
+          # actions it needs, and the "it will not" list - is read out of the resources below and never written here.
+          Wardensec:
+            Plan:
+              notes:
+                AWS::IAM::ManagedPolicy: >-
+                  the read ceiling and the three denies, under the names the organization's guard policy pins. In the hub
+                  account these four already exist and this stack attaches them instead of making a second copy.
+                AWS::IAM::Role: >-
+                  one role this account's own admin can see, which only the hub's scanner role may assume, and only with the
+                  principal tag and a source identity. It reads; it writes nothing anywhere. And the forward role, which
+                  EventBridge alone may use, from this account alone, to put events on the hub's bus and nowhere else.
+                AWS::Events::Rule: >-
+                  in every region, the forwarder that sends this account's CloudTrail write events to the hub's event bus,
+                  and a second, tiny rule that sends only edits of Warden's own rules and trail stops, so editing one rule
+                  is reported by the other. If you turn on the recon rule, a third sends ten named read calls.
+              cost:
+                - line: the role and its four policies
+                  unit: IAM role
+                  countOf: AWS::IAM::Role
+                  count: 3
+                  charge: none
+                  note: IAM costs nothing.
+                - line: the forwarder rules
+                  unit: EventBridge rule
+                  countOf: AWS::Events::Rule
+                  count: 5
+                  charge: usage
+                  note: EventBridge bills each event delivered to another account. The install card uses this account's event count.
+              failure:
+                - when: the StackSet reports this account FAILED or OUTDATED
+                  leaves:
+                    - nothing - every resource here is created and deleted together, and none is retained
+                  recovery: >-
+                    Read the instance's own status message for this account; it names the reason. The usual two are a missing
+                    execution role in the target account and a name already taken by an earlier attempt. Fix the reason and
+                    retry the instance; nothing has to be cleaned up first.
+
+        Parameters:
+          InstallId:
+            Type: String
+            AllowedPattern: "^[a-z2-7]{8}$"
+            ConstraintDescription: eight characters of a-z and 2-7
+            Description: The hub stack's InstallId output. The spoke names the hub's ledger group and secrets by it; it names nothing of its own with it.
+          HubAccountId:
+            Type: String
+            AllowedPattern: "^[0-9]{12}$"
+          HubRegion:
+            Type: String
+            Description: The hub cluster's region (the ledger group lives there).
+            AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+          HubClusterName:
+            Type: String
+            Description: >-
+              The hub's EKS cluster, whose Pod Identity session tags this account's read role requires of the hub role. Empty
+              when the hub runs on ECS: ECS task sessions carry no such tags, and the read role then requires the hub role, its
+              session name and its source identity alone.
+            AllowedPattern: "^([0-9A-Za-z][A-Za-z0-9_-]{0,99})?$"
+          SpokeRoleName:
+            Type: String
+            Default: Wardensec-Spoke-ReadOnly
+            AllowedPattern: "^Wardensec-[\\w+=,.@-]{1,14}$"
+          TrailLogGroupName:
+            Type: String
+            AllowedPattern: "^[A-Za-z0-9_./#-]{1,58}$"
+          StateBucketName:
+            Type: String
+            Description: "The state bucket's name, the hub stack's StateBucketName output; only exempted from the S3 data denies, never written by a spoke."
+            AllowedPattern: "^wardensec-state-[0-9]{12}-[a-z2-7]{8}$"
+          VpceIds:
+            Type: CommaDelimitedList
+            Description: "The hub's VPC endpoint ids, from its outputs (Deny G)."
+          NatEgressCidrs:
+            Type: CommaDelimitedList
+            Description: "The NAT addresses, each a /32, from the hub stack's outputs (Deny G)."
+          ManagedBy:
+            Type: String
+            Default: cloudformation
+          GlobalRegion:
+            Type: String
+            AllowedPattern: "^[a-z]{2}(-[a-z]+)+-[0-9]$"
+            Description: "us-east-1 for the aws partition: the one region per account where the read role and its policies are created."
+          RegionalAuditOnly:
+            Type: String
+            Default: "no"
+            AllowedValues: ["yes", "no"]
+            Description: Limit a same-account regional stack to the three audit forwarders.
+          ReconEnabled:
+            Type: String
+            Default: "no"
+            AllowedValues: ["yes", "no"]
+            Description: >-
+              "yes" adds the recon rule: ten named read calls, which need the rule state
+              ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS. Off by default; the installer prices it from a day's count first.
+          # The member account that administers Inspector, when the SBOM export is on and it is not the hub. The
+          # install gate derives it; only that account's stack makes the export role.
+          SbomExportAccount:
+            Type: String
+            Default: ""
+            AllowedPattern: "^([0-9]{12})?$"
+            ConstraintDescription: empty, or a 12-digit account id
+            Description: The account that administers Inspector for the optional SBOM export; empty for none.
+
+        # IAM is global, so the read role and its policies exist in the global region only; every other region's stack holds
+        # only regional pieces. The hub account's read role is the hub stack's HubSpoke, under the same name and with the hub's
+        # own four policies, so the hub account's member stacks hold no IAM at all. (The role's InHubAccount branches state
+        # what that hub role is, and tools/hub-template.test.ts holds HubSpoke to them.)
+        Rules:
+          # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+          # policies are sized for.
+          RegionalAuditInHubAccount:
+            RuleCondition: !Equals [!Ref RegionalAuditOnly, "yes"]
+            Assertions:
+              - Assert: !And
+                  - !Equals [!Ref HubAccountId, !Ref "AWS::AccountId"]
+                  - !Not [!Equals [!Ref HubRegion, !Ref "AWS::Region"]]
+                AssertDescription: Regional audit stacks run in the hub account outside the home Region.
+          PartitionSupported:
+            Assertions:
+              - Assert:
+                  Fn::Contains: [[aws], !Ref AWS::Partition]
+                AssertDescription: >-
+                  Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+
+        Conditions:
+          InHubAccount: !Equals [!Ref HubAccountId, !Ref "AWS::AccountId"]
+          # The hub runs on ECS (wardensec-hub.yaml Hosting ecs): the read role's trust names no EKS cluster.
+          HubOnEcs: !Equals [!Ref HubClusterName, ""]
+          # The hub stack holds the hub account's own forwarder rules in the hub's region, under these names, so a member
+          # stack in the hub account makes them only in the hub's other regions.
+          HubStackForwards: !And [!Condition InHubAccount, !Equals [!Ref "AWS::Region", !Ref HubRegion]]
+          ForwarderHere: !Not [!Condition HubStackForwards]
+          StackSetAdminHere: !And
+            - !Condition InHubAccount
+            - !Condition ForwarderHere
+            - !Equals [!Ref RegionalAuditOnly, "no"]
+          ReadRoleHere: !And [!Equals [!Ref "AWS::Region", !Ref GlobalRegion], !Not [!Condition InHubAccount]]
+          ReconOn: !Equals [!Ref ReconEnabled, "yes"]
+          ReconMemberHere: !And [!Condition ReconOn, !Not [!Condition InHubAccount]]
+          SbomAdminHere: !And [!Condition ReadRoleHere, !Equals [!Ref SbomExportAccount, !Ref "AWS::AccountId"]]
+
+        Resources:
+          Boundary:
+            Type: AWS::IAM::ManagedPolicy
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              ManagedPolicyName: "Wardensec-Boundary"
+              Description: "Warden boundary: the most its read roles may do, plus the denies no grant can lift"
+              PolicyDocument:
+                {"Version":"2012-10-17","Statement":[
+                 {"Sid":"Ceiling","Effect":"Allow","Resource":"*","Action":["access-analyzer:Get*","access-analyzer:List*","access-analyzer:Check*","account:Get*","account:List*","acm:Describe*","acm:List*",
+                   "apigateway:GET","athena:GetQueryExecution","athena:GetQueryResults","athena:GetWorkGroup","athena:StartQueryExecution","athena:StopQueryExecution","autoscaling:DescribeAutoScaling*",
+                   "backup:Describe*","backup:Get*","backup:List*","bedrock:GetModelInvocationLoggingConfiguration","ce:GetCostAndUsage","cloudformation:List*","cloudfront:Get*","cloudfront:List*",
+                   "cloudhsm:Describe*","cloudtrail:Describe*","cloudtrail:Get*","cloudtrail:List*","cloudtrail:LookupEvents","cloudwatch:Describe*","cloudwatch:Get*","cloudwatch:List*",
+                   "codebuild:BatchGetProjects","codebuild:List*","cognito-idp:Describe*","cognito-idp:List*","config:Describe*","config:List*","ec2:Describe*","ec2:Get*","ecr:Describe*","ecr:Get*",
+                   "ecr:List*","ecs:List*","ecs:DescribeTasks","eks:Describe*","eks:List*","elasticache:Describe*","elasticbeanstalk:DescribeEnvironments","elasticbeanstalk:DescribePlatformVersion",
+                   "elasticloadbalancing:Describe*","es:Describe*","es:List*","events:Describe*","events:List*","glue:GetDatabase","glue:GetPartitions","glue:GetTable","guardduty:Get*","guardduty:List*",
+                   "guardduty:Describe*","iam:Generate*","iam:Get*","iam:List*","iam:SimulatePrincipalPolicy","inspector2:BatchGet*","inspector2:List*","inspector2:GetConfiguration",
+                   "inspector2:GetDelegatedAdminAccount","kafka:List*","kms:Describe*","kms:Get*","kms:List*","kms:GenerateDataKey","lambda:GetPolicy","lambda:GetRuntimeManagementConfig",
+                   "lambda:ListFunctionUrlConfigs","lambda:ListFunctions","logs:Describe*","logs:List*","logs:FilterLogEvents","logs:GetLogEvents","logs:StartQuery","logs:GetQueryResults","logs:StopQuery",
+                   "logs:CreateLogStream","logs:PutLogEvents","memorydb:Describe*","mq:DescribeBroker*","mq:List*","oam:List*","oam:Get*","organizations:Describe*","organizations:List*","rds:Describe*",
+                   "rds:List*","rolesanywhere:List*","route53:Get*","route53:List*","route53resolver:Get*","route53resolver:List*","s3:AbortMultipartUpload","s3:Get*","s3:List*","s3:PutObject",
+                   "secretsmanager:Describe*","secretsmanager:List*","secretsmanager:GetResourcePolicy","securityhub:Describe*","securityhub:Get*","securityhub:List*","sns:Get*","sns:List*","sqs:Get*",
+                   "sqs:List*","ssm:Describe*","ssm:List*","ssm:GetServiceSetting","ssm:GetInventory","sso:Describe*","sso:Get*","sso:List*","sts:GetAccessKeyInfo","tag:Get*","waf:Get*","waf:List*",
+                   "wafv2:Get*","wafv2:List*"]},
+                 # The boundary is one document in both templates (section 8.4), so it names the hub's functions, people key, lane queues
+                 # and notice topic, none of which a spoke role is granted. wardensec-hub.yaml says why each grant is here and why
+                 # one statement admits no more than one statement per service would.
+                 {"Sid":"Exact","Effect":"Allow","Action":["sts:AssumeRole","sts:TagSession","sts:SetSourceIdentity","lambda:InvokeFunction","secretsmanager:GetSecretValue","kms:Decrypt","sqs:ReceiveMessage","sqs:DeleteMessage","sns:Publish","cloudformation:DescribeStacks","cloudformation:DescribeStackResources"],
+                  "Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Model-*",
+                   !Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${HubAccountId}:function:wardensec-*:*",
+                   !Sub "arn:${AWS::Partition}:secretsmanager:${HubRegion}:${HubAccountId}:secret:wardensec/${InstallId}/people-key-??????", !Sub "arn:${AWS::Partition}:kms:${HubRegion}:${HubAccountId}:key/*",
+                   !Sub "arn:${AWS::Partition}:sqs:${HubRegion}:${HubAccountId}:wardensec-lane", !Sub "arn:${AWS::Partition}:sqs:${HubRegion}:${HubAccountId}:wardensec-lane-priority",
+                   !Sub "arn:${AWS::Partition}:sns:${HubRegion}:${HubAccountId}:wardensec-notice", !Sub "arn:${AWS::Partition}:cloudformation:${HubRegion}:${HubAccountId}:stack/wardensec-*"]},
+                 {"Sid":"DenyCompact","Effect":"Deny","Resource":"*","Action":["secretsmanager:BatchGetSecretValue","ec2:GetPasswordData","ec2:GetConsole*","ec2:DescribeInstanceAttribute",
+                   "ec2:DescribeLaunchTemplateVersions","ecr:GetDownloadUrlForLayer","ecr:GetAuthorizationToken","cognito-idp:ListUsers*","cognito-idp:DescribeIdentityProvider","iam:SimulateCustomPolicy",
+                   "config:*ResourceConfig*","ssm:ListCommandInvocations","es:DescribeDomainConfig","ssm:ListInventoryEntries","sso:GetRoleCredentials"]},
+                 # Lambda authorises an alias invoke on the version it resolves to, so the list admits function:<name>:*; the
+                 # unqualified ARN stays outside it, and Deny-DataPlane denies every invoke, $LATEST included, to the read roles.
+                 {"Effect":"Deny","Action":"lambda:Invoke*","NotResource":[!Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${HubAccountId}:function:wardensec-authority-notary:*",
+                   !Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${HubAccountId}:function:wardensec-checks:*", !Sub "arn:${AWS::Partition}:lambda:${HubRegion}:${HubAccountId}:function:wardensec-advisories:*"]},
+                 {"Effect":"Deny","Resource":"*","Action":["lambda:ListFunctions","lambda:GetRuntimeManagementConfig"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Hub-ReadOnly", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}},
+                 {"Effect":"Deny","Resource":"*","Action":"kms:GenerateDataKey*",
+                  "Condition":{"StringNotEqualsIfExists":{"kms:ViaService": !Sub "secretsmanager.${HubRegion}.amazonaws.com"}}},
+                 {"Sid":"DenyS3Data","Effect":"Deny","Action":["s3:GetObject*","s3:ListBucket*"],"NotResource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucketName}", !Sub "arn:${AWS::Partition}:s3:::${StateBucketName}/wardensec/*",
+                   !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${HubAccountId}-${InstallId}-g*", !Sub "arn:${AWS::Partition}:s3:::wardensec-advisories-${HubAccountId}-${InstallId}*", !Sub "arn:${AWS::Partition}:s3:::wardensec-release-${HubAccountId}-${InstallId}/*"]},
+                 {"Sid":"DenyS3Put","Effect":"Deny","Action":"s3:PutObject","NotResource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucketName}/wardensec/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-spool-${HubAccountId}-${InstallId}/*"]},
+                 {"Sid":"DenyLogReads","Effect":"Deny","Action":["logs:Get*","logs:FilterLogEvents","logs:StartQuery"],
+                  "NotResource":[!Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/eks/*/cluster:*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:${TrailLogGroupName}:*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/wardensec/ledger/${InstallId}:*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/wardensec/ledger-defend:*"]}]}
+
+          # section 8.2 minus Ledger, State, Chain, SelfCheck; CollectorReads stays (neither managed policy grants
+          # account:ListRegions; the collector Gets and guardduty:DescribePublishingDestination are not established either).
+          ReadExtras:
+            Type: AWS::IAM::ManagedPolicy
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              ManagedPolicyName: "Wardensec-ReadExtras"
+              Description: "Spoke variant of Wardensec-ReadExtras: the reads the AWS managed policies lack"
+              PolicyDocument:
+                {"Version":"2012-10-17","Statement":[
+                 {"Sid":"AuditLogReads","Effect":"Allow","Action":["logs:FilterLogEvents","logs:GetLogEvents","logs:StartQuery","logs:GetQueryResults","logs:StopQuery","logs:DescribeLogStreams","logs:DescribeMetricFilters"],
+                  "Resource":[!Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/eks/*/cluster:*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:${TrailLogGroupName}:*", !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger/${InstallId}:*", !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger-defend:*"]},
+                 {"Sid":"ScannerReads","Effect":"Allow","Resource":"*","Action":["account:GetAlternateContact","account:GetRegionOptStatus","account:ListRegions","apigateway:GET",
+                   "backup:GetBackupVaultAccessPolicy","backup:ListBackupVaults","bedrock:GetModelInvocationLoggingConfiguration","cloudformation:ListStackResources","cloudformation:ListStacks",
+                   "cloudhsm:DescribeClusters","codebuild:BatchGetProjects","codebuild:ListProjects","codebuild:ListSourceCredentials","cognito-idp:DescribeUserPool","cognito-idp:DescribeUserPoolClient",
+                   "cognito-idp:ListUserPoolClients","cognito-idp:ListUserPools","config:DescribeConfigurationRecorderStatus","config:DescribeConfigurationRecorders","config:DescribeDeliveryChannels",
+                   "ec2:DescribeImages","ec2:DescribeInternetGateways","ec2:DescribeNetworkAcls","ec2:DescribeRouteTables","ec2:DescribeVpcBlockPublicAccessOptions","ec2:GetInstanceMetadataDefaults",
+                   "ec2:GetSnapshotBlockPublicAccessState","ecr:DescribeImageScanFindings","ecr:DescribeImages","ecr:DescribePullThroughCacheRules","ecr:DescribeRegistry","ecr:DescribeRepositories",
+                   "ecr:GetRegistryScanningConfiguration","ecr:GetRepositoryPolicy","ecs:DescribeTasks","ecs:ListClusters","ecs:ListTasks","eks:DescribeAddonVersions","eks:DescribeClusterVersions",
+                   "eks:DescribeInsight","eks:ListInsights","elasticache:DescribeCacheClusters","elasticache:DescribeReplicationGroups","elasticache:DescribeServerlessCaches",
+                   "elasticache:DescribeServiceUpdates","elasticache:DescribeUpdateActions","elasticbeanstalk:DescribeEnvironments","elasticbeanstalk:DescribePlatformVersion",
+                   "elasticloadbalancing:DescribeListenerCertificates","elasticloadbalancing:DescribeListeners","elasticloadbalancing:DescribeLoadBalancerPolicies",
+                   "elasticloadbalancing:DescribeLoadBalancers","elasticloadbalancing:DescribeSSLPolicies","elasticloadbalancing:DescribeTags","elasticloadbalancing:DescribeTargetGroupAttributes",
+                   "elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","es:DescribeDomains","es:ListDomainNames","guardduty:DescribePublishingDestination",
+                   "inspector2:BatchGetAccountStatus","inspector2:GetConfiguration","inspector2:GetDelegatedAdminAccount","inspector2:ListCoverage","inspector2:ListCoverageStatistics",
+                   "inspector2:ListFilters","inspector2:ListFindingAggregations","inspector2:ListFindings","kafka:ListClustersV2","kafka:ListKafkaVersions","lambda:GetPolicy",
+                   "lambda:GetRuntimeManagementConfig","lambda:ListFunctionUrlConfigs","lambda:ListFunctions","memorydb:DescribeClusters","memorydb:DescribeServiceUpdates","mq:DescribeBroker",
+                   "mq:DescribeBrokerEngineTypes","mq:ListBrokers","rds:DescribeDBEngineVersions","rds:DescribeDBMajorEngineVersions","rds:DescribePendingMaintenanceActions","rolesanywhere:ListProfiles",
+                   "rolesanywhere:ListTrustAnchors","secretsmanager:GetResourcePolicy","secretsmanager:ListSecrets","sns:GetTopicAttributes","sns:ListTopics","sqs:GetQueueAttributes","sqs:ListQueues",
+                   "ssm:DescribeInstanceInformation","ssm:DescribeInstancePatchStates","ssm:DescribeInstancePatches","ssm:DescribeParameters","ssm:GetInventory","sso:DescribePermissionSet",
+                   "sso:GetInlinePolicyForPermissionSet","sso:ListAccountAssignments","sso:ListAccountsForProvisionedPermissionSet","sso:ListCustomerManagedPolicyReferencesInPermissionSet",
+                   "sso:ListInstances","sso:ListManagedPoliciesInPermissionSet","sso:ListPermissionSets","tag:GetResources"]}]}
+
+          DenySecrets:
+            Type: AWS::IAM::ManagedPolicy
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              ManagedPolicyName: "Wardensec-Deny-Secrets"
+              Description: Denies secret values, signing, log reads outside the audit groups, assuming other roles, IAM and organization changes, state and ledger tampering, and use from outside the estate
+              PolicyDocument:
+                {"Version":"2012-10-17","Statement":[
+                 {"Sid":"ADenySecretMaterialAndSigning","Effect":"Deny","Resource":"*","Action":["secretsmanager:GetSecretValue","secretsmanager:BatchGetSecretValue",
+                   "ssm:GetParameter","ssm:GetParameters","ssm:GetParametersByPath","ssm:GetParameterHistory","ssm:GetDocument","ssm:GetCommandInvocation","ssm:StartSession","ssm:SendCommand",
+                   "kms:Encrypt","kms:ReEncrypt*","kms:GenerateDataKey*","kms:GenerateMac","kms:VerifyMac","kms:Sign","kms:Verify","kms:DeriveSharedSecret","kms:CreateGrant","kms:GenerateRandom",
+                   "ec2:GetPasswordData","ec2:GetConsoleOutput","ec2:GetConsoleScreenshot","ec2-instance-connect:*","sso:GetRoleCredentials","sso-oauth:*","connect:GetFederationToken",
+                   "airflow:CreateWebLoginToken","airflow:CreateCliToken","redshift:GetClusterCredentials","redshift:GetClusterCredentialsWithIAM","rds-db:connect","glue:GetConnection","glue:GetConnections",
+                   "cognito-identity:GetCredentialsForIdentity","cognito-identity:GetOpenIdToken*"]},
+                 {"Sid":"A2DenyDecryptExceptSbom","Effect":"Deny","Action":"kms:Decrypt","Resource":"*","Condition":{"StringNotLikeIfExists":{"kms:EncryptionContext:aws:s3:arn": !Sub "arn:${AWS::Partition}:s3:::wardensec-advisories-${HubAccountId}-${InstallId}/sbom/*",
+                   "kms:EncryptionContext:aws:logs:arn": !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger/${InstallId}"}}},
+                 {"Sid":"A3DenyLedgerContextOutsideLogs","Effect":"Deny","Action":"kms:Decrypt","Resource":"*","Condition":{"StringLike":{"kms:EncryptionContext:aws:logs:arn": !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger/${InstallId}"},
+                   "StringNotEqualsIfExists":{"kms:ViaService": !Sub "logs.${HubRegion}.amazonaws.com"}}},
+                 {"Sid":"CDenyLogReadsOutsideAuditGroups","Effect":"Deny","Action":["logs:GetLogEvents","logs:FilterLogEvents","logs:StartQuery","logs:GetQueryResults","logs:GetLogRecord","logs:StartLiveTail","logs:Unmask"],
+                  "NotResource":[!Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/eks/*/cluster:*", !Sub "arn:${AWS::Partition}:logs:*:*:log-group:${TrailLogGroupName}:*", !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger/${InstallId}:*", !Sub "arn:${AWS::Partition}:logs:${HubRegion}:${HubAccountId}:log-group:/wardensec/ledger-defend:*"]},
+                 {"Sid":"DDenyAssumeElsewhere","Effect":"Deny","Action":["sts:AssumeRole","sts:AssumeRoleWithSAML","sts:AssumeRoleWithWebIdentity","sts:AssumeRoot","sts:GetFederationToken","sts:GetSessionToken"],
+                  "NotResource":[!Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Model-*"]},
+                 {"Sid":"EDenyIamAndOrgMutation","Effect":"Deny","Resource":"*","Action":["iam:Add*","iam:Attach*","iam:Create*","iam:Deactivate*","iam:Delete*","iam:Detach*","iam:Enable*","iam:Put*",
+                   "iam:Remove*","iam:Reset*","iam:Set*","iam:Tag*","iam:Untag*","iam:Update*","iam:Upload*","iam:PassRole","iam:ChangePassword","organizations:UpdatePolicy","organizations:AttachPolicy",
+                   "organizations:DetachPolicy","organizations:EnablePolicyType","organizations:DisablePolicyType","organizations:PutResourcePolicy","organizations:DeleteResourcePolicy","organizations:Create*",
+                   "organizations:Delete*","organizations:Leave*","organizations:Move*","organizations:Invite*","eks:CreateAccessEntry","eks:UpdateAccessEntry","eks:AssociateAccessPolicy",
+                   "eks:CreatePodIdentityAssociation","eks:UpdatePodIdentityAssociation"]},
+                 {"Sid":"FDenyStateLedgerAndDetectionTamper","Effect":"Deny","Resource":"*","Action":["s3:DeleteObject*","s3:PutObjectRetention","s3:PutObjectLegalHold","s3:BypassGovernanceRetention",
+                   "s3:PutBucketObjectLockConfiguration","s3:PutLifecycleConfiguration","s3:PutBucketPolicy","s3:DeleteBucketPolicy","s3:PutBucketVersioning","s3:DeleteBucket*",
+                   "logs:DeleteLogGroup","logs:DeleteLogStream","logs:PutRetentionPolicy","logs:DeleteRetentionPolicy","logs:PutSubscriptionFilter","logs:DeleteSubscriptionFilter","logs:PutMetricFilter","logs:DeleteMetricFilter",
+                   "cloudtrail:StopLogging","cloudtrail:DeleteTrail","cloudtrail:UpdateTrail","cloudtrail:PutEventSelectors",
+                   "guardduty:DeleteDetector","guardduty:UpdateDetector","guardduty:UpdateDetectorFeatures","guardduty:CreateFilter","guardduty:UpdateFilter","guardduty:DeleteFilter","guardduty:CreateIPSet",
+                   "guardduty:UpdateIPSet","guardduty:DeleteIPSet","guardduty:DeleteThreatIntelSet","guardduty:DeletePublishingDestination","guardduty:ArchiveFindings","guardduty:DisassociateFromAdministratorAccount",
+                   "cloudwatch:DeleteAlarms","cloudwatch:DisableAlarmActions","events:DeleteRule","events:DisableRule","events:RemoveTargets"]},
+                 {"Sid":"GDenyOffEstateUse","Effect":"Deny","Action":"*","Resource":"*",
+                  "Condition":{"StringNotEqualsIfExists":{"aws:SourceVpce": !Ref VpceIds},"NotIpAddressIfExists":{"aws:SourceIp": !Ref NatEgressCidrs},"BoolIfExists":{"aws:ViaAWSService":"false"}}}]}
+
+          DenyDataPlane:
+            Type: AWS::IAM::ManagedPolicy
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              ManagedPolicyName: "Wardensec-Deny-DataPlane"
+              Description: Denies S3 object reads except Warden state, data-plane and code reads, content reads no check uses, API key values, and the reads no collector uses yet
+              PolicyDocument:
+                {"Version":"2012-10-17","Statement":[
+                 {"Sid":"B1DenyS3Data","Effect":"Deny","Action":["s3:GetObject*","s3:ListBucket","s3:ListBucketVersions","s3:ListBucketMultipartUploads","s3:GetObjectAcl","s3:GetObjectTagging",
+                   "s3:GetObjectVersionAcl","s3:GetObjectAttributes","s3-object-lambda:*","s3vectors:GetVectors","s3vectors:ListVectors"],
+                  "NotResource":[!Sub "arn:${AWS::Partition}:s3:::${StateBucketName}", !Sub "arn:${AWS::Partition}:s3:::${StateBucketName}/wardensec/*",
+                   !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${HubAccountId}-${InstallId}-g*", !Sub "arn:${AWS::Partition}:s3:::wardensec-advisories-${HubAccountId}-${InstallId}", !Sub "arn:${AWS::Partition}:s3:::wardensec-advisories-${HubAccountId}-${InstallId}/*"]},
+                 {"Sid":"B2DenyDataPlaneCodeAndUnconsumedContent","Effect":"Deny","Resource":"*","Action":["dynamodb:GetItem","dynamodb:BatchGetItem","dynamodb:Scan","dynamodb:Query","dynamodb:PartiQLSelect",
+                   "dynamodb:GetRecords","dynamodb:ExportTableToPointInTime","kinesis:GetRecords","kinesis:GetShardIterator","kinesis:SubscribeToShard","kafka-cluster:Connect","kafka-cluster:ReadData",
+                   "lambda:GetFunction","lambda:GetLayerVersion","lambda:GetLayerVersionByArn","lambda:InvokeFunction","lambda:InvokeFunctionUrl","lambda:InvokeAsync","rds:DownloadDBLogFilePortion","rds:DownloadCompleteDBLogFile",
+                   "rds-data:*","redshift-data:*","ecr:GetAuthorizationToken","ecr:BatchGetImage","ecr:GetDownloadUrlForLayer","ecr:BatchCheckLayerAvailability","ecr-public:GetAuthorizationToken","ecr-public:BatchGetImage",
+                   "ecr-public:GetDownloadUrlForLayer","es:ESHttp*","aoss:APIAccessAll","elasticfilesystem:ClientMount","elasticfilesystem:ClientRootAccess","codecommit:GitPull","codecommit:GetFile","codecommit:GetFolder",
+                   "codecommit:GetBlob","codecommit:GetCommit","codeartifact:ReadFromRepository","codeartifact:GetPackageVersionAsset","cognito-idp:ListUsers","cognito-idp:ListUsersInGroup","cognito-idp:AdminGetUser",
+                   "cognito-idp:GetUser","cognito-idp:AdminListGroupsForUser","cognito-idp:AdminListUserAuthEvents","cognito-idp:DescribeIdentityProvider","athena:GetQueryResultsStream",
+                   "bedrock:InvokeModel*","bedrock:Converse*","bedrock:Retrieve*","bedrock:GetKnowledgeBaseDocuments","xray:GetTraceSummaries","xray:BatchGetTraces","xray:GetTraceGraph",
+                   "security-ir:GetCaseAttachmentDownloadUrl","datapipeline:EvaluateExpression","datapipeline:GetPipelineDefinition","cleanrooms:PreviewPrivacyImpact","sagemaker:CreatePresigned*","sagemaker:InvokeEndpoint*",
+                   "workspaces-web:*","iam:SimulateCustomPolicy","cloudshell:*","cloudformation:GetTemplate*",
+                   "ecs:DescribeTaskDefinition","batch:DescribeJobDefinitions","apprunner:DescribeService","elasticbeanstalk:DescribeConfigurationSettings","config:SelectResourceConfig","config:SelectAggregateResourceConfig",
+                   "config:GetResourceConfigHistory","config:BatchGetResourceConfig","config:BatchGetAggregateResourceConfig","identitystore:*","states:DescribeStateMachine","glue:GetJob*","airflow:GetEnvironment",
+                   "autoscaling:DescribeLaunchConfigurations","codepipeline:GetPipeline","ssm:ListCommandInvocations","ssm:ListInventoryEntries","inspector2:GetCodeSnippet","inspector2:CreateSbomExport","inspector2:GetSbomExport","inspector2:GetCisScanReport","es:DescribeDomainConfig"]},
+                 {"Sid":"B4DenyApiGatewayKeyValues","Effect":"Deny","Action":"apigateway:GET","Resource": !Sub "arn:${AWS::Partition}:apigateway:*::/apikeys*"},
+                 {"Sid":"B4bDenyApiGatewayBeyondDefinitions","Effect":"Deny","Action":"apigateway:GET","NotResource":[!Sub "arn:${AWS::Partition}:apigateway:*::/restapis", !Sub "arn:${AWS::Partition}:apigateway:*::/restapis/*", !Sub "arn:${AWS::Partition}:apigateway:*::/apis", !Sub "arn:${AWS::Partition}:apigateway:*::/apis/*", !Sub "arn:${AWS::Partition}:apigateway:*::/domainnames", !Sub "arn:${AWS::Partition}:apigateway:*::/domainnames/*/basepathmappings", !Sub "arn:${AWS::Partition}:apigateway:*::/domainnames/*/apimappings"]},
+                 {"Sid":"B4cDenyApiGatewayExports","Effect":"Deny","Action":"apigateway:GET","Resource":[!Sub "arn:${AWS::Partition}:apigateway:*::/restapis/*/stages/*/exports/*", !Sub "arn:${AWS::Partition}:apigateway:*::/restapis/*/stages/*/sdks/*", !Sub "arn:${AWS::Partition}:apigateway:*::/apis/*/exports/*"]},
+                 {"Sid":"B5DenyQueueReadsExceptLane","Effect":"Deny","Action":"sqs:ReceiveMessage","NotResource":[!Sub "arn:${AWS::Partition}:sqs:${HubRegion}:${HubAccountId}:wardensec-lane", !Sub "arn:${AWS::Partition}:sqs:${HubRegion}:${HubAccountId}:wardensec-lane-priority"]},
+                 {"Sid":"B6DenyStackReadsExceptHub","Effect":"Deny","Action":"cloudformation:DescribeStacks","NotResource": !Sub "arn:${AWS::Partition}:cloudformation:${HubRegion}:${HubAccountId}:stack/wardensec-hub/*"},
+                 {"Sid":"B3PhaseGateRemovedByTheCollectorPR","Effect":"Deny","Resource":"*","Action":["lambda:GetFunctionConfiguration","ec2:DescribeInstanceAttribute","ec2:DescribeLaunchTemplateVersions"]}]}
+
+          # Read role (logical id and name kept from the spoke so existing stacks import the live role): aws:PrincipalTag on the caller's transitive Pod Identity tags; VALIDATE-01 gates every spoke.
+          # ChecksAssume: the hub's checks function may assume it too, to describe a cluster for a
+          # Check button; the principal is the hub account with the role in a condition, so the trust holds before that role
+          # exists. This role exists only outside the hub account (ReadRoleHere) and holds reads only; the hub account's own
+          # spoke role (wardensec-hub.yaml HubSpoke) carries the scanner's writes and does not trust the checks function.
+          SpokeRole:
+            Type: AWS::IAM::Role
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              RoleName: !Ref SpokeRoleName
+              Description: "Warden spoke role: the hub role reads this account through it, and the hub account's Wardensec-Checks role may also assume it to describe a cluster"
+              MaxSessionDuration: 3600
+              PermissionsBoundary: !If [InHubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary", !Ref Boundary]
+              ManagedPolicyArns:
+                - !Sub "arn:${AWS::Partition}:iam::aws:policy/SecurityAudit"
+                - !Sub "arn:${AWS::Partition}:iam::aws:policy/job-function/ViewOnlyAccess"
+                - !If [InHubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-ReadExtras", !Ref ReadExtras]
+                - !If [InHubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deny-Secrets", !Ref DenySecrets]
+                - !If [InHubAccount, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deny-DataPlane", !Ref DenyDataPlane]
+              AssumeRolePolicyDocument:
+                {"Version":"2012-10-17","Statement":[
+                 !If [HubOnEcs, {"Sid":"HubAssume","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"},"Action":"sts:AssumeRole","Condition":{"StringLike":{"sts:RoleSessionName":"wardensec-*"}}},
+                  {"Sid":"HubAssume","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"},"Action":"sts:AssumeRole",
+                   "Condition":{"StringEquals":{"aws:PrincipalTag/eks-cluster-arn": !Sub "arn:${AWS::Partition}:eks:${HubRegion}:${HubAccountId}:cluster/${HubClusterName}","aws:PrincipalTag/kubernetes-namespace":"wardensec","aws:PrincipalTag/kubernetes-service-account":"wardensec"},"StringLike":{"sts:RoleSessionName":"wardensec-*"}}}],
+                 !If [HubOnEcs, !Ref "AWS::NoValue",
+                  {"Sid":"HubTags","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"},"Action":"sts:TagSession","Condition":{"StringEquals":{"aws:PrincipalTag/eks-cluster-arn": !Sub "arn:${AWS::Partition}:eks:${HubRegion}:${HubAccountId}:cluster/${HubClusterName}","aws:PrincipalTag/kubernetes-namespace":"wardensec","aws:PrincipalTag/kubernetes-service-account":"wardensec"}}}],
+                 !If [HubOnEcs, {"Sid":"HubSourceIdentity","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"},"Action":"sts:SetSourceIdentity","Condition":{"StringLike":{"sts:SourceIdentity":"wardensec-run-*"}}},
+                  {"Sid":"HubSourceIdentity","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"},"Action":"sts:SetSourceIdentity",
+                   "Condition":{"StringEquals":{"aws:PrincipalTag/eks-cluster-arn": !Sub "arn:${AWS::Partition}:eks:${HubRegion}:${HubAccountId}:cluster/${HubClusterName}","aws:PrincipalTag/kubernetes-namespace":"wardensec","aws:PrincipalTag/kubernetes-service-account":"wardensec"},"StringLike":{"sts:SourceIdentity":"wardensec-run-*"}}}],
+                 !If [InHubAccount, !Ref "AWS::NoValue", {"Sid":"ChecksAssume","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:root"},"Action":"sts:AssumeRole",
+                  "Condition":{"ArnEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Checks"},"StringLike":{"sts:RoleSessionName":"wardensec-check-*"}}}]]}
+              Tags:
+                - {Key: product, Value: wardensec}
+                - {Key: managed-by, Value: !Ref ManagedBy}
+
+          # ---- the forward path ---------------------------------------------------------------------------------------------
+          # The forward role is IAM, so it lives in the global region; in the hub account the hub stack makes it. EventBridge
+          # alone may use it, for this account's own rules alone, and it may put events on the hub bus and nowhere else. Its
+          # boundary is the same one statement, under the named boundary the organisation guard admits.
+          TrailForwardBoundary:
+            Type: AWS::IAM::ManagedPolicy
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              ManagedPolicyName: "Wardensec-Boundary-Forwarder"
+              Description: The forward role's ceiling; PutEvents on the hub's trail bus and nothing else
+              PolicyDocument:
+                {"Version":"2012-10-17","Statement":[{"Sid":"HubBusOnly","Effect":"Allow","Action":"events:PutEvents","Resource": !Sub "arn:${AWS::Partition}:events:${HubRegion}:${HubAccountId}:event-bus/wardensec-trail"}]}
+
+          TrailForwardRole:
+            Type: AWS::IAM::Role
+            Condition: ReadRoleHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              RoleName: "Wardensec-Trail-Forward"
+              Description: Warden forwarder; EventBridge puts this account's events on the hub trail bus
+              MaxSessionDuration: 3600
+              PermissionsBoundary: !Ref TrailForwardBoundary
+              AssumeRolePolicyDocument:
+                {"Version":"2012-10-17","Statement":[{"Sid":"ThisAccountsRulesOnly","Effect":"Allow","Principal":{"Service":"events.amazonaws.com"},"Action":"sts:AssumeRole",
+                  "Condition":{"StringEquals":{"aws:SourceAccount": !Ref "AWS::AccountId"},"ArnLike":{"aws:SourceArn": [
+                    !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail",
+                    !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail-integrity",
+                    !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail-ecr",
+                    !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail-recon"]}}}]}
+              Policies:
+                - PolicyName: PutOnHubBus
+                  PolicyDocument:
+                    {"Version":"2012-10-17","Statement":[{"Sid":"HubBusOnly","Effect":"Allow","Action":"events:PutEvents","Resource": !Sub "arn:${AWS::Partition}:events:${HubRegion}:${HubAccountId}:event-bus/wardensec-trail"}]}
+              Tags:
+                - {Key: product, Value: wardensec}
+                - {Key: managed-by, Value: !Ref ManagedBy}
+
+          # Every region. Only AWS emits an `aws.` source; write events by default, minus the closed noise list no rule
+          # reads (src/lane/noise.ts NOISE_NAMES; src/lane/noise.test.ts holds this list to it). A console sign-in carries
+          # no readOnly field, so "absent" is admitted beside false.
+          TrailForwarder:
+            Type: AWS::Events::Rule
+            Condition: ForwarderHere
+            Properties:
+              Name: "wardensec-trail"
+              Description: Forwards this account's CloudTrail write events to the Warden hub trail bus
+              State: ENABLED
+              EventPattern:
+                {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail","AWS Console Sign In via CloudTrail"],
+                 "detail":{"readOnly":[false,{"exists":false}],"eventName":[{"anything-but":["CreateLogStream","DeliverConfigSnapshot","PutComplianceItems","PutEvaluations","PutInventory","RetireGrant","UpdateInstanceAssociationStatus","UpdateInstanceInformation"]}]}}
+              Targets:
+                - Id: hub
+                  Arn: !Sub "arn:${AWS::Partition}:events:${HubRegion}:${HubAccountId}:event-bus/wardensec-trail"
+                  RoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Trail-Forward"
+
+          # Every region: ECR pushes and deletes, so the scanner's tick reads only the digests
+          # pushed since the last drain and the daily sweep reconciles. Only ECR emits aws.ecr; a failed push changes nothing
+          # there is to read. The name keeps it under the wardensec-trail* rules the integrity rule and the guard protect.
+          TrailForwarderEcr:
+            Type: AWS::Events::Rule
+            Condition: ForwarderHere
+            Properties:
+              Name: "wardensec-trail-ecr"
+              Description: Forwards this account's ECR image pushes and deletes to the Warden hub trail bus
+              State: ENABLED
+              EventPattern:
+                {"source":["aws.ecr"],"detail-type":["ECR Image Action"],"detail":{"action-type":["PUSH","DELETE"],"result":["SUCCESS"]}}
+              Targets:
+                - Id: hub
+                  Arn: !Sub "arn:${AWS::Partition}:events:${HubRegion}:${HubAccountId}:event-bus/wardensec-trail"
+                  RoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Trail-Forward"
+
+          # Every region: edits of Warden's own rules and trail stops, attempts included, so that editing or
+          # disabling the forwarder is reported by this rule and editing this rule by the forwarder. With an organisation the
+          # guard policy denies these verbs on wardensec-trail* to everyone but the deploy roles.
+          TrailIntegrity:
+            Type: AWS::Events::Rule
+            Condition: ForwarderHere
+            Properties:
+              Name: "wardensec-trail-integrity"
+              Description: Forwards edits of Warden's rules and CloudTrail stops to the Warden hub trail bus
+              State: ENABLED
+              EventPattern:
+                {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],
+                 "$or":[{"detail":{"eventSource":["events.amazonaws.com"],"eventName":["PutRule","DeleteRule","DisableRule"],"requestParameters":{"name":[{"prefix":"wardensec-"}]}}},
+                        {"detail":{"eventSource":["events.amazonaws.com"],"eventName":["PutTargets","RemoveTargets"],"requestParameters":{"rule":[{"prefix":"wardensec-"}]}}},
+                        {"detail":{"eventSource":["cloudtrail.amazonaws.com"],"eventName":["StopLogging","DeleteTrail","UpdateTrail","PutEventSelectors"]}}]}
+              Targets:
+                - Id: hub
+                  Arn: !Sub "arn:${AWS::Partition}:events:${HubRegion}:${HubAccountId}:event-bus/wardensec-trail"
+                  RoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Trail-Forward"
+
+          # Opt-in (ReconEnabled): the closed list of read calls (src/lane/noise.ts RECON_NAMES). Read events reach a rule
+          # only in the ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS state (V-B2 of the first cloud run).
+          TrailRecon:
+            Type: AWS::Events::Rule
+            Condition: ReconMemberHere
+            Properties:
+              Name: "wardensec-trail-recon"
+              Description: Forwards ten named read calls to the Warden hub trail bus
+              State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS
+              EventPattern:
+                {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],"detail":{"readOnly":[true],"eventCategory":["Management"]},"$or":[{"source":["aws.iam"],"detail":{"eventSource":["iam.amazonaws.com"],"eventName":["GetAccountAuthorizationDetails","ListUsers","ListRoles","ListAccessKeys","ListAttachedUserPolicies","ListAttachedRolePolicies","SimulatePrincipalPolicy"]}},{"source":["aws.s3"],"detail":{"eventSource":["s3.amazonaws.com"],"eventName":["ListBuckets"]}},{"source":["aws.secretsmanager"],"detail":{"eventSource":["secretsmanager.amazonaws.com"],"eventName":["ListSecrets"]}},{"source":["aws.sts"],"detail":{"eventSource":["sts.amazonaws.com"],"eventName":["GetCallerIdentity"]}}]}
+              Targets:
+                - Id: hub
+                  Arn: !Sub "arn:${AWS::Partition}:events:${HubRegion}:${HubAccountId}:event-bus/wardensec-trail"
+                  RoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Trail-Forward"
+
+          # ---- the SBOM export in the account that administers Inspector -------------------------------------------
+          # Made only here, and only when the export is on: the role the hub's export function assumes to start an export in
+          # the delegated administrator, allowed the same two Inspector calls and nothing else. Its destination is the hub's
+          # bucket and key, which the hub's function names.
+          SbomBoundary:
+            Type: AWS::IAM::ManagedPolicy
+            Condition: SbomAdminHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              ManagedPolicyName: "Wardensec-Boundary-Sbom"
+              Description: The SBOM export role's ceiling (D5-4); two Inspector calls and nothing else
+              PolicyDocument:
+                {"Version":"2012-10-17","Statement":[{"Sid":"Export","Effect":"Allow","Action":"inspector2:CreateSbomExport","Resource":"*","Condition":{"StringEquals":{"inspector2:ExpectedBucketOwner": !Ref HubAccountId,"aws:RequestedRegion": !Ref HubRegion}}},
+                     {"Sid":"ExportStatus","Effect":"Allow","Action":"inspector2:GetSbomExport","Resource":"*"}]}
+
+          SbomRole:
+            Type: AWS::IAM::Role
+            Condition: SbomAdminHere
+            DeletionPolicy: Delete
+            UpdateReplacePolicy: Delete
+            Properties:
+              RoleName: "Wardensec-Sbom-Export"
+              Description: The SBOM export in this account (D5-4); the hub's export function assumes it; two Inspector calls
+              MaxSessionDuration: 3600
+              PermissionsBoundary: !Ref SbomBoundary
+              AssumeRolePolicyDocument:
+                {"Version":"2012-10-17","Statement":[{"Sid":"TheHubsExportFunction","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:root"},"Action":"sts:AssumeRole",
+                  "Condition":{"ArnEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Sbom-Export"}}}]}
+              Policies:
+                - PolicyName: SbomExport
+                  PolicyDocument:
+                    {"Version":"2012-10-17","Statement":[{"Sid":"Export","Effect":"Allow","Action":"inspector2:CreateSbomExport","Resource":"*","Condition":{"StringEquals":{"inspector2:ExpectedBucketOwner": !Ref HubAccountId,"aws:RequestedRegion": !Ref HubRegion}}},
+                     {"Sid":"ExportStatus","Effect":"Allow","Action":"inspector2:GetSbomExport","Resource":"*"}]}
+              Tags:
+                - {Key: product, Value: wardensec}
+                - {Key: managed-by, Value: !Ref ManagedBy}
+
+        Outputs:
+          TrailForwardRoleArn:
+            Condition: ReadRoleHere
+            Value: !GetAtt TrailForwardRole.Arn
+          SpokeRoleArn:
+            Condition: ReadRoleHere
+            Value: !GetAtt SpokeRole.Arn

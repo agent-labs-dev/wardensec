@@ -1,0 +1,76 @@
+# Build-time CEL aliases and validation rules.
+bindings:
+- name: generations
+  expression: >-
+    ["{{ .Values.genesis.releaseSha256 }}"]
+- name: keys
+  expression: "['wardensec.ai/current-generation','wardensec.ai/leaving-generation','wardensec.ai/scanner-generation','wardensec.ai/console-target-arn']"
+- name: before
+  expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+- name: after
+  expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+- name: prefix
+  expression: '{{ .Values.console.loadBalancer.targetGroupArnPrefix | quote }}'
+- name: oldManagers
+  expression: "has(oldObject.metadata.managedFields) ? oldObject.metadata.managedFields : []"
+- name: newManagers
+  expression: "has(object.metadata.managedFields) ? object.metadata.managedFields : []"
+# Field management records change on ordinary writes. Compare ownership of all fields outside the selection
+# in both directions. Ignore timestamps and the annotation map's container marker when a selection key changes.
+- name: owners
+  expression: >-
+    [variables.oldManagers, variables.newManagers].map(entries, entries.map(e, {
+      'manager':dyn(e.manager), 'operation':dyn(e.operation), 'version':dyn(e.apiVersion), 'type':dyn(e.fieldsType),
+      'sub':dyn(has(e.subresource) ? e.subresource : ''),
+      'root':dyn(dyn(e.fieldsV1).filter(k, k != 'f:metadata').map(k, {k:dyn(e.fieldsV1)[k]})),
+      'meta':dyn('f:metadata' in dyn(e.fieldsV1) ?
+        dyn(e.fieldsV1)['f:metadata'].filter(k, k != 'f:annotations').map(k, {k:dyn(e.fieldsV1)['f:metadata'][k]}) : []),
+      'annotations':dyn('f:metadata' in dyn(e.fieldsV1) && 'f:annotations' in dyn(e.fieldsV1)['f:metadata'] ?
+        dyn(e.fieldsV1)['f:metadata']['f:annotations'].filter(k, k != '.' && !variables.keys.exists(a, k == 'f:' + a))
+          .map(k, {k:dyn(e.fieldsV1)['f:metadata']['f:annotations'][k]}) : [])
+    }))
+validations:
+- expression: >-
+    [0,1].all(side, variables.owners[side].all(p, (size(p.root) + size(p.meta) + size(p.annotations) == 0) ||
+      variables.owners[1-side].exists(q, p.manager == q.manager && p.operation == q.operation &&
+        p.sub == q.sub && p.version == q.version && p.type == q.type &&
+        p.root.all(f, f in q.root) && p.meta.all(f, f in q.meta) && p.annotations.all(f, f in q.annotations))))
+  reason: Forbidden
+  message: "Warden must preserve field ownership outside the release selection."
+  messageExpression: >-
+    "Warden must preserve field ownership outside the release selection. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+- expression: >-
+    object.spec == oldObject.spec && object.status == oldObject.status &&
+    object.metadata.labels == oldObject.metadata.labels &&
+    has(object.metadata.generateName) == has(oldObject.metadata.generateName) &&
+    (!has(object.metadata.generateName) || object.metadata.generateName == oldObject.metadata.generateName) &&
+    has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) &&
+    (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) &&
+    has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) &&
+    (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)
+  reason: Forbidden
+  message: "Warden may change only this namespace's approved release selection."
+  messageExpression: >-
+    "Warden may change only this namespace's approved release selection. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+- expression: >-
+    variables.before.all(k, k in variables.keys || (k in variables.after && variables.before[k] == variables.after[k])) &&
+    variables.after.all(k, k in variables.keys || (k in variables.before && variables.before[k] == variables.after[k]))
+  reason: Forbidden
+  message: "Warden must preserve the namespace annotations outside the release selection."
+  messageExpression: >-
+    "Warden must preserve the namespace annotations outside the release selection. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+- expression: >-
+    variables.keys.all(k, k in variables.after) &&
+    variables.after[variables.keys[0]] in variables.generations &&
+    (variables.after[variables.keys[1]] == '' ||
+      (variables.after[variables.keys[1]] in variables.generations && variables.after[variables.keys[1]] != variables.after[variables.keys[0]])) &&
+    (variables.after[variables.keys[2]] == 'closed' || variables.after[variables.keys[2]] == variables.after[variables.keys[0]] ||
+      (variables.after[variables.keys[1]] != '' && variables.after[variables.keys[2]] == variables.after[variables.keys[1]])) &&
+    ((variables.after[variables.keys[3]] == '' && (!(variables.keys[3] in variables.before) || variables.before[variables.keys[3]] == '')) ||
+      (variables.prefix != '' && variables.after[variables.keys[3]].startsWith(variables.prefix) &&
+        variables.after[variables.keys[3]].substring(size(variables.prefix)).matches('^[0-9a-f]{16}$') &&
+        (!(variables.keys[3] in variables.before) || variables.before[variables.keys[3]] == '' || variables.before[variables.keys[3]] == variables.after[variables.keys[3]])))
+  reason: Forbidden
+  message: "Select only the administrator-approved generations and console target."
+  messageExpression: >-
+    "Select only the administrator-approved generations and console target. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."

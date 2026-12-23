@@ -1,0 +1,45 @@
+{
+  "Status": "CREATE_COMPLETE",
+  "ExecutionStatus": "AVAILABLE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "GateRole",
+        "ResourceType": "AWS::IAM::Role",
+        "Replacement": "False",
+        "Scope": ["Tags"],
+        "Details": [
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Tags/1/Value",
+              "BeforeValue": "yes",
+              "AfterValue": "no",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Static",
+            "ChangeSource": "ParameterReference",
+            "CausingEntity": "GateBootstrap"
+          },
+          {
+            "Target": {
+              "Attribute": "Tags",
+              "RequiresRecreation": "Never",
+              "Path": "/Properties/Tags/1/Value",
+              "BeforeValue": "yes",
+              "AfterValue": "no",
+              "AttributeChangeType": "Modify"
+            },
+            "Evaluation": "Dynamic",
+            "ChangeSource": "DirectModification"
+          }
+        ],
+        "BeforeContext": "{\"Properties\":{\"ManagedPolicyArns\":[\"arn:aws:iam::111122223333:policy/Wardensec-Gate-RegionalAudit\",\"arn:aws:iam::111122223333:policy/Wardensec-Gate-Measure\"],\"RoleName\":\"Wardensec-Gate\",\"Policies\":\"(Truncated-Signature):31bb8a06d0c12028d03c3b5dcb0b74d68829be0a1fa82c7313f94c09624f8a97\",\"AssumeRolePolicyDocument\":{\"Version\":\"2012-10-17\",\"Statement\":[{\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"111122223333\"}},\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}]},\"Tags\":[{\"Value\":\"wardensec\",\"Key\":\"product\"},{\"Value\":\"yes\",\"Key\":\"wardensec:gate-bootstrap\"}],\"PermissionsBoundary\":\"arn:aws:iam::111122223333:policy/Wardensec-Boundary-Gate\"}}",
+        "AfterContext": "{\"Properties\":{\"ManagedPolicyArns\":[\"arn:aws:iam::111122223333:policy/Wardensec-Gate-RegionalAudit\",\"arn:aws:iam::111122223333:policy/Wardensec-Gate-Measure\"],\"RoleName\":\"Wardensec-Gate\",\"Policies\":\"(Truncated-Signature):31bb8a06d0c12028d03c3b5dcb0b74d68829be0a1fa82c7313f94c09624f8a97\",\"AssumeRolePolicyDocument\":{\"Version\":\"2012-10-17\",\"Statement\":[{\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"111122223333\"}},\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}]},\"Tags\":[{\"Value\":\"wardensec\",\"Key\":\"product\"},{\"Value\":\"no\",\"Key\":\"wardensec:gate-bootstrap\"}],\"PermissionsBoundary\":\"arn:aws:iam::111122223333:policy/Wardensec-Boundary-Gate\"}}"
+      }
+    }
+  ]
+}

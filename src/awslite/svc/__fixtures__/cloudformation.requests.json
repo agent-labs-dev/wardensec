@@ -1,0 +1,142 @@
+{
+  "DescribeStacks for one stack": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeStacks&Version=2010-05-15&StackName=wardensec-witness",
+    "extra": {}
+  },
+  "DescribeStacks, every stack, second page": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeStacks&Version=2010-05-15&NextToken=n%2F2%2B%3D",
+    "extra": {}
+  },
+  "GetTemplate": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetTemplate&Version=2010-05-15&StackName=wardensec-witness",
+    "extra": {}
+  },
+  "GetTemplate of a change set, processed": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetTemplate&Version=2010-05-15&StackName=arn%3Aaws%3Acloudformation%3Aeu-west-1%3A111122223333%3Astack%2Fwardensec-witness%2F2f1c5a80-0000-4000-8000-000000000001&ChangeSetName=wd-change-0007&TemplateStage=Processed",
+    "extra": {}
+  },
+  "GetTemplate of a change set by its ARN alone": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetTemplate&Version=2010-05-15&ChangeSetName=arn%3Aaws%3Acloudformation%3Aeu-west-1%3A111122223333%3AchangeSet%2Fwd-gate-0123456789abcdef-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%2F0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0&TemplateStage=Original",
+    "extra": {}
+  },
+  "CreateChangeSet": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=CreateChangeSet&Version=2010-05-15&StackName=wardensec-hub&TemplateURL=https%3A%2F%2Ftemplates.example.invalid%2Fgate%2F0123456789abcdef%2Fwardensec-hub.yaml%3FversionId%3Dv1&Parameters.member.1.ParameterKey=ProxiedRegions&Parameters.member.1.ParameterValue=eu-west-1%2Ceu-central-1&Parameters.member.2.ParameterKey=OwnerEmail&Parameters.member.2.ParameterValue=&Capabilities.member.1=CAPABILITY_NAMED_IAM&Capabilities.member.2=CAPABILITY_AUTO_EXPAND&Tags.member.1.Key=wardensec%3Ainstall&Tags.member.1.Value=abcdefgh&Tags.member.2.Key=wardensec%3Arelease&Tags.member.2.Value=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee&ChangeSetName=wd-gate-0123456789abcdef-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&ClientToken=wd-gate-0123456789abcdef-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&Description=wardensec%20installation%20plan&ChangeSetType=CREATE&IncludeNestedStacks=false",
+    "extra": {}
+  },
+  "DescribeChangeSet, second page": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeChangeSet&Version=2010-05-15&ChangeSetName=arn%3Aaws%3Acloudformation%3Aeu-west-1%3A111122223333%3AchangeSet%2Fwd-gate-0123456789abcdef-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%2F0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0&NextToken=p%2F2%2B%3D&IncludePropertyValues=true",
+    "extra": {}
+  },
+  "ExecuteChangeSet": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ExecuteChangeSet&Version=2010-05-15&ChangeSetName=arn%3Aaws%3Acloudformation%3Aeu-west-1%3A111122223333%3AchangeSet%2Fwd-gate-0123456789abcdef-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%2F0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0&ClientRequestToken=wardensec-0123456789abcdef",
+    "extra": {}
+  },
+  "DeleteChangeSet": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DeleteChangeSet&Version=2010-05-15&ChangeSetName=arn%3Aaws%3Acloudformation%3Aeu-west-1%3A111122223333%3AchangeSet%2Fwd-gate-0123456789abcdef-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%2F0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+    "extra": {}
+  },
+  "DescribeStackEvents, first page": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeStackEvents&Version=2010-05-15&StackName=wardensec-witness",
+    "extra": {}
+  },
+  "ContinueUpdateRollback": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=ContinueUpdateRollback&Version=2010-05-15&StackName=wardensec-witness&ClientRequestToken=wardensec-0123456789abcdef",
+    "extra": {}
+  },
+  "GetStackPolicy": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetStackPolicy&Version=2010-05-15&StackName=wardensec-witness",
+    "extra": {}
+  },
+  "SetStackPolicy, the permissive one": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=SetStackPolicy&Version=2010-05-15&StackName=wardensec-witness&StackPolicyBody=%7B%22Statement%22%3A%5B%7B%22Effect%22%3A%22Allow%22%2C%22Action%22%3A%22Update%3A%2A%22%2C%22Principal%22%3A%22%2A%22%2C%22Resource%22%3A%22%2A%22%7D%5D%7D",
+    "extra": {}
+  },
+  "DescribeStackResources for one logical resource": {
+    "method": "POST",
+    "host": "cloudformation.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=DescribeStackResources&Version=2010-05-15&StackName=wardensec-hub&LogicalResourceId=EndpointSecurityGroup",
+    "extra": {}
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "input": {
+    "ceremony": {
+      "credential_id": "SpnSpsh48-trHTrBKoeKQS_XNtyHMaJ3rJJA271CTIg",
+      "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiYVBHUEt0aTZqNm43MmlLcGY5a3hoQzM0OUxfU0JwQnhEd0dHbmVxa2pWVSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QifQ",
+      "attestation_object": "o2NmbXRoZmlkby11MmZnYXR0U3RtdKJjc2lnWEd9m0bc5JSShVoIBi2pR3KDljRAkSsAXWS5hIOzBtJ_fIWna7vqn_qw3qpDrFyXtZoJzGqA-g0lZ1T43BFB5ihnJRPuw0DaeWN4NWOBWQIPMIICCzCCAbGgAwIBAgIBCjAKBggqhkjOPQQDAjBIMQswCQYDVQQGEwJYWDEUMBIGA1UECgwLV2FyZGVuIFRlc3QxIzAhBgNVBAMMGldhcmRlbiBUZXN0IEludGVybWVkaWF0ZSBBMB4XDTI1MDEwMTAwMDAwMFoXDTMwMDEwMTAwMDAwMFowYTELMAkGA1UEBhMCWFgxFDASBgNVBAoMC1dhcmRlbiBUZXN0MSIwIAYDVQQLDBlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMRgwFgYDVQQDDA9XYXJkZW4gVGVzdCBLZXkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASBVeMbRPzM-zDKGzEkYYkSSKaa890Wa3w2B7_UFJfZ44KfcemI-cd2DZ_QIatyhM1gQ_46JWBPydsUYy4ngJOso3MwcTAMBgNVHRMBAf8EAjAAMCEGCysGAQQBguUcAQEEBBIEEPHQwN4AAEAAgAAAAAAAAAowHQYDVR0OBBYEFEOADWGbxemEWja3I2uTL_gFCzF8MB8GA1UdIwQYMBaAFPodYIiOl6e0dZrn6UTqPnK6NfZ5MAoGCCqGSM49BAMCA0gAMEUCIDWTqOAirjKtY-8fryUqaAfshX3fHAicQ1DQPDTiA-p9AiEAxotxiWzaK-tIwCRC4fchnSko5_Gain2XSMCJms_Q67loYXV0aERhdGFYpK4m5XXuTA85mZls1f62s4EtrCcjH-Nq5Dqhj3_HHhlXRQAAAAAAAAAAAAAAAAAAAAAAAAAAACBKmdKmyHjz62sdOsEqh4pBL9c23IcxoneskkDbvUJMiKUBAgMmIAEhWCBPHJ_XRJxQmEfWtru90zG6zCvCrfcSSLuf7rmd1kJq9CJYIDxVc5K6miXyPgUNbZlRGHALjAlnh7kkXZIgdhQgMXpv"
+    },
+    "challenge": "aPGPKti6j6n72iKpf9kxhC349L_SBpBxDwGGneqkjVU",
+    "claim": {
+      "credential_id": "SpnSpsh48-trHTrBKoeKQS_XNtyHMaJ3rJJA271CTIg",
+      "alg": -7,
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETxyf10ScUJhH1ra7vdMxuswrwq33Eki7n-65ndZCavQ8VXOSupol8j4FDW2ZURhwC4wJZ4e5JF2SIHYUIDF6bw",
+      "aaguid": "00000000-0000-0000-0000-000000000000"
+    },
+    "last_modified_ms": 1791201600000,
+    "party": {
+      "rp_id": "sign.wd.example.test",
+      "origin": "https://sign.wd.example.test"
+    },
+    "models": [],
+    "restricted_aaguids": []
+  },
+  "expect": {
+    "key_class": "device_bound",
+    "attestation": "format_not_read"
+  }
+}

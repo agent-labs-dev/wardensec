@@ -1,0 +1,28 @@
+{
+  "name": "license: a new act with no license",
+  "idea": "An install whose license lapsed or was never issued must not gain write power.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "license": "unlicensed"
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 1,
+    "why": "unlicensed"
+  }
+}

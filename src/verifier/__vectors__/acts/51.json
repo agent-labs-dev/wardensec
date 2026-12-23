@@ -1,0 +1,31 @@
+{
+  "name": "quorum: a solo one-off act waits its hold",
+  "idea": "With one keeper, the act and the keeper's own confirmation start the 15-minute hold, during which a cancel stops it (X-19, AM 4.2).",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "a",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "held"
+  }
+}

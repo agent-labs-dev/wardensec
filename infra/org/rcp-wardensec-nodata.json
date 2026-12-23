@@ -1,0 +1,112 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WardensecNeverReadsData",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:BatchGetSecretValue",
+        "kms:Sign",
+        "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:GenerateDataKeyPair",
+        "kms:GenerateDataKeyPairWithoutPlaintext",
+        "sqs:ReceiveMessage"
+      ],
+      "NotResource": [
+        "arn:<P>:s3:::<STATE_BUCKET>/wardensec/*",
+        "arn:<P>:s3:::wardensec-release-<HUB_ACCT>-<INSTALL_ID>/gate/runtime/*",
+        "arn:<P>:sqs:*:*:wardensec-lane*",
+        "arn:<P>:s3:::wardensec-advisories-*",
+        "arn:<P>:s3:::wardensec-authority-<HUB_ACCT>-<INSTALL_ID>-g*/*",
+        "arn:<P>:s3:::wardensec-athena-<HUB_ACCT>-*-<INSTALL_ID>*/*",
+        "arn:<P>:s3:::<FLOWLOG_BUCKET>/*"
+      ],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": ["arn:<P>:iam::*:role/Wardensec-Hub-ReadOnly*", "arn:<P>:iam::*:role/<spoke_role_name>"]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyTheScannerReadsFlowLogs",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": ["arn:<P>:s3:::wardensec-athena-<HUB_ACCT>-*-<INSTALL_ID>*/*", "arn:<P>:s3:::<FLOWLOG_BUCKET>/*"],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": ["arn:<P>:iam::*:role/Wardensec-Hub-ReadOnly*", "arn:<P>:iam::*:role/<spoke_role_name>"]
+        },
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Hub-ReadOnly"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyAthenaReadsFlowLogs",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": ["arn:<P>:s3:::wardensec-athena-<HUB_ACCT>-*-<INSTALL_ID>*/*", "arn:<P>:s3:::<FLOWLOG_BUCKET>/*"],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": ["arn:<P>:iam::*:role/Wardensec-Hub-ReadOnly*", "arn:<P>:iam::*:role/<spoke_role_name>"]
+        },
+        "StringNotEqualsIfExists": {
+          "aws:CalledViaFirst": "athena.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "WardensecDecryptsOnlyTheSbomExport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": ["arn:<P>:iam::*:role/Wardensec-Hub-ReadOnly*", "arn:<P>:iam::*:role/<spoke_role_name>"]
+        },
+        "StringNotLikeIfExists": {
+          "kms:EncryptionContext:aws:s3:arn": "arn:<P>:s3:::wardensec-advisories-*/sbom/*",
+          "kms:EncryptionContext:aws:logs:arn": "arn:<P>:logs:<REGION>:<HUB_ACCT>:log-group:/wardensec/ledger/<INSTALL_ID>"
+        }
+      }
+    },
+    {
+      "Sid": "WardensecLedgerContextOnlyThroughLogs",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": ["arn:<P>:iam::*:role/Wardensec-Hub-ReadOnly*", "arn:<P>:iam::*:role/<spoke_role_name>"]
+        },
+        "StringLike": {
+          "kms:EncryptionContext:aws:logs:arn": "arn:<P>:logs:<REGION>:<HUB_ACCT>:log-group:/wardensec/ledger/<INSTALL_ID>"
+        },
+        "StringNotEqualsIfExists": {
+          "kms:ViaService": "logs.<REGION>.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "OnlyTheHubBecomesStackSetExec",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sts:AssumeRole*",
+      "Resource": "arn:<P>:iam::*:role/AWSCloudFormationStackSetExecutionRole",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/AWSCloudFormationStackSetAdministrationRole"
+        }
+      }
+    }
+  ]
+}

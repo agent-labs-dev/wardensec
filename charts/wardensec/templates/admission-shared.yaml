@@ -1,0 +1,153 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wardensec-guard-shared
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [rbac.authorization.k8s.io], apiVersions: [v1], operations: [CREATE, UPDATE, DELETE], resources: [clusterroles, clusterrolebindings, roles, rolebindings]}
+    - {apiGroups: [external-secrets.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [externalsecrets]}
+    - {apiGroups: [elbv2.k8s.aws], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [targetgroupbindings]}
+    - {apiGroups: [networking.k8s.io], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [ingresses]}
+    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+    - {apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [pods/status]}
+    - {apiGroups: [batch], apiVersions: [v1], operations: [CREATE], resources: [jobs]}
+  matchConditions:
+  - name: shared-resources
+    expression: >-
+      (!has(request.namespace) || request.namespace != 'wardensec') &&
+      (request.resource.resource in ['clusterroles', 'clusterrolebindings', 'rolebindings', 'externalsecrets', 'targetgroupbindings'] ||
+       (request.resource.resource == 'pods' &&
+        ((has(object.metadata.labels) && 'wardensec.ai/quarantine' in object.metadata.labels) ||
+         (request.operation == 'UPDATE' && has(oldObject.metadata.labels) && 'wardensec.ai/quarantine' in oldObject.metadata.labels))) ||
+       (has(request.namespace) && request.namespace == 'wardensec-selftest') ||
+       request.userInfo.username == 'system:serviceaccount:wardensec:wardensec-console')
+  # BEGIN inline CEL
+  # Generated from tools/admission. Edit its rules, then run tsx tools/inline-admission.ts --write.
+  validations:
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [request.operation == 'UPDATE' ? dyn(oldObject) : dyn(object)].all(wdPrev,
+      wdObj.kind in ['Pod', 'Job', 'ExternalSecret'] || !((has(request.namespace) && request.namespace == 'wardensec') || (wdObj.kind in ['ClusterRole', 'ClusterRoleBinding'] &&
+       wdObj.metadata.name in ['wardensec-gate', 'wardensec-breakglass', 'wardensec-retire', 'wardensec-installer-read', 'wardensec-reader', 'wardensec-defend'])) || (request.userInfo.username in ['system:serviceaccount:kube-system:service-account-controller','system:serviceaccount:kube-system:root-ca-cert-publisher',
+        'system:serviceaccount:kube-system:generic-garbage-collector','system:serviceaccount:kube-system:namespace-controller']) || (has(request.userInfo.groups) && (request.operation == 'DELETE' ? request.userInfo.groups.exists(g, g in (['wardensec-retire'])) : request.userInfo.groups.exists(g, g in (['wardensec-gate', 'wardensec-breakglass'])))) || (wdObj.kind == 'TargetGroupBinding' && request.operation == 'UPDATE' && request.userInfo.username == ('system:serviceaccount:kube-system:aws-load-balancer-controller') && has(wdObj.spec) && has(wdPrev.spec) && wdObj.spec == wdPrev.spec) || ((request.operation == 'UPDATE' || (request.operation in ['CREATE','DELETE'] && wdObj.metadata.name == 'wardensec-defend')) &&
+       wdObj.kind in ['ClusterRole','ClusterRoleBinding'] &&
+       authorizer.group('admissionregistration.k8s.io').resource('validatingadmissionpolicies').name('wardensec-namespace').check('delete').allowed())))
+    message: "Warden policy wardensec-guard-shared: wardensec objects are created and updated only by groups wardensec-gate and wardensec-breakglass and deleted only by group wardensec-retire, and the load balancer controller changes only a console TargetGroupBinding's metadata. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: wardensec objects are created and updated only by groups wardensec-gate and wardensec-breakglass and deleted only by group wardensec-retire, and the load balancer controller changes only a console TargetGroupBinding's metadata. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + (request.operation == 'DELETE' ? ", who is not in group wardensec-retire required for DELETE. Warden removes its own objects through warden uninstall." : ", who is not in group wardensec-gate or wardensec-breakglass required for " + request.operation + ". Warden changes its own objects through warden upgrade.") + " See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [has(request.namespace) ? request.namespace : ''].all(wdRequestNs,
+      (request.operation == 'DELETE' && !((has(request.namespace) && request.namespace == 'wardensec') || (wdObj.kind in ['ClusterRole', 'ClusterRoleBinding'] &&
+       wdObj.metadata.name in ['wardensec-gate', 'wardensec-breakglass', 'wardensec-retire', 'wardensec-installer-read', 'wardensec-reader', 'wardensec-defend']))) || (wdObj.kind == 'ClusterRoleBinding' && wdObj.metadata.name == 'system:service-account-issuer-discovery' && wdObj.roleRef.kind == 'ClusterRole' && wdObj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && wdObj.roleRef.name == 'system:service-account-issuer-discovery' && size((!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'Group').map(s, s.name))) == 1 && (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'Group').map(s, s.name))[0] == 'system:serviceaccounts' && size(wdObj.subjects) == 1) || !('wardensec:wardensec' in (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'ServiceAccount').map(s, (has(s.namespace) && s.namespace != '' ? s.namespace : wdRequestNs) + ':' + s.name) + wdObj.subjects.filter(s, s.kind == 'User' && s.name.startsWith('system:serviceaccount:')).map(s, s.name.substring(22))) || (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'Group').map(s, s.name)).exists(g, g in ['system:serviceaccounts', 'system:serviceaccounts:wardensec'])) || (wdObj.kind == 'ClusterRoleBinding' && wdObj.roleRef.kind == 'ClusterRole' && wdObj.metadata.name == 'wardensec-reader' && wdObj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && wdObj.roleRef.name == 'wardensec-reader' && size(wdObj.subjects) == 1 && (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'ServiceAccount').map(s, (has(s.namespace) && s.namespace != '' ? s.namespace : wdRequestNs) + ':' + s.name) + wdObj.subjects.filter(s, s.kind == 'User' && s.name.startsWith('system:serviceaccount:')).map(s, s.name.substring(22))) == ['wardensec:wardensec']) || (wdObj.kind == 'RoleBinding' && wdRequestNs == 'wardensec' && wdObj.metadata.name == 'scanner-runs' && wdObj.roleRef.kind == 'Role' && wdObj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && wdObj.roleRef.name == 'scanner-runs' && size(wdObj.subjects) == 1 && wdObj.subjects[0].kind == 'ServiceAccount' && has(wdObj.subjects[0].namespace) && wdObj.subjects[0].namespace == 'wardensec' && wdObj.subjects[0].name == 'wardensec')))
+    message: "Warden policy wardensec-guard-shared: ServiceAccount wardensec/wardensec (directly or through the system:serviceaccounts groups) may be bound only by a ClusterRoleBinding to ClusterRole wardensec-reader, or as the one subject of RoleBinding wardensec/scanner-runs to Role scanner-runs. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: ServiceAccount wardensec/wardensec may be bound only by a ClusterRoleBinding to ClusterRole wardensec-reader or by its scanner-runs RoleBinding. Matched " + (('system:serviceaccounts' in (!has((request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)).subjects) ? [] : (request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)).subjects.filter(s, s.kind == 'Group').map(s, s.name))) ? 'system:serviceaccounts' : (('system:serviceaccounts:wardensec' in (!has((request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)).subjects) ? [] : (request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)).subjects.filter(s, s.kind == 'Group').map(s, s.name))) ? 'system:serviceaccounts:wardensec' : 'wardensec/wardensec')) + ". Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". Scope this binding to the ServiceAccount that needs it. See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [has(request.namespace) ? request.namespace : ''].all(wdRequestNs,
+      wdObj.kind != 'Role' || !(wdRequestNs in ['wardensec', 'wardensec-selftest']) || !wdObj.metadata.name.startsWith('wardensec-')))
+    message: "Warden policy wardensec-guard-shared: no namespaced Role may carry a wardensec- name. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: no namespaced Role may carry a wardensec- name. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      wdObj.kind != 'ClusterRole' || wdObj.metadata.name != 'wardensec-reader' || (!has(wdObj.aggregationRule) && (!has(wdObj.rules) || wdObj.rules.all(r,
+        (!has(r.verbs) || r.verbs.all(v, v in ['get','list'])) &&
+        (!has(r.apiGroups) || !('*' in r.apiGroups)) &&
+        (!has(r.resources) || (!('secrets' in r.resources) && !r.resources.exists(x, x.contains('/')) && !('*' in r.resources)))))))
+    message: "Warden policy wardensec-guard-shared: wardensec-reader must be get/list only, no secrets, no subresources, no resource wildcard, no API-group wildcard, no aggregation. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: wardensec-reader must be get/list only, no secrets, no subresources, no resource wildcard, no API-group wildcard, no aggregation. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [has(request.namespace) ? request.namespace : ''].all(wdRequestNs,
+      wdObj.kind != 'ExternalSecret' || !(has(wdObj.spec) && (
+        (has(wdObj.spec.data) && wdObj.spec.data.exists(d,
+          has(d.remoteRef) && has(d.remoteRef.key) &&
+          (d.remoteRef.key.lowerAscii().startsWith('wardensec/') || d.remoteRef.key.lowerAscii().contains(':secret:wardensec/')))) ||
+        (has(wdObj.spec.dataFrom) && wdObj.spec.dataFrom.exists(d,
+          (has(d.extract) && has(d.extract.key) &&
+           (d.extract.key.lowerAscii().startsWith('wardensec/') || d.extract.key.lowerAscii().contains(':secret:wardensec/'))) ||
+          (has(d.find) && (!has(d.find.path) || d.find.path.startsWith('!') ||
+            !d.find.path.matches('^[a-zA-Z0-9_+=.@/-]+$') ||
+            'wardensec/'.startsWith(d.find.path.lowerAscii()) || d.find.path.lowerAscii().startsWith('wardensec/'))))))) || wdRequestNs == 'wardensec'))
+    message: "Warden policy wardensec-guard-shared: Outside the wardensec namespace, use keys outside wardensec/* and set a literal, non-negated find.path that excludes wardensec/*. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: Outside the wardensec namespace, use keys outside wardensec/* and set a literal, non-negated find.path that excludes wardensec/*. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      request.operation == 'DELETE' || !((has(request.namespace) && request.namespace == 'wardensec') || (wdObj.kind in ['ClusterRole', 'ClusterRoleBinding'] &&
+       wdObj.metadata.name in ['wardensec-gate', 'wardensec-breakglass', 'wardensec-retire', 'wardensec-installer-read', 'wardensec-reader', 'wardensec-defend'])) || !(has(wdObj.subjects) && wdObj.subjects.exists(s, s.kind == 'Group' && s.name == 'system:authenticated')))
+    message: "Warden policy wardensec-guard-shared: Warden bindings may not bind system:authenticated. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: Warden bindings may not bind system:authenticated. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [has(request.namespace) ? request.namespace : ''].all(wdRequestNs,
+      request.operation == 'DELETE' || !((!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'ServiceAccount').map(s, (has(s.namespace) && s.namespace != '' ? s.namespace : wdRequestNs) + ':' + s.name) + wdObj.subjects.filter(s, s.kind == 'User' && s.name.startsWith('system:serviceaccount:')).map(s, s.name.substring(22))).exists(k, k in ['wardensec:wardensec-secrets-reader', 'wardensec:wardensec-egress']))))
+    message: "Warden policy wardensec-guard-shared: the ESO reader and egress ServiceAccounts of wardensec are never bound to any role, however a binding names them. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: the ESO reader and egress ServiceAccounts of wardensec are never bound to any role, however a binding names them. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [has(request.namespace) ? request.namespace : ''].all(wdRequestNs,
+      request.operation == 'DELETE' || (wdObj.kind == 'ClusterRoleBinding' && wdObj.metadata.name == 'system:service-account-issuer-discovery' && wdObj.roleRef.kind == 'ClusterRole' && wdObj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && wdObj.roleRef.name == 'system:service-account-issuer-discovery' && size((!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'Group').map(s, s.name))) == 1 && (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'Group').map(s, s.name))[0] == 'system:serviceaccounts' && size(wdObj.subjects) == 1) || !('wardensec:wardensec-console' in (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'ServiceAccount').map(s, (has(s.namespace) && s.namespace != '' ? s.namespace : wdRequestNs) + ':' + s.name) + wdObj.subjects.filter(s, s.kind == 'User' && s.name.startsWith('system:serviceaccount:')).map(s, s.name.substring(22))) || (!has(wdObj.subjects) ? [] : wdObj.subjects.filter(s, s.kind == 'Group').map(s, s.name)).exists(g, g in ['system:serviceaccounts', 'system:serviceaccounts:wardensec'])) || (wdObj.kind == 'RoleBinding' && has(request.namespace) && request.namespace == 'wardensec' && wdObj.metadata.name == 'console-reads' && wdObj.roleRef.kind == 'Role' && wdObj.roleRef.apiGroup == 'rbac.authorization.k8s.io' && wdObj.roleRef.name == 'console-reads' && size(wdObj.subjects) == 1 && wdObj.subjects[0].kind == 'ServiceAccount' && has(wdObj.subjects[0].namespace) && wdObj.subjects[0].namespace == 'wardensec' && wdObj.subjects[0].name == 'wardensec-console')))
+    message: "Warden policy wardensec-guard-shared: ServiceAccount wardensec/wardensec-console (however a binding names it, or through the system:serviceaccounts groups) may be bound only by RoleBinding wardensec/console-reads to Role console-reads, alone. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: ServiceAccount wardensec/wardensec-console (however a binding names it, or through the system:serviceaccounts groups) may be bound only by RoleBinding wardensec/console-reads to Role console-reads, alone. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      !(wdObj.kind in ['Job', 'Pod']) || !(request.userInfo.username == 'system:serviceaccount:wardensec:wardensec-console'))
+    message: "Warden policy wardensec-guard-shared: no identity of the console creates a Job or a Pod: the console reads runs and never starts one. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: no identity of the console creates a Job or a Pod: the console reads runs and never starts one. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [has(request.namespace) ? request.namespace : ''].all(wdRequestNs,
+      wdObj.kind != 'Ingress' || !(wdRequestNs in ['wardensec', 'wardensec-selftest'])))
+    message: "Warden policy wardensec-guard-shared: no Ingress in a wardensec namespace: the console's only way in is the load balancer's TargetGroupBinding. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: no Ingress in a wardensec namespace: the console's only way in is the load balancer's TargetGroupBinding. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [request.operation == 'UPDATE' ? dyn(oldObject) : dyn(object)].all(wdPrev,
+      request.operation != 'UPDATE' || wdObj.kind != 'ClusterRole' || wdObj.metadata.name != 'wardensec-gate' || !(has(request.userInfo.groups) && (request.operation == 'DELETE' ? request.userInfo.groups.exists(g, g in (['wardensec-retire'])) : request.userInfo.groups.exists(g, g in (['wardensec-gate', 'wardensec-breakglass'])))) || ((has(wdObj.rules) ? wdObj.rules : []) == (has(wdPrev.rules) ? wdPrev.rules : []) &&
+       has(wdObj.aggregationRule) == has(wdPrev.aggregationRule) &&
+       (!has(wdObj.aggregationRule) || wdObj.aggregationRule == wdPrev.aggregationRule))))
+    message: "Warden policy wardensec-guard-shared: the gate and break glass cannot change the wardensec-gate ClusterRole's permissions. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: the gate and break glass cannot change the wardensec-gate ClusterRole's permissions. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [request.operation == 'UPDATE' ? dyn(oldObject) : dyn(object)].all(wdPrev,
+      request.operation != 'UPDATE' || wdObj.kind != 'ClusterRoleBinding' || !((has(request.namespace) && request.namespace == 'wardensec') || (wdObj.kind in ['ClusterRole', 'ClusterRoleBinding'] &&
+       wdObj.metadata.name in ['wardensec-gate', 'wardensec-breakglass', 'wardensec-retire', 'wardensec-installer-read', 'wardensec-reader', 'wardensec-defend'])) || !(has(request.userInfo.groups) && (request.operation == 'DELETE' ? request.userInfo.groups.exists(g, g in (['wardensec-retire'])) : request.userInfo.groups.exists(g, g in (['wardensec-gate', 'wardensec-breakglass'])))) || ((has(wdObj.subjects) ? wdObj.subjects : []) == (has(wdPrev.subjects) ? wdPrev.subjects : []) &&
+       wdObj.roleRef == wdPrev.roleRef)))
+    message: "Warden policy wardensec-guard-shared: the gate and break glass cannot change the subjects or role of Warden's cluster bindings. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: the gate and break glass cannot change the subjects or role of Warden's cluster bindings. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdObj,
+      [request.operation == 'UPDATE' ? dyn(oldObject) : dyn(object)].all(wdPrev,
+      wdObj.kind != 'TargetGroupBinding' || request.operation == 'DELETE' || (wdObj.kind == 'TargetGroupBinding' && request.operation == 'UPDATE' && request.userInfo.username == ('system:serviceaccount:kube-system:aws-load-balancer-controller') && has(wdObj.spec) && has(wdPrev.spec) && wdObj.spec == wdPrev.spec) || !has(wdObj.spec) || !has(wdObj.spec.targetGroupARN) || !wdObj.spec.targetGroupARN.matches('^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/wardensec-')))
+    message: "Warden policy wardensec-guard-shared: A Warden target group can only be bound from the Warden namespace. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: A Warden target group can only be bound from the Warden namespace. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  - expression: >-
+      request.resource.resource != 'pods' || (request.operation == 'UPDATE' && has(request.userInfo.groups) && 'wardensec-defend' in request.userInfo.groups) || (has(dyn(object).metadata.labels) && 'wardensec.ai/quarantine' in dyn(object).metadata.labels ? dyn(object).metadata.labels['wardensec.ai/quarantine'] : null) == (request.operation == 'UPDATE' && has(dyn(oldObject).metadata.labels) && 'wardensec.ai/quarantine' in dyn(oldObject).metadata.labels ? dyn(oldObject).metadata.labels['wardensec.ai/quarantine'] : null)
+    reason: Forbidden
+    message: "Warden policy wardensec-guard-shared: only Defend may change a Pod's quarantine label. See https://wardensec.ai/docs/install-checks"
+    messageExpression: >-
+      "Warden policy wardensec-guard-shared: only Defend may change a Pod's quarantine label. Request for Pod " + request.name + " by " + request.userInfo.username + ". See https://wardensec.ai/docs/install-checks"
+  # END inline CEL
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wardensec-guard-shared
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec: {policyName: wardensec-guard-shared, validationActions: [Deny, Audit]}

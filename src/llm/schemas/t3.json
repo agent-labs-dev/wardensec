@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "wardensec_t3",
+  "description": "T3 refute-only verification. One verdict per claim; the verifier never sees the narrative.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim_id", "verdict", "deciding_evidence_id", "reason"],
+        "properties": {
+          "claim_id": { "type": "string" },
+          "verdict": { "type": "string", "enum": ["supported", "unsupported", "contradicted"] },
+          "deciding_evidence_id": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

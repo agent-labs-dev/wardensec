@@ -1,0 +1,41 @@
+{
+  "name": "control: a terminal plan signed at the terminal and with a passkey",
+  "idea": "Baseline: under second_path terminal, one terminal signature and a second keeper's passkey.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "t",
+          "type": "sshsk"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical",
+    "set": [[["plan", "terminal_required"], true]]
+  },
+  "sign": [
+    {
+      "key": "t"
+    },
+    {
+      "key": "b"
+    }
+  ],
+  "policy": {
+    "assurance.second_path": "terminal"
+  },
+  "expect": {
+    "outcome": "passed"
+  }
+}

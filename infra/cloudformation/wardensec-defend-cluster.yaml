@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden Defend, one per Defend-enabled cluster, in the cluster's account and region (defend 3.1, 3.10). The access
+  entry that maps Wardensec-Defend-K8s into the cluster as the group wardensec-defend, with no access policy: what it
+  may do is the chart's ClusterRole wardensec-defend and the admission policy wardensec-defend-guard, which identifies
+  Defend by the role EKS authenticated, never by this username.
+
+Metadata:
+  # The authored half of this stack's plan (tools/plan.ts); the derived half is read out of the resources below.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::EKS::AccessEntry: >-
+          maps Wardensec-Defend-K8s into the cluster as the group wardensec-defend, with no access policy: what it may
+          do is the chart's ClusterRole wardensec-defend and the admission policy that identifies Defend by its role.
+      failure:
+        - when: EKS refuses the access entry because one for Wardensec-Defend-K8s already exists on the cluster
+          leaves: [nothing new; the stack rolls back]
+          recovery: delete the stray access entry, then deploy the cluster stack again.
+
+Parameters:
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install this stack belongs to; every resource carries it as its wardensec:install tag.
+  ClusterName:
+    Type: String
+    AllowedPattern: "^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$"
+    Description: The EKS cluster Defend may act in.
+  ClusterSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|sg-[0-9a-f]{8,17})$"
+    Description: The cluster security group for the private, peered resident cluster. Leave empty for other clusters. An access entry alone provides no network path.
+  VerifierSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|sg-[0-9a-f]{8,17})$"
+    Description: The Defend stack's VerifierSecurityGroupId output; set with ClusterSecurityGroupId for the resident cluster only.
+
+Conditions:
+  Resident: !And [!Not [!Equals [!Ref ClusterSecurityGroupId, ""]], !Not [!Equals [!Ref VerifierSecurityGroupId, ""]]]
+
+Resources:
+  # Session name wd-<o|d|a|r>-<act12>-<uid32> becomes the username, so the audit log names the mode, the act and the
+  # object. SCP Wardensec-Defend-Hold refuses this username and group to anyone but Wardensec-Deploy for this role.
+  DefendAccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-K8s"
+      Type: STANDARD
+      Username: "wardensec-defend:{{SessionName}}"
+      KubernetesGroups: [wardensec-defend]
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}

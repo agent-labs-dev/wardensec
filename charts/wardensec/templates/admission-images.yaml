@@ -1,0 +1,71 @@
+# The images admission policy. Every container of every workload in namespace wardensec
+# (pods, ephemeral containers, Jobs, CronJobs and the apps controllers' templates, on create and on update) runs an image
+# reference its ServiceAccount's list holds. The lists are admission.allowedImageRefsBySa, which the gate computes from
+# the signed release: index digests only, one reference in steady state and two during a rollout (union first, narrow
+# last); only the scanner's list (wardensec) may hold a reference whose release is not yet effectively adopted. A pod
+# with no ServiceAccount, or one the map does not name, is refused. One image serves every entry point (scan, console,
+# egress, setup, broker, obs, relay): the policy reads images, never commands.
+# One update is admitted whatever the lists hold: a ReplicaSet's whose pod template is exactly as stored. The
+# Deployment controller updates the old ReplicaSet to scale it down, and once the lists are narrowed that template still
+# holds the old image; refusing the update stalled every console rollout with no event on the Deployment. An update
+# that leaves the template alone admits no pod: each pod the ReplicaSet creates is checked on its own, by the same
+# lists, and a changed template is checked as before. The message never echoes
+# the attempted image, which is attacker-influenced; the audit log holds it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wardensec-images
+  annotations: {wardensec.ai/case-notice-writer: {{ .Values.aws.installId | quote }}}
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: wardensec}}
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [pods, pods/ephemeralcontainers], scope: Namespaced}
+    - {apiGroups: ["batch"], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [cronjobs, jobs], scope: Namespaced}
+    - {apiGroups: ["apps"], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [deployments, replicasets, statefulsets, daemonsets], scope: Namespaced}
+  # BEGIN inline CEL
+  # Generated from tools/admission. Edit its rules, then run tsx tools/inline-admission.ts --write.
+  validations:
+  - expression: >-
+      [{"{{ .Values.genesis.releaseSha256 }}": {{ .Values.admission.allowedImageRefsBySa | toJson }}}].all(wdGenerations,
+      [namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}].all(wdSelection,
+      ['wardensec.ai/current-generation' in wdSelection ? wdSelection['wardensec.ai/current-generation'] : ''].all(wdCurrent,
+      ['wardensec.ai/leaving-generation' in wdSelection ? wdSelection['wardensec.ai/leaving-generation'] : ''].all(wdLeaving,
+      ['wardensec.ai/scanner-generation' in wdSelection ? wdSelection['wardensec.ai/scanner-generation'] : ''].all(wdScanner,
+      (request.operation == 'UPDATE' && dyn(object).kind == 'ReplicaSet' && dyn(dyn(object).spec).template == dyn(dyn(oldObject).spec).template) || (request.operation == 'UPDATE' && dyn(object).kind == 'Pod' && ((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).containers.map(c, c.image) + (has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).initContainers) ? (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).initContainers.map(c, c.image) : []) + (has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).ephemeralContainers) ? (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).ephemeralContainers.map(c, c.image) : [])) == (request.operation == 'UPDATE' && dyn(object).kind == 'Pod' ? dyn(oldObject).spec.containers.map(c, c.image) + (has(dyn(oldObject).spec.initContainers) ? dyn(oldObject).spec.initContainers.map(c, c.image) : []) + (has(dyn(oldObject).spec.ephemeralContainers) ? dyn(oldObject).spec.ephemeralContainers.map(c, c.image) : []) : [])) || ((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).containers.map(c, c.image) + (has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).initContainers) ? (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).initContainers.map(c, c.image) : []) + (has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).ephemeralContainers) ? (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).ephemeralContainers.map(c, c.image) : [])).all(i, i in (!('wardensec.ai/leaving-generation' in wdSelection && wdCurrent in wdGenerations && wdGenerations.all(g, wdGenerations[g]['wardensec'].size() == 1) && (wdLeaving == '' || (wdLeaving != wdCurrent && wdLeaving in wdGenerations)) && (wdScanner == 'closed' || wdScanner == wdCurrent ||
+       (wdLeaving != '' && wdScanner == wdLeaving))) || !has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).serviceAccountName) ? [] : (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).serviceAccountName == 'wardensec' ?
+        (wdScanner in wdGenerations ? wdGenerations[wdScanner]['wardensec'] :
+         request.operation == 'UPDATE' && dyn(object).kind in ['Deployment','CronJob'] ? wdGenerations[wdCurrent]['wardensec'] : []) :
+      !((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).serviceAccountName in wdGenerations[wdCurrent]) ? [] :
+        wdGenerations[wdCurrent][(dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).serviceAccountName] +
+        (wdLeaving == '' ? [] : wdGenerations[wdLeaving][(dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).serviceAccountName]))))))))
+    reason: Forbidden
+    message: "wardensec-images: every container in namespace wardensec must use an image of the applied signed release (run: warden status)"
+    messageExpression: >-
+      "wardensec-images: every container in namespace wardensec must use an image of the applied signed release (run: warden status). Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+  - expression: >-
+      dyn(object).kind == 'Pod' || ((!has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).priorityClassName) || (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).priorityClassName == '') && (!has((dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).priority) || (dyn(object).kind == 'Pod' ? dyn(object).spec : dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec : dyn(object).spec.template.spec).priority == 0))
+    reason: Forbidden
+    message: "Warden workload templates must use ordinary cluster priority."
+    messageExpression: >-
+      "Warden workload templates must use ordinary cluster priority. Request for " + request.kind.kind + (request.name == "" ? "" : " " + request.name) + " by " + request.userInfo.username + "."
+  # END inline CEL
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wardensec-images
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  policyName: wardensec-images
+  validationActions: [Deny]
+  matchResources:
+    matchPolicy: Equivalent
+    objectSelector: {}
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: wardensec}}
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [pods, pods/ephemeralcontainers], scope: Namespaced}
+    - {apiGroups: ["batch"], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [cronjobs, jobs], scope: Namespaced}
+    - {apiGroups: ["apps"], apiVersions: ["v1"], operations: [CREATE, UPDATE], resources: [deployments, replicasets, statefulsets, daemonsets], scope: Namespaced}

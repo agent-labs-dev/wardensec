@@ -1,0 +1,27 @@
+{
+  "name": "quorum: a standard body over a critical plan",
+  "idea": "The body's class must equal the plan's: a critical plan cannot ride a one-key class.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "set": [[["plan", "class"], "critical"], [["plan", "quorum"], 2]]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "class_mismatch"
+  }
+}

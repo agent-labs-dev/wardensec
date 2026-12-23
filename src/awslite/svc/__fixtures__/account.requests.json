@@ -1,0 +1,22 @@
+{
+  "ListRegions": {
+    "method": "POST",
+    "host": "account.us-east-1.amazonaws.com",
+    "path": "/listRegions",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{}",
+    "extra": {}
+  },
+  "ListRegions of a member account, enabled only, second page": {
+    "method": "POST",
+    "host": "account.us-east-1.amazonaws.com",
+    "path": "/listRegions",
+    "query": "",
+    "contentType": "application/json",
+    "target": null,
+    "body": "{\"AccountId\":\"444455556666\",\"NextToken\":\"r2\",\"RegionOptStatusContains\":[\"ENABLED\",\"ENABLED_BY_DEFAULT\"]}",
+    "extra": {}
+  }
+}

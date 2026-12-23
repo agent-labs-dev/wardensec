@@ -1,0 +1,21 @@
+# Build context = repo root. The Dockerfile's test stage is the gate that runs the whole suite -
+# ci.yml runs it as its test-stage job, beside tools/ alone (--config tools/vitest.tools.config.ts) -
+# and those suites read the repository's own shape: the workflows, the PR template, README.md, docs/ and runbooks/. A path the context drops is
+# therefore not a failing assertion on the pull request, it is an ENOENT in the image build of a commit that already
+# merged. So the context is the repository minus history, build output, local state and secrets, and that set
+# is closed: tools/build-context.test.ts refuses an entry that hides a file the suite reads, and refuses a negation.
+# Nothing kept here reaches the published image - the runtime stage copies dist/, node_modules/, package.json and
+# models.lock by name, out of stages the registry never sees.
+.git
+.claude
+node_modules
+setup/node_modules
+dist
+setup-dist
+out
+coverage
+.warden-local
+*.log
+.env
+.env.*
+.DS_Store

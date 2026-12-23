@@ -1,0 +1,136 @@
+# data/content-bearing.txt: the maintained list of AWS read actions that return secret or
+# content-bearing material (UserData, environment, template bodies, action configuration, key values, code, data).
+# CI input only; never in the ConfigMap. Rule: every action listed here that is not named in a landed collector's
+# `needs` must be denied by Wardensec-Deny-DataPlane B2, B3 or B4; when SecurityAudit, ViewOnlyAccess or the ceiling
+# grants a listed action that no deny covers, CI fails. Lines: one action per line, optional
+# `consumed-by: <collector>` annotation for actions a landed collector reads under the field policy (V-001 class).
+# Seeded from the public sensitive-actions catalogue; extend, never prune without a collector PR.
+
+# data plane
+dynamodb:GetItem
+dynamodb:BatchGetItem
+dynamodb:Scan
+dynamodb:Query
+dynamodb:PartiQLSelect
+dynamodb:GetRecords
+dynamodb:ExportTableToPointInTime
+sqs:ReceiveMessage consumed-by: lane (B5 denies every queue but the two lane queues)
+kinesis:GetRecords
+kinesis:GetShardIterator
+kinesis:SubscribeToShard
+kafka-cluster:Connect
+kafka-cluster:ReadData
+rds:DownloadDBLogFilePortion
+rds:DownloadCompleteDBLogFile
+rds-data:ExecuteStatement
+rds-data:BatchExecuteStatement
+redshift-data:ExecuteStatement
+redshift-data:GetStatementResult
+es:ESHttpGet
+es:ESHttpPost
+aoss:APIAccessAll
+elasticfilesystem:ClientMount
+elasticfilesystem:ClientRootAccess
+athena:GetQueryResults consumed-by: flowlogs
+athena:GetQueryResultsStream
+xray:GetTraceSummaries
+xray:BatchGetTraces
+xray:GetTraceGraph
+security-ir:GetCaseAttachmentDownloadUrl
+cleanrooms:PreviewPrivacyImpact
+sagemaker:CreatePresignedNotebookInstanceUrl
+sagemaker:CreatePresignedDomainUrl
+sagemaker:InvokeEndpoint
+sagemaker:InvokeEndpointAsync
+workspaces-web:GetPortal
+cloudshell:CreateSession
+bedrock:InvokeModel
+bedrock:InvokeModelWithResponseStream
+bedrock:Converse
+bedrock:ConverseStream
+bedrock:Retrieve
+bedrock:RetrieveAndGenerate
+bedrock:GetKnowledgeBaseDocuments
+
+# code and images
+lambda:GetFunction
+lambda:GetLayerVersion
+lambda:GetLayerVersionByArn
+lambda:InvokeFunction
+lambda:InvokeFunctionUrl
+lambda:InvokeAsync
+ecr:GetAuthorizationToken
+ecr:BatchGetImage
+ecr:GetDownloadUrlForLayer
+ecr:BatchCheckLayerAvailability
+ecr-public:GetAuthorizationToken
+ecr-public:BatchGetImage
+ecr-public:GetDownloadUrlForLayer
+codecommit:GitPull
+codecommit:GetFile
+codecommit:GetFolder
+codecommit:GetBlob
+codecommit:GetCommit
+codeartifact:ReadFromRepository
+codeartifact:GetPackageVersionAsset
+
+# identities and credentials
+cognito-idp:ListUsers
+cognito-idp:ListUsersInGroup
+cognito-idp:AdminGetUser
+cognito-idp:GetUser
+cognito-idp:AdminListGroupsForUser
+cognito-idp:AdminListUserAuthEvents
+cognito-idp:DescribeIdentityProvider
+identitystore:ListUsers
+identitystore:DescribeUser
+identitystore:ListGroups
+# Blast radius simulates a principal's own policies; the custom form stays denied.
+iam:SimulatePrincipalPolicy consumed-by: blast-radius
+iam:SimulateCustomPolicy
+
+# configuration content (UserData, env, templates, action configuration, definitions)
+cloudformation:GetTemplate
+cloudformation:GetTemplateSummary
+cloudformation:DescribeStacks consumed-by: s3-path-check (hub RouteTableIds and VpceIds) and footprint (ECS egress CIDR). B6 denies every other stack
+codebuild:BatchGetProjects consumed-by: cicd-identity (projected to names, closed enums and counts: environment values, buildspec text, descriptions and repository locations are never read)
+ecs:DescribeTaskDefinition
+batch:DescribeJobDefinitions
+apprunner:DescribeService
+elasticbeanstalk:DescribeConfigurationSettings
+config:SelectResourceConfig
+config:SelectAggregateResourceConfig
+config:GetResourceConfigHistory
+config:BatchGetResourceConfig
+config:BatchGetAggregateResourceConfig
+states:DescribeStateMachine
+glue:GetJob
+glue:GetJobs
+glue:GetJobRun
+airflow:GetEnvironment
+autoscaling:DescribeLaunchConfigurations
+codepipeline:GetPipeline
+datapipeline:EvaluateExpression
+datapipeline:GetPipelineDefinition
+apigateway:GET consumed-by: apigateway (REST and HTTP API stages, resources, methods, routes and integrations, projected to closed enums, counts and the function or listener ARN a method with no authorizer reaches: names, keys, stage variables, templates and backend URLs are never read) and post-quantum (custom domain names with their base path and API mappings, projected to security policy names, endpoint types, certificate references and mapped API ids. The role may receive the whole first-version domain collection, which can carry a private domain's resource policy and management policy, and with the resourceOwner option domains shared into the account; the report sends no resourceOwner option and discards the policy fields before anything is kept); B4 denies every other API Gateway read, a single domain's own read, the exports and the SDKs
+ssm:ListCommandInvocations
+# Inspector's code snippets (the code around a secret finding), SBOM export jobs (a job
+# Warden would start; the separate SBOM export identity is the one place they are allowed), CIS scan reports (a presigned
+# link), SSM's custom and file inventory, and an OpenSearch domain's access policy and advanced security options.
+inspector2:GetCodeSnippet
+inspector2:CreateSbomExport
+inspector2:GetSbomExport
+inspector2:GetCisScanReport
+ssm:ListInventoryEntries
+es:DescribeDomainConfig
+# The vulnerability collectors' three reads that answer with more than they keep, each projected in its collector
+# The type is named in every request; the environment and the overrides never leave it.
+ssm:GetInventory consumed-by: ssm (ResultAttributes name AWS:Application, AWS:InstanceInformation and AWS:WindowsUpdate only)
+ecs:DescribeTasks consumed-by: ecs (projected to image and imageDigest, overrides dropped)
+
+# B3 phase gate: consumers are phase-2 collectors; each collector PR lifts its action and annotates consumed-by
+lambda:GetFunctionConfiguration
+lambda:ListFunctions consumed-by: lambda (Environment dropped whole in the collector)
+ec2:DescribeInstanceAttribute
+ec2:DescribeLaunchTemplateVersions
+cognito-idp:DescribeUserPoolClient consumed-by: cognito (the client secret is reduced to whether one is set, callback and logout URLs and the client name are never read)

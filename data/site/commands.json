@@ -1,0 +1,4200 @@
+{
+  "page": "/docs/commands",
+  "help_text": [
+    "Usage: warden [--profile=<name>] [--root-sha256=<root-sha256>] <command>",
+    "See warden help <command>, warden help operators or warden help --all.",
+    "Inspect once on Linux    warden try",
+    "Start and save answers   warden setup",
+    "Preview saved answers    warden setup plan",
+    "  setup go              Approve or resume a saved plan",
+    "  upgrade               Move to a newer release (this-account installs only)",
+    "  rollback              Return to an adopted release",
+    "  refresh               Restore a broken console",
+    "  base-update           Update base roles (this-account installs only)",
+    "  status                Find the installed release and console",
+    "  help                  Show command help",
+    "  releases              List releases",
+    "  bundle fetch          Download a release offline",
+    "  verify                Check releases and records",
+    "  version               Show the release or root hash with --trust",
+    "  uninstall             Remove Warden",
+    "  footprint             Read the stored inventory, with your session",
+    "  defend on             Turn on Defend",
+    "  alerts confirm        Confirm alert subscriptions",
+    "  post-quantum          Write a report or open the local viewer"
+  ],
+  "relocated": {
+    "doctor": "Open Health in the Warden console to see the install checks.",
+    "values": "Open Settings in the Warden console to see install values.",
+    "params": "Open Install › Parameters in the Warden console to see stack parameters."
+  },
+  "launcher": [
+    {
+      "id": "cmd-try",
+      "usage": "try [--region <region>] [--keep]",
+      "summary": "Check one account locally without installing Warden",
+      "flags": [
+        "--bundle",
+        "--clear",
+        "--expect-account",
+        "--expect-partition",
+        "--hint-cluster",
+        "--hosting",
+        "--keep",
+        "--now",
+        "--region",
+        "--to"
+      ],
+      "forms": [
+        "try --region <region> --expect-account <account> --expect-partition aws",
+        "try [--to <release> [--now]] [--bundle <file>]",
+        "try [--hosting ecs|eks] [--hint-cluster <name>]",
+        "try --clear"
+      ],
+      "help": [
+        "Open the local viewer",
+        "  warden try [--region <region>]",
+        "Use Linux, Docker on PATH with a local Unix socket and Node.js 22.21+.",
+        "Set DOCKER_HOST to choose a local socket. The look needs direct TLS to AWS.",
+        "Select an AWS CLI v2 session and one Region.",
+        "Click Finish in the viewer or press Enter in the terminal for the setup command.",
+        "Viewer options  --region --expect-account --expect-partition --to --bundle --now",
+        "                --hosting --hint-cluster --keep",
+        "Without a terminal, supply all three scope options",
+        "    warden try --region us-east-1 \\",
+        "      --expect-account 000000000001 --expect-partition aws",
+        "Use --keep to retain the snapshot. The next look removes it after 24 hours.",
+        "To remove it earlier, finish the viewer and run",
+        "  warden try --clear"
+      ]
+    },
+    {
+      "id": "cmd-setup",
+      "usage": "setup [--hosting ecs|eks]",
+      "summary": "Install or continue setup",
+      "flags": [
+        "--bundle",
+        "--clear-stale-window",
+        "--deployment",
+        "--expect-account",
+        "--expect-partition",
+        "--expert",
+        "--full",
+        "--hint-cluster",
+        "--hosting",
+        "--license",
+        "--long",
+        "--now",
+        "--parameter",
+        "--plan-sha",
+        "--reason",
+        "--region",
+        "--set",
+        "--step",
+        "--to",
+        "--verbose",
+        "--window",
+        "--yes"
+      ],
+      "forms": [
+        "setup [--to <release> [--now]] [--bundle <file>] [--region <region>]",
+        "setup --expect-account <account> --expect-partition <partition> --region <region>",
+        "setup --hosting eks --hint-cluster <name>",
+        "setup [--deployment <code> | --license <file>]",
+        "setup whoami",
+        "setup whoami --to <release> [--now] [--bundle <file>]",
+        "setup plan [--to <release> [--now]] [--bundle <file>] [--hosting ecs|eks]",
+        "setup answers [--to <release> [--now]] [--bundle <file>] [--hosting ecs|eks] [--expert] [--set <key>=<value>]",
+        "setup show --step <id> [--to <release> [--now]] [--bundle <file>] [--parameter Name=Value] [--long]",
+        "setup do --step <id> --plan-sha <hash> --yes [--to <release> [--now]] [--bundle <file>] [--parameter Name=Value]",
+        "setup go [--full | --plan-sha <hash>] [--verbose] [--to <release> [--now]] [--bundle <file>] [--parameter Name=Value]",
+        "setup skip --step <id> [--to <release>] [--reason <text>]",
+        "setup unskip --step <id> [--to <release>]",
+        "setup eks-access [--plan-sha <hash>] [--parameter WatchInsideEks=ARN]",
+        "setup eks-access --to <release> [--plan-sha <hash>] [--parameter WatchInsideEks=ARN] [--bundle <file>] [--now]",
+        "setup eks-access-remove --plan-sha <hash> [--parameter WatchInsideEks=ARN]",
+        "setup receipt --to <release> [--bundle <file> [--now]]",
+        "setup recover --window",
+        "setup recover --clear-stale-window",
+        "setup window-status",
+        "setup code"
+      ],
+      "help": [
+        "Install Warden on Fargate in its own VPC, or continue setup",
+        "  warden --root-sha256=<root-sha256> setup --to <release> [--hosting ecs|eks]",
+        "  warden --root-sha256=<root-sha256> setup --to <release> [--now] [--bundle <file>] [--region <region>]",
+        "  warden --root-sha256=<root-sha256> setup --to <release> --expect-account <account> --expect-partition <partition> --region <region>",
+        "  warden --root-sha256=<root-sha256> setup --to <release> --hosting eks --hint-cluster <name>",
+        "  warden --root-sha256=<root-sha256> setup --to <release> [--deployment <code> | --license <file>]",
+        "  warden setup whoami",
+        "  warden --root-sha256=<root-sha256> setup whoami --to <release> [--now] [--bundle <file>]",
+        "  warden --root-sha256=<root-sha256> setup plan --to <release> [--now] [--bundle <file>] [--hosting ecs|eks]",
+        "  warden --root-sha256=<root-sha256> setup answers --to <release> [--now] [--bundle <file>] [--hosting ecs|eks] [--expert] [--set <key>=<value>]",
+        "  warden --root-sha256=<root-sha256> setup show --to <release> --step <id> [--now] [--bundle <file>] [--parameter Name=Value] [--long]",
+        "  warden --root-sha256=<root-sha256> setup do --to <release> --step <id> --plan-sha <hash> --yes [--now] [--bundle <file>] [--parameter Name=Value]",
+        "  warden --root-sha256=<root-sha256> setup go --to <release> [--full | --plan-sha <hash>] [--verbose] [--now] [--bundle <file>] [--parameter Name=Value]",
+        "  warden --root-sha256=<root-sha256> setup skip --to <release> --step <id> [--reason <text>]",
+        "  warden --root-sha256=<root-sha256> setup unskip --to <release> --step <id>",
+        "  warden --root-sha256=<root-sha256> setup eks-access [--plan-sha <hash>] [--parameter WatchInsideEks=ARN]",
+        "  warden --root-sha256=<root-sha256> setup eks-access --to <release> [--plan-sha <hash>] [--parameter WatchInsideEks=ARN] [--bundle <file>] [--now]",
+        "  warden setup eks-access-remove --plan-sha <hash> [--parameter WatchInsideEks=ARN]",
+        "  warden --root-sha256=<root-sha256> setup receipt --to <release> [--bundle <file> [--now]]",
+        "  warden setup recover --window",
+        "  warden setup recover --clear-stale-window",
+        "  warden setup window-status",
+        "  warden setup code"
+      ]
+    },
+    {
+      "id": "cmd-setup-go",
+      "usage": "setup go",
+      "summary": "Approve or resume a saved plan",
+      "flags": ["--bundle", "--full", "--now", "--parameter", "--plan-sha", "--to", "--verbose"],
+      "forms": [],
+      "help": ["Approve or resume a saved plan", "  warden --root-sha256=<root-sha256> setup go --to <release>"]
+    },
+    {
+      "id": "cmd-upgrade",
+      "usage": "upgrade [--to <release>] [--plan]",
+      "summary": "Move to a newer release (this-account installs only)",
+      "flags": ["--bundle", "--license", "--now", "--plan", "--to"],
+      "forms": [
+        "upgrade [--to <release>] [--plan] [--license <file>]",
+        "upgrade --bundle <file> [--to <release> [--now]] [--license <file>]"
+      ],
+      "help": [
+        "Move to a newer release (this-account installs only). The bundle or website must supply an index at least as new as the stored one. --license only checks the file. Add the license in the console under Settings › License",
+        "  warden --root-sha256=<root-sha256> upgrade --to <release> [--plan]",
+        "  warden --root-sha256=<root-sha256> upgrade --to <release> [--plan] [--license <file>]",
+        "  warden --root-sha256=<root-sha256> upgrade --to <release> --bundle <file> [--now] [--license <file>]"
+      ]
+    },
+    {
+      "id": "cmd-rollback---to",
+      "usage": "rollback --to <release> [--plan]",
+      "summary": "Return to an adopted release",
+      "flags": ["--bundle", "--license", "--now", "--plan", "--to"],
+      "forms": ["rollback --to <release> [--plan] [--license <file>] [--bundle <file>] [--now]"],
+      "help": [
+        "Return to an adopted release. --license only checks the file. Add the license in the console under Settings › License",
+        "  warden --root-sha256=<root-sha256> rollback --to <release> [--plan]",
+        "  warden --root-sha256=<root-sha256> rollback --to <release> [--plan] [--license <file>] [--bundle <file>] [--now]"
+      ]
+    },
+    {
+      "id": "cmd-refresh",
+      "usage": "refresh",
+      "summary": "Restore a broken console",
+      "flags": [],
+      "forms": [],
+      "help": ["Restore a broken console", "  warden refresh"]
+    },
+    {
+      "id": "cmd-base-update",
+      "usage": "base-update [--plan]",
+      "summary": "Update base roles (this-account installs only)",
+      "flags": ["--bundle", "--license", "--now", "--plan", "--plan-sha", "--to"],
+      "forms": [
+        "base-update [--plan | --plan-sha <hash>] [--to <release> [--now]]",
+        "base-update --to <release> --bundle <file> [--now]",
+        "base-update --license <file>"
+      ],
+      "help": [
+        "This-account installs only. Update base roles as an AWS administrator. With --license, prepare the confirmation key for Defend. Add the license in the console under Settings › License and have an approver run warden defend on",
+        "  warden --root-sha256=<root-sha256> base-update --to <release> [--plan]",
+        "  warden --root-sha256=<root-sha256> base-update --to <release> [--plan | --plan-sha <hash>] [--now]",
+        "  warden --root-sha256=<root-sha256> base-update --to <release> --bundle <file> [--now]",
+        "  warden --root-sha256=<root-sha256> base-update --to <release> --license <file>"
+      ]
+    },
+    {
+      "id": "cmd-status",
+      "usage": "status",
+      "summary": "Find the installed release and console",
+      "flags": [],
+      "forms": [],
+      "help": ["Find the installed release and console", "  warden status"]
+    },
+    {
+      "id": "cmd-help",
+      "usage": "help [<command> [<subcommand>]]",
+      "summary": "Show command help",
+      "flags": [],
+      "forms": [],
+      "help": ["Show command help", "  warden help [<command> [<subcommand>]]"]
+    },
+    {
+      "id": "cmd-releases",
+      "usage": "releases",
+      "summary": "List releases",
+      "flags": [],
+      "forms": [],
+      "help": ["List releases", "  warden releases"]
+    },
+    {
+      "id": "cmd-bundle-fetch",
+      "usage": "bundle fetch [--to <release> [--now]]",
+      "summary": "Download a release offline",
+      "flags": ["--now", "--to"],
+      "forms": [],
+      "help": ["Download a release offline", "  warden --root-sha256=<root-sha256> bundle fetch --to <release> [--now]"]
+    },
+    {
+      "id": "cmd-verify",
+      "usage": "verify <bundle>",
+      "summary": "Check releases and records",
+      "flags": ["--chain", "--defend", "--expect-seal", "--ledger", "--to"],
+      "forms": [
+        "verify --to <release> <bundle>",
+        "verify --chain",
+        "verify --ledger [--expect-seal <count>:\"<six words>\"]",
+        "verify --defend"
+      ],
+      "help": [
+        "warden verify",
+        "    Check stored releases offline. No AWS session needed.",
+        "  warden verify <bundle>",
+        "  warden --root-sha256=<root-sha256> verify --to <release> <bundle>",
+        "    Check a release bundle offline.",
+        "  warden verify --chain",
+        "    Read stored run manifests with wardensec-analyst.",
+        "  warden verify --ledger [--expect-seal <count>:\"<six words>\"]",
+        "    Check recorded objects. Use the auditor role of the hub account",
+        "    (wardensec-auditor by default) in the Region of the install. It needs",
+        "    s3:ListBucketVersions on the state bucket (listing wardensec/<id>/) and",
+        "    s3:GetObjectVersion on the recorded objects and logs:DescribeLogStreams and",
+        "    logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key).",
+        "  warden verify --defend",
+        "    Check signed approvals. Use the auditor role of the hub account",
+        "    (wardensec-auditor by default) in the Region of the install. It needs",
+        "    s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket,",
+        "    iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and",
+        "    logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key).",
+        "    It also needs s3:ListBucketVersions on the state bucket (listing",
+        "    wardensec/<id>/) and s3:GetObjectVersion on the recorded objects."
+      ]
+    },
+    {
+      "id": "cmd-version",
+      "usage": "version [--trust]",
+      "summary": "Show the release or root hash with --trust",
+      "flags": ["--trust"],
+      "forms": [],
+      "help": ["Show the release or root hash with --trust", "  warden version [--trust]"]
+    },
+    {
+      "id": "cmd-uninstall",
+      "usage": "uninstall [--wait] [--to <release> --now] [--bundle <file>]",
+      "summary": "Remove Warden",
+      "flags": [
+        "--bundle",
+        "--cleanup",
+        "--confirm-install",
+        "--now",
+        "--preview",
+        "--skip-restoration",
+        "--to",
+        "--wait"
+      ],
+      "forms": [
+        "uninstall [--wait] --confirm-install <id>",
+        "uninstall --preview",
+        "uninstall --skip-restoration",
+        "uninstall --cleanup"
+      ],
+      "help": [
+        "Signed removal runs only the adopted release",
+        "  warden uninstall [--wait] [--to <release> --now] [--bundle <file>]",
+        "  warden uninstall [--wait] --confirm-install <id>",
+        "  warden uninstall --preview",
+        "  warden uninstall --skip-restoration",
+        "  warden uninstall --cleanup",
+        "A stopped install has not received its first signature.",
+        "A stopped install can use a newer eligible release or fall back to its own",
+        "verified release.",
+        "  --cleanup After removal, delete local Warden files and setup images.",
+        "  Back up the journal and answers first. This step cannot be undone.",
+        "  --wait Wait for signed removal to take effect.",
+        "  --preview Refresh the receipt for signing without removing anything.",
+        "  --confirm-install Supply the install ID instead of typing it at the prompt.",
+        "  --skip-restoration Skip shared settings checks and restoration if their evidence is unavailable.",
+        "  --bundle Use a verified offline archive for the removal release.",
+        "  --to Name the release for early removal of a stopped install.",
+        "  --now Waive the 72-hour wait for the named release only."
+      ]
+    },
+    {
+      "id": "cmd-footprint",
+      "usage": "footprint",
+      "summary": "Read the stored inventory, with your session",
+      "flags": ["--after-uninstall", "--json", "--plain", "--uninstall-plan"],
+      "forms": ["footprint [--json | --uninstall-plan | --after-uninstall | --plain]"],
+      "help": [
+        "Read the inventory the newest full scheduled check stored, with your AWS session; --after-uninstall searches AWS now",
+        "  warden footprint",
+        "  warden footprint [--json | --uninstall-plan | --after-uninstall | --plain]"
+      ]
+    },
+    {
+      "id": "cmd-defend-on",
+      "usage": "defend on [--full]",
+      "summary": "Turn on Defend",
+      "flags": ["--full", "--print"],
+      "forms": ["defend readback", "defend undo --print <act-id>", "defend confirm <token>"],
+      "help": [
+        "Turn on Defend",
+        "  warden defend on [--full]",
+        "  warden defend readback",
+        "  warden defend undo --print <act-id>",
+        "  warden defend confirm <token>"
+      ]
+    },
+    {
+      "id": "cmd-alerts-confirm",
+      "usage": "alerts confirm",
+      "summary": "Confirm alert subscriptions",
+      "flags": ["--url-file"],
+      "forms": ["alerts confirm --url-file <file>"],
+      "help": [
+        "Links come from a private file (mode 600) or a pipe, never as arguments",
+        "  warden alerts confirm",
+        "  warden alerts confirm --url-file <file>"
+      ]
+    },
+    {
+      "id": "cmd-door",
+      "usage": "door [reissue <email>]",
+      "summary": "Check sign-in or resend the invitation",
+      "flags": ["--reset-used"],
+      "forms": ["door reissue <email> [--reset-used]"],
+      "group": "Sign-in, decoys and organization",
+      "help": [
+        "Check sign-in or resend the invitation",
+        "  warden door [reissue <email>]",
+        "  warden door reissue <email> [--reset-used]"
+      ]
+    },
+    {
+      "id": "cmd-edge-stop",
+      "usage": "edge stop|start|remove",
+      "summary": "Manage the console endpoint",
+      "flags": ["--address"],
+      "forms": ["edge stop", "edge start", "edge remove [--address]"],
+      "group": "Sign-in, decoys and organization",
+      "help": [
+        "Manage the console endpoint",
+        "  warden edge stop|start|remove",
+        "  warden edge stop",
+        "  warden edge start",
+        "  warden edge remove [--address]"
+      ]
+    },
+    {
+      "id": "cmd-embers-create",
+      "usage": "embers create",
+      "summary": "Create decoys for keeper approval",
+      "flags": [],
+      "forms": [],
+      "group": "Sign-in, decoys and organization",
+      "help": ["Create decoys for keeper approval", "  warden embers create"]
+    },
+    {
+      "id": "cmd-org",
+      "usage": "org <account> [<OU> ...]",
+      "summary": "Read organization policy counts",
+      "flags": ["--admin-door", "--bundle", "--now", "--to"],
+      "forms": [
+        "org [--to <release> [--now]] [--bundle <file>] <account> [<OU> ...]",
+        "org [--to <release> [--now]] [--bundle <file>] --admin-door"
+      ],
+      "group": "Sign-in, decoys and organization",
+      "help": [
+        "Read organization policy counts",
+        "  warden --root-sha256=<root-sha256> org --to <release> <account> [<OU> ...]",
+        "  warden --root-sha256=<root-sha256> org --to <release> [--now] [--bundle <file>] <account> [<OU> ...]",
+        "  warden --root-sha256=<root-sha256> org --to <release> [--now] [--bundle <file>] --admin-door"
+      ]
+    },
+    {
+      "id": "cmd-recover",
+      "usage": "recover",
+      "summary": "Get help if every approver passkey is lost",
+      "flags": [],
+      "forms": [],
+      "group": "Sign-in, decoys and organization",
+      "help": ["Get help if every approver passkey is lost", "  warden recover"]
+    },
+    {
+      "id": "cmd-handoff-org",
+      "usage": "handoff org",
+      "summary": "Export organization settings (EKS only)",
+      "flags": [],
+      "forms": [],
+      "group": "Sign-in, decoys and organization",
+      "help": ["Export organization settings (EKS only)", "  warden handoff org"]
+    },
+    {
+      "id": "cmd-authority",
+      "usage": "authority <verb>",
+      "summary": "Inspect the signed records in AWS or read an export offline. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). The submit command hands a signed record to the ledger writer.",
+      "flags": ["--assertion", "--at", "--from", "--out", "--publication", "--share", "--withdrawal"],
+      "forms": [
+        "authority verify [--from <export>]",
+        "authority show [--at <instant>] [--from <export>]",
+        "authority export [--out <file>]",
+        "authority export --share <file>",
+        "authority export --from <export> --share <file>",
+        "authority verify --from <file> --share <sha256>",
+        "authority sign-offline <body> [--from <export>] [--assertion <file> --out <file>]",
+        "authority submit <record>"
+      ],
+      "group": "Read install records",
+      "help": [
+        "Inspect the signed records in AWS or read an export offline. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). The submit command hands a signed record to the ledger writer.",
+        "  warden authority <verb>",
+        "  warden authority verify [--from <export>]",
+        "  warden authority show [--at <instant>] [--from <export>]",
+        "  warden authority export [--out <file>]",
+        "  warden authority export --share <file>",
+        "  warden authority export --from <export> --share <file>",
+        "  warden authority verify --from <file> --share <sha256>",
+        "  warden authority sign-offline <body> [--from <export>] [--assertion <file> --out <file>]",
+        "  warden authority submit <record>"
+      ]
+    },
+    {
+      "id": "cmd-show",
+      "usage": "show <id>",
+      "summary": "Read a finding, evidence, event, group, suppression or run from recent scan bundles stored in the state bucket, or a built-in rule from the release catalog, using a recorded install and its wardensec-analyst session",
+      "flags": [],
+      "forms": [],
+      "group": "Read install records",
+      "help": [
+        "Read a finding, evidence, event, group, suppression or run from recent scan bundles stored in the state bucket, or a built-in rule from the release catalog, using a recorded install and its wardensec-analyst session",
+        "  warden show <id>"
+      ]
+    },
+    {
+      "id": "cmd-license",
+      "usage": "license [check <file>]",
+      "summary": "Read the signed license record from AWS. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). The check command reads a file offline.",
+      "flags": ["--hub"],
+      "forms": ["license", "license check <file> [--hub <12 digits>]"],
+      "group": "Read install records",
+      "help": [
+        "Read the signed license record from AWS. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). The check command reads a file offline.",
+        "  warden license [check <file>]",
+        "  warden license",
+        "  warden license check <file> [--hub <12 digits>]"
+      ]
+    },
+    {
+      "id": "cmd-assurance",
+      "usage": "assurance",
+      "summary": "Read the install trust settings as the newest scheduled check stored them, with the analyst role of the hub account",
+      "flags": [],
+      "forms": [],
+      "group": "Read install records",
+      "help": [
+        "Read the install trust settings as the newest scheduled check stored them, with the analyst role of the hub account",
+        "  warden assurance"
+      ]
+    },
+    {
+      "id": "cmd-post-quantum---regions",
+      "usage": "post-quantum --regions <regions> --out <file-name> [--json]",
+      "summary": "Write a report or open the local viewer",
+      "flags": [
+        "--bundle",
+        "--expect-account",
+        "--expect-partition",
+        "--hint-cluster",
+        "--hosting",
+        "--json",
+        "--keep",
+        "--local",
+        "--now",
+        "--out",
+        "--region",
+        "--regions",
+        "--to"
+      ],
+      "forms": ["post-quantum --local [--region <region>]"],
+      "help": [
+        "Write a report file",
+        "  warden post-quantum --regions <regions> --out <file-name> [--json]",
+        "Open the local viewer",
+        "  warden post-quantum --local [--region <region>]",
+        "Use Linux, Docker on PATH with a local Unix socket and Node.js 22.21+.",
+        "Set DOCKER_HOST to choose a local socket. The look needs direct TLS to AWS.",
+        "Select an AWS CLI v2 session and one Region.",
+        "Click Finish in the viewer or press Enter in the terminal for the setup command.",
+        "Viewer options  --region --expect-account --expect-partition --to --bundle --now",
+        "                --hosting --hint-cluster --keep",
+        "Without a terminal, supply all three scope options",
+        "    warden post-quantum --local --region us-east-1 \\",
+        "      --expect-account 000000000001 --expect-partition aws",
+        "Use --keep to retain the snapshot. The next look removes it after 24 hours."
+      ]
+    },
+    {
+      "id": "cmd-cluster-preflight",
+      "usage": "cluster preflight <name>",
+      "summary": "Read the prerequisites of one cluster as the newest run stored them, with the analyst role of the hub account",
+      "flags": ["--account", "--region"],
+      "forms": ["cluster preflight <name> [--account <id>] [--region <region>]"],
+      "group": "Read install records",
+      "help": [
+        "Read the prerequisites of one cluster as the newest run stored them, with the analyst role of the hub account",
+        "  warden cluster preflight <name>",
+        "  warden cluster preflight <name> [--account <id>] [--region <region>]"
+      ]
+    },
+    {
+      "id": "cmd-selfplay---verify",
+      "usage": "selfplay --verify [--map <file>]",
+      "summary": "Check the test cases this release carries, offline, with no AWS session",
+      "flags": ["--map", "--verify"],
+      "forms": [],
+      "group": "Read install records",
+      "help": [
+        "Check the test cases this release carries, offline, with no AWS session",
+        "  warden selfplay --verify [--map <file>]"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "verb": "whoami",
+      "hosting": "both",
+      "help": [
+        "Show the AWS identity, account, Region and session expiry.",
+        "  warden setup whoami",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --now",
+        "  --bundle"
+      ]
+    },
+    {
+      "verb": "plan",
+      "hosting": "both",
+      "help": [
+        "Preview the plan after saving your setup answers.",
+        "  warden setup plan",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --bundle",
+        "  --now",
+        "  --hosting"
+      ]
+    },
+    {
+      "verb": "answers",
+      "hosting": "both",
+      "help": [
+        "Read or write the setup answers.",
+        "  warden setup answers",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --bundle",
+        "  --now",
+        "  --hosting",
+        "  --expert",
+        "  --set",
+        "  --region",
+        "  --cluster",
+        "  --watch-scope",
+        "  --zone",
+        "  --first-operator-email",
+        "  --state-retention-days",
+        "    Keep findings for 1 to 36,500 days. Object Lock COMPLIANCE means",
+        "    existing retention dates cannot be shortened. Signed records lock",
+        "    separately for ten years. For 1 GiB in S3 Standard in us-east-1,",
+        "    allow about USD 0.02 for 30 days or USD 0.30 for 400 days, plus requests.",
+        "  --where-dns-lives",
+        "  --alert-email",
+        "  --audit-region-opt-out",
+        "  --notice-email",
+        "  --node-group-name",
+        "  --node-role-arn",
+        "  --console-provider",
+        "  --console-ingress-cidrs (ECS only)",
+        "  --signer-ingress-cidrs",
+        "  --second-installer-arn",
+        "  --operator-roles",
+        "  --operator-permission-sets",
+        "  --policy-check-repository",
+        "  --trail-log-group-name",
+        "  --wardensec-source-address-prefix",
+        "  --footprint-size (ECS only)",
+        "    small for a single low-volume account, or standard (default)."
+      ]
+    },
+    {
+      "verb": "show",
+      "hosting": "both",
+      "help": [
+        "Review one step and its approval command.",
+        "  warden setup show",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --bundle",
+        "  --now",
+        "  --step",
+        "  --parameter",
+        "  --long"
+      ]
+    },
+    {
+      "verb": "do",
+      "hosting": "both",
+      "help": [
+        "Apply one approved step.",
+        "  warden setup do",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --bundle",
+        "  --now",
+        "  --step",
+        "  --plan-sha",
+        "  --yes",
+        "  --parameter"
+      ]
+    },
+    {
+      "verb": "go",
+      "hosting": "both",
+      "help": [
+        "Approve or resume a saved plan.",
+        "  warden setup go",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --bundle",
+        "  --now",
+        "  --plan-sha",
+        "  --parameter",
+        "  --full",
+        "  --verbose"
+      ]
+    },
+    {
+      "verb": "skip",
+      "hosting": "both",
+      "help": [
+        "Mark a setup step skipped.",
+        "  warden setup skip",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --step",
+        "  --reason"
+      ]
+    },
+    {
+      "verb": "unskip",
+      "hosting": "both",
+      "help": [
+        "Remove the skip decision for a setup step.",
+        "  warden setup unskip",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --step"
+      ]
+    },
+    {
+      "verb": "eks-access",
+      "hosting": "eks",
+      "help": [
+        "Review or apply the cluster access manifest.",
+        "  warden setup eks-access",
+        "Use the recorded release for a new install. Only upgrades take --to. For an offline or early upgrade, repeat its --bundle and --now options.",
+        "  Hosting: EKS",
+        "  --to <release> or --to=<release>",
+        "  --plan-sha",
+        "  --parameter",
+        "  --bundle",
+        "  --now"
+      ]
+    },
+    {
+      "verb": "eks-access-remove",
+      "hosting": "eks",
+      "help": [
+        "Remove recorded cluster access after uninstall.",
+        "  warden setup eks-access-remove",
+        "  Hosting: EKS",
+        "  --plan-sha",
+        "  --parameter"
+      ]
+    },
+    {
+      "verb": "receipt",
+      "hosting": "both",
+      "help": [
+        "Show the pending first-signature receipt.",
+        "  warden setup receipt",
+        "  Hosting: ECS and EKS",
+        "  --to <release> or --to=<release>",
+        "  --bundle",
+        "  --now"
+      ]
+    },
+    {
+      "verb": "code",
+      "hosting": "both",
+      "help": ["Draw the setup words at a private terminal.", "  warden setup code", "  Hosting: ECS and EKS"]
+    },
+    {
+      "verb": "recover",
+      "hosting": "both",
+      "help": [
+        "Recover an expired EKS installation window, or clear a stale deploy-window tag.",
+        "  Hosting: ECS and EKS",
+        "Check the current deployment window.",
+        "  warden setup window-status",
+        "Recover an interrupted deployment window.",
+        "  warden setup recover --window",
+        "Clear a stale deployment window.",
+        "  warden setup recover --clear-stale-window"
+      ]
+    },
+    {
+      "verb": "window-status",
+      "hosting": "both",
+      "help": [
+        "Show whether the deploy window holds anything pending.",
+        "  warden setup window-status",
+        "  Hosting: ECS and EKS"
+      ]
+    }
+  ],
+  "exit_codes": {
+    "0": "done",
+    "1": "failed: cannot continue",
+    "2": "incomplete: a run read only in part, or a setup, deployment, verification, or approval did not finish",
+    "3": "run finished with limits",
+    "64": "usage error, missing required input, or an expired or denied session before the command started",
+    "65": "person must act: invalid input, configuration, or session for this command, an approval that does not match what would run, or a prerequisite step is not done",
+    "70": "run finished with drift",
+    "75": "rerun is enough",
+    "78": "refused before anything was changed"
+  },
+  "refusals": [
+    {
+      "code": "ACCESS_MODE_CONFIG_MAP",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ADMISSION_MANAGERS_UNSET",
+      "phase": "CLI",
+      "reason": "The cluster has not configured its admission managers.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ADOPTED_RECORD",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "AFTER_UNINSTALL_JOURNAL",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "AFTER_UNINSTALL_NO_JOURNAL",
+      "phase": "stage 1",
+      "reason": "After removal the local journal is needed to verify what remains.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "AFTER_UNINSTALL_UNREAD",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "AGGREGATES_KEY_MISMATCH",
+      "phase": "CLI",
+      "reason": "The aggregate state does not match its recorded key.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "ALERT_LINKS",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "usage",
+      "exit": 64
+    },
+    {
+      "code": "ALERT_LINKS_FILE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "ALERTS_UNCONFIRMED",
+      "phase": "after approval",
+      "reason": "The notification subscription exists only after the approved alert infrastructure is created.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ARCH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ASSUME_ROLE_INCOMPLETE",
+      "phase": "CLI",
+      "reason": "AWS returned incomplete credentials for the requested role.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "AUTHORITY_UNREAD",
+      "phase": "CLI",
+      "reason": "The command could not read the signed authority records.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "AWS_CLI_MISSING",
+      "phase": "stage 1",
+      "reason": "The launcher checks that AWS CLI v2 is on PATH before loading AWS credentials.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "AWS_CLI_TOO_OLD",
+      "phase": "stage 1",
+      "reason": "The launcher checks that the installed AWS CLI is version 2 before loading AWS credentials.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "AWS_CREDENTIALS_MISSING",
+      "phase": "CLI",
+      "reason": "The selected AWS session has no usable credentials.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BASE_UPDATE_CHANGE_REFUSED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_CHANGE_SET_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_DEPLOY_BUSY",
+      "phase": "after approval",
+      "reason": "The deploy grant, lease and live request scope are checked at the guarded operation.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "BASE_UPDATE_DOWNGRADE",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_FIRST",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_GATE_NOT_STOCKED",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_GENESIS_UNREAD",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_INSTALL_ID",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_NO_STACK",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_NOT_ADMIN_STACK",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_NOT_SETTLED",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "BASE_UPDATE_ORG_SCOPE",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_PARAMETERS_CHANGED",
+      "phase": "after approval",
+      "reason": "Compare the exact planned identity or settings to the live state at the next dispatch.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_PLAN_CHANGED",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_SCOPE_UNREAD",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BASE_UPDATE_TEMPLATE_REFUSED",
+      "phase": "after approval",
+      "reason": "The base update compares the selected live stack or checks its operation outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_ACCOUNT_HELD",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_APPROVAL_EXPIRED",
+      "phase": "after approval",
+      "reason": "Bootstrap verifies the approval is still current before dispatching the stack change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_AUDIT_REFUSED",
+      "phase": "after approval",
+      "reason": "Setup checks the deployment window and approved regional forwarding change before execution.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_CHANGE_SET_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_CHANGE_SET_ORIGIN_UNREAD",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_CHANGE_SET_UNREAD",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_CREATE_ORIGIN_CHANGED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_DEPLOYMENT_OUTSIDE_PLAN",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_FOLLOW_REFUSED",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_FOUNDING_CLOSED",
+      "phase": "after approval",
+      "reason": "The founding ledger is checked before the approved write.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_LOG_POLICY",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_NOT_IN_BUCKET",
+      "phase": "after approval",
+      "reason": "The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_NOT_INLINE",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_OUTPUT_UNREAD",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_PARAM_MISMATCH",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_PASS_ROLE_REFUSED",
+      "phase": "after approval",
+      "reason": "The deploy grant, lease and live request scope are checked at the guarded operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_POOL_PROTECTION",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_PROPOSAL_APPROVAL_MISMATCH",
+      "phase": "after approval",
+      "reason": "Recovery verifies the saved proposal request against the approval that authorized it.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_RELEASE_INELIGIBLE",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_RELEASE_UNVERIFIED",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_ROLE_NAME_COLLISION",
+      "phase": "stage 2",
+      "reason": "An unrelated IAM role holds the fixed name IAM without Warden ownership proof.",
+      "alternate": "after approval: the bootstrap survey rechecks account-wide role collisions before creating the base stack.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_SEAL_REFUSED",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_STACK_CHANGED",
+      "phase": "after approval",
+      "reason": "Compare the exact planned identity or settings to the live state at the next dispatch.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_STACK_EXISTS",
+      "phase": "stage 2",
+      "reason": "The source checks existing named stacks using the bootstrap ownership reads.",
+      "alternate": "after approval: a stack may appear or change before dispatch.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_STACK_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_STACK_HELD",
+      "phase": "after approval",
+      "reason": "Only a live read just before the delete can prove a leftover stack is this install's own, empty and idle.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_STACK_REFUSED",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_TEMPLATE_MISMATCH",
+      "phase": "after approval",
+      "reason": "The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_TEMPLATE_TAMPERED",
+      "phase": "after approval",
+      "reason": "The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_TEMPLATE_UNREAD",
+      "phase": "after approval",
+      "reason": "The approved regional template version must be readable from the deployment bucket.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_TEMPLATE_URL_MISMATCH",
+      "phase": "after approval",
+      "reason": "The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_UPDATE_CLEANUP_UNVERIFIED",
+      "phase": "after approval",
+      "reason": "The submitted update may need cleanup verified after a failure.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "BOOTSTRAP_UPDATE_INCONCLUSIVE",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "BOOTSTRAP_UPDATE_READ_UNAVAILABLE",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BOOTSTRAP_ZIP_MISMATCH",
+      "phase": "after approval",
+      "reason": "The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_ZIP_TAMPERED",
+      "phase": "after approval",
+      "reason": "The approved deployment bucket and uploaded objects must exist before checking their exact bytes and versions.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "BOOTSTRAP_ZONE_TTL",
+      "phase": "after approval",
+      "reason": "The bootstrap operation rechecks its approved scope, prerequisites and live result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "BUNDLE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "BUNDLE_EXISTS",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "BUNDLE_INDEX_EXPIRED",
+      "phase": "stage 1",
+      "reason": "A fetched bundle must carry a fresh signed release index.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "BUNDLE_INDEX_MISSING",
+      "phase": "stage 1",
+      "reason": "The supplied offline bundle does not carry a signed release index.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "BUNDLE_MISSING",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "CA_BUNDLE",
+      "phase": "stage 1",
+      "reason": "The CA bundle the workstation names must be an existing file the container can mount.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "CALLER",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "CFN_OUTCOME_UNKNOWN",
+      "phase": "after approval",
+      "reason": "The approved CloudFormation request lacks sufficient evidence to settle its outcome safely.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "CLOCK_SKEW",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "CLUSTER_TOO_NEW",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "CLUSTER_TOO_OLD",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "COGNITO_PROTECTION_DRIFT",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "COGNITO_PROTECTION_READBACK",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "COGNITO_SETTINGS_IDENTITY",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "COMMAND_FAILED",
+      "phase": "after approval",
+      "reason": "An approved step stopped without a more specific refusal code.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "COMMAND_ON_CONSOLE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "CONFIG_INVALID",
+      "phase": "after approval",
+      "reason": "An approved command reported a configuration problem without a more specific refusal code.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "CONFIG_MISSING",
+      "phase": "CLI",
+      "reason": "The command did not find its configuration.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "CONSOLE_ADMISSION_INVALID",
+      "phase": "stage 2",
+      "reason": "The entered source ranges are invalid for the console endpoint or the selected hosting.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "CONTROLLER_SERVICE_ACCOUNT",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "CREDENTIALS",
+      "phase": "stage 2",
+      "reason": "The launcher loads the source profile before it reads the account.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "CREDENTIALS_FORMAT",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "alternate": "after approval: AWS may return credentials that cannot be validated during approved session issuance.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "CREDENTIALS_REGION",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "DATA_HOME",
+      "phase": "stage 1",
+      "reason": "The launcher needs XDG_DATA_HOME or HOME to locate the data directory.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "DATA_PATH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "DATA_SYMLINK",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "DEFEND_CHANGED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "DEFEND_DEPLOY",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "DEFEND_NOT_READY",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "DEFEND_READBACK",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "DEPLOYMENT_FILES",
+      "phase": "stage 1",
+      "reason": "The earlier launcher's deployment license and receipt must be regular files.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "DNS_ANSWER_CONFLICT",
+      "phase": "stage 2",
+      "reason": "The customer's DNS answers conflict with the account's closest public hosted zone cut.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "DNS_ANSWERS_LOCKED",
+      "phase": "stage 2",
+      "reason": "A02 binds the hosted zone and DNS records in wardensec-base, so DNS answers cannot be changed afterwards.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "DNS_DELEGATION_PENDING",
+      "phase": "after approval",
+      "reason": "The DNS delegation and recorded TTL can be verified only after the plan creates its hosted zone.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ECS_EIP_EXHAUSTED",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_ABSENT",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_APPLIER_APPROVAL_REQUIRED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_CHANGE_SET_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_DELEGATION_UNREAD",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_DID_NOT_SETTLE",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_EXTRA_CHANGE",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_GUARD_REFUSED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_NETWORK",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_NOT_CONFIRMED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_NOT_SETTLED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "EDGE_REFUSED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_STEP_FAILED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_STILL_DELEGATED",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_STILL_THERE",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EDGE_UNREAD",
+      "phase": "after approval",
+      "reason": "The edge operation requires the live endpoint or the result of an approved change.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "EKS_CONSOLE_TARGET_UNREACHABLE",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_HANDS_API_UNREACHABLE",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_ADMIN",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_CHANGED",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_GROUPS_REMAIN",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_IN_USE",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_REMOVAL_PENDING",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_REMOVAL_UNVERIFIED",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_REPLACED",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_REVIEW",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_RULE_MISSING",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_SCOPE_CHANGED",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_UNREAD",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NETWORK_UNVERIFIED",
+      "phase": "stage 3",
+      "reason": "Checked after the cluster administrator records verified access for the plan’s exact EKS network.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EKS_NODE_API_UNREACHABLE",
+      "phase": "after approval",
+      "reason": "The exact EKS network or workload must exist for this check.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_ALREADY_RECORDED",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_BAD_INPUT",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "usage",
+      "exit": 64
+    },
+    {
+      "code": "EMBERS_CREATE_FAILED",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_NO_HUB",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_NOT_CONFIRMED",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_PARTIAL",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_SAMPLING_FAILED",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_SECRET_UNREADABLE",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_SECRET_WRITE_FAILED",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_SESSION_UNREAD",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "EMBERS_TOO_FEW_SAMPLES",
+      "phase": "after approval",
+      "reason": "The recovery operation requires its own input, authorization or recovery evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ENDPOINT_DNS_TAKEN",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ENGINE_DOWN",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "ENGINE_MISSING",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "EXPECTED_ACCOUNT_MISMATCH",
+      "phase": "stage 2",
+      "reason": "The fresh AWS caller must be in the account named by the setup command.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "EXPECTED_PARTITION_MISMATCH",
+      "phase": "stage 1",
+      "reason": "The selected Region must be in the partition named by the setup command.",
+      "alternate": "stage 2: The fresh AWS caller must be in the partition named by the setup command.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "EXPORT_INVALID",
+      "phase": "CLI",
+      "reason": "The exported authority records did not pass verification.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "FIELD_POLICY",
+      "phase": "CLI",
+      "reason": "The configured field handling rules did not accept this input.",
+      "classification": "partial",
+      "exit": 2
+    },
+    {
+      "code": "FILE_FETCH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "FILE_HASH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "FILE_UNREADABLE",
+      "phase": "CLI",
+      "reason": "The command could not open its input file.",
+      "classification": "usage",
+      "exit": 64
+    },
+    {
+      "code": "FILE_UNWRITABLE",
+      "phase": "CLI",
+      "reason": "The command could not write its output file.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "FOOTPRINT_NO_HUB",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ABSENT",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ADOPT_DIGEST_EVIDENCE_MISSING",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_ADOPT_HEALTH_UNPROVEN",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_ADOPT_ROLLED_BACK",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ADOPT_UNHEALTHY",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ADOPTION_UNSIGNED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ALIAS_UNREAD",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ALREADY_CURRENT",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "unchanged",
+      "exit": 78
+    },
+    {
+      "code": "GATE_ANSWER_INVALID",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ATTEMPT_UNKNOWN",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_ATTEMPT_UNRECORDED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_BASE_ADMIN_ACT",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_BELL_QUEUED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_BOOTSTRAP_CLOSED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_CHANGE_SET_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_CHANGE_UNDECLARABLE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_CHANGE_UNDECLARED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_CHANGES_UNREAD",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_CHART_MISMATCH",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_CODE_MISMATCH",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_DECOMMISSION_IN_FORCE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DEPLOY_NOT_SETTLED",
+      "phase": "after approval",
+      "reason": "The deploy grant, lease and live request scope are checked at the guarded operation.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_DEPLOY_WINDOW_BUSY",
+      "phase": "after approval",
+      "reason": "The deploy grant, lease and live request scope are checked at the guarded operation.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_DEPLOY_WINDOW_REFUSED",
+      "phase": "after approval",
+      "reason": "The deploy grant, lease and live request scope are checked at the guarded operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DOOR_ADDRESS_MISMATCH",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_DOOR_ADDRESS_TAKEN",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DOOR_CREATE_REFUSED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DOOR_IDENTITY_CONFLICT",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DOOR_MAIL_FAILED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DOOR_RESEND_FAILED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DOOR_USERNAME_TAKEN",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_DRIFT",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_EXECUTE_PENDING",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_FOLD_DEGRADED",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_INDEX_EXPIRED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_INDEX_FORKED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_INDEX_ROLLBACK",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_INDEX_UNWITNESSED",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_KUBE_DRIFT",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_KUBE_ESO_NOT_READY",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_KUBE_ESO_NOT_RECONCILING",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_KUBE_FOREIGN_MANAGER",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_LBC_NOT_RECONCILING",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_KUBE_LBC_WEBHOOK_UNREACHABLE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_KUBE_PLAN_FOREIGN",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_PREREQUISITE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_REFUSED",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_RENDER",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_ROLLOUT_PENDING",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_KUBE_ROLLOUT_STALLED",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_UNAVAILABLE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_KUBE_UNDECLARED",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_LOCAL_AFTER_GENESIS",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_MANIFEST_DISAGREES",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_NEEDS_ADOPTION",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_NEEDS_DEFEND",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_NEEDS_DEFEND_LICENSE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_NO_CHANGES",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_OBJECT_ENCRYPTED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_OP_UNAVAILABLE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_ORG_ADMIN_ACT",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PAGER_RECIPIENT_REQUIRED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_CONFLICT",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_NEW",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_NOT_READ",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_PARAM_PREREQUISITE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_REAPPROVAL_INVALID",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_TRANSITION",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_UNCLASSED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_PARAM_UNSIGNED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PARAM_UNSUPPORTED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PLAN_REFUSED",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PLAN_STALE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_PLAN_UNKNOWN",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_READBACK_DENIED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_READBACK_EXISTS",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_READBACK_MISMATCH",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_READBACK_NO_GENESIS",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_RECOVERY_FAILED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_RELEASE_CANDIDATE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_RELEASE_REVOKED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_RELEASE_UNKNOWN",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_RELEASE_UNSIGNED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_REQUEST_INVALID",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_ROOT_CHAIN",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_SEAL_DRIFT",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_SNS_SUBSCRIPTION_DECLINED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_STACK_FAILED_CREATE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_STACK_IN_PROGRESS",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_STACK_NEEDS_DELETE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_STACK_STUCK",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "GATE_STACK_UNKNOWN",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_STAGE_SUPERSEDED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_STAGE_UNPROVED",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_STAGE_UNWRITTEN",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_TEMPLATE_FOREIGN",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_TEMPLATE_MISMATCH",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_TEMPLATE_SHAPE",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_TEMPLATE_UNDELIVERABLE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GATE_TOO_OLD",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_TRANSPORT_ABSENT",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_UPGRADE_SCHEMA",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GATE_ZIP_VERSION_UNSIGNABLE",
+      "phase": "after approval",
+      "reason": "The exact install-service operation, its live permissions or its result must be verified.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "GO_APPROVAL",
+      "phase": "stage 3",
+      "reason": "Checked after the plan is shown and the approval is bound to the exact plan and source session.",
+      "alternate": "after approval: execution must validate the receipt and the recorded inputs.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_APPROVAL_EXPIRED",
+      "phase": "after approval",
+      "reason": "The whole-run approval or the live identity and resources used by that run must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_CONTROLLER_ACCOUNT_MISSING",
+      "phase": "after approval",
+      "reason": "The whole-run approval or the live identity and resources used by that run must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_CONTROLLER_BASELINE_MISSING",
+      "phase": "after approval",
+      "reason": "Compare the exact planned identity or settings to the live state at the next dispatch.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_CONTROLLER_DENY_MISSING",
+      "phase": "after approval",
+      "reason": "The whole-run approval or the live identity and resources used by that run must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_CONTROLLER_IDENTITY_AMBIGUOUS",
+      "phase": "after approval",
+      "reason": "The whole-run approval or the live identity and resources used by that run must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_CONTROLLER_IDENTITY_UNREAD",
+      "phase": "after approval",
+      "reason": "The whole-run approval or the live identity and resources used by that run must be verified.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_DNS_DELEGATION_PENDING",
+      "phase": "after approval",
+      "reason": "The run waits until the parent DNS provider delegates the approved zone.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_EXECUTION_IDENTITY_UNREAD",
+      "phase": "after approval",
+      "reason": "The identity that executes is confirmed at the moment of execution.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_PLAN_DRIFT",
+      "phase": "after approval",
+      "reason": "The live plan can differ from the one that was approved.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_PLAN_STEP_SKIPPED",
+      "phase": "after approval",
+      "reason": "The approved step must still be available when the run reaches it.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_PREFLIGHT_CHANGED",
+      "phase": "after approval",
+      "reason": "The write guard checks that the live resource still matches the approved identity or authorization. The recorded inputs carry setup through the installer handoff.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_PREREQUISITE",
+      "phase": "after approval",
+      "reason": "The initial setup steps must still verify before the approved run can write.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "GO_SESSION_ENDED",
+      "phase": "after approval",
+      "reason": "The session can expire or lose enough time for an operation while the approved run is active.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "GO_SESSION_RENEW_REFUSED",
+      "phase": "after approval",
+      "reason": "Setup cannot renew the approved session if the last outcome is unknown, a deploy window is open, or the account, caller or plan changed. Setup also stops at the renewal limit or if environment credentials or a cached session cannot refresh. Other causes include a missing token, invalid credentials or expiry, a failed save, or an AWS read that expired, was denied or throttled, or timed out.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "HANDOFF_BAD_NAME",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_DUPLICATE",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_NO_GENESIS",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_NO_INDEX",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_NO_ORGANISATION",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_NO_RELEASE",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_NO_ROOTS",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HANDOFF_RECORD_INVALID",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "HANDOFF_RECORDS_GAP",
+      "phase": "after approval",
+      "reason": "The delegated handoff requires its own organization, signing and release evidence.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HUB_APPLY_UNVERIFIED",
+      "phase": "after approval",
+      "reason": "Upgrade reads back the submitted hub change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HUB_DEPLOY_NOT_SETTLED",
+      "phase": "stage 2",
+      "reason": "Upgrade waits for the hub stack to settle before proposing a change.",
+      "alternate": "after approval: the submitted hub update must also settle.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "HUB_IDENTITY_FAILED",
+      "phase": "CLI",
+      "reason": "AWS could not confirm the hub account and identity.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "HUB_IDENTITY_UNPARSEABLE",
+      "phase": "CLI",
+      "reason": "The AWS response did not identify a usable hub session.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "HUB_NOT_CREATED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "HUB_PLAN_STALE",
+      "phase": "after approval",
+      "reason": "The hub may change between review and the approved apply.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HUB_PLAN_UNVERIFIED",
+      "phase": "stage 2",
+      "reason": "Upgrade checks the proposed hub change before it is offered.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HUB_STACK_UNVERIFIED",
+      "phase": "stage 2",
+      "reason": "Upgrade reads the current hub identity, hosting and stack status before proposing a change.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "HUB_UPDATE_UNVERIFIED",
+      "phase": "after approval",
+      "reason": "The submitted hub update must be verified in the account.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "IAM_USER_PEOPLE_ROLES",
+      "phase": "stage 2",
+      "reason": "The source identity reads the existing roles and checks the recorded role arrangement.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "IMAGE_DIGEST",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "IMAGE_LOAD",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "IMAGE_MISSING",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "IMAGE_PULL_BLOCKED",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INDEX_EXPIRED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "INDEX_EXPIRED_SELECTION_REQUIRED",
+      "phase": "stage 1",
+      "reason": "The signed release index has expired and requires an explicit release selection with --to.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INDEX_FETCH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "INDEX_GRAMMAR",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "INDEX_ISSUED_FUTURE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INDEX_ISSUED_REGRESSED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "INDEX_NOT_YET_ADOPTABLE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "INDEX_ROLLED_BACK",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "INDEX_ROOT_OLD",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "INDEX_UNSIGNED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "INSTALL_ID_NO_BASE",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALL_ID_NOT_IN_BASE",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALL_ID_PREDATES",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALL_ID_SPLIT",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALL_ID_UNREAD",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALL_SERVICE_NOT_CREATED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALL_UNREAD",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "INSTALLER_ASSUME",
+      "phase": "stage 3",
+      "reason": "Checked after the source session is authenticated and the installer role exists.",
+      "alternate": "after approval: the run can reach an installer role that it just created.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA",
+      "phase": "stage 2",
+      "reason": "Resolve the configured or enrolled code-capable MFA device before planning.",
+      "alternate": "after approval: renewal may need to discover a code device again.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA_CODE_FORMAT",
+      "phase": "stage 2",
+      "reason": "The MFA input did not contain exactly six digits during initial source authentication.",
+      "alternate": "after approval: the same refusal can occur when issuing or renewing the approved session.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA_CODE_MISSING",
+      "phase": "stage 2",
+      "reason": "No MFA code was supplied during initial source authentication.",
+      "alternate": "after approval: the same refusal can occur when issuing or renewing the approved session.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA_CODE_REFUSED",
+      "phase": "stage 2",
+      "reason": "AWS refused MFA session issuance during initial source authentication.",
+      "alternate": "after approval: the same refusal can occur when issuing or renewing the approved session.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA_PATTERN",
+      "phase": "stage 2",
+      "reason": "Discovery checks the device expression without asking for a code.",
+      "alternate": "after approval: renewal of a restored session must rediscover a device that takes a typed code.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA_SOURCE_KEY",
+      "phase": "stage 2",
+      "reason": "A restored session must have its initial key snapshot available before approval.",
+      "alternate": "after approval: the initial key snapshot can disappear during the approved run.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_MFA_TRUST",
+      "phase": "stage 3",
+      "reason": "The installed role rejected this user's MFA context.",
+      "alternate": "after approval: AWS rechecks trust when the role is assumed again.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "INSTALLER_ROLE",
+      "phase": "stage 2",
+      "reason": "The source reads the named installed role.",
+      "alternate": "stage 3: sealed handoff needs the role created by A02.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "LAMBDA_CONCURRENCY",
+      "phase": "stage 2",
+      "reason": "The source reads the account concurrency quota. The exact reservation can still change before provisioning.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "LAUNCHER_BUSY",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "LAUNCHER_LOCK_STALE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "unchanged",
+      "exit": 78,
+      "launcher_exit": 78
+    },
+    {
+      "code": "LAUNCHER_RELEASE_NOT_ADOPTED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "LAUNCHER_TOO_OLD",
+      "phase": "stage 1",
+      "reason": "Setup validates the launcher version against the release minimum.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "LEDGER_MISMATCH",
+      "phase": "CLI",
+      "reason": "The ledger differs from the record Warden expected.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "LEDGER_WRITE_FAILED",
+      "phase": "CLI",
+      "reason": "AWS did not confirm the ledger write.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "LICENSE_PATH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "LICENSE_UNREAD",
+      "phase": "CLI",
+      "reason": "This refusal applies to the command’s own session or input.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "LOG_POLICY_QUOTA",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "MODEL_NOT_CALLABLE",
+      "phase": "stage 2",
+      "reason": "The model-access check reads the account's Bedrock access and the release's model table; a lane is never given another model in its place.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "NAMESPACE_MISMATCH",
+      "phase": "CLI",
+      "reason": "The configured namespace differs from the namespace running Warden.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "NO_CLUSTER",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "NO_CONSOLE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "NO_EXTERNAL_SECRETS",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "NO_LOAD_BALANCER_CONTROLLER",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "NO_RELEASE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "NO_RELEASE_RUN",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "NODE_MLDSA",
+      "phase": "stage 1",
+      "reason": "The launcher needs Node.js 22.21+ with OpenSSL 3.5 or later to verify a hybrid release root.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "NOT_DECLARED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "NOT_FOUND",
+      "phase": "CLI",
+      "reason": "The requested record could not be found.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "NOT_SUPPRESSIBLE",
+      "phase": "CLI",
+      "reason": "This finding cannot be suppressed.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "ORG_CHANGE_SET_FAILED",
+      "phase": "after approval",
+      "reason": "CloudFormation must have an exact change set or a dispatched operation to verify this outcome.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_DID_NOT_SETTLE",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_DOOR_NOT_IN_TEMPLATE",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "ORG_EXTRA_CHANGE",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_NOT_CONFIRMED",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_NOT_MANAGEMENT",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_REFUSED",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_STACK_ABSENT",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ORG_STACK_NOT_SETTLED",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "ORG_UNREAD",
+      "phase": "after approval",
+      "reason": "The account and organization operation requires its own scope or result.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "PARTITION_NOT_AWS",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "PARTITION_UNSUPPORTED",
+      "phase": "CLI",
+      "reason": "This installation cannot run in the selected AWS partition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "PRIVATE_ENDPOINT_OFF",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "PROJECTION_REJECTED",
+      "phase": "CLI",
+      "reason": "The requested record failed its data checks.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "PROXY_DENIED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "READER_CONFIG",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "READER_STACK_UNREAD",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "RECORD_INVALID",
+      "phase": "CLI",
+      "reason": "The submitted record did not pass validation.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "REDACTION_FAILURE",
+      "phase": "CLI",
+      "reason": "Warden could not safely show the requested data.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "REGION_READ_FAILED",
+      "phase": "after approval",
+      "reason": "Setup reads the live forwarding stack and its template in each approved Region.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "REGISTRY_BLOB_CHANGED",
+      "phase": "after approval",
+      "reason": "The artifact write or its returned manifest must be verified in the target registry.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "REGISTRY_MANIFEST_INVALID",
+      "phase": "after approval",
+      "reason": "The artifact write or its returned manifest must be verified in the target registry.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "REGISTRY_READBACK_MISMATCH",
+      "phase": "after approval",
+      "reason": "The artifact write or its returned manifest must be verified in the target registry.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "RELEASE_APPROVAL_REQUIRED",
+      "phase": "stage 1",
+      "reason": "The planned release's publication time could not be proven and continuing early requires explicit --now approval.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RELEASE_BELOW_MINIMUM",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RELEASE_DATE_INVALID",
+      "phase": "stage 1",
+      "reason": "The signed release date in the release index is invalid.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "RELEASE_FETCH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "RELEASE_FILE_CHANGED",
+      "phase": "after approval",
+      "reason": "The target release store and exact release contents must be available to verify this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "RELEASE_GRAMMAR",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "RELEASE_HASH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "RELEASE_IMAGE_INTEGRITY",
+      "phase": "after approval",
+      "reason": "The target release store and exact release contents must be available to verify this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "RELEASE_IMAGE_MISSING",
+      "phase": "after approval",
+      "reason": "The target release store and exact release contents must be available to verify this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "RELEASE_NOT_STORED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RELEASE_OBJECT_TAMPERED",
+      "phase": "after approval",
+      "reason": "The target release store and exact release contents must be available to verify this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "RELEASE_PINNED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RELEASE_PUBLICATION_UNPROVEN",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "RELEASE_REVOKED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "RELEASE_STOCK_INPUT",
+      "phase": "after approval",
+      "reason": "The target release store and exact release contents must be available to verify this condition.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "RELEASE_TOO_OLD",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RELEASE_TOO_YOUNG",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "RELEASE_UNKNOWN",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RELEASE_UNSIGNED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "RELEASE_WITHDRAWN",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "REMOVAL_IN_PROGRESS",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "RETIRE_PROGRESS_REGRESSION",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "RETIRE_PROGRESS_UNCHECKED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "RETIRE_STACK_DIGEST_MISMATCH",
+      "phase": "after approval",
+      "reason": "The target stack must still match the exact removal approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "REUSE_ENDPOINT_IDS_NAMES_S3",
+      "phase": "stage 2",
+      "reason": "The requested interface endpoint IDs must match the VPC endpoint types.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "REVIEW_IN_PROGRESS",
+      "phase": "stage 2",
+      "reason": "DescribeStacks supplies the shell and change set identities. A pending exact CREATE receipt for this approval can resume, a declined receipt names exact recovery, and unattributed shells hold.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ROLLBACK_BELOW_FLOOR",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ROLLBACK_INSTALLER",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROLLBACK_NOT_BELOW",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ROLLBACK_SCHEMA",
+      "phase": "install service",
+      "reason": "The install service refused the step for this condition.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "ROLLBACK_TARGET",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_CUSTODY_DUPLICATE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_DISTRUST_DROPPED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_FETCH",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "retry",
+      "exit": 75,
+      "launcher_exit": 75
+    },
+    {
+      "code": "ROOT_GRAMMAR",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_KEY_CLASS_BELOW_REQUIRED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_KEY_UNATTESTED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_PIN",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_TEST",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_THRESHOLD",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_UNSIGNED_BY_ITSELF",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_UNSIGNED_BY_PREVIOUS",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "ROOT_USER",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "SECRET_MISSING",
+      "phase": "CLI",
+      "reason": "A required local credential or key file is missing.",
+      "classification": "usage",
+      "exit": 64
+    },
+    {
+      "code": "SESSION_EXPIRED",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "alternate": "after approval: the session can end in flight, so setup prints the same-plan resume command.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "SESSION_UNUSABLE",
+      "phase": "CLI",
+      "reason": "This refusal applies to the command’s own session or input.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SETUP_APPLIER_APPROVAL_REQUIRED",
+      "phase": "stage 3",
+      "reason": "Checked after the plan is shown and the approval is bound to the exact plan and source session.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "SETUP_RECORD",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local records and signed release chain before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "SETUP_SESSION_TOO_SHORT",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SETUP_TERMINAL_REQUIRED",
+      "phase": "stage 2",
+      "reason": "The setup words have not been drawn and need a private terminal.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SETUP_WORDS_UNWRITABLE",
+      "phase": "stage 2",
+      "reason": "The private setup-words file must be written before setup records a commitment.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SHARED_ENDPOINTS",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SIGN_OFFLINE_REFUSED",
+      "phase": "CLI",
+      "reason": "The record did not pass the checks for offline signing.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "SIGNATURE_SERIAL_REGRESSED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "SIGNER_SETTLEMENT_REFUSED",
+      "phase": "after approval",
+      "reason": "The signer archive must settle against the approved input before CloudFormation receives it.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SIGNER_SETTLEMENT_RETRY",
+      "phase": "after approval",
+      "reason": "The signer archive could not be prepared. The same approved plan can be resumed.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "SOURCE_IDENTITY",
+      "phase": "stage 2",
+      "reason": "A source identity read supplies the caller ARN, account and session facts.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "SOURCE_READ_DENIED",
+      "phase": "stage 2",
+      "reason": "An actual denied source read is named. IAM authentication is allowed for required reads before the plan.",
+      "alternate": "after approval: the current approved session may have lost access to a required read.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "SOURCE_READ_UNREAD",
+      "phase": "stage 2",
+      "reason": "A required read did not give a conclusive answer within the stated retry window.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "STATE_KEY_FOREIGN",
+      "phase": "CLI",
+      "reason": "The requested state key belongs to another installation.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "STATE_LOCK_UNVERIFIED",
+      "phase": "CLI",
+      "reason": "Warden could not verify the state lock.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "STATE_OBJECT_INVALID",
+      "phase": "CLI",
+      "reason": "A stored state record did not pass validation.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "STATE_OVERWRITE_REFUSED",
+      "phase": "CLI",
+      "reason": "Warden refused to overwrite an existing state record.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "STATE_PRECONDITION_FAILED",
+      "phase": "CLI",
+      "reason": "State changed before the command could apply its update.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "STATE_READ_REFUSED",
+      "phase": "CLI",
+      "reason": "This refusal applies to the command’s own session or input.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "STATE_WRITE_FAILED",
+      "phase": "CLI",
+      "reason": "AWS did not confirm the state write.",
+      "classification": "degraded",
+      "exit": 3
+    },
+    {
+      "code": "SUBMIT_REFUSED",
+      "phase": "CLI",
+      "reason": "The authority ledger refused the submitted record.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "TERMINAL_REQUIRED",
+      "phase": "stage 1",
+      "reason": "The requested operation requires local approval input.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "TMP",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "TRUST_DAMAGED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "TRUST_MISSING",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    },
+    {
+      "code": "TRUST_NO_BUILT_IN_ROOT",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "TRUST_PIN_MALFORMED",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "TRUST_ROOT_MISMATCH",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "TRUST_ROOT_MISSING",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "TRUST_ROOT_NOT_BUILT_IN",
+      "phase": "after approval",
+      "reason": "The affected operation verifies its own inputs and live evidence at its point of use.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_AFTER_HUB",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_NOT_APPROVED",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_NOT_READ",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_NOT_SIGNED",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_PROGRESS_UNWRITTEN",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_PROOF_FAILED",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_PROOF_NOT_READ",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_REFUSED",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_SESSION_EXPIRED",
+      "phase": "after approval",
+      "reason": "The session can expire or lose enough time for an operation while the approved run is active.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UNINSTALL_STEP_FAILED",
+      "phase": "after approval",
+      "reason": "The removal operation needs its own evidence, consent or live readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UPGRADE_BEFORE_FIRST_SIGNATURE",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "UPGRADE_LANE_UNSAFE",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "UPGRADE_LEDGER_CHANGED",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "UPGRADE_NOT_ABOVE",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UPGRADE_ORG_SCOPE",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UPGRADE_OTHER_INSTALL",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "UPGRADE_ROLLOUT_UNSETTLED",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "retry",
+      "exit": 75
+    },
+    {
+      "code": "UPGRADE_RUNNING_UNVERIFIED",
+      "phase": "stage 2",
+      "reason": "The relevant existing installation, release or organization is read before the requested operation.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UPGRADE_SCOPE_UNREAD",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "UPGRADE_SERVICE_SETTINGS",
+      "phase": "after approval",
+      "reason": "The upgrade needs its own approved release, live ledger or rollout readback.",
+      "classification": "terminal",
+      "exit": 1
+    },
+    {
+      "code": "USAGE",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "usage",
+      "exit": 64,
+      "launcher_exit": 64
+    },
+    {
+      "code": "VPC_QUOTA",
+      "phase": "stage 2",
+      "reason": "The source can read the selected target or account prerequisite before approval.",
+      "classification": "human",
+      "exit": 65
+    },
+    {
+      "code": "WITNESS_REQUIRED",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "terminal",
+      "exit": 1,
+      "launcher_exit": 1
+    },
+    {
+      "code": "WORK_DIR",
+      "phase": "stage 1",
+      "reason": "The launcher validates the local invocation, workstation, or signed release before opening setup.",
+      "classification": "human",
+      "exit": 65,
+      "launcher_exit": 65
+    }
+  ],
+  "administrator_removal": [
+    "Use an AWS administrator session for the account Warden is installed in, on the setup machine (or CloudShell in the install's home Region). Warden's own identities never hold the deploy role, so this step is always the account owner's.",
+    "Before the first signature, run the release's uninstall command: it removes Warden at once with no signature. After the first signature, if a signed decommission is already in force, run that command to remove the exact stacks it names; it prints the install id and asks you to type it back before deleting anything.",
+    "If required approvers cannot sign (for example, every passkey is lost, or one of two enrolled approvers loses access when both must sign) and no signed decommission is in force, skip the uninstall command: it refuses without a signed decommission, and waiting for a signature cannot complete when the required approvers cannot sign. Remove Warden directly as the AWS account administrator using your setup record (deleting the account stacks in reverse order); Warden records any unsigned removal as tampering.",
+    "For an organization install, the command does not reach other accounts. In the management account, with administrator credentials, delete the wardensec member StackSets first (which removes their member-account stacks), then the wardensec-org stack. Named stacks only: nothing else in that account is Warden's.",
+    "What the command keeps is named at the end of its plan, with the exact command that deletes each kept item. Nothing is deleted that the plan did not name."
+  ]
+}

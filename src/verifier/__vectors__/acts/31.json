@@ -1,0 +1,34 @@
+{
+  "name": "signature: a cloned device-bound key behind the Defend mark",
+  "idea": "A counter below the Defend ledger's mark on a body drafted after the mark landed.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a",
+          "key_class": "device_bound"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "defend_marks": {
+      "a": {
+        "last_counter": 50,
+        "last_counter_at": "2026-10-09T12:00:30Z"
+      }
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "counter_regression"
+  }
+}

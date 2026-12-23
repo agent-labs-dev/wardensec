@@ -1,0 +1,178 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.11/schema.json",
+  "vcs": {
+    "enabled": false
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/setup-dist",
+      "!**/out",
+      "!coverage",
+      "!**/.warden-local",
+      "!**/package-lock.json",
+      "!src/console/__fixtures__/kit-*.svg",
+      "!**/*.json.gz",
+      "!data/ip-ranges.json",
+      "!data/iam/documents.json",
+      "!src/quarantine/vocab.generated.ts",
+      "!src/proof/packs/registry.json",
+      "!tools/compat/__fixtures__/alpha4",
+      "!src/console/data/readers.json"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120,
+    "lineEnding": "lf"
+  },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "complexity": {
+        "noBannedTypes": "error",
+        "noUselessTypeConstraint": "error"
+      },
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error",
+        "noUndeclaredVariables": "error"
+      },
+      "security": {
+        "noGlobalEval": "error"
+      },
+      "style": {
+        "noNonNullAssertion": "error",
+        "useNodejsImportProtocol": "error",
+        "noParameterAssign": "error",
+        "useConst": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "child_process": "no child processes in the scanner",
+              "node:child_process": "no child processes in the scanner",
+              "vm": "no code evaluation",
+              "node:vm": "no code evaluation",
+              "worker_threads": "no worker threads",
+              "node:worker_threads": "no worker threads",
+              "cluster": "single process",
+              "node:cluster": "single process"
+            }
+          }
+        }
+      },
+      "suspicious": {
+        "noConsole": "error",
+        "noExplicitAny": "error",
+        "noEmptyBlockStatements": "error",
+        "noImplicitAnyLet": "error",
+        "useAwait": "error"
+      }
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/log.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "fixtures/rules/**/*.json",
+        "src/verifier/data/*.json",
+        "src/proof/wdp2/__fixtures__/wdproof-vectors.v2.json"
+      ],
+      "formatter": {
+        "enabled": false
+      }
+    },
+    {
+      "includes": [
+        "tools/setup-isolation.test.ts",
+        "tools/proof-canary-probe.test.ts",
+        "tools/entry-order.test.ts",
+        "tools/release/build.ts",
+        "tools/release/toy-build-check.ts",
+        "tools/release/build.test.ts",
+        "tools/release/tree.ts",
+        "tools/release/tree.test.ts",
+        "tools/comment-proof.ts",
+        "tools/prepush.ts",
+        "tools/prepush.test.ts",
+        "infra/vendor/feed/view.memory.test.ts",
+        "tools/release/ceremony.test.ts",
+        "tools/vendor/build-feed.test.ts",
+        "tools/vendor/feed-deploy.test.ts",
+        "tools/release/release-name.test.ts",
+        "src/testing/apiserver.ts",
+        "tools/build-lambda.test.ts",
+        "tools/gate-bundle.test.ts",
+        "tools/ecs-start-contract.test.ts",
+        "tools/release/zip.test.ts",
+        "tools/release/link.test.ts",
+        "tools/release/npm-pack.ts",
+        "tools/release/npm-pack.test.ts",
+        "launcher/npm/wardensec.cjs"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "tools/cfn.ts",
+        "tools/cfn.test.ts",
+        "tools/plan.ts",
+        "tools/plan.test.ts",
+        "src/install/plan.ts",
+        "src/install/plan.test.ts",
+        "tools/defend-iam.ts",
+        "tools/defend-iam.test.ts",
+        "tools/defend-policy.ts",
+        "tools/defend-policy.test.ts",
+        "tools/deploy-pins.ts",
+        "tools/deploy-pins.test.ts",
+        "tools/deploy-policy.test.ts",
+        "tools/lambda-grants.test.ts",
+        "src/verifier/testing/fake-aws.test.ts"
+      ],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noTemplateCurlyInString": "off"
+          }
+        }
+      }
+    }
+  ]
+}

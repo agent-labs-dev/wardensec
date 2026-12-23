@@ -1,0 +1,92 @@
+{
+  "LookupEvents by user name in a window, with a token": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.LookupEvents",
+    "body": "{\"LookupAttributes\":[{\"AttributeKey\":\"Username\",\"AttributeValue\":\"wardensec-01JA6K1W9S3Q5T7V9X1Z3B5D7F\"}],\"StartTime\":1791201300,\"EndTime\":1791202200.5,\"MaxResults\":50,\"NextToken\":\"tok+/=\"}",
+    "extra": {}
+  },
+  "LookupEvents by event id, no window": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.LookupEvents",
+    "body": "{\"LookupAttributes\":[{\"AttributeKey\":\"EventId\",\"AttributeValue\":\"e-1\"}]}",
+    "extra": {}
+  },
+  "LookupEvents by access key id": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.LookupEvents",
+    "body": "{\"LookupAttributes\":[{\"AttributeKey\":\"AccessKeyId\",\"AttributeValue\":\"WDSTEXAMPLEEXAMPLE02\"}],\"StartTime\":1791201600}",
+    "extra": {}
+  },
+  "GetTrailStatus by ARN": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.GetTrailStatus",
+    "body": "{\"Name\":\"arn:aws:cloudtrail:eu-west-1:123456789012:trail/org-trail\"}",
+    "extra": {}
+  },
+  "GetEventSelectors": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.GetEventSelectors",
+    "body": "{\"TrailName\":\"org-trail\"}",
+    "extra": {}
+  },
+  "DescribeTrails with shadow trails": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.DescribeTrails",
+    "body": "{\"trailNameList\":[\"org-trail\"],\"includeShadowTrails\":true}",
+    "extra": {}
+  },
+  "StartQuery with a delivery location": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.StartQuery",
+    "body": "{\"QueryStatement\":\"SELECT eventID FROM 0123456789abcdef WHERE eventTime >= '2026-10-30 12:00:00'\",\"DeliveryS3Uri\":\"s3://wardensec-proof-111111111111-eu-west-1/lake/r20261030a\"}",
+    "extra": {}
+  },
+  "DescribeQuery by id": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.DescribeQuery",
+    "body": "{\"QueryId\":\"0123abcd-0123-4abc-8def-0123456789ab\"}",
+    "extra": {}
+  },
+  "DescribeTrails of every trail": {
+    "method": "POST",
+    "host": "cloudtrail.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "CloudTrail_20131101.DescribeTrails",
+    "body": "{\"includeShadowTrails\":false}",
+    "extra": {}
+  }
+}

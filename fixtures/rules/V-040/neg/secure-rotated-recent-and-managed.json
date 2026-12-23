@@ -1,0 +1,659 @@
+{
+  "name": "encrypted, expiring, recent, rotated, service-managed and replica stores, and a plain parameter named nothing",
+  "rule_id": "V-040",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "ssm-parameters",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "secretsmanager",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/GnFyoaUSF3S2",
+        "ahash": "44b580a033c6eff2e2b4120228aaaa1abbb682b9d850e6f551156686d90a1d46",
+        "vhash": "b67d82b1fab02942c7a07c9b557d86c8d650245037decd840ba4b1bcf252376d",
+        "kind": "ssm.parameter",
+        "source": {
+          "api": "ssm:DescribeParameters",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "ef24da3c6a94de75c27ea7c710fb7aab0984080d73780698749443232d8de538",
+          "request": {
+            "MaxResults": 50
+          }
+        },
+        "resource": {
+          "type": "AWS::SSM::Parameter",
+          "stable_id_h": "1dfd5b2b2ed7d156f0bed7ac5b58160a",
+          "handle": "res-5"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "1dfd5b2b2ed7d156f0bed7ac5b58160a",
+          "Type": "SecureString",
+          "Tier": "Standard",
+          "DataType": "text",
+          "SecretNamed": true,
+          "TokenNamed": false,
+          "RecoveryNamed": true,
+          "CustomKey": false,
+          "HasExpiration": false
+        },
+        "volatile": {
+          "LastModifiedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4001"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/AcrencdfYxMv",
+        "ahash": "6f67d75e674245159d77c3c940fc3e154733d5235ac516e07c6b1d32036761fa",
+        "vhash": "bae8086e88626a14507ac7d163fa6da247790f78aefa7dbf6ebae9cc11bd55d4",
+        "kind": "ssm.parameter",
+        "source": {
+          "api": "ssm:DescribeParameters",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "87c5c05bb5c8a5f7b20f5bed47b6870fc1c13ed5f106c79353854a3ff49cdd30",
+          "request": {
+            "MaxResults": 50
+          }
+        },
+        "resource": {
+          "type": "AWS::SSM::Parameter",
+          "stable_id_h": "8d2e09e4a12df3fb929e9da1b7c4f735",
+          "handle": "res-6"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "8d2e09e4a12df3fb929e9da1b7c4f735",
+          "Type": "String",
+          "Tier": "Standard",
+          "DataType": "text",
+          "SecretNamed": false,
+          "TokenNamed": false,
+          "RecoveryNamed": false,
+          "CustomKey": false,
+          "HasExpiration": false
+        },
+        "volatile": {
+          "LastModifiedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4001"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DcA4zmyFdrVW",
+        "ahash": "edede2d85cafc2180c627d93649c1204d30c09b532ea562a24508ea1e264fb05",
+        "vhash": "1c5432bc12a5b3cfef444c73f23aa3a86576b964c271b1986707d0ce472dc28d",
+        "kind": "ssm.parameter",
+        "source": {
+          "api": "ssm:DescribeParameters",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "f2ac2a095593043f753a793340cb8fefa5795e48a26dfff05a9e368a1cff80de",
+          "request": {
+            "MaxResults": 50
+          }
+        },
+        "resource": {
+          "type": "AWS::SSM::Parameter",
+          "stable_id_h": "4a1f6c2ad84a0616ef432adc81254ce6",
+          "handle": "res-7"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "4a1f6c2ad84a0616ef432adc81254ce6",
+          "Type": "SecureString",
+          "Tier": "Advanced",
+          "DataType": "text",
+          "SecretNamed": true,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "CustomKey": false,
+          "HasExpiration": true
+        },
+        "volatile": {
+          "LastModifiedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4001"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4zeHWZNBga5u",
+        "ahash": "f7158386fed13148051491be814f60f5d1d387bc8c09a5113fa423cecf3bc2de",
+        "vhash": "d4798c5f6bba10ada1713c28db3a4477e19e6cecb101c04d8f246d1fe2510baf",
+        "kind": "ssm.parameter",
+        "source": {
+          "api": "ssm:DescribeParameters",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "603afb61740468e10f9f72108da5f48687f220ee3d4a71edb34fec9ed18f1488",
+          "request": {
+            "MaxResults": 50
+          }
+        },
+        "resource": {
+          "type": "AWS::SSM::Parameter",
+          "stable_id_h": "9f01dbcbf1ffe6f80b5c025e6225c32c",
+          "handle": "res-8"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "9f01dbcbf1ffe6f80b5c025e6225c32c",
+          "Type": "SecureString",
+          "Tier": "Standard",
+          "DataType": "text",
+          "SecretNamed": true,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "CustomKey": false,
+          "HasExpiration": false
+        },
+        "volatile": {
+          "LastModifiedDate": "2026-08-19T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4001"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/8SM6pwoJpwv2",
+        "ahash": "23bd2f7f45e99275139d54918dc5f1cc76d4aa740323212206f2b8b8d9bb8554",
+        "vhash": "7811f042e8000f2f957f2a8b44b4975b8a5918b687c42208308d6850728d6d25",
+        "kind": "ssm.parameter",
+        "source": {
+          "api": "ssm:DescribeParameters",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "52f906fea57453137ec7f1a7202e4ecdd2748175de33634bf695083a9da2f814",
+          "request": {
+            "MaxResults": 50
+          }
+        },
+        "resource": {
+          "type": "AWS::SSM::Parameter",
+          "stable_id_h": "5b8726931599fe422252e857582e2aed",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "5b8726931599fe422252e857582e2aed",
+          "Type": "SecureString",
+          "Tier": "Standard",
+          "DataType": "text",
+          "SecretNamed": true,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "CustomKey": false,
+          "HasExpiration": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#4001"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5AVt7wdYuBLT",
+        "ahash": "c606db17e153b6385a170ea15b0a87a8c4ed565359daf6e1d1caa5454e94cfe2",
+        "vhash": "5d32ab3c69b1bd9ad9d5232bac2df415e7dad1be9821bc55fd980b36d5037916",
+        "kind": "secretsmanager.secret",
+        "source": {
+          "api": "secretsmanager:ListSecrets",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "2a08aad223ecb8d4f46d4d2f55543c98a38e559e1e69c1c70065f2aad24b5a67",
+          "request": {
+            "MaxResults": 100
+          }
+        },
+        "resource": {
+          "type": "AWS::SecretsManager::Secret",
+          "stable_id_h": "141093a8f5db07d0e01d284028460278",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "141093a8f5db07d0e01d284028460278",
+          "CustomKey": false,
+          "RotationEnabled": true,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "SecretNamed": true,
+          "CreatedDate": "2024-03-22T06:00:00.000Z",
+          "PolicyRead": "absent"
+        },
+        "volatile": {
+          "LastChangedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4002"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/3o5fhfyXgDj8",
+        "ahash": "5ef8cd854c5c837f4946e2de73aebcbc409f5b14d63d8967e11149940a67e3be",
+        "vhash": "be6ff0cb4326e374b6bb3b95185ecd3768dd28380195d67f4a115099e6e9bce9",
+        "kind": "secretsmanager.secret",
+        "source": {
+          "api": "secretsmanager:ListSecrets",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "622ac27e0276c56cac665ad2fbb833a91f42abcfb12933326c00f6215b10719a",
+          "request": {
+            "MaxResults": 100
+          }
+        },
+        "resource": {
+          "type": "AWS::SecretsManager::Secret",
+          "stable_id_h": "ee53fc4ea5583503ceedcfe8254d5c11",
+          "handle": "res-11"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "ee53fc4ea5583503ceedcfe8254d5c11",
+          "CustomKey": false,
+          "RotationEnabled": false,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "SecretNamed": true,
+          "CreatedDate": "2024-03-22T06:00:00.000Z",
+          "PolicyRead": "absent",
+          "ServiceManaged": true
+        },
+        "volatile": {
+          "LastChangedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4002"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/A4x1VbNpWovw",
+        "ahash": "a970ebf3d4f31e1aaf502577746069fc21ea9511bc6bc1df9e6aff600aaf5cf6",
+        "vhash": "e3a1f8b42fd33bd7a80793cf546648001bce299e9bb237b04c7302af75f7193b",
+        "kind": "secretsmanager.secret",
+        "source": {
+          "api": "secretsmanager:ListSecrets",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "9ebdeff63a8d8599544e9037aca91884d1261cbaa41b8e1b67438efff6996175",
+          "request": {
+            "MaxResults": 100
+          }
+        },
+        "resource": {
+          "type": "AWS::SecretsManager::Secret",
+          "stable_id_h": "dbc66026292e49ff4e991c087a67c6a2",
+          "handle": "res-12"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "dbc66026292e49ff4e991c087a67c6a2",
+          "CustomKey": false,
+          "RotationEnabled": false,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "SecretNamed": true,
+          "CreatedDate": "2024-03-22T06:00:00.000Z",
+          "PolicyRead": "absent",
+          "Replica": true
+        },
+        "volatile": {
+          "LastChangedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4002"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4VghNSdAYANC",
+        "ahash": "baaed10e4ff18834e4205b5b7d0726d1eef2b73a584a0425d319268b026cb863",
+        "vhash": "c4977d188c1221021a74c8748d44066cfdd18a47e3aa089faea7c35b35a2bbbd",
+        "kind": "secretsmanager.secret",
+        "source": {
+          "api": "secretsmanager:ListSecrets",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "d8c6671b8e729256c358704323cdc783e0eb76efff344c00ce93a644a8b74533",
+          "request": {
+            "MaxResults": 100
+          }
+        },
+        "resource": {
+          "type": "AWS::SecretsManager::Secret",
+          "stable_id_h": "3aafee1510ae72710e5dd9e02fa3449e",
+          "handle": "res-13"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "3aafee1510ae72710e5dd9e02fa3449e",
+          "CustomKey": false,
+          "RotationEnabled": false,
+          "TokenNamed": true,
+          "RecoveryNamed": false,
+          "SecretNamed": true,
+          "CreatedDate": "2024-03-22T06:00:00.000Z",
+          "PolicyRead": "absent"
+        },
+        "volatile": {
+          "LastChangedDate": "2026-05-31T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4002"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BsJPLWw4DMZt",
+        "ahash": "02c1c713c3392654f7838d4cb19ecb917591bb1d699236a78e12cc9c5c2c2d9f",
+        "vhash": "44e95451043f5bbd517ab62021abe3df8d8a4c1ecb41811f304a46dcdaac55e8",
+        "kind": "secretsmanager.secret",
+        "source": {
+          "api": "secretsmanager:ListSecrets",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "37c9f75a16d18e7c8ce14e04877669e03dbb01fce8640c7d753d59aa414dd23e",
+          "request": {
+            "MaxResults": 100
+          }
+        },
+        "resource": {
+          "type": "AWS::SecretsManager::Secret",
+          "stable_id_h": "fa0da6fedb5a005231e1d4a87e4563ee",
+          "handle": "res-14"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "fa0da6fedb5a005231e1d4a87e4563ee",
+          "CustomKey": false,
+          "RotationEnabled": false,
+          "TokenNamed": false,
+          "RecoveryNamed": false,
+          "SecretNamed": true,
+          "CreatedDate": "2024-03-22T06:00:00.000Z",
+          "PolicyRead": "absent"
+        },
+        "volatile": {
+          "LastChangedDate": "2024-03-22T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.Name": "STR#4002"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0
+  }
+}

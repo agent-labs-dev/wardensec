@@ -1,0 +1,130 @@
+{{- if .Values.defend.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wardensec-defend-guard
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [pods, nodes]}
+    - {apiGroups: ["batch"], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [cronjobs]}
+    - {apiGroups: ["networking.k8s.io"], apiVersions: ["v1"], operations: [CREATE, UPDATE, DELETE], resources: [networkpolicies]}
+  matchConditions:
+  - name: defend-group
+    # The administrator verifies enforcement with this dry-run request before granting access.
+    expression: >-
+      'wardensec-defend' in request.userInfo.groups ||
+      (request.dryRun && request.operation == 'CREATE' && request.resource.resource == 'networkpolicies' &&
+       request.namespace == 'default' && request.name == 'wardensec-quarantine-00000000-0000-0000-0000-000000000000-000000000000')
+  # BEGIN inline CEL
+  # Generated from tools/admission. Edit its rules, then run tsx tools/inline-admission.ts --write.
+  validations:
+  - expression: >-
+      has(request.userInfo.extra) && 'arn' in request.userInfo.extra && size(request.userInfo.extra['arn']) == 1 && request.userInfo.extra['arn'].all(arn,
+        arn.matches('^arn:aws(-[a-z]+)*:sts::[0-9]{12}:assumed-role/Wardensec-Defend-K8s/[a-zA-Z0-9_+=,.@-]{1,64}$') &&
+        arn.split(':')[4] == {{ .Values.aws.secretsReaderRoleArn | quote }}.split(':')[4])
+    reason: Forbidden
+    message: "Defend requires the authenticated Kubernetes role for this account."
+  - expression: >-
+      !has(request.namespace) || !(request.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'wardensec'])
+    reason: Forbidden
+    message: "Defend cannot change protected namespaces."
+  - expression: >-
+      request.resource.resource == 'networkpolicies' || request.operation == 'UPDATE'
+    reason: Forbidden
+    message: "Defend can only update existing workloads and nodes."
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdLive,
+      [request.operation == 'CREATE' ? dyn(object) : dyn(oldObject)].all(wdWas,
+      request.operation != 'UPDATE' || [wdLive.metadata, wdWas.metadata].all(m,
+        m.all(k, k in ['managedFields', 'generation'] ||
+          (request.resource.resource == 'pods' && k == 'labels') ||
+          (k in wdLive.metadata && k in wdWas.metadata && wdLive.metadata[k] == wdWas.metadata[k])))))
+    reason: Forbidden
+    message: "Defend cannot change other metadata."
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdLive,
+      [request.operation == 'CREATE' ? dyn(object) : dyn(oldObject)].all(wdWas,
+      request.resource.resource != 'pods' || (wdLive.spec == wdWas.spec &&
+       [(has(wdLive.metadata.labels) ? wdLive.metadata.labels : {}), (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})].all(ls, ls.all(k, k == ('wardensec.ai/quarantine') ||
+         (k in (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {}) && k in (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {}) && (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {})[k] == (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})[k]))) &&
+       (!(('wardensec.ai/quarantine') in (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {}) && (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})[('wardensec.ai/quarantine')].startsWith(wdLive.metadata.uid + '-') && (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})[('wardensec.ai/quarantine')].matches('^[0-9a-f-]{36}-[0-9a-f]{12}$')) ? (('wardensec.ai/quarantine') in (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {}) && (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {})[('wardensec.ai/quarantine')].startsWith(wdLive.metadata.uid + '-') && (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {})[('wardensec.ai/quarantine')].matches('^[0-9a-f-]{36}-[0-9a-f]{12}$')) :
+         (!(('wardensec.ai/quarantine') in (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {})) ||
+          (!(('wardensec.ai/quarantine') in (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {}) && (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {})[('wardensec.ai/quarantine')].startsWith(wdLive.metadata.uid + '-') && (has(wdLive.metadata.labels) ? wdLive.metadata.labels : {})[('wardensec.ai/quarantine')].matches('^[0-9a-f-]{36}-[0-9a-f]{12}$')) && has(request.userInfo.extra) && 'arn' in request.userInfo.extra &&
+           request.userInfo.extra['arn'].exists(a, a.endsWith('/wd-r-' + (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})[('wardensec.ai/quarantine')].substring(37) + '-' +
+             wdLive.metadata.uid.replace('-', '')))))))))
+    reason: Forbidden
+    message: "Only the quarantine label for this pod can change."
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdLive,
+      [request.operation == 'CREATE' ? dyn(object) : dyn(oldObject)].all(wdWas,
+      !(request.resource.resource in ['nodes', 'cronjobs']) || [wdLive.spec, wdWas.spec].all(s,
+        s.all(k, k == (request.resource.resource == 'nodes' ? 'unschedulable' : 'suspend') ||
+          (k in wdLive.spec && k in wdWas.spec && wdLive.spec[k] == wdWas.spec[k])))))
+    reason: Forbidden
+    message: "Only the node cordon or cron job suspend flag can change."
+  - expression: >-
+      [request.operation == 'CREATE' ? dyn(object) : dyn(oldObject)].all(wdWas,
+      request.resource.resource != 'nodes' || (['dedicated', 'node-group', 'eks.amazonaws.com/nodegroup', 'wardensec.ai/node-group'].all(k,
+        !(k in (has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})) ||
+        ((has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})[k] != {{ .Values.nodes.group | quote }} &&
+         !(has(wdWas.metadata.labels) ? wdWas.metadata.labels : {})[k].lowerAscii().startsWith('wardensec'))) &&
+       (!has(wdWas.spec.taints) || wdWas.spec.taints.all(t,
+        !(t.key in ['dedicated', 'node-group', 'eks.amazonaws.com/nodegroup', 'wardensec.ai/node-group']) ||
+        !has(t.value) || (t.value != {{ .Values.nodes.group | quote }} &&
+          !t.value.lowerAscii().startsWith('wardensec'))))))
+    reason: Forbidden
+    message: "Defend cannot cordon Warden nodes."
+  - expression: >-
+      [request.operation == 'DELETE' ? dyn(oldObject) : dyn(object)].all(wdLive,
+      [request.operation == 'CREATE' ? dyn(object) : dyn(oldObject)].all(wdWas,
+      request.resource.resource != 'networkpolicies' || [wdLive, wdWas].all(p,
+        has(p.metadata.labels) && size(p.metadata.labels) == 1 && ('wardensec.ai/quarantine') in p.metadata.labels &&
+        p.metadata.labels[('wardensec.ai/quarantine')].matches('^[0-9a-f-]{36}-[0-9a-f]{12}$') &&
+        p.metadata.name == 'wardensec-quarantine-' + p.metadata.labels[('wardensec.ai/quarantine')] &&
+        (!has(p.metadata.finalizers) || size(p.metadata.finalizers) == 0 ||
+          (request.operation in ['UPDATE', 'DELETE'] &&
+           p.metadata.finalizers.all(f, f == 'networking.k8s.aws/resources'))) &&
+        !has(p.metadata.annotations) &&
+        has(p.metadata.ownerReferences) && size(p.metadata.ownerReferences) == 1 &&
+        p.metadata.ownerReferences.all(o, o.kind == 'Pod' && o.apiVersion == 'v1' &&
+          !has(o.controller) && !has(o.blockOwnerDeletion) &&
+          p.metadata.labels[('wardensec.ai/quarantine')].startsWith(o.uid + '-')) &&
+        has(p.spec.podSelector.matchLabels) && p.spec.podSelector.matchLabels == p.metadata.labels && !has(p.spec.podSelector.matchExpressions) &&
+        size(p.spec.policyTypes) == 2 && 'Ingress' in p.spec.policyTypes && 'Egress' in p.spec.policyTypes &&
+        (!has(p.spec.ingress) || size(p.spec.ingress) == 0) && (!has(p.spec.egress) || size(p.spec.egress) == 0))))
+    reason: Forbidden
+    message: "Only a per-pod quarantine policy denying ingress and egress is allowed."
+  # END inline CEL
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wardensec-defend-guard
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  policyName: wardensec-defend-guard
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wardensec-defend
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+rules:
+- {apiGroups: [""], resources: [pods, nodes], verbs: [get, patch]}
+- {apiGroups: ["networking.k8s.io"], resources: [networkpolicies], verbs: [get, create, delete]}
+- {apiGroups: ["batch"], resources: [cronjobs], verbs: [get, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wardensec-defend
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wardensec-defend}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: Group, name: wardensec-defend}
+{{- end }}

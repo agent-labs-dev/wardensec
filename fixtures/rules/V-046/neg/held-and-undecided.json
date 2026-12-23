@@ -1,0 +1,519 @@
+{
+  "name": "a held match, a could-not-tell and a not-affected: shown by the page, never a finding",
+  "rule_id": "V-046",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "lambda",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/3nXHVYdjyQDm",
+        "ahash": "22f68803d6a1812d3c1d557692161a0f0e6ef5e32ca9d4d03d97db15f6b34391",
+        "vhash": "2deb5550e7ee4496ee2314394f8e9c42e597f22aa0a8a99c32dd0dde7a017087",
+        "kind": "sw.package",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Package",
+          "stable_id_h": "020139a4a31b470de4069c4cee314612",
+          "handle": "res-624"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "resource_h": "b1b4ffbd44908888707afdd5a8cd3697",
+          "purl": {
+            "ecosystem": "deb",
+            "distro": "ubuntu-24.04",
+            "name_h": "c016bb1654f399bd17fb03e258668d3d",
+            "version_h": "6969866634ec658811fa8024c7d67fb8"
+          },
+          "source": "ssm",
+          "reported_by": "instance"
+        },
+        "volatile": {
+          "captured_at": "2026-09-08T06:00:00.000Z"
+        },
+        "untrusted": {
+          "material.resource": "STR#0690",
+          "material.purl.name": "STR#0773",
+          "material.purl.version": "STR#0220"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7WCBn43YRznT",
+        "ahash": "32f6ca766f4ea93e912f323fd669703d6202c82c2fdd910e1f47cdba94aa006a",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "sw.image",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "Wardensec::Software::Image",
+          "stable_id_h": "a6c814a5919e8e69491686f1fb2bf43f",
+          "handle": "res-220"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "digest": "sha256:abababababababababababababababababababababababababababababababab",
+          "registry_class": "public_other",
+          "pushed_at": "2026-01-02T00:00:00.000Z",
+          "running_in_h": [
+            "566b7e3e16d87a38f43606f701db9320"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.ref": "STR#0690",
+          "material.running_in[0]": "STR#0773"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "vulns": {
+      "items": [
+        {
+          "match": {
+            "kind": "vuln.match",
+            "resource": "i-0aaa1111bbbb2222c",
+            "advisory": "CVE-2026-1001",
+            "identity": "purl:pkg:deb/ubuntu/openssl?distro=ubuntu-24.04",
+            "target": "package",
+            "status": "affected",
+            "confidence": "confirmed",
+            "basis": "distro_advisory",
+            "reported_by": "instance",
+            "source": "ssm",
+            "installed": "3.0.13-0ubuntu3.4",
+            "fixed": "3.0.13-0ubuntu3.5",
+            "citations": [
+              {
+                "file_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "index": 7
+              }
+            ],
+            "receipt": "e3f57e1684deeb1c4d3a5eb792fb7e67ae2d051e684f0b9744350a7f58830b43"
+          },
+          "eid": "e/3nXHVYdjyQDm",
+          "facts": {
+            "exploited": "wild",
+            "strength": "kev",
+            "exposure": "internet",
+            "power": "little",
+            "impact": "partial",
+            "running": "running",
+            "network_vector": true,
+            "epss": 0,
+            "malicious": null,
+            "here": [],
+            "path": []
+          },
+          "group": "CVE-2026-1001",
+          "first_in_feed": "2026-08-01T00:00:00Z",
+          "held": true,
+          "corroborated": false,
+          "fix_available": true
+        },
+        {
+          "match": {
+            "kind": "vuln.match",
+            "resource": "i-0aaa1111bbbb2222c",
+            "advisory": "CVE-2026-3",
+            "identity": "purl:pkg:deb/ubuntu/openssl?distro=ubuntu-24.04",
+            "target": "package",
+            "status": "could_not_tell",
+            "confidence": "confirmed",
+            "basis": "distro_advisory",
+            "reported_by": "instance",
+            "source": "ssm",
+            "installed": "3.0.13-0ubuntu3.4",
+            "fixed": "3.0.13-0ubuntu3.5",
+            "citations": [
+              {
+                "file_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "index": 7
+              }
+            ],
+            "receipt": "e3f57e1684deeb1c4d3a5eb792fb7e67ae2d051e684f0b9744350a7f58830b43",
+            "reason": "version_not_understood"
+          },
+          "eid": "e/3nXHVYdjyQDm",
+          "facts": {
+            "exploited": "none",
+            "strength": "none",
+            "exposure": "inside",
+            "power": "little",
+            "impact": "partial",
+            "running": "running",
+            "network_vector": true,
+            "epss": 0,
+            "malicious": null,
+            "here": [],
+            "path": []
+          },
+          "group": "CVE-2026-3",
+          "first_in_feed": "2026-08-01T00:00:00Z",
+          "held": false,
+          "corroborated": false,
+          "fix_available": true
+        },
+        {
+          "match": {
+            "kind": "vuln.match",
+            "resource": "i-0aaa1111bbbb2222c",
+            "advisory": "CVE-2026-4",
+            "identity": "purl:pkg:deb/ubuntu/openssl?distro=ubuntu-24.04",
+            "target": "package",
+            "status": "not_affected",
+            "confidence": "confirmed",
+            "basis": "distro_advisory",
+            "reported_by": "instance",
+            "source": "ssm",
+            "installed": "3.0.13-0ubuntu3.4",
+            "fixed": "3.0.13-0ubuntu3.5",
+            "citations": [
+              {
+                "file_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "index": 7
+              }
+            ],
+            "receipt": "e3f57e1684deeb1c4d3a5eb792fb7e67ae2d051e684f0b9744350a7f58830b43"
+          },
+          "eid": "e/7WCBn43YRznT",
+          "facts": {
+            "exploited": "none",
+            "strength": "none",
+            "exposure": "inside",
+            "power": "little",
+            "impact": "partial",
+            "running": "running",
+            "network_vector": true,
+            "epss": 0,
+            "malicious": null,
+            "here": [],
+            "path": []
+          },
+          "group": "CVE-2026-4",
+          "first_in_feed": "2026-08-01T00:00:00Z",
+          "held": false,
+          "corroborated": false,
+          "fix_available": true
+        }
+      ],
+      "code": [],
+      "cells": [
+        {
+          "cell": "vuln.inspector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ecr",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.images",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ssm",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.lambda",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.eks",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.data",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.cache",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.search",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ami",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.beanstalk",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.sbom",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.self",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 0
+  }
+}

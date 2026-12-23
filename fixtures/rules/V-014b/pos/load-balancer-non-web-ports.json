@@ -1,0 +1,514 @@
+{
+  "name": "internet-facing balancers on a database port and an app port; web-only, internal and range-restricted stay silent",
+  "rule_id": "V-014b",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "event_window": {
+        "from": "2026-09-07T05:00:00.000Z",
+        "to": "2026-09-08T06:00:00.000Z"
+      }
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/jodERSQ71Wwz",
+        "ahash": "084e72eb4fae9d3bfa9586350f1626051fb45e4380e77976320914e1e7b8d0f6",
+        "vhash": "462eb5f4a1a8835b123a3ade587a4b5d38f4bfcac50e61756bd69d8ce5c9e15c",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "5a1d02ea07a4e81a6ceb7de4423ab7136443a1336131e795d98a7a6a77dcb2c3",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "513cba0b689b081f14f828d03734c5ef",
+          "handle": "res-13"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 5432,
+              "protocol": "TCP",
+              "node_port": 32665
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4LSL4zwFJhbR",
+        "ahash": "5ee60da533d51a4b04fe4674bbd7c46c878f33d487c3122e5f6d23ea285f2700",
+        "vhash": "433c4a594015f7dd90996bf462d62b8ce675ea6afc30793b65e1970a093e782b",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "c26156b30492ca3c3e3568b32dfa08776cb7c276a712fe5819014bbf8fffdc79",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "e8f16aa11fb45b32d3f707854d73450e",
+          "handle": "res-14"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP",
+              "node_port": 30443
+            },
+            {
+              "port": 9000,
+              "protocol": "TCP",
+              "node_port": 30699
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [
+            "0.0.0.0/0"
+          ],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/CsTURe1GY9uq",
+        "ahash": "fddabf5a08f5055c76e97c6602d96daf9adb38a2d29df14a2dfb241567dbe609",
+        "vhash": "b6c824f27cecae8f03336a664a169031ad8834231184a5b408775b161dd93acf",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "43dbcacb0d2f5ea4c8e78ea9f2af7a3ee0eb6e66884012b6d51461688653946e",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "cc88f45f6f05f0b0c458d6a5f5489495",
+          "handle": "res-15"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 80,
+              "protocol": "TCP",
+              "node_port": 30080
+            },
+            {
+              "port": 443,
+              "protocol": "TCP",
+              "node_port": 30443
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7kahc7gVdfTZ",
+        "ahash": "b66335419d202f2e7539690e67ea9f29c236f6f3b0490af50a367831ce9a4f17",
+        "vhash": "aa5a71099f9c68d68550d9f8ad3b7aa0f0af8fe00f558102d2908d34a426cfbd",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "5c7b75dc23c29b0b75e716e17e61eea6309e730bd0aa1472238b97402d53de0f",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "fd1eeaa077eb3ecf11b93a51d609bb97",
+          "handle": "res-16"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 5432,
+              "protocol": "TCP",
+              "node_port": 32665
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internal",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7uHxUzKzSga9",
+        "ahash": "d1be2f67b46ee51e4d69460d73bfdc97026a6110590d15ec3d452d3f48413ce3",
+        "vhash": "d18f65ba7a4988ae7c0fef6b3141446da8155699ae8020de89cdf7d3a420e1f5",
+        "kind": "k8s.service",
+        "source": {
+          "api": "k8s:services",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "d00d0250e55dac793363a3543d3436d8712e575761b4fc0cff76bbb1a08733f0",
+          "request": {}
+        },
+        "resource": {
+          "type": "K8s::Service",
+          "stable_id_h": "c37c6aeac4343e8089ce1b7472e6fc82",
+          "handle": "res-17"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "namespace_h": "03e1f516ef1dac7e83c8ed126606b6d0",
+          "type": "LoadBalancer",
+          "headless": false,
+          "has_selector": true,
+          "ports": [
+            {
+              "port": 22,
+              "protocol": "TCP",
+              "node_port": 30022
+            }
+          ],
+          "external_ips_count": 0,
+          "lb_source_ranges": [
+            "198.51.100.0/24"
+          ],
+          "external_traffic_policy": "Cluster",
+          "lb_scheme": "internet-facing",
+          "is_self": false
+        },
+        "volatile": {
+          "lb_provisioned": true,
+          "endpoint_addresses": 2
+        },
+        "untrusted": {
+          "material.name": "STR#0401"
+        },
+        "fingerprints": {},
+        "asset_class": "sensitive_origin",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "policy": {
+      "policy": {
+        "assets": {
+          "public_by_design": [
+            "reference-cluster:default/app-lb"
+          ]
+        }
+      },
+      "public_by_design_h": [
+        "e8f16aa11fb45b32d3f707854d73450e"
+      ]
+    }
+  },
+  "expect": {
+    "findings": 2,
+    "severities": {
+      "port_class=sensitive": "high",
+      "port_class=other": "medium"
+    },
+    "titles": [
+      "Internet-facing load balancer exposes a database, admin or control-plane port",
+      "Internet-facing load balancer on a non-web port"
+    ],
+    "facts": [
+      {
+        "port_class": "sensitive",
+        "ports": 1,
+        "first_port": 5432,
+        "source_ranges": 0,
+        "world_open": true,
+        "public_by_design": false
+      },
+      {
+        "port_class": "other",
+        "ports": 1,
+        "first_port": 9000,
+        "source_ranges": 1,
+        "public_by_design": true
+      }
+    ]
+  }
+}

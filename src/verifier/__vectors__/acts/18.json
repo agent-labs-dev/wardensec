@@ -1,0 +1,26 @@
+{
+  "name": "signature: an assertion made on another origin",
+  "idea": "A phishing page collects an assertion for the same body.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a",
+      "origin": "https://sign.wd.example.invalid"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "signature"
+  }
+}

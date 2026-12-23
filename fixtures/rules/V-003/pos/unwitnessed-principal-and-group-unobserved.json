@@ -1,0 +1,481 @@
+{
+  "name": "a user new to the baseline with no creation event, an old role new to the baseline, a deployer group-only chain",
+  "rule_id": "V-003",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [
+          {
+            "control_id": "C3",
+            "scope": {
+              "account": "123456789012"
+            },
+            "status": "PASS",
+            "observed": 0,
+            "expected": 1
+          }
+        ],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [
+          {
+            "control_id": "C2",
+            "scope": {
+              "account": "123456789012",
+              "region": "us-east-1"
+            },
+            "status": "PASS",
+            "observed": 0,
+            "expected": 1
+          }
+        ],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/HKmAXC8tXHLy",
+        "ahash": "18d2ea5f6a2fe90c2183fe86251bb5bf134c8bb579aeb6b2720dd1c49b32fb1c",
+        "vhash": "2d4e63a7da3f14ec350df4b85f411f17d471032d4ba3a4a0ebe2888a3836b95c",
+        "kind": "iam.user",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "c9e788417b77683f9695f702b2996ab7bddb05f4b228b9d5e83e4714d3be57ba",
+          "request": {
+            "MaxItems": 1000
+          }
+        },
+        "resource": {
+          "type": "AWS::IAM::User",
+          "stable_id_h": "89898989898989898989898989898989",
+          "handle": "res-81"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "3023b1cba26bce39dc9ebac6425c91ac",
+          "CreateDate": "2026-09-08T01:12:00.000Z",
+          "AttachedManagedPolicies": [],
+          "UserPolicyList": [],
+          "GroupList_h": []
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.UserName": "STR#0001",
+          "material.Path": "STR#0002"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DqRRifbR981h",
+        "ahash": "7cd549585d6387474a483c060a2e0cbf51a1591ab5f36822a2a2469081a5d9a4",
+        "vhash": "5772f722aa0353852b5e9a9d110077de14d1fae64b821ab22cb42ff51bbca9f4",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "f9b85dd9b5aa14318c54288ffb1c0e4b2ba2ff98e6bf646186999e922406e95d",
+          "request": {
+            "MaxItems": 1000
+          }
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
+          "handle": "res-81"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "6897a60d19c622168e6a3caed6a9cf9e",
+          "CreateDate": "2026-01-01T00:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "sts:AssumeRole"
+                ],
+                "Principal": {
+                  "Service": [
+                    "ec2.amazonaws.com"
+                  ]
+                }
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [],
+          "InstanceProfileList": []
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.UserName": "STR#0001",
+          "material.Path": "STR#0002"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/FDvURR8egb5z",
+        "ahash": "79b646a02f2ee2ebd10f7d2ecedd6c65a8792e9b8dc53feba2e0ba89adb1ace2",
+        "vhash": "29b2de6a16216f59a20c087f99469bac697fd9dbf79061f4bb4a83d140300b42",
+        "kind": "iam.user",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "985fb96ca1fac0eb7a1b9a7618b03fd4ae9fa4a1d21f1dc1d7daa4d8fcc8b5b6",
+          "request": {
+            "MaxItems": 1000
+          }
+        },
+        "resource": {
+          "type": "AWS::IAM::User",
+          "stable_id_h": "88888888888888888888888888888888",
+          "handle": "res-81"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "6183f376bc8ead9284708ed04ebd8cba",
+          "CreateDate": "2026-09-08T03:12:00.000Z",
+          "AttachedManagedPolicies": [],
+          "UserPolicyList": [],
+          "GroupList_h": [
+            "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.UserName": "STR#0001",
+          "material.Path": "STR#0002"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "changes": [
+      {
+        "eid": "e/HKmAXC8tXHLy",
+        "kind": "NEW",
+        "changed_paths": []
+      },
+      {
+        "eid": "e/DqRRifbR981h",
+        "kind": "NEW",
+        "changed_paths": []
+      },
+      {
+        "eid": "e/FDvURR8egb5z",
+        "kind": "NEW",
+        "changed_paths": []
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00003001-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:12:00Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateUser",
+        "read_only": false,
+        "principal": {
+          "arn_h": "44444444444444444444444444444444",
+          "handle": "user-8",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": true,
+          "ec2_role_delivery": false,
+          "session_issuer_h": "44444444444444444444444444444444"
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userName": "user-32"
+        },
+        "resources": [],
+        "invoked_by": "cloudformation.amazonaws.com"
+      },
+      {
+        "tid": "t/00003002-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T03:12:10.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "iam.amazonaws.com",
+        "event_name": "AddUserToGroup",
+        "read_only": false,
+        "principal": {
+          "arn_h": "44444444444444444444444444444444",
+          "handle": "user-8",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": true,
+          "ec2_role_delivery": false,
+          "session_issuer_h": "44444444444444444444444444444444"
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "userName": "user-32",
+          "groupName": "res-55"
+        },
+        "resources": [],
+        "invoked_by": "cloudformation.amazonaws.com"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "PRINCIPAL_UNWITNESSED": "critical"
+    },
+    "facts": [
+      {
+        "code": "PRINCIPAL_UNWITNESSED",
+        "absence_based": true,
+        "target_kind": "user",
+        "target_h": "89898989898989898989898989898989"
+      },
+      {
+        "code": "PRINCIPAL_UNWITNESSED_UNOBSERVED",
+        "target_kind": "role",
+        "count": 1,
+        "outside_window": 1
+      },
+      {
+        "code": "USER_CHAIN_UNOBSERVED",
+        "group_add": true,
+        "by_deployer": true,
+        "record_joined": true
+      }
+    ],
+    "titles": [
+      "IAM principal new since baseline with no creation event witnessed",
+      "IAM principals new since baseline whose creation the lookup window cannot witness",
+      "IAM user changed within 15 minutes of creation: privilege unobserved"
+    ]
+  }
+}

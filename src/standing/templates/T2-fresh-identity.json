@@ -1,0 +1,32 @@
+{
+  "id": "T2-fresh-identity",
+  "version": 1,
+  "title": "Fresh user or role",
+  "sentence": "When a caller Warden has not seen do it before the past 24 hours makes a user, a role or a console password, quarantine each new user or role that nothing has used yet. A console password added to an existing user waits for an approver. Calls AWS services make for themselves never count.",
+  "trigger": {
+    "events": [
+      { "source": "iam.amazonaws.com", "name": "CreateUser" },
+      { "source": "iam.amazonaws.com", "name": "CreateRole" },
+      { "source": "iam.amazonaws.com", "name": "CreateLoginProfile" }
+    ],
+    "where": { "not": { "exists": "userIdentity.invokedBy" } },
+    "creator": "unusual"
+  },
+  "bind": {
+    "targets": [
+      { "binder": "event.created_user", "action": "aws.iam.user.quarantine" },
+      { "binder": "event.created_role", "action": "aws.iam.role.quarantine" },
+      { "binder": "event.created_login_profile", "action": "aws.iam.user.quarantine" }
+    ],
+    "origin_max": "never",
+    "fresh_s": 900
+  },
+  "ceilings": {
+    "per_hour": 30,
+    "per_activation": 10,
+    "live": 30,
+    "box_s": 43200,
+    "rehearsal_min_s": 0,
+    "class_min": "standard"
+  }
+}

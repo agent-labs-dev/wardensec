@@ -1,0 +1,102 @@
+{
+  "ListPoliciesForTarget: control policies on the Witness OU": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListPoliciesForTarget",
+    "body": "{\"TargetId\":\"ou-ab12-cdefgh34\",\"Filter\":\"SERVICE_CONTROL_POLICY\"}",
+    "extra": {}
+  },
+  "ListPolicies: resource control policies, second page": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListPolicies",
+    "body": "{\"Filter\":\"RESOURCE_CONTROL_POLICY\",\"NextToken\":\"t2\"}",
+    "extra": {}
+  },
+  "DescribePolicy": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.DescribePolicy",
+    "body": "{\"PolicyId\":\"p-wardenseclock01\"}",
+    "extra": {}
+  },
+  "ListParents": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListParents",
+    "body": "{\"ChildId\":\"444455556666\"}",
+    "extra": {}
+  },
+  "ListDelegatedAdministrators for one service": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListDelegatedAdministrators",
+    "body": "{\"ServicePrincipal\":\"cloudtrail.amazonaws.com\"}",
+    "extra": {}
+  },
+  "ListDelegatedServicesForAccount": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListDelegatedServicesForAccount",
+    "body": "{\"AccountId\":\"444455556666\"}",
+    "extra": {}
+  },
+  "DescribeResourcePolicy": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.DescribeResourcePolicy",
+    "body": "{}",
+    "extra": {}
+  },
+  "DescribeOrganization": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.DescribeOrganization",
+    "body": "{}",
+    "extra": {}
+  },
+  "ListAWSServiceAccessForOrganization": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListAWSServiceAccessForOrganization",
+    "body": "{\"NextToken\":\"s1\"}",
+    "extra": {}
+  },
+  "ListAccounts": {
+    "method": "POST",
+    "host": "organizations.us-east-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AWSOrganizationsV20161128.ListAccounts",
+    "body": "{\"NextToken\":\"a1\"}",
+    "extra": {}
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "enablement: a new act while disabled",
+  "idea": "Disabled Defend takes no new act.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "enablement": {
+      "state": "disabled",
+      "classes": ["standard", "critical"],
+      "paused": false
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 2,
+    "why": "disabled"
+  }
+}

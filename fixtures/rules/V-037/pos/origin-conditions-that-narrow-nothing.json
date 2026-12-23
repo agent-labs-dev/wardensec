@@ -1,0 +1,549 @@
+{
+  "name": "origins anyone may write over TLS or by NotPrincipal, and one any distribution matches by pattern",
+  "rule_id": "V-037",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "trail-stream",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/27EZ1zpR3Ehn",
+        "ahash": "3eeed69ea27a3d41503fca878e1d6dba40053ec4a0918d938584897d08bf1c61",
+        "vhash": "1c19aafbe26448afd417d0664209e1e2251364110c8bee84f32c00b72e7a2966",
+        "kind": "s3.bucket",
+        "source": {
+          "api": "s3:ListBuckets",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "5b10d3a4a1f264e3027ba32343a818459fa84eb283e4375634d6ca03a7e18682",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::S3::Bucket",
+          "stable_id_h": "c7eec0156083819f9fdcb656d91e88bf",
+          "handle": "res-18"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "42533bf6f54e7974bf28d10b6c58569e",
+          "CreationDate": "2025-01-01T00:00:00.000Z",
+          "PolicyStatus": {
+            "IsPublic": false
+          },
+          "Location": "us-east-1",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObject"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Principal": {
+                  "Service": [
+                    "cloudfront.amazonaws.com"
+                  ]
+                },
+                "Condition": [
+                  {
+                    "op": "StringEquals",
+                    "key": "AWS:SourceArn",
+                    "values": [
+                      "93354845030274cd4bf1686abd60ab28"
+                    ]
+                  }
+                ]
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:DeleteObject",
+                  "s3:PutObject"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Principal": {
+                  "Any": true
+                },
+                "Condition": [
+                  {
+                    "op": "Bool",
+                    "key": "aws:SecureTransport",
+                    "values": [
+                      "true"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#3717"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/2VhpD3AxDM7k",
+        "ahash": "0ea3f1aecc1836d5562f968bf8e4a1fa8cee577b3ed733537634cfe4d9f1bb93",
+        "vhash": "c688fc388c0293a4700ae5a8c281f83697b928f2aed0e64270f67b7f543953c0",
+        "kind": "s3.bucket",
+        "source": {
+          "api": "s3:ListBuckets",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "cd58aceaa7165a3789c98ec7ff6d74a3d9a0cdf862a5c5b35932b4906f7e14b8",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::S3::Bucket",
+          "stable_id_h": "ddfe4cb5822978a1dcc91091559c3bef",
+          "handle": "res-19"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "293f1a2bda793ad4ef62462557f1a9f7",
+          "CreationDate": "2025-01-01T00:00:00.000Z",
+          "PolicyStatus": {
+            "IsPublic": false
+          },
+          "Location": "us-east-1",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObject"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Principal": {
+                  "Service": [
+                    "cloudfront.amazonaws.com"
+                  ]
+                },
+                "Condition": [
+                  {
+                    "op": "StringEquals",
+                    "key": "AWS:SourceArn",
+                    "values": [
+                      "93354845030274cd4bf1686abd60ab28"
+                    ]
+                  }
+                ]
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:DeleteObject",
+                  "s3:PutObject"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "NotPrincipal": {
+                  "AWS": [
+                    {
+                      "h": "1921ac8a06e305954f769df5e0f8b3d2",
+                      "account": "123456789012",
+                      "kind": "root"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#3718"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/6WShmLcoJb2o",
+        "ahash": "b157410795a5c816125f7ae1bd7d735a25bb0ee84992174886047032b0743a41",
+        "vhash": "2d4eda21b9a0080356c013fbfef4115775822ddece20394ce863397800b30fc0",
+        "kind": "s3.bucket",
+        "source": {
+          "api": "s3:ListBuckets",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "6b29c78cfbc8698bd91b0155585ac7569534ab1a960545f1a229157ba92755d9",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::S3::Bucket",
+          "stable_id_h": "6264fd5aa605da97c2e977a0d6e5f1d5",
+          "handle": "res-20"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "bc6b9625cdfcaa1314de06e891d85014",
+          "CreationDate": "2025-01-01T00:00:00.000Z",
+          "PolicyStatus": {
+            "IsPublic": false
+          },
+          "Location": "us-east-1",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObject"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Principal": {
+                  "Service": [
+                    "cloudfront.amazonaws.com"
+                  ]
+                },
+                "Condition": [
+                  {
+                    "op": "StringLike",
+                    "key": "aws:SourceArn",
+                    "values": [
+                      "wild:a18ba0ed1d2c7438c3c4680592c30a43"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#3719"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "event_families": [
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "families": [
+          {
+            "family": "object_data",
+            "status": "OK",
+            "names": [
+              {
+                "name": "GetObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "PutObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "CopyObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "CreateMultipartUpload",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "DeleteObject",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "DeleteObjects",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "InitiateMultipartUpload",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "UploadPart",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              },
+              {
+                "name": "UploadPartCopy",
+                "pages": 1,
+                "rows": 0,
+                "exhausted": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "check=origin_no_source_scope": "high",
+      "everyone=true": "critical"
+    },
+    "titles": [
+      "CDN origin bucket lets any CloudFront distribution read it",
+      "CDN origin bucket accepts writes from outside the environment"
+    ],
+    "facts": [
+      {
+        "check": "origin_no_source_scope",
+        "statements": 1
+      },
+      {
+        "check": "origin_writable",
+        "everyone": false
+      },
+      {
+        "check": "origin_writable",
+        "everyone": true
+      }
+    ]
+  }
+}

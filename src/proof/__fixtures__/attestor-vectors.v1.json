@@ -1,0 +1,33 @@
+{
+  "format": "WDP1",
+  "note": "Signed lines the Proof attestor (R7) makes, under the WDP1 test estate key (src/proof/__fixtures__/vectors.ts TEST_KEY).",
+  "estate_key": "NYaVtqhGopkETw161ea5ObaqpAG2DS_NSgTmnklgsCg",
+  "estate_key_sha256": "07d49a367b361cceeb7925758c7d0bf4890aa07e8883ddf82de5c5d8a43a607f",
+  "start": {
+    "salt": "047412a7f44c4974f5b95abf26460b21418f01cb5818e78a369ab1c42edb4da1",
+    "value": {
+      "estate_key_sha256": "07d49a367b361cceeb7925758c7d0bf4890aa07e8883ddf82de5c5d8a43a607f",
+      "run_id": "r20261030a",
+      "start": "2026-10-30T12:00:00Z"
+    },
+    "commitment": "1b6c1456255ef840d0c2fb66a3dbd7aaf6429c53b949589e355703fe0edd5a0f",
+    "message": "WDP1.start.1b6c1456255ef840d0c2fb66a3dbd7aaf6429c53b949589e355703fe0edd5a0f",
+    "estate_sig": "4Ig37dKq6xkhbZleBJQQj8iYRUjPSokklPt9vKPxK-Hth2X0XuCmPtCcEdi7TFGQlKtikYyatdLucnHEmA2lAw",
+    "request": "{\"commitment\":\"1b6c1456255ef840d0c2fb66a3dbd7aaf6429c53b949589e355703fe0edd5a0f\",\"estate_key\":\"NYaVtqhGopkETw161ea5ObaqpAG2DS_NSgTmnklgsCg\",\"estate_sig\":\"4Ig37dKq6xkhbZleBJQQj8iYRUjPSokklPt9vKPxK-Hth2X0XuCmPtCcEdi7TFGQlKtikYyatdLucnHEmA2lAw\"}"
+  },
+  "publish": {
+    "statement_sha256": "b6e6b59248952aa1bc845da4be31211fef2946d9147bfb3e839d9ae8a59ad090",
+    "level": "public",
+    "licence": "  eyJsaWNlbmNlIjoidGVzdCJ9.c2ln\n",
+    "licence_sha256": "878c39dd13f5bee82dd71f6d66666fc056c4d60f68e80d129b6f83e23742f414",
+    "message": "WDP1.publish.b6e6b59248952aa1bc845da4be31211fef2946d9147bfb3e839d9ae8a59ad090.public.878c39dd13f5bee82dd71f6d66666fc056c4d60f68e80d129b6f83e23742f414",
+    "authorisation": "T4bZW3ZaT71-iPwmohjNvj4n0GehO5SaLjS92bJOvdiGrFEzR3PLdJWF6M0uFdCUkWJnrsnx4jJ3EGlPHeUaDw"
+  },
+  "withdraw": {
+    "statement_sha256": "b6e6b59248952aa1bc845da4be31211fef2946d9147bfb3e839d9ae8a59ad090",
+    "reason": "superseded",
+    "withdrawn": "2026-10-31T09:00:00Z",
+    "message": "WDP1.withdraw.b6e6b59248952aa1bc845da4be31211fef2946d9147bfb3e839d9ae8a59ad090.superseded.2026-10-31T09:00:00Z",
+    "notice": "{\"format\":\"WDP1\",\"withdraw\":{\"statement_sha256\":\"b6e6b59248952aa1bc845da4be31211fef2946d9147bfb3e839d9ae8a59ad090\",\"reason\":\"superseded\",\"withdrawn\":\"2026-10-31T09:00:00Z\"},\"estate_sig\":\"Jr-6hkLr5oIPGq4UDRZiO0WtkRubfhLdegcNbUFq0wSKmwCBGRlxYkWOqyQbdcW-Vq881xM-M2f3jQ5dEf9ACw\"}"
+  }
+}

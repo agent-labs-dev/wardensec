@@ -1,0 +1,169 @@
+{
+  "notices": {
+    "file": "THIRD-PARTY-NOTICES.txt",
+    "published_at": "releases/<release>/third-party-notices.txt",
+    "in_npm_package": true,
+    "bound_to": "the lockfile digests of the release's signed provenance",
+    "packages": 175,
+    "licences": {
+      "Apache-2.0": 95,
+      "MIT": 73,
+      "Python-2.0": 1,
+      "ISC": 4,
+      "Unlicense": 1,
+      "0BSD": 1
+    }
+  },
+  "installed_ai": {
+    "model_route": true,
+    "words": "Fixed rules run by default. Approvers can choose a Bedrock model for each investigation lane in Settings → Agents. A signed choice gets one billed tool-response probe. Model findings are advisory.",
+    "lanes": ["lead", "triage", "hunt", "refuter"],
+    "target_kinds": ["foundation", "system-profile", "application-profile", "provisioned", "imported", "custom"],
+    "model_chat": false,
+    "setup_model_probe": false
+  },
+  "setup_session": {
+    "store": "The launcher stores the session files where only you can read them and removes them when the command ends. Warden keeps your credentials out of logs, stack parameters and secrets.",
+    "installer": "After the base foundation seals the release store, the launcher can assume Wardensec-Installer. It uses part of the caller ARN as the source identity for that session.",
+    "mfa": "The launcher can use MFA to get a temporary session for an IAM user. Approved setup can use your session to assume a scoped deployment role.",
+    "cleanup": "During setup, Warden deletes the unused change sets and empty stacks it created for previews, refused steps or steps you declined, and calls one deleted only once CloudFormation stops listing it."
+  },
+  "prerequisites": {
+    "ecs": {
+      "elastic_ips": {
+        "watch": 1,
+        "with_defend": 2
+      }
+    }
+  },
+  "public_dns": {
+    "doh_resolvers": ["cloudflare-dns.com", "dns.google"],
+    "max_wait_minutes": 20
+  },
+  "advisory_sources": [
+    "osv-npm",
+    "osv-pypi",
+    "osv-maven",
+    "osv-go",
+    "osv-crates",
+    "osv-rubygems",
+    "osv-nuget",
+    "osv-packagist",
+    "osv-hex",
+    "cpe",
+    "distro-debian",
+    "distro-ubuntu",
+    "distro-alpine",
+    "distro-amzn",
+    "distro-redhat",
+    "distro-bottlerocket",
+    "kernel-debian",
+    "kernel-ubuntu",
+    "kernel-amzn",
+    "kernel-rhel",
+    "kernel-bottlerocket",
+    "k8s",
+    "aws",
+    "lifecycle",
+    "curated"
+  ],
+  "licence_features": ["watch", "defend", "proof"],
+  "first_command": {
+    "local_trial": {
+      "status": "verified",
+      "command": "warden try",
+      "sign_ins": [],
+      "time_to_first_result": null
+    },
+    "watch": {
+      "license_required": false,
+      "access": "The watch never depends on the license."
+    },
+    "install": {
+      "page": "/install",
+      "docs": "/docs/install"
+    }
+  },
+  "standing_orders": {
+    "proven_by": "tools/bench/swarm.ts, run at assembly by tools/release/swarm-gate.ts",
+    "templates": [
+      {
+        "id": "T1-fresh-key",
+        "in_simulation": "acts"
+      },
+      {
+        "id": "T2-fresh-identity",
+        "in_simulation": "acts"
+      },
+      {
+        "id": "T3-escalation",
+        "in_simulation": "acts"
+      },
+      {
+        "id": "T4-console-door",
+        "in_simulation": "acts"
+      },
+      {
+        "id": "T6-trail-tamper",
+        "in_simulation": "acts"
+      }
+    ],
+    "acting": ["T1-fresh-key", "T2-fresh-identity", "T3-escalation", "T4-console-door", "T6-trail-tamper"],
+    "held": [],
+    "install_holds": "Acting is what the simulation proves. In a live install today, every T3-escalation and T4-console-door match holds for human review because the 30-minute caller-history and customer-policy settling windows exceed the live judgement wait; every T6-trail-tamper EventBridge rule match holds because no production collector currently emits events.rule evidence; and any match in an account whose latest full scan did not cover every region holds for human review.",
+    "history_days": 31,
+    "young_install": {
+      "history_days": 3,
+      "outcome": "Every fresh-key and fresh-identity match waits for a person: the creator's history cannot be read yet."
+    }
+  },
+  "demo": {
+    "hosting": "eks",
+    "accounts": 4,
+    "clusters": 3,
+    "ai_preview_words": "Recorded example. Fixed rules run by default. Approvers can choose a Bedrock model for each investigation lane in Settings → Agents. A signed choice gets one billed tool-response probe. Model findings are advisory. Installed chat answers record questions without a model.",
+    "posture": {
+      "open_findings": 96,
+      "open_critical": 9,
+      "ranked": [
+        {
+          "story": "p/ci-key",
+          "severity": "critical",
+          "closes": 2
+        },
+        {
+          "story": "p/public-buckets",
+          "severity": "critical",
+          "closes": 5
+        },
+        {
+          "story": "p/public-databases",
+          "severity": "critical",
+          "closes": 3
+        },
+        {
+          "story": "p/exports-bucket",
+          "severity": "high",
+          "closes": 2
+        },
+        {
+          "story": "p/eks-endpoint",
+          "severity": "high",
+          "closes": 1
+        },
+        {
+          "story": "p/data-events",
+          "severity": "medium",
+          "closes": 2
+        },
+        {
+          "story": "p/console-mfa",
+          "severity": "medium",
+          "closes": 13
+        }
+      ],
+      "closed_by_ranked": 28,
+      "critical_not_ranked": []
+    }
+  }
+}

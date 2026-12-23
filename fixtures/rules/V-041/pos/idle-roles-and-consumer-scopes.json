@@ -1,0 +1,1074 @@
+{
+  "name": "idle roles by consumer scope, attachment, privilege and class",
+  "rule_id": "V-041",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [
+          {
+            "control_id": "C3",
+            "scope": {
+              "account": "123456789012"
+            },
+            "status": "PASS",
+            "observed": 0,
+            "expected": 1
+          }
+        ],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "iam",
+        "account": "210987654321",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [
+          {
+            "control_id": "C3",
+            "scope": {
+              "account": "210987654321"
+            },
+            "status": "PASS",
+            "observed": 0,
+            "expected": 1
+          }
+        ],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "ec2",
+        "account": "210987654321",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "210987654321",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ],
+      "210987654321": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/JBFuzXct9mJC",
+        "ahash": "56b75acbcee459c39ff583111b7c54a9ad04b5844aa4af079e17dc73735561ad",
+        "vhash": "e50ed4f572057541b25b363f87c8c10017dedb748afb0047c411b3bbca65a440",
+        "kind": "orgs.organization",
+        "source": {
+          "api": "organizations:DescribeOrganization",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "2f2ddddb6fc31d5f16ed0f224dd57ffdd81b4935fa51c4204fe11ad9be1e10c4",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Organization",
+          "stable_id_h": "a58862b56c3d90db4f0b8fc079b24d8b",
+          "handle": "res-7"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Id_h": "a58862b56c3d90db4f0b8fc079b24d8b",
+          "MasterAccountId": "123456789012",
+          "FeatureSet": "ALL"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4LrbEPVJb5iN",
+        "ahash": "e0bfcf4d94a55c63265cc84a8ef86fe8ebbd95bf6370f9b89f339ca92e484a8f",
+        "vhash": "ae395513250fbefddc1762cba22c10bcb3cb2981de0afa1f00d88bd696ffd3f6",
+        "kind": "orgs.account",
+        "source": {
+          "api": "organizations:ListAccounts",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "e7228f05302f85850ed81700245d3a9fd19e85b31835fe49720f5a348b92b268",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Account",
+          "stable_id_h": "2a33349e7e606a8ad2e30e3c84521f93",
+          "handle": "res-8"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Id": "123456789012",
+          "Status": "ACTIVE",
+          "JoinedMethod": "CREATED",
+          "JoinedTimestamp": "2024-01-01T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#0501",
+          "material.Email": "STR#0502"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DXEukhRxUz1u",
+        "ahash": "1b9080cab46d087f368c934505406e0ad3a4771f0cb06de99363ce7a990f0765",
+        "vhash": "c767c636f977e4329833c6866b8b84112188ad59d0979a6ccdc22b3deb51f457",
+        "kind": "orgs.account",
+        "source": {
+          "api": "organizations:ListAccounts",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "8de9b751b70e88f01931e18bd20a9b4605894056c91fa6190a02800b30328248",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Account",
+          "stable_id_h": "fbc809103c8e6620641bab4ff052a20f",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Id": "210987654321",
+          "Status": "ACTIVE",
+          "JoinedMethod": "CREATED",
+          "JoinedTimestamp": "2024-01-01T00:00:00.000Z"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#0501",
+          "material.Email": "STR#0502"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/2NtsQSRP4uYD",
+        "ahash": "9dda3e040f6b8bbff92bd116eb78ef1718e5a84e569a9f06f80bfafa584a8688",
+        "vhash": "286fc76eda9f0deab7a6042e3e59577dbdbe9962d01d34d25bc9ca4f65d3965a",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "79f4a4556de5e000372310973b3efcad745f904472d903dcb6403876e79871fa",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "f0a1916357d17f929dd8052927db0b2c",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "5c1d0786c6d52b40c9382aacbfeb0e9b",
+          "CreateDate": "2025-01-01T00:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "AWS": [
+                    {
+                      "h": "340eece8d8aa9d8e312ae01f52aca63a",
+                      "account": "123456789012",
+                      "kind": "root"
+                    }
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRole"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [
+            {
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Action": [
+                      "s3:GetObject"
+                    ],
+                    "Resource": [
+                      "f6318bda363ccb70f4e138ecbc7e2ea4"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "InstanceProfileList": [],
+          "RoleLastUsedRead": true,
+          "RoleClass": "customer"
+        },
+        "volatile": {
+          "RoleLastUsed": {
+            "LastUsedDate": "2026-02-20T06:00:00.000Z",
+            "Region": "us-east-1"
+          }
+        },
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/GjkrztfhztRQ",
+        "ahash": "381756bde1397a1d31f63f8c79838b36dc5225c47fda7c2bf040bf23e7706de3",
+        "vhash": "ebc950186d6d913a454640ac3e04705ab7d2b5b4981a264cb7ef9207d1469279",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "2264e65fc61159f9f6702dcefa2a51eb2d0f0bfb3776c7a0a90682ff8e9f597a",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "809b2a9817b01a93086cb8e0a5286bba",
+          "handle": "res-11"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "bdfbe6c8512f2bb68483d7b96f6e72cc",
+          "CreateDate": "2025-11-12T06:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "Service": [
+                    "lambda.amazonaws.com"
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRole"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [
+            {
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Action": [
+                      "s3:GetObject"
+                    ],
+                    "Resource": [
+                      "f6318bda363ccb70f4e138ecbc7e2ea4"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "InstanceProfileList": [],
+          "RoleLastUsedRead": true,
+          "RoleClass": "customer"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/AaKck8p4GczM",
+        "ahash": "91a70cf9b9b7d066595f7d193e8fce1873cbcddc2f1a0060c160b59d0353f77d",
+        "vhash": "bfb240344c394114842085427d35bb7a398d9720d39de3eaf59479e0efe6c6fb",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "95f9ac67f15478b2f608725135d0b316a82f1eae19adec27d483b1d56802c9fe",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "b0dceaf3400a192aebdc6c99b9da84e5",
+          "handle": "res-12"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "d1b7435c851d8f061363e1b8b47ae54b",
+          "CreateDate": "2025-01-01T00:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "Service": [
+                    "ec2.amazonaws.com"
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRole"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [
+            {
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Action": [
+                      "s3:GetObject"
+                    ],
+                    "Resource": [
+                      "f6318bda363ccb70f4e138ecbc7e2ea4"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "InstanceProfileList": [
+            {
+              "Arn_h": "009bee5d422d506321ab47bf8f2f693f"
+            }
+          ],
+          "RoleLastUsedRead": true,
+          "RoleClass": "customer"
+        },
+        "volatile": {
+          "RoleLastUsed": {
+            "LastUsedDate": "2026-04-11T06:00:00.000Z",
+            "Region": "us-east-1"
+          }
+        },
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4o9Tn21vqcw6",
+        "ahash": "c4c8b0916a7b64205df4d6a2e5ca97949a2c31e29c481fb4b7b4112a5906aded",
+        "vhash": "8bd224d8c748ce54113aae4920509c47ebc4732ab03524c5026bbbd2f20b2dcf",
+        "kind": "iam.instance_profile",
+        "source": {
+          "api": "iam:ListInstanceProfiles",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "77c555335470741d98decd9e56451940d0cf3c27648c19bc171fe25260b88cf0",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::InstanceProfile",
+          "stable_id_h": "a674e513dd26f0e89834e3359269860a",
+          "handle": "res-13"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "009bee5d422d506321ab47bf8f2f693f",
+          "CreateDate": "2025-01-01T00:00:00.000Z",
+          "Roles": [
+            {
+              "Arn_h": "d1b7435c851d8f061363e1b8b47ae54b",
+              "RoleId_h": "b0dceaf3400a192aebdc6c99b9da84e5"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.InstanceProfileName": "STR#0741",
+          "material.Path": "STR#0742"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DFVxph2TKye9",
+        "ahash": "cf02440b117d17a427c2b62021f1a8fac68c1b37c0243bb86e2835beda7300b1",
+        "vhash": "d669bf002b9b06d795537e6ab2e69589ab01e3ab4f53c8528c84329f3fc8bad8",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ec2:DescribeInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "57a80df66efa877591ab652a0db1540afa4bc2a34ee1ab843bafc9fc15fc34cf",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "9a5d3aa8e01eb6994f9a3aa3b3c55917",
+          "handle": "res-14"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "InstanceType": "t3.micro",
+          "State": {
+            "Name": "stopped"
+          },
+          "IamInstanceProfile": {
+            "Arn_h": "009bee5d422d506321ab47bf8f2f693f"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Bi6xKM2k9mGM",
+        "ahash": "c1f28c122f23d8448feeeaa55d105997e3d9edaca065e70b3c526e05caff041b",
+        "vhash": "22d44ae9d8964c5c724d736789acf67e597cc8db6009c271b46c470d9b2a5de8",
+        "kind": "ec2.instance_profile_assoc",
+        "source": {
+          "api": "ec2:DescribeIamInstanceProfileAssociations",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "68be37a6815aeb77a34270839abb4c69b549732dd9072e19732ada18ce956d16",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::IamInstanceProfileAssociation",
+          "stable_id_h": "577d1a409eadee70c553bcf1429557fc",
+          "handle": "res-15"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "InstanceId_h": "379f05ff9a91a860ac1f96719c6b096b",
+          "IamInstanceProfile": {
+            "Arn_h": "009bee5d422d506321ab47bf8f2f693f"
+          },
+          "State": "associated"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/89TMDfHD4YZv",
+        "ahash": "e5a4cc0e7afec2e3a3cb03929ba112d70a668c8cf3a81c01c71299af17e07281",
+        "vhash": "fffa173ccb6e4138163055033da5b877890f3e98c3251257e80b385c1d154253",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "cbf872ae8cbd05264f9e681dcd6b47af77189997baf24fd8274590f392dc5739",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "2f13f8c5da5d65c600480b1363d5fe26",
+          "handle": "res-16"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "978cb39a273b02d2dfe9dcdc0f4c94ef",
+          "CreateDate": "2025-04-26T06:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "AWS": [
+                    {
+                      "h": "340eece8d8aa9d8e312ae01f52aca63a",
+                      "account": "123456789012",
+                      "kind": "root"
+                    }
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRole"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [
+            {
+              "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+            }
+          ],
+          "RolePolicyList": [],
+          "InstanceProfileList": [],
+          "RoleLastUsedRead": true,
+          "RoleClass": "customer"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/EhUi2XGfkZqa",
+        "ahash": "f9f400371364d1f5c52d08c496881eb388240a2ff33acdcc570f47b4e47121f7",
+        "vhash": "53f1bc5b555a54500aa6761453ef745264ff68cc158746a2b2e28904bc0498f2",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "43bcacb78c64877ad0828b740d034dcdfd930a1579fb93496321c802e655d76f",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "58bafc3117b887496b9a81de7fc3621d",
+          "handle": "res-17"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "4b01adf6154e050fbd113ba00d6daf55",
+          "CreateDate": "2025-01-01T00:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "AWS": [
+                    {
+                      "h": "340eece8d8aa9d8e312ae01f52aca63a",
+                      "account": "123456789012",
+                      "kind": "root"
+                    }
+                  ],
+                  "Service": [
+                    "lambda.amazonaws.com"
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRole"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [
+            {
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Action": [
+                      "s3:GetObject"
+                    ],
+                    "Resource": [
+                      "f6318bda363ccb70f4e138ecbc7e2ea4"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "InstanceProfileList": [],
+          "RoleLastUsedRead": true,
+          "RoleClass": "customer"
+        },
+        "volatile": {
+          "RoleLastUsed": {
+            "LastUsedDate": "2026-02-20T06:00:00.000Z",
+            "Region": "us-east-1"
+          }
+        },
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/B7Lo2YE2h1Zw",
+        "ahash": "d70e7cdc9aaac9c13f2dd30a90dad6220b856a19b4d9d58409e6d07c1bdcad60",
+        "vhash": "143541791d2c84f3168dc6e0d1833edad881e53c3f7c7c79e56249fc9a556914",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "89128ed85fc93ece270fa7b2e0e35ab0f5c3eb43f723e1eede19eab2dc31c5eb",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "ce20d5278e1e42ba924c4633e73c9cbb",
+          "handle": "res-18"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "2223d14086212e87a39d4943b3b05c10",
+          "CreateDate": "2025-01-01T00:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "Service": [
+                    "elasticbeanstalk.amazonaws.com"
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRole"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [],
+          "InstanceProfileList": [],
+          "RoleLastUsedRead": true,
+          "RoleClass": "service_linked"
+        },
+        "volatile": {
+          "RoleLastUsed": {
+            "LastUsedDate": "2026-05-11T06:00:00.000Z",
+            "Region": "us-east-1"
+          }
+        },
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DeJMUbKrNLnn",
+        "ahash": "e1fcca15af7c13dd65e501adbdb04f912cfcb00881e1a5588095032152d73ff2",
+        "vhash": "076b9f51fa4d3b9cd7af7a78534bce870b649e921f501cada4ba12ec24e073d4",
+        "kind": "iam.role",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "3e3751c22e05f536190c3257f3f12ac3d918a87c8454448b4a0b8aa2129d1ffb",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Role",
+          "stable_id_h": "a81cfca1d74644d58e3b06df0183554c",
+          "handle": "res-19"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "0550876ae37ef1133731b85052b0d102",
+          "CreateDate": "2026-02-20T06:00:00.000Z",
+          "MaxSessionDuration": 3600,
+          "AssumeRolePolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Principal": {
+                  "Federated": [
+                    {
+                      "h": "0c8dd11a9414b06e075e07ea7310a6ba",
+                      "kind": "saml"
+                    }
+                  ]
+                },
+                "Action": [
+                  "sts:AssumeRoleWithSAML"
+                ]
+              }
+            ]
+          },
+          "AttachedManagedPolicies": [],
+          "RolePolicyList": [
+            {
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Action": [
+                      "s3:GetObject"
+                    ],
+                    "Resource": [
+                      "f6318bda363ccb70f4e138ecbc7e2ea4"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "InstanceProfileList": [],
+          "RoleLastUsedRead": true,
+          "RoleClass": "sso_reserved"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.RoleName": "STR#0701",
+          "material.Path": "STR#0702"
+        },
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/42reVGRinVBK",
+        "ahash": "b520197c337992cb47b18113be9d835d233ff2613023d1f91b993bbfaa684063",
+        "vhash": "e326e01432029eb314464c799c7e7beab1c3865f936353938ce6a1d6183c5dfe",
+        "kind": "iam.saml_provider",
+        "source": {
+          "api": "iam:GetSAMLProvider",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "38298d6bd6f19a417e10f3cab501cc03e8ad8ee54654907dc8f21876981f7cc9",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::SAMLProvider",
+          "stable_id_h": "0c8dd11a9414b06e075e07ea7310a6ba",
+          "handle": "res-20"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "0c8dd11a9414b06e075e07ea7310a6ba",
+          "CreateDate": "2024-03-01T00:00:00.000Z",
+          "ValidUntil": "2034-03-01T00:00:00.000Z",
+          "SAMLMetadataDocumentSha256_h": "f5e749313011e69b6e24f968d6bf1967",
+          "SAMLMetadataDocumentBytes": 4096
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 7,
+    "severities": {
+      "idle_band=180d": "medium",
+      "check=role_idle_consumer_unknown": "medium",
+      "check=role_service_trust_idle": "low",
+      "check=role_idle_consumer_attached": "medium",
+      "privilege=admin": "critical",
+      "check=service_linked_role_idle": "low",
+      "check=sso_role_idle": "medium"
+    },
+    "facts": [
+      {
+        "check": "role_idle",
+        "use_state": "idle",
+        "consumer_scope": "complete",
+        "claims_nonuse": true
+      },
+      {
+        "check": "role_idle_consumer_unknown",
+        "consumer_gap": "service_consumers_unread",
+        "trust_services_only": false,
+        "claims_nonuse": true
+      },
+      {
+        "check": "role_service_trust_idle",
+        "consumer_gap": "service_consumers_unread",
+        "trust_services_only": true,
+        "claims_nonuse": true
+      },
+      {
+        "check": "role_idle_consumer_attached",
+        "consumer_instances": 2,
+        "consumer_instance_profiles": 1
+      },
+      {
+        "check": "role_idle",
+        "use_state": "none_in_tracking_window",
+        "privilege": "admin",
+        "org_role": "management"
+      },
+      {
+        "check": "service_linked_role_idle",
+        "role_class": "service_linked"
+      },
+      {
+        "check": "sso_role_idle",
+        "role_class": "sso_reserved",
+        "use_state": "never_since_creation"
+      }
+    ]
+  }
+}

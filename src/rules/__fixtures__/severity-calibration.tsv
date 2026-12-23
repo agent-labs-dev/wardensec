@@ -1,0 +1,56 @@
+# Case ID, verdict and reason are tab-separated. Public controls are cited by identifier.
+# Grades reflect observed reach and consequence. Critical covers severe direct loss, account-wide control or a regional detection gap.
+# High covers substantial exposure. Medium covers bounded risk or weakened prevention.
+# Clear means the assessed condition is absent. An unmade or incomplete observation is not read.
+gd-absent-east	high	The local detector list is empty even with an enabled detector in the other Region (GuardDuty.1).
+gd-both-absent-west	high	The account finding names each Region whose detector listing returned empty (GuardDuty.1).
+gd-absent-west	high	An enabled detector in the other Region cannot detect threats here (GuardDuty.1).
+gd-disabled	critical	An explicitly disabled detector leaves the same regional detection gap as an absent one (GuardDuty.1).
+gd-enabled	clear	The local detector is enabled even though another Region has none (GuardDuty.1).
+gd-list-partial	not read	The incomplete list cannot establish whether a detector exists here (GuardDuty.1).
+rcp-below-root	medium	The organization boundary covers only one subtree, with no observed external access.
+scp-tamper-gap	high	Member principals with the relevant permissions can still remove guarded protections.
+management-workloads	high	Workloads in the management account lack the protection of member-account service control policies.
+root-perimeter	clear	Root policies pin principals to the organization and deny the guarded changes across member accounts.
+orgs-denied	not read	The denied organization read cannot establish policy attachment.
+template-token-optional	high	Observed template launches permit tokenless metadata access on running instances (EC2.8, EC2.170).
+template-hop-two	medium	The extra metadata hop can extend access to containers while the token requirement remains (CT.EC2.PR.2).
+template-token-required	clear	The observed launch requires tokens and uses a one-hop limit (EC2.8, EC2.170).
+template-instances-denied	not read	Without the instance read, effective settings of launched instances are unknown (EC2.8, EC2.170).
+instance-token-optional	high	Running compute with metadata enabled accepts credential requests without a token (EC2.8).
+default-token-optional	medium	Future launches can inherit tokenless metadata access (EC2.8 applies to the resulting instances).
+instance-metadata-disabled	clear	The disabled endpoint cannot serve instance metadata (EC2.8).
+instance-token-field-missing	not read	The instance record omits whether the live metadata endpoint requires tokens (EC2.8).
+database-listener-world	critical	The public address and group expose the database listener to any source (RDS.2).
+database-other-port	clear	The world rule does not match the database listener (RDS.2 covers the public address separately).
+database-group-missing	not read	The public endpoint has a group whose listener permissions were unavailable (RDS.2 provides endpoint context).
+cluster-world-v4	high	Any IPv4 source can reach the control plane, which still requires authentication (EKS.1).
+cluster-world-v6	high	IPv6 reaches the authenticated control plane from any source even without a public IPv4 range (EKS.1).
+cluster-office-range	clear	The endpoint is restricted to one address (EKS.1 covers the public endpoint separately).
+cluster-cidrs-missing	not read	The public endpoint is enabled but the record gives no source ranges (EKS.1).
+host-admin-world	high	SSH is exposed on a public host but there is no evidence of accepted traffic or successful access (EC2.13).
+host-database-world	high	A public host has a world-open database port in its group, with no evidence of a listening database (EC2.19).
+host-admin-private	clear	The host has no public address, so the group rule alone does not establish direct exposure (EC2.13).
+host-groups-missing	not read	A public host names an attached group whose ingress rules were unavailable (EC2.13).
+public-ingress-no-tls	medium	The public ingress declares no TLS. A high grade requires listener evidence that the scan does not have (SC-8).
+bucket-public-read	critical	An effective anonymous read grant permits disclosure of all objects covered by the policy (S3.2).
+bucket-referer-read	critical	A caller can supply the only required header, leaving objects effectively public (S3.2).
+bucket-vpce-read	clear	A specific endpoint restricts the object grant despite the wildcard principal (S3.2).
+bucket-account-block	clear	The effective account block defeats both public policy and ACL access (S3.2).
+bucket-details-denied	not read	Listing the bucket without its policy, ACL and block cannot establish object access (S3.2).
+account-block-incomplete	medium	Account defaults allow future public grants without demonstrating current object exposure (S3.1).
+trail-bucket-block-incomplete	medium	The account block still prevents public access, but the trail bucket lacks its own complete block (S3.8).
+trail-bucket-acls-active	medium	ACLs remain enabled on audit objects while account protection blocks public grants (S3.12).
+trail-bucket-protected	clear	Both block layers and enforced bucket ownership protect the trail bucket (S3.1, S3.8, S3.12).
+account-block-unrouted	not read	The bucket is readable but the account block query never ran (S3.1).
+root-mfa-off	critical	A password alone protects the account's unrestricted root identity (IAM.9).
+root-key-active	critical	A live long-lived root key carries account-wide authority regardless of console MFA (IAM.4).
+root-mfa-on	clear	The root credential report confirms MFA is active (IAM.9).
+root-report-denied	not read	Denied credential report access establishes neither presence nor absence of root MFA (IAM.9).
+old-active-key	medium	A long-lived active key extends the exposure window without evidence of elevated permissions or use (IAM.3).
+kms-delete-unlinked	medium	Complete regional volume and database reads found no reference to this key. Other uses remain unknown and deletion can still cause permanent loss (KMS.3).
+kms-delete-linked	high	A volume depends on the key scheduled for deletion (KMS.3).
+kms-delete-unread	high	The schedule is confirmed but the database read failed, so the storage evidence cannot lower the grade (KMS.3).
+volume-attached-unencrypted	medium	The attached volume lacks at-rest encryption without evidence of external access (EC2.3).
+volume-attached-encrypted	clear	The attached volume is encrypted at rest (EC2.3).
+volumes-denied	not read	Denied volume inventory cannot establish at-rest encryption (EC2.3).

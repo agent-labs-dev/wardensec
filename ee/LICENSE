@@ -1,0 +1,47 @@
+Warden Defend commercial licence
+LicenseRef-Warden-Commercial
+Copyright 2026 Agent Labs Inc.
+
+Licensor
+Agent Labs Inc.
+
+Scope and grant
+These terms cover Defend code and documentation designated as commercial in ee/
+and all other paths classified under paths.defend in tools/open-core.json.
+The longest matching path decides. A more specific open or generated path
+is outside this grant. That list is part of these terms; the generated index
+of every commercial path is ee/PATHS.txt (see also ee/README.md). It includes
+src/defend/, src/standing/, src/verifier/ and the listed Defend templates,
+runbooks, command, console, gate, setup and tooling files.
+Subject to these terms, you may inspect the Defend source and make local copies
+for development, evaluation, testing and security review, and run it in
+non-production environments. You may use Defend in production in environments
+you own or are authorised to protect only with a valid Defend licence
+from Agent Labs Inc. and in accordance with its terms.
+
+Restrictions
+You may not circumvent production entitlement checks, sublicense the Defend
+materials, offer them as a service, or distribute them, except as expressly
+permitted under separate written terms. Agent Labs Inc. and its licensors
+retain all rights in the Defend materials except those expressly granted.
+The licence grants no right to use Warden names or marks.
+
+Termination and restoration
+The rights granted here end if you materially breach these terms. After expiry
+or termination, you may use the installed restore or undo functions solely to
+revert prior actions and restore the affected environments.
+
+Warranty and liability
+To the extent permitted by law, the Defend materials are provided as is,
+without express or implied warranties, including merchantability, fitness
+for a particular purpose and non-infringement. Except where liability cannot
+lawfully be excluded, Agent Labs Inc. excludes liability for indirect,
+incidental and consequential damages arising from use of the materials.
+
+Governing law and venue
+California law governs these terms. The courts located in California are
+the venue for disputes.
+
+Contributions
+Outside contributions require a signed agreement allowing relicensing. No such
+agreement is in place and outside contributions are closed.

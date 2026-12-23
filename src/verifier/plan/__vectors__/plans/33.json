@@ -1,0 +1,9 @@
+{
+  "name": "refused: an act body read as a plan",
+  "record": "plan",
+  "text": "{\"created\":\"2026-10-19T03:00:00Z\",\"ctx\":\"wardensec.defend.v1\",\"hub_account_id\":\"111122223333\",\"instance_id\":\"abcdefgh\",\"kind\":\"defend.act\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"not_after\":\"2026-10-19T03:15:00Z\",\"note\":\"x\",\"v\":1}",
+  "expect": {
+    "ok": false,
+    "path": "plan.ctx"
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "name": "wardensec-gate",
+  "rules": [
+    {
+      "apiGroups": ["admissionregistration.k8s.io"],
+      "resources": ["validatingadmissionpolicies", "validatingadmissionpolicybindings"],
+      "resourceNames": ["wardensec-defend-guard"],
+      "verbs": ["get"]
+    },
+    {
+      "apiGroups": ["rbac.authorization.k8s.io"],
+      "resources": ["clusterroles", "clusterrolebindings"],
+      "resourceNames": ["wardensec-defend"],
+      "verbs": ["get"]
+    },
+    {
+      "apiGroups": [""],
+      "resources": ["namespaces"],
+      "resourceNames": ["wardensec"],
+      "verbs": ["get", "list", "patch", "update"]
+    },
+    {
+      "apiGroups": ["admissionregistration.k8s.io"],
+      "resources": ["validatingadmissionpolicies"],
+      "resourceNames": ["wardensec-guard", "wardensec-guard-connect", "wardensec-images", "wardensec-namespace"],
+      "verbs": ["get", "list"]
+    },
+    {
+      "apiGroups": ["admissionregistration.k8s.io"],
+      "resources": ["validatingadmissionpolicybindings"],
+      "resourceNames": ["wardensec-guard", "wardensec-guard-connect", "wardensec-images", "wardensec-namespace"],
+      "verbs": ["get", "list"]
+    },
+    {
+      "apiGroups": ["rbac.authorization.k8s.io"],
+      "resources": ["clusterroles"],
+      "resourceNames": ["wardensec-gate", "wardensec-retire", "wardensec-installer-read", "wardensec-reader"],
+      "verbs": ["get", "list"]
+    },
+    {
+      "apiGroups": ["rbac.authorization.k8s.io"],
+      "resources": ["clusterrolebindings"],
+      "resourceNames": [
+        "wardensec-gate",
+        "wardensec-breakglass",
+        "wardensec-retire",
+        "wardensec-installer-read",
+        "wardensec-reader"
+      ],
+      "verbs": ["get", "list"]
+    },
+    {
+      "apiGroups": ["admissionregistration.k8s.io"],
+      "resources": ["validatingadmissionpolicies", "validatingadmissionpolicybindings"],
+      "resourceNames": ["wardensec-guard-shared"],
+      "verbs": ["get", "list"]
+    },
+    {
+      "apiGroups": [""],
+      "resources": ["services"],
+      "resourceNames": ["kubernetes"],
+      "verbs": ["get"]
+    },
+    {
+      "apiGroups": ["discovery.k8s.io"],
+      "resources": ["endpointslices"],
+      "resourceNames": ["kubernetes"],
+      "verbs": ["get"]
+    }
+  ]
+}

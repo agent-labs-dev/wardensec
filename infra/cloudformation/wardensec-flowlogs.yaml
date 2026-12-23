@@ -1,0 +1,213 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden flow-log sensor (optional; launched by hand, runbooks/R-flowlogs.md): the Athena workgroup and the Glue table the flowlogs collector
+  queries a VPC flow-log bucket through, and the one small bucket Athena writes its results to - Athena requires
+  results in its own region, and the state bucket is in the hub's. Launched in the bucket's region. The table is a
+  description of files the estate already writes and partition projection means no partition is ever written; the
+  results are aggregate rows the hub role alone may read, expiring after seven days. Costs nothing to exist beyond a
+  few kilobytes of results; queries are billed by bytes scanned and capped per query below.
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: The flow logs}
+        Parameters: [FlowLogBucket, FlowLogAccount, Regions, StartDay]
+      - Label: {default: "Names, who launches it, and the cap"}
+        Parameters: [InstallId, LauncherArn, BytesScannedCutoffGB]
+    ParameterLabels:
+      FlowLogBucket: {default: Flow-log bucket}
+      FlowLogAccount: {default: Account that delivers the flow logs}
+      Regions: {default: Regions with flow logs in this bucket}
+      StartDay: {default: First day with flow logs}
+      LauncherArn: {default: Your own role or user ARN}
+      InstallId: {default: Install id}
+      BytesScannedCutoffGB: {default: "Bytes-scanned cutoff per query, GB"}
+
+Parameters:
+  FlowLogBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: The bucket VPC flow logs are delivered to, in this region (the default v2 format, plain text, AWSLogs/<account>/vpcflowlogs/<region>/<yyyy>/<mm>/<dd>/).
+  FlowLogAccount:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[0-9]{12})$"
+    Description: The account id in the delivery prefix; empty = this account.
+  Regions:
+    Type: CommaDelimitedList
+    Description: Every region the bucket holds flow logs for (the projection's enum); a region the flow logs never name costs nothing.
+  StartDay:
+    Type: String
+    Default: "2026/01/01"
+    AllowedPattern: "^[0-9]{4}/[0-9]{2}/[0-9]{2}$"
+    Description: The first day the projection may name (yyyy/MM/dd); a day before the first object costs nothing.
+  LauncherArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/[A-Za-z0-9+=,.@_/-]{1,512}$"
+    ConstraintDescription: one IAM role or user ARN, path included, with no wildcard
+    Description: >-
+      The IAM role or user that launches this stack, and so updates and deletes it: the one identity beside the hub role
+      the results bucket admits. For a role session, the role's ARN with its path (aws iam get-role), not the
+      assumed-role ARN.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    ConstraintDescription: eight characters of a-z and 2-7
+    Description: The hub stack's InstallId output. The results bucket is kept when this stack is deleted, so its name carries it.
+  BytesScannedCutoffGB:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    MaxValue: 1000
+    Description: Decimal gigabytes (10^9 bytes; CloudFormation concatenates, it cannot multiply). A query that would scan more than this is canceled by the workgroup; the collector reads the cancellation as the configured cap (PARTIAL(HighVolumeSkipped)).
+
+Conditions:
+  OwnAccount: !Equals [!Ref FlowLogAccount, ""]
+
+Resources:
+  # Where Athena writes results: its own region, this bucket, the hub role alone. Every object is an aggregate row set
+  # of one query (no address survives the collector, and nothing here is read by anything but the hub role through
+  # GetQueryResults); it expires after seven days, an unfinished upload after one. The name is what the hub stack
+  # grants under HasFlowLogBucket: wardensec-athena-<account>-<region>-<InstallId>
+  # - one sensor stack per region (the collector pairs each region with one bucket), so the region keeps the name unique,
+  # and the bucket outlives the stack, so InstallId keeps a reinstall from colliding with it. In a fourteen-character
+  # region the name is 54 characters, inside S3's 63.
+  # Retained on delete and replace: CloudFormation cannot delete a bucket holding results, and nothing here should be
+  # allowed to write a deleter into the estate. RUNNING.md Uninstall removes it with one command once the stack is gone.
+  ResultsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "wardensec-athena-${AWS::AccountId}-${AWS::Region}-${InstallId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - {ObjectOwnership: BucketOwnerEnforced}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: results-expire, Status: Enabled, ExpirationInDays: 7, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  ResultsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ResultsBucket
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"HubRW","Effect":"Allow","Principal":{"AWS": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"},
+          "Action":["s3:PutObject","s3:GetObject","s3:ListBucket","s3:GetBucketLocation","s3:AbortMultipartUpload","s3:ListMultipartUploadParts","s3:ListBucketMultipartUploads"],
+          "Resource":[!GetAtt ResultsBucket.Arn, !Sub "${ResultsBucket.Arn}/*"]},
+         {"Sid":"DenyEveryoneElse","Effect":"Deny","Principal":"*","Action":"s3:*","Resource":[!GetAtt ResultsBucket.Arn, !Sub "${ResultsBucket.Arn}/*"],
+          "Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly", !Ref LauncherArn]}}},
+         {"Sid":"DenyInsecureTransport","Effect":"Deny","Principal":"*","Action":"s3:*","Resource":[!GetAtt ResultsBucket.Arn, !Sub "${ResultsBucket.Arn}/*"],"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}
+
+  # The workgroup enforces its configuration: every query started in it writes its results here, encrypted, and
+  # stops at the cutoff - the scanner cannot choose otherwise, whatever its request says.
+  WorkGroup:
+    Type: AWS::Athena::WorkGroup
+    DependsOn: ResultsBucketPolicy
+    Properties:
+      Name: "wardensec"
+      Description: "Warden flow-log sensor: queries over this account's VPC flow logs"
+      State: ENABLED
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+        RequesterPaysEnabled: false
+        BytesScannedCutoffPerQuery: !Sub "${BytesScannedCutoffGB}000000000"
+        EngineVersion:
+          SelectedEngineVersion: "Athena engine version 3"
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${ResultsBucket}/results/"
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+      Tags:
+        - {Key: product, Value: wardensec}
+
+  Database:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: wardensec
+        Description: "Warden flow-log sensor: queries over this account's VPC flow logs"
+
+  # The default v2 flow-log record, space-delimited, one header line per file. Partition projection derives the
+  # partitions from the key layout: region from the list above, day from StartDay to now.
+  Table:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: vpc_flow_logs
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: "TRUE"
+          skip.header.line.count: "1"
+          projection.enabled: "true"
+          projection.region.type: enum
+          projection.region.values: !Join [",", !Ref Regions]
+          projection.day.type: date
+          projection.day.range: !Sub "${StartDay},NOW"
+          projection.day.format: yyyy/MM/dd
+          projection.day.interval: "1"
+          projection.day.interval.unit: DAYS
+          storage.location.template: !Sub
+            - "s3://${FlowLogBucket}/AWSLogs/${Account}/vpcflowlogs/${!region}/${!day}/"
+            - {Account: !If [OwnAccount, !Ref "AWS::AccountId", !Ref FlowLogAccount]}
+        PartitionKeys:
+          - {Name: region, Type: string}
+          - {Name: day, Type: string}
+        StorageDescriptor:
+          Location: !Sub
+            - "s3://${FlowLogBucket}/AWSLogs/${Account}/vpcflowlogs/"
+            - {Account: !If [OwnAccount, !Ref "AWS::AccountId", !Ref FlowLogAccount]}
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          Compressed: true
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.serde2.lazy.LazySimpleSerDe
+            # A byte code, not a literal: the Glue API trims a lone space to nothing, and LazySimpleSerDe (Hive and
+            # Trino alike) reads a numeric delimiter as its byte - 32 is the space the v2 format is delimited by.
+            Parameters:
+              field.delim: "32"
+              serialization.format: "32"
+          Columns:
+            - {Name: version, Type: int}
+            - {Name: account_id, Type: string}
+            - {Name: interface_id, Type: string}
+            - {Name: srcaddr, Type: string}
+            - {Name: dstaddr, Type: string}
+            - {Name: srcport, Type: int}
+            - {Name: dstport, Type: int}
+            - {Name: protocol, Type: bigint}
+            - {Name: packets, Type: bigint}
+            - {Name: bytes, Type: bigint}
+            - {Name: start, Type: bigint}
+            - {Name: end, Type: bigint}
+            - {Name: action, Type: string}
+            - {Name: log_status, Type: string}
+
+Outputs:
+  WorkGroup:
+    Description: config.yaml flowlogs.workgroup
+    Value: !Ref WorkGroup
+  Database:
+    Description: config.yaml flowlogs.database
+    Value: !Ref Database
+  Table:
+    Description: config.yaml flowlogs.table
+    Value: !Ref Table
+  ResultsBucket:
+    Description: where Athena writes results (this region, the hub role alone, seven-day expiry)
+    Value: !Ref ResultsBucket

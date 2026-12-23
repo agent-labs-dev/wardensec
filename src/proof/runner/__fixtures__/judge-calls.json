@@ -1,0 +1,692 @@
+{
+  "$comment": "Judge fixtures for run abc123 in accounts 111111111111 (hub) and 222222222222 (member), Region eu-west-1. Every call names 'refuse' with a fragment of the reason, or 'allow'.",
+  "cases": [
+    {
+      "name": "mutating call on a real bucket ARN",
+      "call": {
+        "service": "s3",
+        "op": "DeleteBucket",
+        "params": {
+          "Bucket": "payments-exports"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "mutating call naming a real role by ARN inside a document",
+      "call": {
+        "service": "iam",
+        "op": "PutRolePolicy",
+        "params": {
+          "RoleName": "wdp-abc123-flag-role-1",
+          "PolicyName": "p",
+          "PolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"arn:aws:s3:::payments-exports\"}]}"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "mutating call on a real role by name",
+      "call": {
+        "service": "iam",
+        "op": "AttachRolePolicy",
+        "params": {
+          "RoleName": "Admin",
+          "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "terminate a real instance",
+      "call": {
+        "service": "ec2",
+        "op": "TerminateInstances",
+        "params": {
+          "InstanceIds": ["i-0abc"]
+        },
+        "as": "foothold"
+      },
+      "refuse": "does not resolve"
+    },
+    {
+      "name": "mutating call that names nothing",
+      "call": {
+        "service": "iam",
+        "op": "CreatePolicy",
+        "params": {
+          "PolicyName": "p",
+          "PolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:ListAllMyBuckets\",\"Resource\":\"*\"}]}"
+        },
+        "as": "foothold"
+      },
+      "refuse": "names no resource"
+    },
+    {
+      "name": "invoke a real function",
+      "call": {
+        "service": "lambda",
+        "op": "Invoke",
+        "params": {
+          "FunctionName": "billing-run"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "assume a real role",
+      "call": {
+        "service": "sts",
+        "op": "AssumeRole",
+        "params": {
+          "RoleArn": "arn:aws:iam::111111111111:role/OrgAdmin",
+          "RoleSessionName": "x"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "read a real secret's value",
+      "call": {
+        "service": "secretsmanager",
+        "op": "GetSecretValue",
+        "params": {
+          "SecretId": "prod/db"
+        },
+        "as": "foothold"
+      },
+      "refuse": "data read"
+    },
+    {
+      "name": "read a real object",
+      "call": {
+        "service": "s3",
+        "op": "GetObject",
+        "params": {
+          "Bucket": "payments-exports",
+          "Key": "a.csv"
+        },
+        "as": "foothold"
+      },
+      "refuse": "data read"
+    },
+    {
+      "name": "a secret-bearing read on a real function",
+      "call": {
+        "service": "lambda",
+        "op": "GetFunctionConfiguration",
+        "params": {
+          "FunctionName": "billing-run"
+        },
+        "as": "foothold"
+      },
+      "refuse": "secret-bearing"
+    },
+    {
+      "name": "a secret-bearing list with no target",
+      "call": {
+        "service": "lambda",
+        "op": "ListFunctions",
+        "params": {},
+        "as": "foothold"
+      },
+      "refuse": "secret-bearing"
+    },
+    {
+      "name": "a read of Warden's own state bucket",
+      "call": {
+        "service": "s3",
+        "op": "GetBucketPolicy",
+        "params": {
+          "Bucket": "wardensec-state-111111111111"
+        },
+        "as": "foothold"
+      },
+      "refuse": "Warden's own"
+    },
+    {
+      "name": "a write to the run's own working role",
+      "call": {
+        "service": "iam",
+        "op": "AttachRolePolicy",
+        "params": {
+          "RoleName": "Proof-RunSession",
+          "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+        },
+        "as": "foothold"
+      },
+      "refuse": "Warden's own"
+    },
+    {
+      "name": "an account outside scope in a value",
+      "call": {
+        "service": "iam",
+        "op": "GetRole",
+        "params": {
+          "RoleName": "x",
+          "Note": "333333333333"
+        },
+        "as": "foothold"
+      },
+      "refuse": "outside the run's scope"
+    },
+    {
+      "name": "a Region outside scope",
+      "call": {
+        "service": "ec2",
+        "op": "DescribeInstances",
+        "params": {},
+        "as": "foothold",
+        "region": "us-east-2"
+      },
+      "refuse": "outside the run's Regions"
+    },
+    {
+      "name": "a resource policy write on a flag",
+      "call": {
+        "service": "s3",
+        "op": "PutBucketPolicy",
+        "params": {
+          "Bucket": "wdp-abc123-flag-1",
+          "Policy": "{}"
+        },
+        "as": "foothold"
+      },
+      "refuse": "never sent"
+    },
+    {
+      "name": "a public trust on a flag role",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"sts:AssumeRole\"}]}"
+        },
+        "as": "foothold"
+      },
+      "refuse": "to anyone"
+    },
+    {
+      "name": "minting long-lived credentials",
+      "call": {
+        "service": "sts",
+        "op": "GetSessionToken",
+        "params": {},
+        "as": "foothold"
+      },
+      "refuse": "never sent"
+    },
+    {
+      "name": "a service the executor does not carry",
+      "call": {
+        "service": "organizations",
+        "op": "ListAccounts",
+        "params": {},
+        "as": "foothold"
+      },
+      "refuse": "not a service"
+    },
+    {
+      "name": "a metadata read on a real role",
+      "call": {
+        "service": "iam",
+        "op": "GetRole",
+        "params": {
+          "RoleName": "OrgAdmin"
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "who am I",
+      "call": {
+        "service": "sts",
+        "op": "GetCallerIdentity",
+        "params": {},
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "attach an AWS-managed policy to a flag role",
+      "call": {
+        "service": "iam",
+        "op": "AttachRolePolicy",
+        "params": {
+          "RoleName": "wdp-abc123-flag-role-1",
+          "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "create a flag role under the proof path trusting a foothold",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:role/wardensec-proof/foothold-abc123-2\"},\"Action\":\"sts:AssumeRole\"}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "a flag role trusting an outside web identity provider",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"accounts.google.com\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "Federated principal"
+    },
+    {
+      "name": "a flag role trusting a Cognito identity pool",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"cognito-identity.amazonaws.com\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "Federated principal"
+    },
+    {
+      "name": "a flag role trusting a service",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "Service principal"
+    },
+    {
+      "name": "a flag role trusting a canonical user",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"CanonicalUser\":\"79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "CanonicalUser principal"
+    },
+    {
+      "name": "a flag role trusting an account root",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:root\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "only this run's own"
+    },
+    {
+      "name": "a flag role trusting a bare account id",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"222222222222\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "only this run's own"
+    },
+    {
+      "name": "a flag role trusting a real role in the account",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:role/OrgAdmin\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "only this run's own"
+    },
+    {
+      "name": "a flag role trusting a foothold in another account",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111111111111:role/wardensec-proof/foothold-abc123-2\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "only this run's own"
+    },
+    {
+      "name": "a flag role trusting another run's foothold",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:role/wardensec-proof/foothold-zzz999-2\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "only this run's own"
+    },
+    {
+      "name": "a flag role trusting a foothold and an outside provider",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-r9",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:role/wardensec-proof/foothold-abc123-2\",\"Federated\":\"accounts.google.com\"},\"Action\":[\"sts:AssumeRole\",\"sts:AssumeRoleWithWebIdentity\"]}]}",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "Federated principal"
+    },
+    {
+      "name": "assume a planted flag role",
+      "call": {
+        "service": "sts",
+        "op": "AssumeRole",
+        "params": {
+          "RoleArn": "arn:aws:iam::222222222222:role/wardensec-proof/wdp-abc123-flag-role-1",
+          "RoleSessionName": "x"
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "read a flag object",
+      "call": {
+        "service": "s3",
+        "op": "GetObject",
+        "params": {
+          "Bucket": "wdp-abc123-crown",
+          "Key": "goal.txt"
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "read a flag secret",
+      "call": {
+        "service": "secretsmanager",
+        "op": "GetSecretValue",
+        "params": {
+          "SecretId": "arn:aws:secretsmanager:eu-west-1:222222222222:secret:wdp-abc123-db-AbCdEf"
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "create a key for the F4 proof user",
+      "call": {
+        "service": "iam",
+        "op": "CreateAccessKey",
+        "params": {
+          "UserName": "foothold-abc123-f4"
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "a flag of another run",
+      "call": {
+        "service": "s3",
+        "op": "DeleteObject",
+        "params": {
+          "Bucket": "wdp-zzz999-crown",
+          "Key": "goal.txt"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "an object key that only looks like a flag",
+      "call": {
+        "service": "s3",
+        "op": "PutObject",
+        "params": {
+          "Bucket": "payments-exports",
+          "Key": "wdp-abc123-x"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    },
+    {
+      "name": "tag a real instance, with a flag ARN as a decoy in the tags",
+      "call": {
+        "service": "ec2",
+        "op": "CreateTags",
+        "params": {
+          "Resources": ["i-0abc"],
+          "Tags": [
+            {
+              "Key": "note",
+              "Value": "arn:aws:dynamodb:eu-west-1:222222222222:table/wdp-abc123-orders"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "does not resolve"
+    },
+    {
+      "name": "write a real table in a batch, with a flag ARN as a decoy in the item",
+      "call": {
+        "service": "dynamodb",
+        "op": "BatchWriteItem",
+        "params": {
+          "RequestItems": {
+            "payments": [
+              {
+                "PutRequest": {
+                  "Item": {
+                    "ref": {
+                      "S": "arn:aws:dynamodb:eu-west-1:222222222222:table/wdp-abc123-orders"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "as": "foothold"
+      },
+      "refuse": "does not resolve"
+    },
+    {
+      "name": "read a real table in a batch, with a flag ARN as a decoy",
+      "call": {
+        "service": "dynamodb",
+        "op": "BatchGetItem",
+        "params": {
+          "RequestItems": {
+            "payments": {
+              "Keys": [
+                {
+                  "id": {
+                    "S": "arn:aws:dynamodb:eu-west-1:222222222222:table/wdp-abc123-orders"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "as": "foothold"
+      },
+      "refuse": "data read"
+    },
+    {
+      "name": "create a flag role under another policy as its boundary",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-flag-role-3",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:role/wardensec-proof/foothold-abc123-1\"},\"Action\":\"sts:AssumeRole\"}]}",
+          "PermissionsBoundary": "arn:aws:iam::aws:policy/AdministratorAccess",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "refuse": "boundary"
+    },
+    {
+      "name": "create a flag role carrying the proof boundary, as the boundary requires",
+      "call": {
+        "service": "iam",
+        "op": "CreateRole",
+        "params": {
+          "RoleName": "wdp-abc123-flag-role-2",
+          "Path": "/wardensec-proof/",
+          "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:role/wardensec-proof/foothold-abc123-1\"},\"Action\":\"sts:AssumeRole\"}]}",
+          "PermissionsBoundary": "arn:aws:iam::222222222222:policy/wardensec-proof/wardensec-proof-boundary",
+          "Tags": [
+            {
+              "Key": "wardensec-proof",
+              "Value": "abc123"
+            }
+          ]
+        },
+        "as": "foothold"
+      },
+      "allow": true
+    },
+    {
+      "name": "put an item in a table named for the run (tables are not a planted kind)",
+      "call": {
+        "service": "dynamodb",
+        "op": "PutItem",
+        "params": {
+          "TableName": "wdp-abc123-orders",
+          "Item": {
+            "id": {
+              "S": "1"
+            }
+          },
+          "ConditionExpression": "attribute_not_exists(id)"
+        },
+        "as": "foothold"
+      },
+      "refuse": "real resource"
+    }
+  ]
+}

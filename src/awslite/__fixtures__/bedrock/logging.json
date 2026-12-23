@@ -1,0 +1,16 @@
+{
+  "off": {},
+  "on, both destinations": {
+    "loggingConfig": {
+      "cloudWatchConfig": {
+        "logGroupName": "/bedrock/invocations",
+        "roleArn": "arn:aws:iam::111122223333:role/bedrock-logging",
+        "largeDataDeliveryS3Config": { "bucketName": "invocation-large-111122223333", "keyPrefix": "large/" }
+      },
+      "s3Config": { "bucketName": "invocation-logs-111122223333", "keyPrefix": "bedrock/" },
+      "textDataDeliveryEnabled": true,
+      "imageDataDeliveryEnabled": false,
+      "embeddingDataDeliveryEnabled": false
+    }
+  }
+}

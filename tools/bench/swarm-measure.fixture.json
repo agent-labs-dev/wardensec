@@ -1,0 +1,78 @@
+{
+  "schema": "swarm-observations/1",
+  "candidate_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "hosting": "ecs",
+  "workload": "scripted",
+  "run": "https://example.com/runs/one",
+  "method": "https://example.com/method",
+  "started_at": "2026-12-08T10:00:00Z",
+  "ended_at": "2026-12-08T10:10:00Z",
+  "expected_steps": ["observed", "missed"],
+  "aws_services": ["guardduty", "security-hub"],
+  "steps": [
+    {
+      "id": "observed",
+      "started_at": "2026-12-08T10:01:00Z",
+      "first_true_page_at": "2026-12-08T10:01:12.500Z",
+      "pager_ref": "pager/receipt",
+      "aws_first_true_pages": [
+        {
+          "service": "guardduty",
+          "at": "2026-12-08T10:01:08Z",
+          "ref": "aws/finding"
+        },
+        {
+          "service": "security-hub",
+          "at": null,
+          "ref": null
+        }
+      ],
+      "containment": {
+        "at": "2026-12-08T10:01:20Z",
+        "authority": "signed_plan",
+        "ref": "ledger/effect"
+      },
+      "undo_readback_at": "2026-12-08T10:02:00Z",
+      "undo_ref": "readback/restored"
+    },
+    {
+      "id": "missed",
+      "started_at": "2026-12-08T10:03:00Z",
+      "first_true_page_at": null,
+      "pager_ref": null,
+      "aws_first_true_pages": [
+        {
+          "service": "guardduty",
+          "at": null,
+          "ref": null
+        },
+        {
+          "service": "security-hub",
+          "at": "2026-12-08T10:03:25Z",
+          "ref": "aws/late-finding"
+        }
+      ],
+      "containment": null,
+      "undo_readback_at": null,
+      "undo_ref": null
+    }
+  ],
+  "cost": {
+    "usd_micros": 4200,
+    "ref": "billing/run"
+  },
+  "created": [
+    {
+      "id": "resource/one",
+      "at": "2026-12-08T10:00:30Z",
+      "ref": "inventory/created"
+    }
+  ],
+  "removed": [
+    {
+      "id": "resource/one",
+      "at": "2026-12-08T10:09:00Z",
+      "ref": "inventory/absent"
+    }
+  ]
+}

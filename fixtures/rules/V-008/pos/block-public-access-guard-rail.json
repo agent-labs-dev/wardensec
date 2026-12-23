@@ -1,0 +1,407 @@
+{
+  "name": "one account blocks new sharing only, in a region holding nothing; the other owns snapshots and had no state read",
+  "rule_id": "V-008",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-west-2"
+      },
+      {
+        "collector": "ec2",
+        "account": "210987654321",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1",
+        "us-west-2"
+      ],
+      "210987654321": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "policy": {
+      "allowlists": {
+        "known_external_accounts": [
+          {
+            "id": "444455556666",
+            "reason": "managed backup vendor",
+            "expires": "2027-01-01"
+          }
+        ]
+      }
+    },
+    "evidence": [
+      {
+        "eid": "e/EFyHr158fvUS",
+        "ahash": "7a7cf4bf958bc7e844a08a24f5b62e05f85437cca7d2b26cc1755fbbbc3764b9",
+        "vhash": "3db183459f06b55002ae01b935709794944824cd977f5f786ef9162b44434c4b",
+        "kind": "ec2.snapshot_block_public_access",
+        "source": {
+          "api": "ec2:GetSnapshotBlockPublicAccessState",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "b088cd9ee8b5974177b7ed5d9ecd0298dea855666058d6dd493e7463c5a258d9",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::SnapshotBlockPublicAccess",
+          "stable_id_h": "eb90f51a9d1554b33598a0ff50f9980a",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": "block-all-sharing",
+          "ManagedBy": "account"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7zUX9517L52d",
+        "ahash": "871f0c77a6900f5bbcd966f995924f94a739cea3e72c3dbe3055797430795528",
+        "vhash": "3db183459f06b55002ae01b935709794944824cd977f5f786ef9162b44434c4b",
+        "kind": "ec2.snapshot_block_public_access",
+        "source": {
+          "api": "ec2:GetSnapshotBlockPublicAccessState",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "page": 1,
+          "response_sha256": "b088cd9ee8b5974177b7ed5d9ecd0298dea855666058d6dd493e7463c5a258d9",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::SnapshotBlockPublicAccess",
+          "stable_id_h": "eb90f51a9d1554b33598a0ff50f9980a",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": "block-new-sharing",
+          "ManagedBy": "account"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/2KsvnaGfSMvw",
+        "ahash": "6ebd0d1a3314aa8cd6c45ef9430051c15852b9c74c6d61c481c4922625cc2cc9",
+        "vhash": "9758e47bb087e6257139b42ee674d5049f0d222063e0a5969a74816265f0f53b",
+        "kind": "ec2.snapshot",
+        "source": {
+          "api": "ec2:DescribeSnapshots",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "7ed56cb98d0132214290208794172ad96adfc8e289fc882f9c7a674d0871d20e",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Snapshot",
+          "stable_id_h": "055b3ff1d91ba33c913dd6dc92c3d289",
+          "handle": "res-11"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Encrypted": false,
+          "State": "completed",
+          "OwnerId": "123456789012",
+          "StartTime": "2026-08-01T00:00:00.000Z",
+          "VolumeSize": 8,
+          "VolumeId_h": "aaf2a248d7f0bac1fc82d24457b67343"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5NxFpvjjHZ67",
+        "ahash": "8bc452a01bfc90d6c59059343591d8061db8471c344820f2d0802bdb13fb639a",
+        "vhash": "0f06871b6746a7c0293f90344da67ea24aacaed1ea04a06383f647790ce9147d",
+        "kind": "ec2.snapshot",
+        "source": {
+          "api": "ec2:DescribeSnapshots",
+          "account": "210987654321",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "0d467e7037a7f4119b293d5a3cac32bfbd94a7d09dc87c9e6305b1dd142f0b74",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Snapshot",
+          "stable_id_h": "58fce7d58c62c3e960ce38c1b877b842",
+          "handle": "res-12"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Encrypted": false,
+          "State": "completed",
+          "OwnerId": "210987654321",
+          "StartTime": "2026-08-01T00:00:00.000Z",
+          "VolumeSize": 8,
+          "VolumeId_h": "7c87ccedf2adab4b261297d374111e2a"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 2,
+    "severities": {
+      "regions_read=2": "low",
+      "observed=false": "medium"
+    },
+    "facts": [
+      {
+        "check": "block_public_access",
+        "regions_read": 2,
+        "regions_unblocked": 0,
+        "regions_unblocked_with_snapshots": 0,
+        "regions_block_new_only": 1
+      },
+      {
+        "check": "block_public_access",
+        "observed": false,
+        "collector": "ec2",
+        "regions": 1,
+        "snapshots": 1
+      }
+    ],
+    "titles": [
+      "EBS snapshot block-public-access blocks new sharing only",
+      "EBS snapshot block-public-access state unobserved"
+    ]
+  }
+}

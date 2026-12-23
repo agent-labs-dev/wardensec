@@ -1,0 +1,1150 @@
+# Rule catalog. Source of record for pack, phase, band and sources; the registry in
+# src/rules/index.ts must agree for every implemented rule, and tools/gen-catalog.ts renders CATALOG.md and the
+# check placement block from `sources`. Sources: "aws XX-nn", "CIS n.n", "attck Tnnnn[.nnn]", "Hn", "Gn".
+#
+# Every one of the 108 catalog checks is cited by exactly one rule family (V-0nn and its V-0nna split count as one);
+# the only exception is the shared list in tools/gen-catalog.ts (aws DR-01, the inventory diff every diff-mode rule
+# realises for its own family). The placement table places a check once, at the earliest bucket a citing rule ships in:
+# phase 1, then M2 (the crypto-signing pack and a core rule's signing variants, `milestone: M2`), then phase 2, 3.
+# Entries marked `# planned` cover a catalog check without an assigned rule yet; their `what` is the
+# one-line scope. Every rule carries `what`, one plain sentence of what it checks, and every
+# check a registered rule declares carries its own under `checks` (check id -> sentence); tools/words-gate.test.ts
+# holds both to the screen words, and src/rules/catalog.test.ts to the registry's check ids.
+version: 1
+rules:
+  - id: V-025
+    title: Coverage and self-integrity
+    what: "Checks that every read Warden planned came back, that its own sensors are healthy, and that nothing has silenced it."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [meta]
+    band: [info, critical]
+    severity:
+      critical: "Critical for a signed policy that demotes critical findings, event reads starved while tamper events wait, or a self-check rated critical."
+      high: "High for a failed or empty read, missing expected permission, control other than C1b or C7, protected flood, repeat starve, third overrun or high self-check."
+      medium: "Medium for late delivery, unexpected gaps, floods outside tamper, alert cuts, decoys or the org trail, the first two overruns, or unusually few writes (C1b)."
+      low: "Low for an unexpected skip, a cap the run expects or a suppression that matches no current finding, with expected skips recorded only in receipts."
+      info: "Info when C7 fails because coverage is still provisional and for the first days of a new baseline."
+    sources: [aws DR-04, H4]
+    remediation: R-01
+  - id: V-001
+    title: Credential-shaped inline value in workload configuration
+    what: "Finds access keys, tokens and other secrets written in plain text into workload definitions and pod configuration."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state, diff]
+    band: [low, critical]
+    sources: [aws K8-09, aws SC-04, attck T1552.001]
+    source_notes: { aws SC-04: slice }
+    remediation: R-02
+  - id: V-002
+    title: Audit-logging and detection posture and tamper
+    what: "Checks that audit trails, their buckets and keys, cluster audit logs and GuardDuty are on, and catches anyone turning them off."
+    checks:
+      trail_coverage: "Checks that a multi-region trail covers the account."
+      trail_coverage_unobserved: "Says when trail coverage could not be read, instead of calling the account covered."
+      org_trail: "Checks that an organization trail covers every account."
+      org_trail_unobserved: "Says when the organization trail requirement could not be read."
+      trail_logging: "Checks that each trail is logging."
+      trail_validation: "Checks that each trail validates its log files."
+      trail_management_events: "Checks that each trail records all management events."
+      trail_selectors_unobserved: "Says when a trail's event selectors could not be read."
+      trail_delivery: "Flags missing delivery or a lag of at least 60 minutes on a logging multi-Region or organization trail at home or on a copy reporting a delivery fault."
+      trail_delivery_unobserved: "Says when a trail's delivery could not be judged because its home Region was not read."
+      trail_cwlogs: "Distinguishes an unconfigured CloudWatch Logs destination from late delivery."
+      trail_cwlogs_unobserved: "Says when the CloudWatch Logs delivery decision could not be read."
+      trail_data_events: "Checks that object-level data events are recorded for sensitive buckets."
+      trail_data_events_unobserved: "Says when data-event coverage for sensitive buckets could not be decided."
+      trail_cmk_state: "Checks that a trail's encryption key is enabled and not scheduled for deletion."
+      trail_cmk_unresolved: "Says when a trail's encryption key could not be read."
+      trail_cmk_use: "Says when the use of a trail's encryption key could not be read."
+      bucket_unresolved: "Says when a trail's bucket could not be read."
+      bucket_pab: "Checks that a trail's bucket blocks all public access."
+      bucket_versioning: "Checks that a trail's bucket keeps object versions."
+      bucket_public: "Checks that a trail's bucket policy does not make it public."
+      bucket_policy_condition: "Checks that a trail's bucket policy admits CloudTrail only with a source condition."
+      bucket_logging: "Checks that a trail's bucket has access logging on."
+      bucket_lifecycle: "Checks that a trail's bucket lifecycle does not expire audit logs early."
+      bucket_slice: "Says when a trail bucket's lifecycle and access logging could not be read."
+      eks_audit_logging: "Checks that each cluster sends its audit log."
+      eks_authenticator_logging: "Checks that each cluster sends its authenticator log."
+      eks_logging_unobserved: "Says when a cluster's control-plane logging could not be read."
+      gd_detector_absent: "Checks that GuardDuty has a detector in every enabled region."
+      gd_detector_unobserved: "Says when GuardDuty detector presence could not be read."
+      config_recorder_off: "Shows when AWS Config is off in a Region with running EC2 instances."
+      gd_disabled: "Checks that each GuardDuty detector is enabled."
+      gd_feature_off: "Checks that each GuardDuty protection feature is on."
+      gd_admin_out_of_org: "Checks that the GuardDuty administrator is inside your organization."
+      gd_admin_relationship: "Checks that each account's relationship with its GuardDuty administrator is enabled."
+      gd_not_delegated: "Checks that each account is a member of the organization's GuardDuty administrator."
+      gd_admin_org_unobserved: "Says when GuardDuty administrator membership could not be read."
+      gd_destination_failing: "Checks that the GuardDuty publishing destination is working."
+      gd_destination_owner_unobserved: "Says when the owner of the GuardDuty publishing destination could not be read."
+      ev_trail_stop: "Catches a trail being stopped or deleted."
+      ev_trail_update: "Catches a trail's configuration being changed."
+      ev_trail_selectors: "Catches a trail's event selectors being changed."
+      ev_trail_insights: "Catches a trail's insight selectors being changed."
+      ev_cmk: "Catches a trail's encryption key being disabled or scheduled for deletion."
+      ev_cmk_unresolved: "Says when a key changed but the trails it affects could not be read."
+      ev_bucket: "Catches a trail bucket's lifecycle or policy being changed."
+      ev_bucket_unresolved: "Says when a bucket changed but whether it holds a trail could not be read."
+      ev_eks_logging: "Catches a cluster's control-plane logging being changed."
+      ev_detector: "Catches a GuardDuty detector being changed."
+      ev_filter: "Catches a GuardDuty finding filter being created or changed."
+      ev_ipset: "Catches a GuardDuty trusted address list being created or changed."
+      ev_threatintel: "Catches a GuardDuty threat list being deleted."
+      ev_destination: "Catches a GuardDuty publishing destination being deleted."
+      ev_disassociate: "Catches an account leaving its GuardDuty administrator."
+      ev_archive: "Catches GuardDuty findings being archived."
+    thresholds:
+      delivery_minutes: { value: 60, unit: minutes, check: trail_delivery, says: "Delivery at or above this age is late where the home copy or a recorded delivery fault was read." }
+      minimum_trail_retention_days: { value: 365, unit: days, check: bucket_lifecycle, says: "An enabled expiration before this age is flagged on a trail bucket." }
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state, log]
+    band: [info, critical]
+    sources: [aws LG-01, aws LG-02, aws LG-03, aws LG-04, aws LG-05, aws LG-06, aws LG-07, aws K8-13, CIS 3.3, H12]
+    source_notes: { aws K8-13: predicate }
+    remediation: R-03
+    # The trail-CMK checks render the CancelKeyDeletion decision.
+    remediations: [R-11]
+  - id: V-003
+    title: New or privileged principals
+    what: "Finds IAM users and roles created outside your deployment pipeline, and new principals that gain power or keys within minutes."
+    checks:
+      USER_CHAIN: "Finds a new IAM user given privileges or credentials within 15 minutes of being created."
+      USER_CHAIN_UNOBSERVED: "Says when a new user changed within 15 minutes but its privileges could not be read."
+      POLICY_DEFAULT_VERSION: "Finds the default version of an attached policy changed."
+      POLICY_DEFAULT_VERSION_UNOBSERVED: "Says when a policy's default version changed but where it is attached could not be read."
+      DEPLOYER_ROLE_PASSED: "Finds the deployer role passed to CloudFormation."
+      NEW_USER_BY_NON_DEPLOYER: "Finds an IAM user created by a principal other than your deployer."
+      NEW_ROLE_BY_NON_DEPLOYER: "Finds a role created outside deployment or a deployer-created role with administrator, signing or privilege escalation access."
+      INSTALL_PRINCIPAL: "Notes a role that Warden itself installs being created."
+      SERVICE_LINKED_ROLE_CREATED: "Notes a service-linked role created for an AWS service."
+      PRINCIPAL_UNWITNESSED: "Finds a principal that is new since the last run with no creation event seen."
+      PRINCIPAL_UNWITNESSED_UNOBSERVED: "Says when new principals were created before the event window can show."
+      INSTALL_PRINCIPAL_UNWITNESSED: "Notes a role that Warden itself installed and that is new since the last run."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [diff, log]
+    band: [info, critical]
+    # DR-01 (shared): the principal-set diff is this family's part of the daily inventory diff.
+    sources: [aws ID-04, aws ID-16, aws DR-01, attck T1136.003, attck T1098]
+    remediation: R-05
+  - id: V-004
+    title: Access-key anomalies
+    what: "Finds access keys minted in bursts or for other users, keys used after revocation, and users holding more than one active key."
+    checks:
+      burst: "Finds a principal minting three keys within 60 seconds with more than one known or possible owner."
+      post_revocation: "Finds an access key used after it was deactivated or deleted."
+      post_revocation_unobserved: "Says when use after a key revocation could not be read."
+      mint: "Finds an access key minted on another user, or on a user whose existing key is old or idle."
+      multi_active: "Finds users with more than one active access key, or an old key still active more than seven days after rotation."
+    thresholds:
+      burst_keys: { value: 3, unit: keys, check: burst, says: "A burst is at least this many keys minted by the same principal inside the window." }
+      burst_window_seconds: { value: 60, unit: seconds, check: burst, says: "Three consecutive mints must fit in this window, and gaps up to this long keep later mints in the same burst." }
+      burst_users: { value: 2, unit: users, check: burst, says: "A burst needs this many distinct owners, counting each unresolved key as a possible different owner." }
+      aged_days: { value: 180, unit: days, check: mint, says: "Finds new keys beside keys at least this old, skipping inactive keys last used from the grace window onward if the owner or deployer made the new key." }
+      idle_days: { value: 30, unit: days, check: mint, says: "Finds new keys beside keys unused for at least this long, with the same rotation exception as the age check." }
+      grace_days: { value: 7, unit: days, check: multi_active, says: "An old key still active more than this many days after rotation is overdue." }
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [log, state, diff]
+    band: [high, critical]
+    sources: [aws ID-01, aws ID-05, aws ID-24, attck T1098.001, CIS 1.12, CIS 1.13]
+    remediation: R-04
+  - id: V-008
+    title: Snapshot and export exfiltration
+    what: "Finds snapshots, images and databases made public or shared outside your organization, and unexpected copies or exports."
+    checks:
+      share_event: "Catches a snapshot or image sharing setting changed."
+      copy_export_event: "Catches a snapshot copied, exported or restored."
+      exposed_then_reverted: "Catches an exposure setting written and then reverted on one resource within 24 hours."
+      rds_public_event: "Catches a database instance changed to publicly accessible."
+      create_key_chain: "Catches a principal creating a key and then using it to copy or export a snapshot."
+      ebs_snapshot_shared: "Finds volume snapshots shared publicly or with accounts outside your organization."
+      ami_shared: "Finds machine images shared publicly or with accounts outside your organization."
+      rds_snapshot_shared: "Finds database snapshots shared publicly or with accounts outside your organization."
+      block_public_access: "Checks that public sharing of volume snapshots is blocked."
+      rds_public: "Finds databases that are publicly accessible."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state, log]
+    # LOW and MEDIUM are the block-public-access guard rail alone (one finding per account, ceiling MEDIUM); every
+    # sharing, public-database and log clause is CRITICAL.
+    band: [low, critical]
+    sources: [aws DT-04, aws NW-02, aws DT-05, attck T1537, attck T1530]
+    source_notes: { aws NW-02: slice }
+    remediation: R-06
+  - id: V-009
+    title: Trust surface
+    what: "Finds cross-account role trust, wildcard principals, unbound web identities, and changes to who may assume a role."
+    checks:
+      external_account_trust: "Finds role trust to an account outside your organization."
+      third_party_no_external_id: "Finds cross-account role trust without an external ID condition unless the target is known to belong to your organization."
+      principal_any: "Finds role trust that admits any principal."
+      bare_principal_id: "Finds role trust left pointing at a deleted principal."
+      web_identity_unbound: "Finds web-identity trust without a subject or audience condition."
+      web_identity_unbound_unobserved: "Says when the identity provider behind a web-identity trust could not be read."
+      web_identity_wildcard_sub: "Finds web-identity trust with a wildcard subject."
+      oidc_provider_dangling: "Finds identity providers that match no cluster issuer."
+      pod_identity_default_sa: "Finds Pod Identity associations on a default service account."
+      pod_identity_assoc_diff: "Finds Pod Identity associations added or changed since the last run."
+      pod_identity_assoc_self: "Notes Pod Identity associations that Warden itself installs being added or changed."
+      pod_identity_trust_unconditioned: "Finds Pod Identity trust without tag or source conditions."
+      trust_document_unreadable: "Says when a role's trust document could not be read."
+      trust_event: "Catches trust policies updated, and identity providers or associations created."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state, diff, log]
+    # An external admin path is CRITICAL; a bare id is LOW residue (it admits nobody); dangling providers, default-SA associations, association
+    # diffs and known (allowlisted) external accounts floor at HIGH.
+    band: [info, critical]
+    # DR-01 (shared): trust documents, OIDC providers and Pod Identity associations diffed against baseline.
+    sources: [aws ID-10, aws ID-11, aws ID-17, aws K8-06, aws K8-07, aws DR-01]
+    remediation: R-07
+  - id: V-010
+    title: Standing admin and privilege escalation
+    what: "Flags standing admins, broad root trusts and escalation, assessing active key MFA limits for observed or unresolved admin grants, excluding known non-admins."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state]
+    band: [info, high]
+    sources: [aws ID-15, aws CP-05, CIS 1.15, H6]
+    source_notes: { aws CP-05: partial }
+    remediation: R-08
+  - id: V-012
+    title: Cluster-admin surface
+    what: "Finds bindings, roles, access entries and aws-auth mappings that hand out cluster administrator rights."
+    checks:
+      event: "Catches access entries created or widened, and says whether the deployer did it."
+      binding: "Finds bindings that grant cluster-admin, or any role to anonymous or every authenticated principal."
+      role: "Finds cluster roles that grant wildcard rights, cluster-wide secret reads, escalation or pod exec."
+      aws_auth: "Finds aws-auth mappings that put an IAM principal in system:masters."
+      aws_auth_unparsed: "Says when the aws-auth mapping could not be parsed."
+      aws_auth_drift: "Finds changes to the principals aws-auth maps since the last run."
+      aws_auth_reserved_name: "Finds aws-auth mappings that give an IAM principal a name kept for the cluster's own components."
+      legacy_tokens: "Finds legacy service account tokens still signing in to the API server."
+      access_entry: "Finds access entries that grant cluster-admin."
+      bootstrap_admin: "Finds clusters whose creator still holds administrator rights."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state, diff, log]
+    band: [medium, critical]
+    # DR-01 (shared): access entries and the aws-auth ARN set diffed against baseline.
+    sources: [aws K8-01, aws K8-02, aws K8-03, aws K8-04, aws K8-08, aws DR-01, H2]
+    remediation: R-09
+  - id: V-022
+    title: Root and console hygiene
+    what: "Checks the root account for keys, MFA and recent use, and console users for MFA and unexpected sign-ins."
+    checks:
+      ROOT_ACCESS_KEY: "Finds a root account that holds an access key."
+      ROOT_MFA_OFF: "Finds a root account with credentials and no MFA."
+      ROOT_ACTIVITY: "Finds root credentials used in the events read for the run, including refused calls, except calls an AWS service made for root."
+      CONSOLE_USER_NO_MFA: "Finds console users with a password and no MFA."
+      LOGIN_PROFILE_EXISTING_USER: "Catches a password set unless the same run created that user or an unknown target follows the same caller creating a user within 15 minutes."
+      IAM_USER_CONSOLE_LOGIN: "Finds an IAM user signing in with no console passwords on record or a trusted SAML provider, counting any registered provider if roles could not be fully read."
+      CONSOLE_LOGIN_NO_MFA: "Finds IAM user sign-ins without MFA, leaving out federated sign-ins."
+      MFA_DEVICE_DEACTIVATED: "Catches an MFA device being deactivated or deleted."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state, log]
+    band: [info, critical]
+    severity:
+      critical: "Critical for a root access key, root credentials without MFA, or observed root activity other than calls made by a service."
+      high: "High for an existing-user password, an MFA device removed, or a successful or five or more refused IAM user sign-in meeting federation or no-MFA."
+      medium: "Medium for a console user with a password and no MFA, or two to four refused IAM user sign-ins meeting federation or no-MFA."
+      low: "Low for one refused IAM user sign-in meeting the federation or missing MFA check."
+      info: "Info when Warden could not check whether the root credentials are protected by MFA."
+    sources: [aws ID-02, aws ID-03, aws ID-06, aws ID-07, aws ID-08, CIS 1.3, CIS 1.4, CIS 1.5, CIS 4.2, CIS 4.3]
+    remediation: R-10
+  - id: V-011a
+    title: Organization guardrails
+    what: "Checks the organization perimeter, root policy coverage of 13 tamper actions and workloads in the management account."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state]
+    band: [medium, high]
+    # DR-03: account/OU/delegated-admin/enabled-region topology from the same `orgs` read PS-06 posture comes from;
+    # a departed or new account also moves the coverage planner's scope set.
+    sources: [aws PS-06, aws NW-05, aws DR-03, H10]
+    source_notes: { aws PS-06: slice, aws NW-05: slice }
+    remediation: R-12
+  - id: V-013a
+    title: Instance metadata defaults
+    what: "Checks that instances and account defaults require the newer instance metadata service with a hop limit of one."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state, diff]
+    band: [low, high]
+    sources: [aws CP-01, aws K8-10, attck T1552.005]
+    source_notes: { aws CP-01: slice, aws K8-10: slice }
+    remediation: R-12
+  - id: V-014a
+    title: Public cluster API endpoints
+    what: "Finds cluster API endpoints that are open to the internet."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state]
+    band: [high, high]
+    sources: [aws NW-03]
+    source_notes: { aws NW-03: slice }
+    remediation: R-13
+  - id: V-014b
+    title: Instances open to the internet
+    what: "Finds public instances whose security groups open all ports, database ports or admin ports to the internet."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state]
+    band: [low, critical]
+    # NW-01 only the inside half (an instance's own address meeting a world-open group rule, an internet-facing
+    # Ingress without TLS); PS-09 only world-open rules on public hosts, by port class. The LB/SG twin and the
+    # outside prober stay with V-014.
+    sources: [aws NW-01, aws PS-09]
+    source_notes: { aws NW-01: slice, aws PS-09: slice }
+    remediation: R-19
+  - id: V-015a
+    title: S3 public-access blocks
+    what: "Checks that the account and the trail buckets block public access."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state]
+    band: [info, high]
+    sources: [aws DT-01, CIS 2.1.4]
+    source_notes: { aws DT-01: slice }
+    remediation: R-13
+  - id: V-041
+    title: Idle and dangling identity
+    what: "Finds roles, users, keys and identity providers that nobody has used for 90 days or that point at something gone."
+    pack: core
+    phase: 1
+    milestone: M1
+    mode: [state]
+    # Removal is the fix; the floor rises with privilege and in the organization management account; an
+    # external trust nobody uses and a trust to a missing provider start HIGH.
+    band: [low, critical]
+    # ID-18 moves here from V-100 (one family per check, tools/gen-catalog.ts); CIS 1.12 is also cited by V-004
+    # (CIS ids are not policed by the placement check).
+    sources: [aws ID-18, CIS 1.12, attck T1078.004, G2]
+    remediation: R-16
+    remediations: [R-17]
+  - id: V-005
+    title: KMS Sign behavior
+    what: "Finds signing keys used in unusual volume, by unusual callers or outside their usual pattern."
+    checks:
+      SIGN_PAIR_NEW: "Finds a principal signing with a key it has no recorded use of in the signing history read for that account."
+      SIGN_VOLUME_SPIKE: "Finds a known signer's busiest hour above its usual daily volume by three standard deviations."
+      SIGN_SPLIT: "Finds one key signed in an hour by three or more principals in an even split, most of them new to it."
+      SIGN_REFUSED_BURST: "Finds signing, encryption or decryption refused or not found more than twenty times in an hour by one principal."
+      KEY_ENUMERATION: "Finds public keys read across more than ten different keys in an hour by one principal."
+    pack: crypto-signing
+    phase: pack
+    milestone: M2
+    mode: [behavioral, log]
+    band: [high, critical]
+    sources: [aws CS-03]
+    remediation: R-11
+  - id: V-006
+    title: Key control plane
+    what: "Finds signing keys, their policies, grants and aliases changed outside the deployment pipeline."
+    checks:
+      KEY_DISABLED_IN_USE: "Finds a key disabled or scheduled for deletion with signing use recorded in the retained history, or whose use is unknown."
+      ALIAS_REPOINTED: "Finds a key alias moved to a different key outside the deployment pipeline."
+      KEY_REPLICATED: "Finds a key replicated to another region outside the deployment pipeline."
+      KEY_MATERIAL_IMPORTED: "Finds key material imported into a key outside the deployment pipeline."
+      KEY_POLICY_REPLACED: "Finds a key policy replaced outside the deployment pipeline."
+      SIGN_GRANT_CREATED: "Finds a grant that lets its holder sign with a key, created outside the deployment pipeline."
+      SIGNING_KEY_ADDED: "Finds a signing key that was not in the previous run's inventory."
+      SIGNING_KEY_CHANGED: "Finds a signing key whose settings, policy or state differ from the previous run's inventory."
+    pack: core
+    phase: 2
+    # Signing-key variants ship with the phase-2 pack, placing the signing-key checks there.
+    milestone: M2
+    # The daily hash of every signing key is the diff of its inventory record between runs.
+    mode: [log, state, diff]
+    band: [high, critical]
+    sources: [aws CS-04]
+    remediation: R-11
+  - id: V-007
+    title: Wildcard signing grants
+    what: "Finds key policies and grants that let any principal sign with a key."
+    checks:
+      SIGN_ANY_KEY: "Finds a role or user whose own policy lets it sign with any key."
+      KEY_POLICY_ANYONE: "Finds a signing key whose policy lets every principal sign with it."
+      SIGN_GRANT_UNEXPECTED: "Finds a grant to sign with a signing key that names a principal outside your inventory."
+      ALIAS_WRITE_ANY: "Finds a role or user that may create or move any key alias."
+    pack: crypto-signing
+    phase: pack
+    milestone: M2
+    mode: [state]
+    band: [high, critical]
+    sources: [aws CS-01, aws CS-02, aws CS-08]
+    remediation: R-08
+  # Built: resource policies alongside the bucket and key policies the s3 and kms collectors read.
+  # PS-10 (SSM documents shared publicly) is cited, but no collector reads SSM documents yet: only the resource policies are judged.
+  - id: V-011
+    title: Resource-policy and organization perimeter
+    what: "Finds resource policies and shared documents that admit principals outside your organization."
+    checks:
+      lambda_policy: "Checks function policies for public URLs and other grants to outside callers."
+      sqs_policy: "Checks that no queue policy admits callers from outside your organization."
+      sns_policy: "Checks that no topic policy admits callers from outside your organization."
+      ecr_policy: "Checks that no repository policy admits callers from outside your organization."
+      backup_policy: "Checks that no backup vault policy admits callers from outside your organization."
+      secret_policy: "Checks that no secret policy admits callers from outside your organization."
+      key_policy: "Checks that no key policy admits accounts from outside your organization."
+      bucket_policy: "Checks that no bucket policy admits accounts from outside your organization."
+      service_principal: "Flags grants to AWS services without a recognized source restriction."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [medium, critical]
+    sources: [aws PS-07, aws PS-10]
+    remediation: R-12
+  - id: V-013
+    title: IMDS posture
+    what: "Finds launch templates and node groups that start instances on the older instance metadata service or with a high hop limit."
+    pack: core
+    phase: 2
+    mode: [state, diff]
+    band: [medium, high]
+    sources: [aws CP-01, aws K8-10]
+    remediation: R-12
+  - id: V-014
+    title: Edge bypass and exposure
+    what: "Finds databases open to the internet, and origins that can be reached around the CDN meant to front them."
+    checks:
+      db_world_open: "Finds publicly accessible databases open to the internet on their port."
+      db_groups_unobserved: "Says when the security groups of a public database could not be read."
+      cdn_bypass_instance: "Finds origin instances reachable from the internet around their CDN."
+      cdn_bypass_service: "Finds load balancers reachable from the internet around their CDN."
+      cdn_bypass_ingress: "Finds ingresses reachable from the internet around their CDN."
+    pack: core
+    phase: 2
+    mode: [state, diff]
+    band: [high, critical]
+    # NW-06: origins reachable past the CDN/WAF and the fixed-egress (NAT/EIP) inventory partners pin;
+    # PS-09: security-group backdoors are the same SG surface.
+    sources: [aws NW-03, aws NW-01, aws NW-06, aws PS-09]
+    remediation: R-13
+  - id: V-015
+    title: S3 public exposure
+    what: "Finds buckets that anyone can read, whose public access block is off, or whose policy trusts a Referer header."
+    checks:
+      bucket_pab: "Checks that each bucket blocks all public access."
+      public_read: "Finds buckets that anyone can read."
+      referer_only: "Finds bucket policies that admit anyone who sends a chosen Referer header."
+      bucket_detail_unread: "Says when a bucket's public exposure could not be read."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [info, critical]
+    sources: [aws DT-01]
+    remediation: R-13
+  - id: V-016
+    title: Post-revocation success
+    what: "Finds revoked credentials and identities that still succeed, or mint new credentials, after their revocation."
+    pack: core
+    phase: 2
+    mode: [log]
+    band: [critical, critical]
+    # CS-11: re-establishment within 24 h of a revocation; CS-12: the replacement identity's policies and KMS
+    # grants diffed against the revoked one (rotation without eradication).
+    sources: [aws ID-09, aws CS-11, aws CS-12]
+    remediation: R-04
+  - id: V-017
+    title: Probing, unused regions and credential-use anomalies
+    what: "Finds outbound traffic to listed peers and rapid sweeps across regions, while the companion rule checks sign-ins and credential use."
+    checks:
+      EGRESS_LISTED_PEER: "Finds hosts connecting out to a Tor exit or a known-bad address."
+      REGION_SWEEP: "Finds one principal calling into five or more regions within a minute."
+    pack: core
+    phase: 2
+    mode: [log, behavioral]
+    band: [high, critical]
+    # ID-12 web-identity subject outside the allowlist, ID-21 AccessDenied spikes, ID-22 out-of-org AssumeRole and
+    # chaining depth, ID-23 opt-in/unused-region activity, SP-04 human sessions by ip_class and UA flags only (G8:
+    # never ASN or geography). V-017a ships the first slice.
+    sources: [aws ID-19, aws ID-20, aws ID-12, aws ID-21, aws ID-22, aws ID-23, aws SP-04]
+    remediation: R-18
+  - id: V-017a
+    title: Sign-in probing and stolen credential use
+    what: "Checks sign-in probes, new networks and off-host credential use, while the companion rule checks outbound traffic and region sweeps."
+    checks:
+      LOGIN_PROBE: "Finds console sign-in attempts from an unknown network."
+      PRINCIPAL_NEW_NETWORK: "Finds a principal active from a network it has never used."
+      DENIED_OUT_OF_ORG: "Finds refused calls from a principal outside your organization."
+      INSTANCE_CREDS_OFF_HOST: "Finds instance role credentials used away from their instance."
+      SHARED_NETWORK_FLEET: "Finds several principals working as one fleet from one network."
+      DENIED_IDENTITY_BURST: "Finds a spike of refused calls from a principal in your organization."
+      PORT_SCAN: "Finds a port scan against a public host from one network."
+      BRUTE_FORCE: "Finds repeated connections to an admin or database port from one source."
+      KNOWN_BAD_CALLER: "Finds calls answered for a Tor exit or a known-bad address."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [log, behavioral]
+    band: [low, critical]
+    # ID-19 in full (instance-role credentials off their host, a known principal on a new network); ID-21 only
+    # refusals and failed sign-ins, no spike baseline; ID-22 only the refused out-of-org caller; SP-04 only console
+    # sign-in failures by ip_class (G8: never ASN or geography); ID-12 only the answered call from a Tor exit or a
+    # listed address (the baked threat feeds), no reputation service.
+    sources: [aws ID-19, aws ID-21, aws ID-22, aws SP-04, aws ID-12]
+    source_notes: { aws ID-21: slice, aws ID-22: slice, aws SP-04: slice, aws ID-12: slice }
+    remediation: R-18
+  - id: V-018
+    title: Secret-store reconnaissance
+    what: "Finds sweeps of secrets, parameters and key decryption that look like someone harvesting credentials."
+    checks:
+      SECRET_READS_REFUSED: "Finds a principal whose secret reads were refused ten or more times within an hour."
+      SECRET_SWEEP_NEW: "Finds a principal reading five or more secrets or parameters it never read before within an hour."
+      SECRET_BURST: "Finds ten or more distinct secret reads within five minutes unless verified sync matches observations committed on earlier days."
+      STORE_LISTING_NEW: "Finds a principal that never listed the secret or parameter stores listing them repeatedly within an hour."
+      PARAMETER_PATH_DECRYPT: "Finds a principal that never walked a parameter path reading one with decryption."
+      KMS_DECRYPT_SPIKE: "Finds key decryption in an hour far above what the principal's busiest recent day held."
+      INSTANCE_SECRET_HARVEST: "Finds instance passwords or launch template data read five or more times within an hour."
+    pack: core
+    phase: 2
+    mode: [log, behavioral]
+    band: [info, critical]
+    # SC-02 Parameter Store decrypt sweeps, SC-03 KMS Decrypt/GenerateDataKey spikes, CP-04 GetPasswordData /
+    # userData / launch-template harvest bursts: the same credential-access shape on other stores.
+    sources: [aws SC-01, aws SC-02, aws SC-03, aws CP-04]
+    remediation: R-14
+  - id: V-019
+    title: GuardDuty triage
+    what: "Triages open and archived severe GuardDuty findings while the companion rule checks sensor coverage."
+    checks:
+      GD_SEVERE: "Reads each open GuardDuty finding of high or critical severity, including older activity, with native priority and provenance."
+      GD_ARCHIVED: "Reports an archived severe finding and checks for archive calls that name its detector and finding ID."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [high, critical]
+    sources: [aws LG-08]
+    remediation: R-03
+  - id: V-019a
+    title: GuardDuty cross-check
+    what: "Checks GuardDuty findings against Warden records for gaps in sensor coverage, while the companion rule triages severe findings."
+    pack: core
+    phase: 1
+    milestone: M1
+    slice: true
+    mode: [state]
+    band: [info, medium]
+    # LG-08 only as parity: every GuardDuty finding the collector read, checked for the same subject in Warden's own
+    # records (the flow logs, the trail, the posture reads); triage of the finding itself stays with V-019.
+    sources: [aws LG-08]
+    source_notes: { aws LG-08: slice }
+    remediation: R-21
+  - id: V-020
+    title: Cognito posture and abuse
+    what: "Checks Cognito user pool settings and how app clients authenticate, while the companion rule checks activity in those pools."
+    checks:
+      signup_open: "Checks that no user pool lets anyone sign up without verifying their email or phone."
+      mfa_off: "Checks that every user pool offers a second factor."
+      password_weak: "Checks that no user pool accepts passwords shorter than eight characters."
+      client_password_flow: "Checks that no app client lets the password be sent to the service."
+      client_enumeration: "Checks that no app client tells a caller which users exist."
+    pack: cognito
+    phase: 2
+    mode: [state]
+    band: [low, high]
+    # No aws check covers Cognito. State half: the user pools and
+    # app clients of the cognito collector; the log half is V-020a. Identity pools (Cognito Identity) are not read.
+    sources: [attck T1078.004, attck T1136.003]
+    remediation: R-14
+  - id: V-020a
+    title: User pool abuse
+    what: "Checks user pool activity for accounts created by hand, bulk listings, sign-ups and configuration changes made by hand, and excludes Cognito identity pools."
+    thresholds:
+      list_min: { value: 20, unit: calls, says: "Counts successful user list calls per known principal across an account's pools and reports at least this many." }
+      list_high: { value: 100, unit: calls, says: "At least this many list calls raises the finding to high." }
+      signup_min: { value: 10, unit: count, says: "Counts at least this many sign-up attempts per account and source network, excluding own egress and AWS service networks." }
+      signup_medium: { value: 25, unit: count, says: "At least this many sign-ups, or at least half of them failing, raises it to medium." }
+      admin_high_users: { value: 3, unit: users, says: "A principal creating at least this many accounts by hand raises the finding to high." }
+    severity:
+      low: "Low for a sign-up burst that stays below the higher volume and failure thresholds."
+      medium: "Medium for larger or often refused sign-up bursts and for hand changes or user listings without a high condition."
+      high: "High for password changes after creation, high creation or listing volume, pool deletion, or the first call coming from an unknown or hostile network."
+    actors: "Hand changes exclude deployers, services and unidentified callers, user listings require a known caller, and sign-ups are grouped by source network."
+    pack: cognito
+    phase: pack
+    milestone: M2
+    slice: true
+    mode: [log]
+    band: [low, high]
+    # The event half of V-020: accounts minted by hand, the pool walked, sign-ups at volume, the pool's
+    # configuration changed outside the pipeline. The pool's posture (self sign-up, MFA, auth flows) is the collector
+    # half and stays with V-020.
+    sources: [attck T1078.004, attck T1136.003]
+    remediation: R-20
+  - id: V-021
+    title: Network-position trust
+    what: "Flags own public egress address in security groups (high), load balancers or ingresses (medium only within declared egress) and undeclared outside address pins."
+    pack: core
+    phase: 2
+    mode: [state, diff]
+    band: [medium, high]
+    severity:
+      medium: "Medium for a load balancer or ingress admitting own egress when every allowed range is inside declared egress."
+      high: "High for own egress in security groups, other pins on observed public egress or a public outside host pinned on an ingress or load balancer."
+    # CS-10: signing services that authorise a caller by network position alone.
+    sources: [aws NW-04, aws CS-10]
+    remediation: R-13
+  - id: V-023
+    title: Registry exfiltration and provenance
+    what: "Finds container images pulled or copied out of your registries, and images without provenance."
+    checks:
+      repo_public: "Checks that no repository policy lets everyone pull its images."
+      repo_external: "Checks that no repository policy lets an account outside your organization pull images."
+      tag_mutable: "Checks that image tags in a repository cannot be overwritten."
+      image_off_allowlist: "Checks that running images come only from registries you allow."
+      image_unpinned: "Checks that running images are pinned by digest rather than by a movable tag."
+    pack: core
+    phase: 2
+    mode: [log, behavioral, state]
+    band: [low, high]
+    sources: [aws SC-05, aws SP-02]
+    remediation: R-14
+  # Event half: ALERT_CUT_EVENT, SUPPRESSION_RULE_ADDED, ALERT_CUT_FLOOD,
+  # DEPLOY_ROLE_DIRECT_USE (medium) and SELF_ALARM_PATH_CUT; an AWS service's own alert-cut write is an info row. The
+  # posture half (RECORDER_OFF, HUB_OFF, INSPECTOR_OFF, ANALYZER_MISSING) adds `state`, with Security Hub
+  # cross-checks alongside it.
+  - id: V-024
+    title: Persistence and alert-cut
+    what: "Finds changes that cut alerting or logging, a deployer role used by hand, and recorders or Inspector switched off."
+    checks:
+      ALERT_CUT_EVENT: "Flags a call that switched off or silenced a security tool, such as a recorder, a detector or an alarm."
+      SUPPRESSION_RULE_ADDED: "Flags a new rule that makes a security tool archive or hide its findings."
+      ALERT_CUT_FLOOD: "Flags a flood of tool-silencing calls that was too large to read in full."
+      DEPLOY_ROLE_DIRECT_USE: "Flags a deployer role used by hand instead of through the pipeline."
+      SELF_ALARM_PATH_CUT: "Flags a call that cut one of Warden's own alarms, topics, rules or log groups."
+      RECORDER_OFF: "Flags an AWS Config recorder that exists in a region but is stopped or failing, so it records nothing."
+      INSPECTOR_OFF: "Flags Amazon Inspector turned off in a region where it was on at the last run."
+    pack: core
+    phase: 2
+    mode: [log, state]
+    band: [info, critical]
+    sources:
+      [
+        aws PS-01,
+        aws LG-09,
+        aws PS-03,
+        aws LG-10,
+        aws LG-11,
+        aws LG-12,
+        aws LG-13,
+      ]
+    remediation: R-03
+  - id: V-026
+    title: Compute and AI hijack
+    what: "Finds GPU, fleet, ML and model access started by principals that never did so before, and AI or mail controls changed."
+    checks:
+      GPU_LAUNCH_NEW: "Finds accelerated instances launched by a principal that never launched them before."
+      FLEET_REQUEST_NEW: "Finds spot or fleet capacity requested by a principal that never requested it before."
+      ML_COMPUTE_NEW: "Finds ML or batch compute created by a principal that never created it before."
+      MODEL_ACCESS_NEW: "Finds foundation-model access opened by a principal with no model history."
+      AI_CONTROLS_REMOVED: "Catches model invocation logging or a guardrail being removed."
+      MAIL_SENDING_NEW: "Finds mail sending enabled, or a sending identity added, by a principal that never did so before."
+    pack: core
+    phase: 2
+    mode: [behavioral, log]
+    band: [high, critical]
+    # PS-08: SES identity verification / sending enabled by a rare principal is the same resource-hijack shape.
+    sources: [aws CP-02, aws CP-03, aws PS-08]
+    remediation: R-14
+  # Versioning suspended, expiring lifecycle, default encryption removed and replication out of the organization by a
+  # non-deployer; SSE-C writes and delete/read bursts from S3 data events (trail stream or lake only, else UNOBSERVED
+  # pointing at V-002); large egress to unknown hosts from the flow sensor.
+  - id: V-027
+    title: S3 impact and exfiltration
+    what: "Finds bucket versioning, encryption or lifecycle changed, replication out, and bursts of reads, deletes or egress."
+    checks:
+      VERSIONING_SUSPENDED: "Catches bucket versioning suspended."
+      LIFECYCLE_EXPIRY: "Catches a lifecycle rule set to expire a bucket's objects."
+      ENCRYPTION_REMOVED: "Catches bucket default encryption removed."
+      REPLICATION_OUT: "Catches a bucket replicated to a destination outside your organization."
+      SSE_C_WRITE: "Finds objects written under a customer-supplied encryption key."
+      DELETE_BURST: "Finds a burst of object deletions from one bucket by one principal."
+      READ_BURST: "Finds a burst of object reads from a sensitive bucket by one principal."
+      EGRESS_VOLUME: "Finds a host sending a large volume to unknown internet hosts."
+      DATA_UNREAD: "Says when object activity could not be read."
+    thresholds:
+      delete_burst: { value: 1000, unit: objects, check: DELETE_BURST, says: "Reports at least this many deletes per principal, account, region and bucket when object activity was read, counting unknown buckets together." }
+      delete_burst_sensitive: { value: 100, unit: objects, check: DELETE_BURST, says: "For the same principal and region on a sensitive bucket, deleting at least this many objects is a finding." }
+      read_burst: { value: 1000, unit: objects, check: READ_BURST, says: "A principal reading at least this many objects from a sensitive bucket is a finding." }
+      read_burst_critical: { value: 10000, unit: objects, check: READ_BURST, says: "Reading at least this many objects raises the finding to critical." }
+      sse_c_objects_critical: { value: 100, unit: objects, check: SSE_C_WRITE, says: "At least this many writes using customer-supplied keys in the same principal, region and bucket group are critical." }
+      egress_bytes: { value: 1073741824, unit: bytes, check: EGRESS_VOLUME, says: "A network interface sending at least this much to unknown internet hosts is a finding." }
+      egress_bytes_critical: { value: 17179869184, unit: bytes, check: EGRESS_VOLUME, says: "Sending at least this much raises the finding to critical." }
+    actors: "Counts successful bucket and object calls except those from listed deployers, AWS services and service-linked roles."
+    pack: core
+    phase: 2
+    mode: [log]
+    band: [high, critical]
+    sources: [aws DT-02, aws DT-03]
+    remediation: R-14
+  # planned (design gap)
+  # State half: Identity Center reads. MFA is not an sso-admin read and "by a non-deployer" is the log half,
+  # which waits for an Identity Center event family in the trail reader.
+  - id: V-028
+    title: Identity Center principals and assignments
+    what: "Finds direct administrator assignments, administrator access in the management account, and administrator sessions longer than eight hours."
+    checks:
+      admin_to_user: "Checks that administrator access is held through groups, not assigned to individual users."
+      admin_in_management: "Checks that no administrator permission set is assigned in the Identity Center management account."
+      long_admin_session: "Checks that administrator permission sets keep sessions open for at most eight hours."
+    thresholds:
+      long_session_seconds: { value: 28800, unit: seconds, check: long_admin_session, says: "An administrator permission set whose sessions last longer than this is a finding." }
+    severity:
+      high: "High for administrator access assigned to a user directly or assigned in the management account."
+      medium: "Medium for an administrator permission set whose sessions last longer than eight hours."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [medium, high]
+    sources: [aws ID-14]
+    remediation: R-05
+  # planned (EKS audit-log rules)
+  - id: V-029
+    title: EKS audit-log behaviors
+    what: "Reads the cluster audit log for pod exec, secret listing, new cluster role bindings, anonymous requests and aws-auth edits."
+    checks:
+      ANONYMOUS_ALLOWED: "Flags a cluster request with no credential that the cluster allowed."
+      RBAC_WRITE_BY_NON_DEPLOYER: "Flags a change to who may do what in a cluster made by anyone other than the deployer."
+      AWSAUTH_WRITE: "Flags any write to the aws-auth map of cloud identities to cluster identities."
+      ADMISSION_MANAGER_IMPERSONATED: "Flags a request that acted as the deployer's service account or as one of Warden's own."
+      TOKEN_FOR_SYSTEM_SA: "Flags a token minted for a system or deployer service account by anyone but the control plane."
+      SELF_NAMESPACE_WRITE_BY_NON_DEPLOYER: "Flags a write into Warden's own namespace by anyone other than the deployer."
+      EXEC_OR_ATTACH: "Flags a shell opened in, or an attach to, a running pod."
+      SECRET_LIST_BY_NON_CONTROL_PLANE: "Flags a person listing or watching Secrets in a cluster."
+      LEGACY_TOKEN_USE: "Flags a long-lived service-account token used to call the cluster."
+      DENIED_BURST: "Flags one identity refused many times across many kinds of request."
+      DELETE_BURST: "Flags one identity, not the deployer, deleting many objects in a cluster."
+      NODE_IDENTITY_OFF_NODE: "Flags a node's identity used from somewhere that is not that node."
+    pack: core
+    phase: 2
+    mode: [log]
+    band: [high, critical]
+    sources: [aws K8-11]
+    remediation: R-09
+  # Built: the log half, from the audit stream's workload writes held against admission.managers. A resource whose live
+  # state differs from its infrastructure code (aws DR-02) needs a declared-state input the product does not read yet.
+  - id: V-030
+    title: GitOps and IaC drift
+    what: "Finds workloads, scheduled jobs and webhooks created or changed outside your GitOps identity."
+    checks:
+      WORKLOAD_OUTSIDE_GITOPS: "Checks that no workload is created or changed by anyone but your GitOps identity."
+      CRONJOB_OUTSIDE_GITOPS: "Checks that no scheduled job is created or changed by anyone but your GitOps identity."
+      WEBHOOK_OUTSIDE_GITOPS: "Checks that no admission webhook is created or changed by anyone but your GitOps identity."
+    pack: core
+    phase: 2
+    mode: [log]
+    band: [medium, high]
+    sources: [aws K8-12, aws DR-02]
+    remediation: R-01
+  # planned (design gap)
+  # State, from the pod templates and live pods of the resident reader. The host-mount verdict is the collector's
+  # (podspec.ts sensitiveHostPath); the system namespaces are never judged.
+  - id: V-031
+    title: Privileged workload posture
+    what: "Finds privileged pods, pods sharing the host's namespaces, sensitive host mounts and root pods outside the allowed system namespaces."
+    checks:
+      privileged: "Checks that no workload outside the system namespaces runs a privileged container."
+      host_namespace: "Checks that no workload outside the system namespaces shares the node's process, IPC or network namespace."
+      host_mount: "Checks that no workload outside the system namespaces mounts a sensitive directory of the node."
+      root: "Checks that no workload outside the system namespaces runs a container as root."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [medium, high]
+    sources: [aws K8-05]
+    remediation: R-09
+  # SendCommand, StartSession, SendSSHPublicKey, SendSerialConsoleSSHPublicKey, ModifyInstanceAttribute(userData)
+  # and serial-console enablement by a non-deployer.
+  - id: V-032
+    title: Host execution through cloud APIs
+    what: "Finds commands, shell sessions, user data and SSH keys pushed to hosts through cloud APIs, and serial console access turned on."
+    severity:
+      critical: "Critical for a serial console key or a caller verified as root or outside your organization."
+      high: "High for other host execution calls in scope."
+    actors: "Counts successful calls except those from listed deployers, AWS services and service-linked roles."
+    pack: core
+    phase: 2
+    mode: [log]
+    band: [high, critical]
+    sources: [aws PS-05]
+    remediation: R-14
+  # Built.
+  # State half: CodeBuild projects and stored source credentials with the IAM snapshot. The subjects a CI
+  # role is trusted for are V-009's web-identity checks; the log and diff halves wait for a CodeBuild event family.
+  - id: V-033
+    title: CI/CD identity and project surface
+    what: "Checks build and pipeline roles, source credentials, webhook filters and the subjects CI identities are trusted for."
+    checks:
+      role_admin: "Checks that no build project runs as an administrator role."
+      webhook_open: "Checks that builds started by outside contributors' changes are limited to an allow-list of accounts."
+      project_public: "Checks that no build project is readable by anyone."
+      plaintext_secret: "Checks that no build project keeps secret-named variables in plaintext."
+      static_credential: "Checks that stored source-provider credentials are revocable apps, not long-lived tokens."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [medium, high]
+    sources: [aws SP-01]
+    remediation: R-08
+  # Built on the AI-surface collector: Lambda function URLs without authentication on model tooling, agent builders and
+  # MCP servers, and AI coding-agent identities with admin, funds or escalation access. Bedrock agents and API gateways
+  # without authorizers, and containers running model tooling, are not read yet.
+  - id: V-034
+    title: AI and agent surface
+    what: "Checks Lambda tooling URLs and coding-agent identities for exposure or excessive access, with ECS and Bedrock agent inventories unobserved."
+    checks:
+      ENDPOINT_OPEN: "Finds a function URL with no authentication on a model server, MCP server, agent builder, notebook or other AI tooling."
+      AGENT_WRITE_ACCESS: "Finds an AI coding agent's role or user that holds administrator, key-signing or privilege-escalation access."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [medium, high]
+    sources: [aws SP-05]
+    remediation: R-13
+  # planned (consumer registry connector; placed in phase 2)
+  # State and diff half: owner attribution is a tag a person set, read as a boolean over a closed list of tag names.
+  # The consumer itself (what runs on the key) is the connector's, so "mapped" here means someone claimed it.
+  - id: V-035
+    title: Credential-consumer inventory
+    what: "Maps every active access key to an owner and a consumer, and flags keys that are unmapped or shared."
+    checks:
+      key_unmapped: "Checks that every active access key belongs to a user that carries an owner or consumer tag."
+      key_shared: "Checks that no user has two active access keys in use that were made weeks apart."
+    pack: core
+    phase: 2
+    mode: [state, diff]
+    band: [medium, high]
+    sources: [aws SC-06, G2]
+    remediation: R-04
+  # planned (design gap)
+  # State and diff half: the gate is the kms:RecipientAttestation condition in the key policy, read from the policy
+  # document; the enclave's host role is joined through its instance profile. IAM policies that grant the same actions to
+  # the role are not read, so a key policy that delegates to the account root leaves its gate to IAM.
+  - id: V-036
+    title: Enclave-gated key posture
+    what: "Checks that enclave-gated keys require current attestation, and that enclave hosts have not drifted."
+    checks:
+      enclave_key_unattested: "Checks that a key an enclave host's role can decrypt with requires the enclave's attestation."
+      attestation_unpinned: "Checks that a key policy that asks for attestation names the enclave image it accepts."
+      enclave_host_drift: "Checks that an enclave host has not changed its image, role or metadata settings since the last run."
+    pack: crypto-signing
+    phase: 2
+    mode: [state, diff]
+    band: [high, critical]
+    sources: [aws CS-05, aws CS-06]
+    remediation: R-08
+  # planned (design gap)
+  # State and log half: an origin is a bucket whose policy names the CloudFront service, until a CloudFront collector
+  # lists the distributions. Object writes need S3 data events (trail stream or lake); distribution and edge-function
+  # changes are the new `frontend` event family.
+  - id: V-037
+    title: Frontend asset integrity
+    what: "Finds writes to CDN origin buckets by principals other than CI, distribution and edge function changes, and missing origin access control."
+    checks:
+      origin_no_source_scope: "Checks that a bucket policy that lets CloudFront read names the distributions it allows."
+      origin_public: "Checks that a CDN origin bucket is not also public."
+      origin_writable: "Checks that no one outside your accounts can write to a CDN origin bucket."
+      origin_write: "Finds successful origin bucket writes or deletes by callers other than the deployer, AWS services and service-linked roles."
+      origin_write_unread: "Checks that S3 data events were read, so that writes to a CDN origin bucket are seen or ruled out."
+      frontend_change: "Finds successful changes to distributions, edge functions or origin access controls by callers other than the deployer, AWS services and service-linked roles."
+    pack: edge
+    phase: 2
+    mode: [log, state]
+    band: [high, critical]
+    sources: [aws CS-09]
+    remediation: R-14
+  # Control plane only: the calls that make, copy, thin out or destroy a cluster, from CloudTrail. The users and
+  # officers inside an HSM are in its own audit log in CloudWatch Logs, which v1 does not read.
+  - id: V-038
+    title: CloudHSM control plane and audit
+    what: "Finds hardware security module clusters, HSMs and backups deleted, copied out, restored or reshared by anyone but the deployer."
+    checks:
+      control_plane: "Checks that no cluster, HSM or backup is deleted, copied out, restored or reshared by anyone but the deployer."
+    pack: crypto-signing
+    phase: 3
+    mode: [log]
+    band: [high, critical]
+    sources: [aws CS-07]
+    remediation: R-14
+  # planned (phase-3 opt-in connector)
+  # State half: Secrets Manager and SSM Parameter Store metadata. "Issued after a revocation" needs the
+  # application's own revocation list or an issuer's log, which an AWS read does not hold: it stays with the connector.
+  - id: V-040
+    title: Application token stores and plaintext recovery secrets
+    what: "Finds application tokens with no expiry or owner, tokens issued after a revocation, and recovery secrets stored in plain text."
+    checks:
+      plaintext_recovery: "Checks that no recovery phrase, private key or backup code is kept as a plain-text parameter."
+      plaintext_secret: "Checks that no secret-named parameter is kept as plain text."
+      token_no_expiry: "Checks that token parameters have an expiration policy or have changed within the year."
+      secret_token_unrotated: "Checks that token secrets are rotated or have changed within the year."
+    pack: core
+    phase: 3
+    mode: [state]
+    band: [high, critical]
+    sources: [aws SC-07, aws SC-08]
+    remediation: R-04
+  # Never reaches Slack. Unused access is covered by V-041, which posts. The security contact check reads
+  # only whether a contact is registered, never the contact.
+  - id: V-100
+    title: Low-severity hygiene checks
+    what: "Checks low-severity hygiene: password policy, database encryption and zones, bucket versioning, CloudShell access, security contact and secret rotation."
+    checks:
+      password_policy: "Checks that the account has a password policy with a long minimum and a long memory."
+      db_encryption: "Checks that database instances are encrypted at rest."
+      db_zones: "Checks that standalone database instances run in more than one zone."
+      bucket_versioning: "Checks that buckets keep object versions."
+      cloudshell: "Checks that no user, role or group holds full CloudShell access."
+      security_contact: "Checks that the account has registered a security contact."
+      secret_rotation: "Checks that Secrets Manager secrets not named as tokens are rotated or have changed within the year."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [low, low]
+    sources: [aws ID-25, aws DT-06]
+    remediation: R-13
+  # Each principal against its own learned history (src/baseline/learn.ts). Reads the
+  # window's learned events and the retained counters only; never order-eligible, no baseline value leaves it except
+  # through its own rows.
+  - id: V-043
+    title: Principal behavior off its own baseline
+    what: "Flags principals off their own history (new calls, regions, clients, hours, volume) and, from day one, bursts of IAM listings."
+    checks:
+      NEW_API_FAMILY: "Finds a principal using a kind of call it has not used before."
+      NEW_REGION: "Finds a principal acting in a region it has not used before."
+      NEW_UA_CLASS: "Finds a principal using a client it has not used before."
+      NEW_HOUR: "Finds a principal acting at an hour of the week outside its routine."
+      FIRST_PRIVILEGED_USE: "Finds a principal using a privilege tier for the first time."
+      VOLUME_SPIKE: "Finds a principal making far more calls than it usually does."
+      COMPOSITE: "Finds several departures from one principal's routine within two hours."
+      ENUMERATION_BURST: "Finds one principal listing the account's identities and permissions many ways within minutes."
+    pack: core
+    phase: 2
+    mode: [behavioral, log]
+    band: [info, high]
+    sources: [attck T1078, attck T1087.004]
+    remediation: R-18
+  # Instruction bait found by the normaliser and the field policy, never the text. Three
+  # checks so the subject is the writer, never the carrier; one info row a day for refused and outside attempts.
+  # Never order-eligible, never suggested on (intelligence 3.24). It reads the window's events and the snapshot as
+  # they come and watches no family of its own.
+  - id: V-044
+    title: Text planted to steer an AI reviewer
+    what: "Finds text planted in your resources to steer an AI reviewer, and names who wrote it."
+    checks:
+      BAIT_WRITTEN: "Finds a principal of yours writing text meant to steer an AI reviewer."
+      BAIT_PRESENT: "Finds a record that carries text meant to steer an AI reviewer."
+      BAIT_ATTEMPTED: "Notes refused or outside calls that carried text meant to steer an AI reviewer."
+    pack: core
+    phase: 2
+    mode: [log, state]
+    band: [info, high]
+    sources: [H10]
+    remediation: R-22
+  # Embers, decoys registered by hash only. The normaliser matches every event locally and
+  # keeps only the registry hash. Signed drills and value-read exceptions are recorded at info.
+  # Use and assumption can qualify for standing orders (src/rules/clauses/V-045.ts, caller binders).
+  - id: V-045
+    title: Decoy touched
+    what: "Detects touches on registered decoys and marks signed drills and expected reads."
+    checks:
+      EMBER_KEY_USED: "Raises an alarm when a decoy access key is used."
+      EMBER_ROLE_ASSUMED: "Raises an alarm when a decoy role is assumed."
+      EMBER_PARAMETER_READ: "Raises an alarm when a decoy parameter is read."
+      EMBER_SECRET_READ: "Raises an alarm when a decoy secret is read."
+      EMBER_KMS_USED: "Raises an alarm when a decoy key is used."
+      EMBER_ALTERED: "Raises an alarm when a decoy is changed or removed."
+      EMBER_INSPECTED: "Raises an alarm when a decoy is looked up by name."
+      EMBER_LAST_USED_CHANGED: "Raises an alarm when a decoy shows a use the trail did not record."
+      EMBER_STATE: "Raises an alarm when a decoy is no longer as it was registered."
+    pack: core
+    phase: 2
+    mode: [log, state]
+    band: [info, critical]
+    sources: [attck T1552, attck T1078.004]
+    remediation: R-23
+  # The vulnerability scanner's two rules. Both read the run's vulnerability result (matches with
+  # their facts), never a raw feed; severity is the decision table of 5.2 (src/vulns/rank.ts), pinned. V-046's band
+  # stops at high; V-047 is high or critical, not never-quiet (bounded by its exception-cap floor), never
+  # order-eligible and never a standing-order or night-watch trigger, because feed facts alone never are (AM4 D4-16).
+  - id: V-046
+    title: Known vulnerability in running software
+    what: "Finds software in your AWS accounts that a published advisory says is vulnerable, and ranks each one by whether it is being exploited, reachable and powerful."
+    checks:
+      PACKAGE_VULNERABLE: "Finds an installed package or binary that a published advisory says is vulnerable."
+      PLATFORM_VULNERABLE: "Finds a kernel, cluster component, managed engine or runtime version that a published advisory says is vulnerable."
+      IMAGE_DECLARED_VULNERABLE: "Finds an official image whose tag falls in a vulnerable version range, one step below a confirmed match."
+      CODE_WEAKNESS: "Finds a weakness that Amazon Inspector's code scanning reports in a function."
+      MALICIOUS_NAME_MATCH: "Finds a package whose name and version are listed as malicious on a public registry, when nothing yet shows which registry yours came from."
+      NEW_TODAY: "Finds an advisory first published in the last day that matches software in your accounts, one finding per advisory group."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [info, high]
+    sources: [attck T1190, attck T1203, attck T1068, attck T1210]
+    remediation: R-24
+  - id: V-047
+    title: Exploited or exploitable vulnerability with a path to harm
+    what: "Finds a vulnerability that is already being exploited or has a public exploit, on software that can be reached and that holds powerful access."
+    checks:
+      EXPLOITED_EXPOSED: "Finds a flaw that is being exploited in the wild, on running software that is open to the internet."
+      EXPLOITED_POWERFUL: "Finds a flaw that is being exploited in the wild, on running software whose identity can reach an administrator or a crown jewel."
+      TAKEOVER_EXPOSED_POWERFUL: "Finds a takeover flaw with a public exploit, on internet-facing software whose identity can reach an administrator or a crown jewel."
+      EXPLOITATION_HERE: "Finds a vulnerable resource that also shows evidence of the flaw being used, dated after the vulnerable version started running."
+      MALICIOUS_PACKAGE: "Finds a package proven malicious by its file hash, its registry or a squatter's version, running in your accounts."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [high, critical]
+    sources: [attck T1190, attck T1195.002, attck T1068, attck T1203]
+    remediation: R-25
+  # Lifecycle and AWS's own pending updates. Both read the run's vulnerability result, judge its
+  # dates against the run's clock (AWS's API dates win over the feed's lifecycle shard where both exist, built in
+  # src/vulns/lifecycle.ts) and use the kernel's vulns.ami_max_age_days and vulns.image_max_age_days.
+  - id: V-048
+    title: End of support and out-of-date platforms
+    what: "Finds clusters, databases, runtimes, operating systems and images that are at or near the end of support, and machine images that have aged too far."
+    checks:
+      EKS_SUPPORT: "Finds a Kubernetes cluster in extended support or within 90 days of the end of standard support, and says what extended support costs a month."
+      EKS_UPGRADE_BLOCKED: "Finds a Kubernetes cluster whose upgrade readiness check reports an error."
+      ENGINE_SUPPORT: "Finds a managed database or data service version that is deprecated, in extended support or within 90 days of the end of support."
+      RUNTIME_DEPRECATED: "Finds a function runtime or Beanstalk platform that is deprecated or retiring within 90 days."
+      OS_END_OF_LIFE: "Finds an instance or node whose operating system release is past its end of life."
+      AMI_OLD: "Finds a machine image in use that AWS has deprecated or that is older than your age limit."
+      IMAGE_STALE: "Finds a running container image older than your age limit that has high findings with a fix."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [low, high]
+    sources: [attck T1190, attck T1195]
+    remediation: R-26
+  - id: V-049
+    title: AWS security update waiting
+    what: "Finds security updates and maintenance that AWS has published for services you run and that nobody has applied."
+    checks:
+      CACHE_SECURITY_UPDATE: "Finds an ElastiCache or MemoryDB security update that has not been applied, graded by AWS's own severity and apply-by date."
+      DB_MAINTENANCE_PENDING: "Finds an RDS system, engine or operating system update waiting, and notes when AWS will force it."
+      SEARCH_SOFTWARE_UPDATE: "Finds an OpenSearch domain with a software update available and none scheduled."
+      PATCHES_MISSING: "Finds an instance where Patch Manager reports missing security patches, ranked by the flaws they fix."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [low, high]
+    sources: [attck T1190, attck T1068]
+    remediation: R-27
+  # Where the scanner cannot see. One finding per account, region and option, with the count of
+  # resources, the fix and its price (src/vulns/blind.ts); never one per resource. INSPECTOR_OFF, Inspector turned off
+  # where it was on, is V-024's (state, from insp.status).
+  - id: V-050
+    title: Vulnerability blind spots
+    what: "Finds the places where the vulnerability scanner cannot see what you run, grouped by account and region, with what turning it on costs."
+    checks:
+      INSPECTOR_NOT_ENABLED: "Finds a resource type that runs in a region where Amazon Inspector is turned off."
+      INSPECTOR_NOT_SCANNING: "Finds running resources that Inspector covers but does not scan, grouped by the reason it gives."
+      ECR_SCANNING_OFF: "Finds image repositories in your account with running images and no scanning."
+      IMAGE_UNSCANNED_REGISTRY: "Finds running images that come from a registry no scanner reads, and names a pull-through cache as the fix."
+      INSTANCE_NOT_MANAGED: "Finds running instances that report neither to Systems Manager nor to Inspector."
+      INVENTORY_STALE: "Finds a software inventory or a scanner run that is more than a week old."
+      VISIBILITY_LOST: "Finds known vulnerabilities kept open as last seen affected because the scanner lost sight of them."
+      SCANNER_SUPPRESSED: "Finds an Inspector filter that hides findings on running resources."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [info, medium]
+    sources: [attck T1562.001, attck T1190]
+    remediation: R-28
+  - id: V-051
+    title: Baseline posture checks
+    what: "Checks the settings both public AWS security baselines rate high or critical that no other rule holds, graded by what each one reaches."
+    checks:
+      sg_all_world: "Checks that no security group opens every port to the internet."
+      sg_admin_world: "Checks that no security group opens a remote admin port such as SSH or RDP to the internet."
+      sg_database_world: "Checks that no security group opens a database port to the internet."
+      sg_port_world: "Checks that no security group opens a port other than the web ports to the internet."
+      default_sg_open: "Checks that the default security group of each network allows no traffic."
+      instance_public_address: "Checks which instances have a public address."
+      key_unrotated: "Checks that active access keys are rotated within 90 days."
+      kms_pending_deletion: "Checks that no customer key is scheduled for deletion."
+      kms_rotation_off: "Checks that customer keys rotate automatically."
+      rds_minor_upgrades_off: "Checks that database instances take minor version upgrades."
+      external_analyzer_missing: "Checks complete regional inventories for an active external-access analyzer."
+      config_scope_partial: "Checks that a recording AWS Config recorder records every resource type."
+      ebs_volume_unencrypted: "Checks that block storage volumes are encrypted."
+      ebs_default_unencrypted: "Checks that new block storage volumes are encrypted by default in each region."
+    pack: core
+    phase: 2
+    mode: [state]
+    band: [low, critical]
+    sources: [CIS 1.14, CIS 2.2.1, CIS 2.3.2, CIS 3.3, CIS 3.6, CIS 5.2, CIS 5.3, CIS 5.4]
+    remediation: R-29
+  - id: V-052
+    title: Numbered intent marker in a CloudTrail name
+    what: "Flags an anchored number in a CloudTrail name, tag, description or comment: a low-severity naming clue that alone cannot identify the caller or trigger Defend."
+    checks:
+      INTENT_MARKER: "Looks for a numbered marker next to a known word or in a task path in recorded names."
+    pack: core
+    phase: 2
+    mode: [log]
+    band: [low, low]
+    sources: [H13]
+    remediation: R-18
+# Event families and the rules that watch them. Every family is listed; a registered rule may
+# watch only names of families it owns, and a family whose owners are all phase 1 or all registered must be
+# watched whole (src/rules/catalog.ts eventWatchGaps, tools/gen-catalog.ts). A family nobody watches yet has no
+# owners; each rule registers here with its eventWatch (alert_cut and alarm_path belong to V-024). exposure is V-008's (EXPOSED_THEN_REVERTED).
+event_families:
+  tamper: [V-002, V-006]
+  identity: [V-003, V-017a, V-022]
+  key: [V-003, V-004]
+  trust: [V-003, V-009]
+  snapshot: [V-008]
+  eks: [V-012]
+  cognito: [V-020a]
+  write_sample: []
+  sign: [V-005, V-018]
+  deploy: [V-003]
+  alert_cut: [V-024]
+  alarm_path: [V-024]
+  exposure: [V-008, V-006]
+  ember_probe: [V-045, V-018]
+  session_mint: [V-016, V-018]
+  host_exec: [V-032]
+  defend: []
+  compute: [V-026]
+  bucket_impact: [V-027]
+  object_data: [V-027, V-037]
+  secret_recon: [V-018]
+  key_control: [V-006]
+  frontend: [V-037]
+  hsm_control: [V-038]
+  iam_recon: [V-003, V-043]
+  trail_start: []

@@ -1,0 +1,856 @@
+{
+  "name": "twelve instances where Inspector is off, one reachable, and two with no agent: two findings, not fourteen",
+  "rule_id": "V-050",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "lambda",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/7n6cefgCBN2r",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "238db4d8da51fab1b7c2907ee2d4cea1",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/AfN96VxtE6TN",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "3e740290f61045b2fb1c85b9741d948c",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/F7oS7ybt3H55",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "5cc0a2ee87af36e679f4944c71201f3c",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BMurM5cZ9UL2",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "cedd1e4ebcaae60f97540a2645ec1d21",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Acd5L1MizRtZ",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "94f44e5418a1e0d3c646aa48823948df",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/2hR6zjB6r7n1",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "908aa4a7c44d215e8f6f6148d5fc79cd",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/DkWBurWoV9Us",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "08f63a47f9487a0c36c59f07e7ba796a",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/GP2g1dkF41n6",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "c900fa55ccb3016c6655e097efc44ab2",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/AXNqRvuMn2N6",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "c4018cdcdcf9aff6825535d9a205ed30",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4mzKHvMfcEro",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "37449b82574d9b6d408075cddf3244e7",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/EUAB3dCMo9Ju",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "d463dc573f3352da9b3f58257e0fff3c",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/3q6tyBCYrG62",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "89f58854b44622c4fb42d784f04b0ff1",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5bxC5ugbKpja",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "852fb8b569d8a27044d5804d09a6f968",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4CiYR7JJFHfK",
+        "ahash": "be829c60bf4f736a9015768b45a7482ef9afe21d9e504130a29ad430a7c043e9",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "ec2.instance",
+        "source": {
+          "api": "ssm:GetInventory",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::EC2::Instance",
+          "stable_id_h": "4433c15c10b67eef6af55a21b849bffc",
+          "handle": "res-690"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "State": {
+            "Name": "running"
+          }
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "vulns": {
+      "items": [],
+      "code": [],
+      "cells": [
+        {
+          "cell": "vuln.inspector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ecr",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.images",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ssm",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.lambda",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.eks",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.data",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.cache",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.search",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.ami",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.beanstalk",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.sbom",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        },
+        {
+          "cell": "vuln.self",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "status": "OK"
+        }
+      ],
+      "blind": [
+        {
+          "row": "none",
+          "eid": "e/7n6cefgCBN2r",
+          "resource": "instance",
+          "reach": true,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/AfN96VxtE6TN",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/F7oS7ybt3H55",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/BMurM5cZ9UL2",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/Acd5L1MizRtZ",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/2hR6zjB6r7n1",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/DkWBurWoV9Us",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/GP2g1dkF41n6",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/AXNqRvuMn2N6",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/4mzKHvMfcEro",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/EUAB3dCMo9Ju",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/3q6tyBCYrG62",
+          "resource": "instance",
+          "reach": false,
+          "reason": "inspector_off"
+        },
+        {
+          "row": "none",
+          "eid": "e/5bxC5ugbKpja",
+          "resource": "instance",
+          "reach": false,
+          "reason": "ssm_unmanaged"
+        },
+        {
+          "row": "none",
+          "eid": "e/4CiYR7JJFHfK",
+          "resource": "instance",
+          "reach": false,
+          "reason": "ssm_unmanaged"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 2,
+    "severities": {
+      "check=INSPECTOR_NOT_ENABLED": "medium",
+      "check=INSTANCE_NOT_MANAGED": "info"
+    },
+    "titles": [
+      "Amazon Inspector is off where software runs",
+      "Instances are managed by neither Systems Manager nor Inspector"
+    ],
+    "facts": [
+      {
+        "check": "INSPECTOR_NOT_ENABLED",
+        "option": "ec2",
+        "resources": 12,
+        "reach": 1,
+        "fix": "inspector_ec2",
+        "fix_month_usd": 15.12
+      },
+      {
+        "check": "INSTANCE_NOT_MANAGED",
+        "option": "unmanaged",
+        "resources": 2
+      }
+    ]
+  }
+}

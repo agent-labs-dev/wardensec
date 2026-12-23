@@ -1,0 +1,598 @@
+{
+  "name": "a root SCP exemption on *, and root RCP pins on * and on another organization's id, protect nothing",
+  "rule_id": "V-011a",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "receipts": [
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/8juDxtoTjk7D",
+        "ahash": "11a075e685b7755da49e0a7e56d0136e5acf080df7e3523cc82be53e1e8ad2b8",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "orgs.organization",
+        "source": {
+          "api": "organizations:DescribeOrganization",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "2ad3c82288e1a61d96b694bb6ddf91f1cc1109d2e1d6110740a38ab51852b2ad",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Organization",
+          "stable_id_h": "26e4e6126de72bbf415907cffa937a0a",
+          "handle": "res-238"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Id_h": "26e4e6126de72bbf415907cffa937a0a",
+          "MasterAccountId": "210987654321",
+          "FeatureSet": "ALL",
+          "AvailablePolicyTypes": [
+            {
+              "Type": "SERVICE_CONTROL_POLICY",
+              "Status": "ENABLED"
+            },
+            {
+              "Type": "RESOURCE_CONTROL_POLICY",
+              "Status": "ENABLED"
+            }
+          ],
+          "EnabledServicePrincipals": [
+            "cloudtrail.amazonaws.com",
+            "guardduty.amazonaws.com"
+          ]
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/7cxWBfDW7TPY",
+        "ahash": "2317299cf161b1c1840de41cfafb52aa9399375d4da75233cee6cc8a3c244921",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "orgs.policy",
+        "source": {
+          "api": "organizations:DescribePolicy",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "e4a47af9d772290c616441dd3dbb7d308ed1e96220d8f9e882749e8ac38744f3",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Policy",
+          "stable_id_h": "a17a960f984eb13307e36f8e97cd95f6",
+          "handle": "res-447"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "PolicySummary": {
+            "Type": "SERVICE_CONTROL_POLICY",
+            "AwsManaged": true
+          },
+          "Content": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "*"
+                ],
+                "Resource": [
+                  "*"
+                ]
+              }
+            ]
+          },
+          "Targets": [
+            {
+              "TargetId_h": "5f967456fed5f8e3cd8cbdd53204129e",
+              "Type": "ROOT"
+            },
+            {
+              "TargetId_h": "b0dfdc0b434306bae6440f2c4f728ef5",
+              "Type": "ORGANIZATIONAL_UNIT"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.PolicySummary.Name": "STR#0405",
+          "material.PolicySummary.Description": "STR#0403"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/Av2hCfdbkBuj",
+        "ahash": "019717148645080d6f82f81d14bae244bc390b890b2728922b8c8d35d9813f49",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "orgs.policy",
+        "source": {
+          "api": "organizations:DescribePolicy",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "dbc0246336e0bc8feed5630a232f8313acfa69d1c72b5be60baf08b8bf358545",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Policy",
+          "stable_id_h": "1ee6ef151a3e3c5954556b4e39745a2e",
+          "handle": "res-66"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "PolicySummary": {
+            "Type": "SERVICE_CONTROL_POLICY",
+            "AwsManaged": false
+          },
+          "Content": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Deny",
+                "Action": [
+                  "ec2:ModifyInstanceMetadataOptions",
+                  "kms:DisableKey",
+                  "kms:PutKeyPolicy"
+                ],
+                "Resource": [
+                  "*"
+                ]
+              },
+              {
+                "Effect": "Deny",
+                "Action": [
+                  "cloudtrail:StopLogging",
+                  "organizations:LeaveOrganization"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Condition": [
+                  {
+                    "op": "ArnNotLike",
+                    "key": "aws:PrincipalArn",
+                    "values": [
+                      "*"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "Targets": [
+            {
+              "TargetId_h": "5f967456fed5f8e3cd8cbdd53204129e",
+              "Type": "ROOT"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Content.Statement[0].Sid": "STR#0223",
+          "material.Content.Statement[1].Sid": "STR#0662",
+          "material.PolicySummary.Name": "STR#0940",
+          "material.PolicySummary.Description": "STR#0306"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/8oNeD4v3jUBQ",
+        "ahash": "fc70d18dab7fc38f5ae9319f2c8a48a08d1057d9e4250ae49ec65d654e4c4924",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "orgs.policy",
+        "source": {
+          "api": "organizations:DescribePolicy",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "6da2db0b6fc30de744886c5ba167054d86b93e35495e1a90f71b1e65795f073b",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Policy",
+          "stable_id_h": "edfd0c0abd04f25d103c8114eda32bd2",
+          "handle": "res-312"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "PolicySummary": {
+            "Type": "RESOURCE_CONTROL_POLICY",
+            "AwsManaged": true
+          },
+          "Content": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "*"
+                ],
+                "Resource": [
+                  "*"
+                ]
+              }
+            ]
+          },
+          "Targets": [
+            {
+              "TargetId_h": "5f967456fed5f8e3cd8cbdd53204129e",
+              "Type": "ROOT"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.PolicySummary.Name": "STR#0380",
+          "material.PolicySummary.Description": "STR#0363"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/94mhEkCfHf91",
+        "ahash": "f814c342a9cd5fd3d617100ddc5e3fcda698afd386c3ad3a113f026b809cca06",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "orgs.policy",
+        "source": {
+          "api": "organizations:DescribePolicy",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "f77f49f3f941746b9cc9b2c6376a6d26091f7d12a6091d35bfe524de76bf6b5a",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Policy",
+          "stable_id_h": "4523412cfd09ea1ef9a7a9a94bad8ab7",
+          "handle": "res-274"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "PolicySummary": {
+            "Type": "RESOURCE_CONTROL_POLICY",
+            "AwsManaged": false
+          },
+          "Content": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Deny",
+                "Action": [
+                  "kms:*",
+                  "s3:*",
+                  "secretsmanager:*",
+                  "sqs:*",
+                  "sts:AssumeRole"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Principal": {
+                  "Any": true
+                },
+                "Condition": [
+                  {
+                    "op": "StringNotEqualsIfExists",
+                    "key": "aws:PrincipalOrgID",
+                    "values": [
+                      "*"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "Targets": [
+            {
+              "TargetId_h": "5f967456fed5f8e3cd8cbdd53204129e",
+              "Type": "ROOT"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Content.Statement[0].Sid": "STR#0022",
+          "material.PolicySummary.Name": "STR#0723",
+          "material.PolicySummary.Description": "STR#0233"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BhGk4cyrFc89",
+        "ahash": "b589b4970e01c28138638ab1a7e56fc31d8b6e6c97997015534225c254cd6740",
+        "vhash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "orgs.policy",
+        "source": {
+          "api": "organizations:DescribePolicy",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "7c897c6ff2c3ab83e2ebe154d89e0eace011478f0bf38982885850ad0718c553",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::Organizations::Policy",
+          "stable_id_h": "68dd53ee7f1d2c540f493659c5c34d2c",
+          "handle": "res-959"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "PolicySummary": {
+            "Type": "RESOURCE_CONTROL_POLICY",
+            "AwsManaged": false
+          },
+          "Content": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Deny",
+                "Action": [
+                  "kms:*",
+                  "s3:*",
+                  "secretsmanager:*",
+                  "sqs:*",
+                  "sts:AssumeRole"
+                ],
+                "Resource": [
+                  "*"
+                ],
+                "Principal": {
+                  "Any": true
+                },
+                "Condition": [
+                  {
+                    "op": "StringNotEqualsIfExists",
+                    "key": "aws:PrincipalOrgID",
+                    "values": [
+                      "f942a5c48938286845fe5786d9ddb916"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "Targets": [
+            {
+              "TargetId_h": "5f967456fed5f8e3cd8cbdd53204129e",
+              "Type": "ROOT"
+            }
+          ]
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Content.Statement[0].Sid": "STR#0022",
+          "material.PolicySummary.Name": "STR#0099",
+          "material.PolicySummary.Description": "STR#0951"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 2,
+    "severities": {
+      "*": "high"
+    },
+    "facts": [
+      {
+        "clause": "rcp_root_org_pin",
+        "rcp_type_enabled": true,
+        "rcp_root_count": 3,
+        "rcp_org_pinned_below_root": false,
+        "rcp_pins_other_org": true
+      },
+      {
+        "clause": "scp_tamper_deny",
+        "scp_missing_actions": 10,
+        "scp_conditional_only": 2,
+        "scp_denies_cloudtrail_stop_logging": false,
+        "scp_denies_organizations_leave_organization": false,
+        "scp_denies_kms_disable_key": true
+      }
+    ],
+    "titles": [
+      "No root-attached resource control policy requires aws:PrincipalOrgID",
+      "Root-attached service control policies do not deny every guarded tamper action"
+    ]
+  }
+}

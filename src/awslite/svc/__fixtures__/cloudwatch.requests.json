@@ -1,0 +1,38 @@
+{
+  "DescribeAlarms by prefix, both alarm types": {
+    "method": "POST",
+    "host": "monitoring.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "GraniteServiceVersion20100801.DescribeAlarms",
+    "body": "{\"AlarmNamePrefix\":\"wardensec-\",\"AlarmTypes\":[\"CompositeAlarm\",\"MetricAlarm\"]}",
+    "extra": {
+      "x-amzn-query-mode": "true"
+    }
+  },
+  "DescribeAlarms by name, in ALARM, second page": {
+    "method": "POST",
+    "host": "monitoring.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "GraniteServiceVersion20100801.DescribeAlarms",
+    "body": "{\"AlarmNames\":[\"wardensec-anchor-stale\",\"wardensec-relay\"],\"AlarmTypes\":[\"CompositeAlarm\",\"MetricAlarm\"],\"StateValue\":\"ALARM\",\"NextToken\":\"n2\"}",
+    "extra": {
+      "x-amzn-query-mode": "true"
+    }
+  },
+  "GetMetricData: the audit group's incoming events and an expression": {
+    "method": "POST",
+    "host": "monitoring.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.0",
+    "target": "GraniteServiceVersion20100801.GetMetricData",
+    "body": "{\"MetricDataQueries\":[{\"Id\":\"incoming\",\"MetricStat\":{\"Metric\":{\"Namespace\":\"AWS/Logs\",\"MetricName\":\"IncomingLogEvents\",\"Dimensions\":[{\"Name\":\"LogGroupName\",\"Value\":\"wardensec-audit\"}]},\"Period\":300,\"Stat\":\"Sum\"},\"ReturnData\":true},{\"Id\":\"rate\",\"Expression\":\"incoming / 300\",\"Label\":\"per second\",\"ReturnData\":false}],\"StartTime\":1791198000,\"EndTime\":1791201600}",
+    "extra": {
+      "x-amzn-query-mode": "true"
+    }
+  }
+}

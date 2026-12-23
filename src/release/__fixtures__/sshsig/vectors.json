@@ -1,0 +1,49 @@
+{
+  "namespace": "wardensec-release-v1",
+  "application": "ssh:wardensec-release",
+  "message": "message.txt",
+  "vectors": [
+    {
+      "file": "ed25519.sig",
+      "pub": "ed25519.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "ok"
+    },
+    {
+      "file": "ed25519-agent.sig",
+      "pub": "ed25519-agent.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "ok"
+    },
+    {
+      "file": "sk-flags-05.sig",
+      "pub": "sk.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "ok"
+    },
+    {
+      "file": "sk-flags-00.sig",
+      "pub": "sk.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "SSHSIG_FLAG_UP"
+    },
+    {
+      "file": "sk-flags-01.sig",
+      "pub": "sk.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "SSHSIG_FLAG_UV"
+    },
+    {
+      "file": "sk-flags-04.sig",
+      "pub": "sk.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "SSHSIG_FLAG_UP"
+    },
+    {
+      "file": "sk-counter-0.sig",
+      "pub": "sk.pub",
+      "ssh_keygen_accepts": true,
+      "expect": "SSHSIG_COUNTER_ZERO"
+    }
+  ]
+}

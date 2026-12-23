@@ -1,0 +1,46 @@
+{
+  "name": "quorum: a confirmation where the policy names the terminal",
+  "idea": "Under second_path terminal, a plan that does not require the terminal is refused.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "policy": {
+    "assurance.second_path": "terminal"
+  },
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "b",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "terminal_required"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "signature: a removed keeper's key",
+  "idea": "A key whose keeper was removed signs on.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "state": "removed",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "not_keeper"
+  }
+}

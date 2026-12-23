@@ -1,0 +1,28 @@
+{
+  "page": "/docs/install-checks",
+  "headings": [
+    "Step 1 — Get the code and prove the toolchain",
+    "Step 2 — Decide the names, and create the values file",
+    "Step 3 — Choose the hub account, and enable the organization policy types",
+    "Step 4 — Repository governance and CI",
+    "Step 5 — Cluster prerequisites",
+    "Step 6 — The operator roles",
+    "Step 7 — Mint the ExternalId",
+    "Step 8 — VPC endpoints: create or reuse",
+    "Step 9 — The hub stack",
+    "Step 9b — The flow-log sensor (optional)",
+    "Step 10 — The hub-global stack",
+    "Step 11 — The spoke StackSet",
+    "Step 12 — The organization SCP, RCP and delegation",
+    "Step 13 — Confirm the pager, and close out the AWS side",
+    "Step 14 — Decide the CloudTrail volume source",
+    "Step 15 — Fill the values file and render",
+    "Step 16 — Build the image and pin the digest",
+    "Step 17 — Deploy the manifests",
+    "Step 18 — Verify what you installed",
+    "Step 19 — The first run",
+    "Step 20 — Read the first digest, and prove the outbound path",
+    "Step 21 — Open the board",
+    "Step 22 — The console"
+  ]
+}

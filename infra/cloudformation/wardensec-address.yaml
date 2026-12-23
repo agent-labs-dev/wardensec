@@ -1,0 +1,122 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden's public DNS delegation and the zone used for its console and signing records.
+  The administrator base owns a newly created public zone.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: Your address}
+        Parameters: [ZoneName, WhereDnsLives]
+      - Label: {default: Filled in by warden setup}
+        Parameters: [ExistingZoneId]
+    ParameterLabels:
+      ZoneName: {default: The name Warden gets}
+      WhereDnsLives: {default: Where the domain's DNS lives}
+      ExistingZoneId: {default: The Route 53 zone that already serves it}
+  # The authored half of this act's plan (tools/plan.ts). The derived half is read out of the resources below.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::CloudFormation::WaitConditionHandle: >-
+          holds the delegation outputs without creating another hosted zone.
+      cost: []
+      irreversible:
+        - >-
+          Publishing this zone's four name servers at your registrar is the point of no return, not this launch. A
+          delegation that points at a zone you later delete is an invitation to take the name over, which is why the
+          zone is kept when this stack is deleted rather than removed with it.
+      failure:
+        - when: the launch fails
+          leaves:
+            - the zone, when the domain is served elsewhere and this stack got as far as creating one, because the
+              zone is kept on delete rather than removed with the stack
+          recovery: >-
+            Delete this stack and run the act again. The zone is yours either way: reuse it by answering that the
+            domain is served here rather than elsewhere, or delete it yourself first. Warden will not delete it.
+
+Parameters:
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install whose administrator reserved or verified the public zone.
+  WhereDnsLives:
+    Type: String
+    AllowedValues: [elsewhere, route53-here]
+    Description: >-
+      elsewhere: another provider serves the domain, for example Cloudflare, and you will add 4 NS records there.
+      route53-here: Route 53 already serves the domain in this account, and there is nothing to add.
+  ZoneName:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{2,93}[a-z0-9]$"
+    ConstraintDescription: a lower-case DNS name, a subdomain of a domain your company owns
+    Description: >-
+      A subdomain of a domain your company owns, in lower case, which Warden gets whole: the console is
+      console.<that name>, the signing page sign.<that name>.
+  # Read by `warden setup` (route53:ListHostedZones and the public DNS answer for the domain) before this act. It
+  # is the zone that serves ZoneName when WhereDnsLives is route53-here, and empty otherwise; the rule below holds the
+  # two together, so a value typed for the wrong mode is refused before anything is created.
+  ExistingZoneId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|Z[A-Z0-9]{1,32})$"
+    ConstraintDescription: a Route 53 hosted zone id, or empty
+    Description: The Route 53 zone that already serves ZoneName in this account; empty when the domain is served elsewhere.
+
+Rules:
+  ExistingZoneOnlyWhenServedHere:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref WhereDnsLives, elsewhere], !Equals [!Ref ExistingZoneId, ""]]
+          - !And [!Equals [!Ref WhereDnsLives, route53-here], !Not [!Equals [!Ref ExistingZoneId, ""]]]
+        AssertDescription: >-
+          ExistingZoneId names the Route 53 zone that already serves the name when WhereDnsLives is route53-here, and
+          is empty when it is elsewhere. Run the act from `warden setup`, which reads it.
+
+Conditions:
+  Elsewhere: !Equals [!Ref WhereDnsLives, elsewhere]
+  ServedHere: !Equals [!Ref WhereDnsLives, route53-here]
+
+Resources:
+  NothingToCreate:
+    Type: AWS::CloudFormation::WaitConditionHandle
+
+Outputs:
+  "1NextStep":
+    Description: What to do now
+    Value: !If
+      - Elsewhere
+      - !Sub "Publish the four NS records in 3RecordTable at the parent DNS provider with TTL 300 seconds and run warden setup again."
+      - !Sub "Nothing to add: ${ZoneName} is served by Route 53 in this account (zone ${ExistingZoneId}). Run warden setup again."
+  "2NameServers":
+    Description: The product zone's four name servers
+    Value: !If [Elsewhere, !Join [", ", !Split [",", !ImportValue wardensec-base-public-zone-servers]], "None to add: Route 53 already serves this name."]
+  "3RecordTable":
+    Description: The records to add at the parent domain's DNS provider (type, name, content)
+    Value: !If
+      - Elsewhere
+      - !Join
+        - ""
+        - - "NS "
+          - !Ref ZoneName
+          - " "
+          - !Select [0, !Split [",", !ImportValue wardensec-base-public-zone-servers]]
+          - " | NS "
+          - !Ref ZoneName
+          - " "
+          - !Select [1, !Split [",", !ImportValue wardensec-base-public-zone-servers]]
+          - " | NS "
+          - !Ref ZoneName
+          - " "
+          - !Select [2, !Split [",", !ImportValue wardensec-base-public-zone-servers]]
+          - " | NS "
+          - !Ref ZoneName
+          - " "
+          - !Select [3, !Split [",", !ImportValue wardensec-base-public-zone-servers]]
+      - "No records to add."
+  ZoneId:
+    Description: The Route 53 zone the edge act writes the certificate's validation records, CAA and addresses into
+    Value: !If [Elsewhere, !ImportValue wardensec-base-public-zone-id, !Ref ExistingZoneId]
+  InstallId:
+    Description: The installation recorded for this DNS handoff
+    Value: !Ref InstallId

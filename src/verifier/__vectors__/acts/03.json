@@ -1,0 +1,32 @@
+{
+  "name": "enablement: a new act while paused",
+  "idea": "A pause stops every new act, whoever signs it.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "enablement": {
+      "state": "enabled",
+      "classes": ["standard", "critical"],
+      "paused": true
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 2,
+    "why": "paused"
+  }
+}

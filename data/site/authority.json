@@ -1,0 +1,178 @@
+{
+  "commands": [
+    "warden authority verify [--from <export>]",
+    "warden authority show [--at <instant>] [--from <export>]",
+    "warden authority export [--out <file>]",
+    "warden authority export [--from <export>] --share <file>",
+    "warden authority verify --from <file> --share <sha256>",
+    "warden authority sign-offline <body> [--assertion <file> --out <file>] [--from <export>]",
+    "warden authority submit <record>"
+  ],
+  "exit_codes": [0, 1, 64],
+  "export_kind": "wardensec.authority.export.v1",
+  "export_keys": [
+    "kind",
+    "bucket",
+    "sts_account_id",
+    "commitments",
+    "capped",
+    "read_at",
+    "aws_answers",
+    "hub",
+    "mailbox"
+  ],
+  "export_object_keys": ["key", "version_id", "lm", "size", "etag", "storage_class", "delete_marker", "bytes"],
+  "notary_refusals": [
+    "too_large",
+    "not_utf8",
+    "not_json",
+    "not_envelope",
+    "wrong_version",
+    "seq_present",
+    "bad_request",
+    "re_sign",
+    "ledger_full",
+    "degraded",
+    "not_accepted",
+    "unavailable",
+    "contended"
+  ],
+  "record_kinds": {
+    "genesis": ["special"],
+    "keeper.invite": ["root"],
+    "keeper.accept": ["special"],
+    "keeper.confirm": ["root"],
+    "keeper.remove": ["root"],
+    "credential.add": ["root"],
+    "credential.revoke": ["restraint", "root"],
+    "credential.freeze": ["restraint", "standdown"],
+    "quorum.set": ["root"],
+    "trust.restrict": ["root"],
+    "recovery.set": ["root"],
+    "witness.bind": ["root"],
+    "release.adopt": ["root", "restraint"],
+    "people.set": ["access", "restraint"],
+    "policy.change": ["restraint", "loud", "quiet", "access", "root"],
+    "suppress": ["quiet.narrow", "quiet"],
+    "accept_class": ["quiet"],
+    "pass.extend": ["quiet.narrow", "quiet"],
+    "secret.stage": ["access"],
+    "defend.enable": ["defend"],
+    "defend.disable": ["defend"],
+    "defend.pause": ["standdown"],
+    "defend.resume": ["defend"],
+    "defend.settings": ["defend"],
+    "defend.order": ["defend"],
+    "defend.order_end": ["standdown"],
+    "defend.order_review": ["loud"],
+    "license.install": ["restraint"],
+    "approve": ["quiet", "access", "root", "defend"],
+    "withdraw": ["restraint"],
+    "veto": ["standdown", "restraint"],
+    "countermand": ["countermand"],
+    "revoke": ["restraint", "loud", "quiet", "access", "root", "defend"],
+    "regenesis": ["special"],
+    "witness.change": ["root"],
+    "witness.channels": ["loud", "root"],
+    "witness.ack": ["loud"],
+    "witness.test": ["loud"],
+    "ember.drill": ["quiet"],
+    "ember.except": ["quiet"],
+    "cluster.enrol": ["root"],
+    "cluster.rekey": ["root"],
+    "cluster.unenrol": ["standdown"],
+    "chain.acknowledge": ["quiet"],
+    "install.params": ["restraint", "loud", "quiet", "root"],
+    "install.decommission": ["root"],
+    "baseline.accept": ["quiet"],
+    "case.close": ["quiet"],
+    "case.downgrade": ["quiet"],
+    "proof.order": ["defend"],
+    "proof.seal": ["loud"],
+    "proof.publish": ["access"],
+    "proof.end": ["restraint"],
+    "proof.withdraw": ["restraint"]
+  },
+  "locks": {
+    "access": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "access.viewer": {
+      "lock_s": 900,
+      "solo_lock_s": 900
+    },
+    "assurance.away_end": {
+      "lock_s": 43200,
+      "solo_lock_s": 43200
+    },
+    "census.drop": {
+      "lock_s": 3600,
+      "solo_lock_s": 86400
+    },
+    "credential.add": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "defend.disable": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "defend.enable": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "defend.order": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "defend.resume": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "defend.resume.after_recovery": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "defend.resume.after_verifier_pause": {
+      "lock_s": 0,
+      "solo_lock_s": 14400
+    },
+    "defend.settings": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "install.decommission": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "keeper.confirm": {
+      "lock_s": 0,
+      "solo_lock_s": 0
+    },
+    "keeper.confirm.census_raise": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "none": {
+      "lock_s": 0,
+      "solo_lock_s": 0
+    },
+    "quiet": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "release.adopt.below_floor": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "root": {
+      "lock_s": 0,
+      "solo_lock_s": 3600
+    },
+    "root.long": {
+      "lock_s": 3600,
+      "solo_lock_s": 86400
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "DescribeParameters, every parameter": {
+    "method": "POST",
+    "host": "ssm.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AmazonSSM.DescribeParameters",
+    "body": "{}",
+    "extra": {}
+  },
+  "DescribeParameters under a path, second page": {
+    "method": "POST",
+    "host": "ssm.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AmazonSSM.DescribeParameters",
+    "body": "{\"ParameterFilters\":[{\"Key\":\"Path\",\"Option\":\"Recursive\",\"Values\":[\"/wardensec\"]}],\"NextToken\":\"n/2=\"}",
+    "extra": {}
+  }
+}

@@ -1,0 +1,404 @@
+{
+  "name": "a repository anyone can pull, one shared with an outside account and two with overwritable tags",
+  "rule_id": "V-023",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "ecr",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/3W3zKZwwokPq",
+        "ahash": "06353b7bb27d56016ba2e23dcc76792d5d2b259e86e2b0d01c6200c7c5155702",
+        "vhash": "2dd5aaaa8cff692d2f26c777208998b3d796bd6e0db760a9cab5dae80827a782",
+        "kind": "ecr.repository",
+        "source": {
+          "api": "ecr:DescribeRepositories",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "d5b9b78024bc15d89c849d058bff924d873712b01355a97b8ccdd292085fbeda",
+          "request": {
+            "maxResults": 1000
+          }
+        },
+        "resource": {
+          "type": "AWS::ECR::Repository",
+          "stable_id_h": "fd1c075c9a1f9e2ce86dc58410bd8659",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "fd1c075c9a1f9e2ce86dc58410bd8659",
+          "RegistryId": "123456789012",
+          "ImageTagMutability": "IMMUTABLE",
+          "ScanOnPush": true,
+          "PolicyRead": "present",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "ecr:BatchGetImage",
+                  "ecr:GetDownloadUrlForLayer"
+                ],
+                "Principal": {
+                  "Any": true
+                }
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#2301"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/51toUV9skMrT",
+        "ahash": "1338668918736818cb7ba764a13b141790268685b77bb903fef5624b78583670",
+        "vhash": "47c4d459f32619fc2cc65ff83210b7e3370af5255a9f12a9c64a8379f6771313",
+        "kind": "ecr.repository",
+        "source": {
+          "api": "ecr:DescribeRepositories",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "a7aa66bf55ffcc24ddbe418770f2004d74c95e0cedd89220dec3f555baea053c",
+          "request": {
+            "maxResults": 1000
+          }
+        },
+        "resource": {
+          "type": "AWS::ECR::Repository",
+          "stable_id_h": "5ae371e3c0a8b21b9052b793fc4fd391",
+          "handle": "res-2"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "5ae371e3c0a8b21b9052b793fc4fd391",
+          "RegistryId": "123456789012",
+          "ImageTagMutability": "MUTABLE",
+          "ScanOnPush": true,
+          "PolicyRead": "present",
+          "Policy": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "ecr:BatchGetImage",
+                  "ecr:GetDownloadUrlForLayer"
+                ],
+                "Principal": {
+                  "AWS": [
+                    {
+                      "h": "e0de53e2a8ba3562f1dde37afc365a7e",
+                      "account": "999999999999",
+                      "kind": "root"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#2301"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4hwtCvB5phcf",
+        "ahash": "50a62b01cb80abf43fa3ddc741af0272627576d961d0596ea25f06c24f64600f",
+        "vhash": "e0c3190360eb3a444d69b0b907acf508899cc4fa33052d5af4ae98fae0ab4a05",
+        "kind": "ecr.repository",
+        "source": {
+          "api": "ecr:DescribeRepositories",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "a0ba6a24e543b5c3e7a08597f239abe3bac0fe5588697ad161f70fe753af80a3",
+          "request": {
+            "maxResults": 1000
+          }
+        },
+        "resource": {
+          "type": "AWS::ECR::Repository",
+          "stable_id_h": "cf2fa723f5fb5203d144c39450851ada",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn_h": "cf2fa723f5fb5203d144c39450851ada",
+          "RegistryId": "123456789012",
+          "ImageTagMutability": "MUTABLE_WITH_EXCLUSION",
+          "ScanOnPush": true,
+          "PolicyRead": "absent"
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.Name": "STR#2301"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 4,
+    "severities": {
+      "check=repo_public": "high",
+      "check=repo_external": "high",
+      "check=tag_mutable": "low"
+    },
+    "titles": [
+      "ECR repository policy lets anyone pull its images",
+      "ECR repository policy lets an account outside the organization pull its images",
+      "ECR repository lets image tags be overwritten"
+    ],
+    "facts": [
+      {
+        "check": "repo_public",
+        "anyone": true
+      },
+      {
+        "check": "repo_external",
+        "external_accounts": 1,
+        "undecided_accounts": 0
+      },
+      {
+        "check": "tag_mutable",
+        "tag_mutability": "MUTABLE",
+        "with_exclusions": false
+      },
+      {
+        "check": "tag_mutable",
+        "tag_mutability": "MUTABLE_WITH_EXCLUSION",
+        "with_exclusions": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "cancel: names the held act",
+  "record": "cancel",
+  "text": "{\"act_hash\":\"c6c427dfe1247a5405ad7252e28efece85ad3e398e720aa73ef4723f5d4a839a\",\"created\":\"2026-10-09T12:05:00Z\",\"ctx\":\"wardensec.defend.v1\",\"hub_account_id\":\"111122223333\",\"instance_id\":\"prod\",\"kind\":\"defend.cancel\",\"nonce\":\"EBESExQVFhcYGRobHB0eHw\",\"not_after\":\"2026-10-09T12:20:00Z\",\"note\":\"Not the act I meant.\",\"v\":1}",
+  "expect": {
+    "ok": true,
+    "hash": "01e1ce660211bcc19e9b16b2956ecb903c4dd2c959c58cc2c597892a95fef813",
+    "seal": ["adze", "hobnail", "swan", "hatchet", "balmy", "turret"],
+    "authority_challenge_hash": "61722393ec57bb338ea0a005d2a4e59d8975e5d7bb3c1dc896e6c632ac061ddb"
+  }
+}

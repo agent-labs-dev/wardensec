@@ -1,0 +1,476 @@
+{
+  "price_source": "AWS list prices, us-east-1, schedule generated 2026-11-27",
+  "setup_price_region": "Setup uses the install Region's list prices.",
+  "hosting_profiles": [
+    {
+      "hosting": "ecs",
+      "capacity": "standard",
+      "scope": "single-account",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 213.23,
+      "defend_usd_month_fixed": 260.73,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for one account with standard capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
+    },
+    {
+      "hosting": "ecs",
+      "capacity": "standard",
+      "scope": "organization",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 213.23,
+      "defend_usd_month_fixed": 260.73,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for the organization hub with standard capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
+      "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
+    },
+    {
+      "hosting": "ecs",
+      "capacity": "small",
+      "scope": "single-account",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 177.19,
+      "defend_usd_month_fixed": 224.69,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for one account with small capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
+    },
+    {
+      "hosting": "ecs",
+      "capacity": "small",
+      "scope": "organization",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 177.19,
+      "defend_usd_month_fixed": 224.69,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for the organization hub with small capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
+      "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
+    },
+    {
+      "hosting": "eks",
+      "capacity": "standard",
+      "scope": "single-account",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 201.41,
+      "defend_usd_month_fixed": 248.91,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for one account with standard capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 1024 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
+    },
+    {
+      "hosting": "eks",
+      "capacity": "standard",
+      "scope": "organization",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 201.41,
+      "defend_usd_month_fixed": 248.91,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for the organization hub with standard capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 1024 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
+      "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
+    },
+    {
+      "hosting": "eks",
+      "capacity": "small",
+      "scope": "single-account",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 201.41,
+      "defend_usd_month_fixed": 248.91,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for one account with small capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 512 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
+    },
+    {
+      "hosting": "eks",
+      "capacity": "small",
+      "scope": "organization",
+      "region": "us-east-1",
+      "watch_usd_month_fixed": 201.41,
+      "defend_usd_month_fixed": 248.91,
+      "defend_increment_usd_month_fixed": 47.5,
+      "incomplete": false,
+      "basis": "Reference sizing for the organization hub with small capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 512 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
+      "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
+    }
+  ],
+  "authority_retention": {
+    "years": 10,
+    "mode": "COMPLIANCE",
+    "storage_usd_per_gib_month": 0.023,
+    "storage_usd_per_gib_full_term": 2.76,
+    "authority_reader": "Warden's bucket policy ends when Warden's main stack is removed. Your account's IAM rules then decide who can read it or add versions."
+  },
+  "sbom_key": {
+    "provisioned_with_export_off": false,
+    "usd_month": 1
+  },
+  "ecs_workload": {
+    "selection": "--set footprintSize=small",
+    "scope": "Costs from the ECS stack, including its network. Foundation, hub, edge, AWS requests and scheduled task runtime are extra.",
+    "by_capacity": {
+      "standard": {
+        "usd_month_fixed": 156.3,
+        "lines": [
+          {
+            "logical_id": "NatAddress",
+            "type": "AWS::EC2::EIP",
+            "usd_month": 3.65,
+            "usd_basis": "the public IPv4 address's hourly charge"
+          },
+          {
+            "logical_id": "NatGateway",
+            "type": "AWS::EC2::NatGateway",
+            "usd_month": 32.85,
+            "usd_basis": "the NAT gateway's hourly charge, plus $0.04 per GB"
+          },
+          {
+            "logical_id": "ProxyNamespace",
+            "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+            "usd_month": 0.5,
+            "usd_basis": "the private hosted zone AWS makes for a private name space, a month, plus its queries"
+          },
+          {
+            "logical_id": "EcrApiEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "EcrDkrEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "LogsEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "SecretsmanagerEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "ConsoleService",
+            "type": "AWS::ECS::Service",
+            "task_count": 2,
+            "usd_month": 36.04,
+            "usd_basis": "2 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+          },
+          {
+            "logical_id": "ScannerSchedule",
+            "type": "AWS::Scheduler::Schedule",
+            "usd_month": 0,
+            "usd_basis": "1 Fargate tasks at rate(5 minutes), $0.0538 per hour with all scheduled tasks running"
+          },
+          {
+            "logical_id": "EgressService",
+            "type": "AWS::ECS::Service",
+            "task_count": 2,
+            "usd_month": 18.02,
+            "usd_basis": "2 Fargate tasks at 0.25 vCPU and 0.5 GiB each, running all month"
+          },
+          {
+            "logical_id": "LaneService",
+            "type": "AWS::ECS::Service",
+            "task_count": 1,
+            "usd_month": 18.02,
+            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+          },
+          {
+            "logical_id": "PreviewService",
+            "type": "AWS::ECS::Service",
+            "task_count": 1,
+            "usd_month": 18.02,
+            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+          }
+        ]
+      },
+      "small": {
+        "usd_month_fixed": 120.26,
+        "lines": [
+          {
+            "logical_id": "NatAddress",
+            "type": "AWS::EC2::EIP",
+            "usd_month": 3.65,
+            "usd_basis": "the public IPv4 address's hourly charge"
+          },
+          {
+            "logical_id": "NatGateway",
+            "type": "AWS::EC2::NatGateway",
+            "usd_month": 32.85,
+            "usd_basis": "the NAT gateway's hourly charge, plus $0.04 per GB"
+          },
+          {
+            "logical_id": "ProxyNamespace",
+            "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+            "usd_month": 0.5,
+            "usd_basis": "the private hosted zone AWS makes for a private name space, a month, plus its queries"
+          },
+          {
+            "logical_id": "EcrApiEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "EcrDkrEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "LogsEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "SecretsmanagerEndpoint",
+            "type": "AWS::EC2::VPCEndpoint",
+            "usd_month": 7.3,
+            "usd_basis": "$7.30 per zone a month at 1 zone, plus $0.01 per GB through it"
+          },
+          {
+            "logical_id": "ConsoleService",
+            "type": "AWS::ECS::Service",
+            "task_count": 1,
+            "usd_month": 18.02,
+            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+          },
+          {
+            "logical_id": "ScannerSchedule",
+            "type": "AWS::Scheduler::Schedule",
+            "usd_month": 0,
+            "usd_basis": "1 Fargate tasks at rate(5 minutes), $0.0538 per hour with all scheduled tasks running"
+          },
+          {
+            "logical_id": "EgressService",
+            "type": "AWS::ECS::Service",
+            "task_count": 1,
+            "usd_month": 9.01,
+            "usd_basis": "1 Fargate tasks at 0.25 vCPU and 0.5 GiB each, running all month"
+          },
+          {
+            "logical_id": "LaneService",
+            "type": "AWS::ECS::Service",
+            "task_count": 1,
+            "usd_month": 9.01,
+            "usd_basis": "1 Fargate tasks at 0.25 vCPU and 0.5 GiB each, running all month"
+          },
+          {
+            "logical_id": "PreviewService",
+            "type": "AWS::ECS::Service",
+            "task_count": 1,
+            "usd_month": 18.02,
+            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+          }
+        ]
+      }
+    }
+  },
+  "edge": [
+    {
+      "logical_id": "Alb",
+      "public_ipv4_minimum": 2,
+      "usd_month": 23.73,
+      "usd_basis": "the load balancer's hourly charge and at least 2 public IPv4 addresses, plus capacity units for its traffic"
+    }
+  ],
+  "unused_access_analyzer": {
+    "default_enabled": false,
+    "selection": "--parameter CreateUnusedAccessAnalyzer=true",
+    "usd_principal_month": 0.2
+  },
+  "state_retention": {
+    "minimum_days": 1,
+    "default_days": 400,
+    "usd_per_gib_month": 0.023,
+    "reference_costs": [
+      {
+        "days": 30,
+        "storage_usd_per_gib": 0.022684931506849314
+      },
+      {
+        "days": 400,
+        "storage_usd_per_gib": 0.30246575342465754
+      }
+    ],
+    "findings_reader": "Removing Warden's main stack deletes Warden's findings bucket policy and keeps the locked versions. Your account's IAM then controls access. Before removal, have your account administrator designate a reader, authorize version listing and reads only for the required findings, and revoke broader access if needed. After removal, verify that the designated reader can retrieve the required versions and that an undesignated role is denied."
+  },
+  "applier_custody": "The deployment artifacts and the applier's record of applied deployments keep their custody policies. Before removal, confirm that the original deployment custodian remains available for policy changes after the applier role is gone.",
+  "applier_dispositions": {
+    "ApplierJournal": "The applier journal keeps deployment claims and results. Ask the deployment custodian to review the records before retiring the bucket.",
+    "ApplierJournalCustody": "The journal policy keeps deployment records under the original custodian's control. That custodian must review any change to the policy.",
+    "DeploymentArtifacts": "The artifacts bucket keeps deployment templates and code. Have the deployment custodian check which versions are still needed.",
+    "DeploymentArtifactCustody": "The artifacts policy protects the stored templates and code after the applier role is gone. Keep the original deployment custodian available to change the policy."
+  },
+  "trails": [],
+  "org_stackset_rcp_scope": "In the attached accounts and OUs, Wardensec-NoData denies assuming any AWSCloudFormationStackSetExecutionRole unless the caller is the hub's AWSCloudFormationStackSetAdministrationRole. This includes unrelated self-managed StackSets that use this execution-role name. Check their targets and execution roles before rollout.",
+  "template_retention": [
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "FenceDenyPolicy",
+      "type": "AWS::IAM::ManagedPolicy"
+    },
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "PublicZone",
+      "type": "AWS::Route53::HostedZone",
+      "condition": "OwnZone"
+    },
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "SecretsKey",
+      "type": "AWS::KMS::Key",
+      "usd_month": 1,
+      "usd_basis": "a customer managed key a month, plus its requests"
+    },
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "SecretsKeyAlias",
+      "type": "AWS::KMS::Alias"
+    },
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "LedgerKey",
+      "type": "AWS::KMS::Key",
+      "usd_month": 1,
+      "usd_basis": "a customer managed key a month, plus its requests"
+    },
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "LedgerKeyAlias",
+      "type": "AWS::KMS::Alias"
+    },
+    {
+      "template": "wardensec-base.yaml",
+      "logical_id": "UserPool",
+      "type": "AWS::Cognito::UserPool"
+    },
+    {
+      "template": "wardensec-applier.yaml",
+      "logical_id": "DeploymentArtifacts",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-applier.yaml",
+      "logical_id": "DeploymentArtifactCustody",
+      "type": "AWS::S3::BucketPolicy"
+    },
+    {
+      "template": "wardensec-applier.yaml",
+      "logical_id": "ApplierJournal",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-applier.yaml",
+      "logical_id": "ApplierJournalCustody",
+      "type": "AWS::S3::BucketPolicy"
+    },
+    {
+      "template": "wardensec-cluster.yaml",
+      "logical_id": "OidcProvider",
+      "type": "AWS::IAM::OIDCProvider",
+      "condition": "CreateOidcProvider"
+    },
+    {
+      "template": "wardensec-cluster.yaml",
+      "logical_id": "PodIdentityAgent",
+      "type": "AWS::EKS::Addon",
+      "condition": "CreatePodIdentityAgent"
+    },
+    {
+      "template": "wardensec-ecs.yaml",
+      "logical_id": "ConsoleTaskDefinition",
+      "type": "AWS::ECS::TaskDefinition",
+      "condition": "WorkloadOn"
+    },
+    {
+      "template": "wardensec-ecs.yaml",
+      "logical_id": "ScannerTaskDefinition",
+      "type": "AWS::ECS::TaskDefinition",
+      "condition": "WorkloadOn"
+    },
+    {
+      "template": "wardensec-ecs.yaml",
+      "logical_id": "EgressTaskDefinition",
+      "type": "AWS::ECS::TaskDefinition",
+      "condition": "WorkloadOn"
+    },
+    {
+      "template": "wardensec-ecs.yaml",
+      "logical_id": "LaneTaskDefinition",
+      "type": "AWS::ECS::TaskDefinition",
+      "condition": "WorkloadOn"
+    },
+    {
+      "template": "wardensec-ecs.yaml",
+      "logical_id": "PreviewTaskDefinition",
+      "type": "AWS::ECS::TaskDefinition",
+      "condition": "WorkloadOn"
+    },
+    {
+      "template": "wardensec-edge.yaml",
+      "logical_id": "EdgeLogBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-edge.yaml",
+      "logical_id": "WebAclAlbAssociation",
+      "type": "AWS::WAFv2::WebACLAssociation"
+    },
+    {
+      "template": "wardensec-flowlogs.yaml",
+      "logical_id": "ResultsBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "StateBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "AuthorityBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "SpoolBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "FirstNoticeBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "LedgerLogGroup",
+      "type": "AWS::Logs::LogGroup"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "AdvisoriesBucket",
+      "type": "AWS::S3::Bucket",
+      "condition": "HasAdvisories"
+    },
+    {
+      "template": "wardensec-hub.yaml",
+      "logical_id": "SignedCodeBucket",
+      "type": "AWS::S3::Bucket"
+    },
+    {
+      "template": "wardensec-member-fence-admin.yaml",
+      "logical_id": "FenceDenyPolicy",
+      "type": "AWS::IAM::ManagedPolicy",
+      "condition": "MemberAccount"
+    }
+  ]
+}

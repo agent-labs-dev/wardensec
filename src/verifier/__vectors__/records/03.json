@@ -1,0 +1,11 @@
+{
+  "name": "confirm: four words for the act",
+  "record": "confirm",
+  "text": "{\"act_hash\":\"c6c427dfe1247a5405ad7252e28efece85ad3e398e720aa73ef4723f5d4a839a\",\"hub_account\":\"111122223333\",\"instance\":\"prod\",\"kind\":\"defend.confirm\",\"not_after\":\"2026-10-09T12:15:00Z\",\"v\":1,\"words\":[\"raffia\",\"bagpipe\",\"halyard\",\"walleye\"]}",
+  "expect": {
+    "ok": true,
+    "hash": "6faa1ff66a7641986132269e238045a160de73cb858da77342cc0478263a3a11",
+    "seal": ["gatepost", "morel", "yucca", "linnet", "gossamer", "angler"],
+    "authority_challenge_hash": "cd7eb9cdf86521bc390235eec4852c0490ed543d07231d960b4ba57b5e9ba5e6"
+  }
+}

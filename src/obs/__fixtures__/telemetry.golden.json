@@ -1,0 +1,3105 @@
+{
+  "v": 1,
+  "run_id": "01M1ZSM5R0ZXG39NJXJN7Z74WX",
+  "instance_id": "wardensec",
+  "profile": "full",
+  "trigger": "scheduled",
+  "release": "wardensec-1.4.0",
+  "image_digest": "sha256:abababababababababababababababababababababababababababababababab",
+  "git_sha": "0123456789abcdef0123456789abcdef01234567",
+  "rulepack_version": "2026.10.1",
+  "trace_id": "00000000000000000000000000000008",
+  "scheduled_for": "2026-10-01T02:59:00.000Z",
+  "started": "2026-09-08T06:00:00.000Z",
+  "sealed_at": "2026-09-08T06:02:01.400Z",
+  "aws_now_skew_ms": -12,
+  "boot_delay_ms": 2000,
+  "log_level_override": false,
+  "stdout_foreign_lines": 0,
+  "steps": [
+    {
+      "step": "boot",
+      "span_id": "b659315e317fa0b3",
+      "start_ms": 0,
+      "duration_ms": 0,
+      "wall_ms": 2000,
+      "outcome": "ok",
+      "heap_peak_mb": 102,
+      "rss_peak_mb": 304
+    },
+    {
+      "step": "selfcheck",
+      "span_id": "c62123b49b88800f",
+      "start_ms": 0,
+      "duration_ms": 0,
+      "wall_ms": 20000,
+      "outcome": "ok",
+      "heap_peak_mb": 103,
+      "rss_peak_mb": 306
+    },
+    {
+      "step": "scope",
+      "span_id": "3da9806de7edb7ca",
+      "start_ms": 0,
+      "duration_ms": 0,
+      "wall_ms": 120000,
+      "outcome": "ok",
+      "heap_peak_mb": 104,
+      "rss_peak_mb": 308
+    },
+    {
+      "step": "collect_aws",
+      "span_id": "370c613d91820559",
+      "start_ms": 0,
+      "duration_ms": 121400,
+      "wall_ms": 900000,
+      "outcome": "ok",
+      "heap_peak_mb": 105,
+      "rss_peak_mb": 310
+    },
+    {
+      "step": "collect_k8s",
+      "span_id": "63bc0902542fbad3",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 45000,
+      "outcome": "ok",
+      "heap_peak_mb": 106,
+      "rss_peak_mb": 312
+    },
+    {
+      "step": "vulns",
+      "span_id": "074b47c658294dbf",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 150000,
+      "outcome": "ok",
+      "heap_peak_mb": 107,
+      "rss_peak_mb": 314
+    },
+    {
+      "step": "normalise",
+      "span_id": "57bedf9b31d15ddf",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 15000,
+      "outcome": "ok",
+      "ops": [
+        {
+          "budget": "nameform_ops",
+          "used": 0,
+          "limit": 2000000
+        }
+      ],
+      "heap_peak_mb": 108,
+      "rss_peak_mb": 316
+    },
+    {
+      "step": "diff",
+      "span_id": "073d5f1567244848",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 5000,
+      "outcome": "ok",
+      "heap_peak_mb": 109,
+      "rss_peak_mb": 318
+    },
+    {
+      "step": "graph",
+      "span_id": "289dc841e1d191c8",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 30000,
+      "outcome": "ok",
+      "ops": [
+        {
+          "budget": "graph_ops",
+          "used": 11524,
+          "limit": 50000000
+        },
+        {
+          "budget": "glob_ops",
+          "used": 4702,
+          "limit": 20000000
+        }
+      ],
+      "heap_peak_mb": 110,
+      "rss_peak_mb": 320
+    },
+    {
+      "step": "rules",
+      "span_id": "fc2f628ba6eebe59",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 20000,
+      "outcome": "ok",
+      "heap_peak_mb": 111,
+      "rss_peak_mb": 322
+    },
+    {
+      "step": "investigate",
+      "span_id": "1ba30d8366b4f436",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 180000,
+      "outcome": "ok",
+      "ops": [
+        {
+          "budget": "phase_a_rows",
+          "used": 7075,
+          "limit": 4000000
+        }
+      ],
+      "heap_peak_mb": 112,
+      "rss_peak_mb": 324
+    },
+    {
+      "step": "late_meta",
+      "span_id": "edf41e58c1360176",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 5000,
+      "outcome": "ok",
+      "heap_peak_mb": 113,
+      "rss_peak_mb": 326
+    },
+    {
+      "step": "learn",
+      "span_id": "d5acb6d58c590282",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 30000,
+      "outcome": "ok",
+      "heap_peak_mb": 114,
+      "rss_peak_mb": 328
+    },
+    {
+      "step": "cases",
+      "span_id": "5df586e9cf0de8ec",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 30000,
+      "outcome": "ok",
+      "heap_peak_mb": 115,
+      "rss_peak_mb": 330
+    },
+    {
+      "step": "render",
+      "span_id": "28200f2de6be17c7",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 20000,
+      "outcome": "ok",
+      "heap_peak_mb": 116,
+      "rss_peak_mb": 332
+    },
+    {
+      "step": "persist_post",
+      "span_id": "1905d827a35cdec8",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 68000,
+      "outcome": "ok",
+      "heap_peak_mb": 117,
+      "rss_peak_mb": 334
+    },
+    {
+      "step": "agents",
+      "span_id": "7470dd6aeca53663",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": 405000,
+      "outcome": "ok",
+      "heap_peak_mb": 118,
+      "rss_peak_mb": 336
+    },
+    {
+      "step": "exit",
+      "span_id": "ddf9939ddea3de45",
+      "start_ms": 121400,
+      "duration_ms": 0,
+      "wall_ms": null,
+      "outcome": "ok",
+      "heap_peak_mb": 119,
+      "rss_peak_mb": 338
+    }
+  ],
+  "memory": {
+    "heap_limit_mb": 1536,
+    "container_limit_mb": 2560,
+    "heap_peak_mb": 120,
+    "rss_peak_mb": 340
+  },
+  "collect": {
+    "cells_expected": 415,
+    "status": {
+      "OK": 415,
+      "PARTIAL": 0,
+      "FAILED": 0,
+      "SKIPPED": 0,
+      "SUSPECT_ZERO": 0,
+      "MISSING": 0,
+      "DENIED": 0,
+      "CAPPED": 0,
+      "STARVED": 0,
+      "EXCLUDED": 0
+    },
+    "api_calls": 4266,
+    "bytes": 673477,
+    "pages": 4260,
+    "items": 507,
+    "pages_skipped": 0,
+    "inflight_at_wall": 0,
+    "unvisited": 0,
+    "buckets": [
+      {
+        "service": "cloudtrail",
+        "waited_ms": 0,
+        "throttles": 0,
+        "min_rate_hits": 0
+      },
+      {
+        "service": "cloudtrail:lookup",
+        "waited_ms": 95000,
+        "throttles": 0,
+        "min_rate_hits": 0
+      },
+      {
+        "service": "default",
+        "waited_ms": 20400,
+        "throttles": 0,
+        "min_rate_hits": 0
+      },
+      {
+        "service": "iam",
+        "waited_ms": 0,
+        "throttles": 0,
+        "min_rate_hits": 0
+      }
+    ],
+    "by_collector": {
+      "iam": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 1400,
+        "duration_ms_max": 1400,
+        "api_calls": 12,
+        "bytes": 4750,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "orgs": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 1600,
+        "duration_ms_max": 1600,
+        "api_calls": 13,
+        "bytes": 4345,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "cloudtrail-posture": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 3400,
+        "duration_ms_max": 600,
+        "api_calls": 51,
+        "bytes": 14110,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "cloudtrail-events": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 1431000,
+        "duration_ms_max": 95000,
+        "api_calls": 2896,
+        "bytes": 541076,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "kms": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 1400,
+        "duration_ms_max": 1400,
+        "api_calls": 44,
+        "bytes": 4802,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "s3": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 4500,
+        "duration_ms_max": 4500,
+        "api_calls": 11,
+        "bytes": 2487,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "ec2": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 31600,
+        "duration_ms_max": 2400,
+        "api_calls": 241,
+        "bytes": 13090,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "rds": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 8200,
+        "duration_ms_max": 1200,
+        "api_calls": 107,
+        "bytes": 15065,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "eks": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 2000,
+        "duration_ms_max": 1600,
+        "api_calls": 29,
+        "bytes": 5032,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "guardduty": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 28200,
+        "duration_ms_max": 2400,
+        "api_calls": 225,
+        "bytes": 31973,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "k8s": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 24,
+        "bytes": 17499,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "selfcheck": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 3,
+        "bytes": 1462,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "elb": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 34,
+        "bytes": 374,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "apigateway": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 18000,
+        "duration_ms_max": 6000,
+        "api_calls": 68,
+        "bytes": 442,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "lambda": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 272,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "ecr": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 272,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "secretsmanager": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 272,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "ssm": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "sns": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 272,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "sqs": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 272,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "cognito": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 255,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "accessanalyzer": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 1581,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "config": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 51,
+        "bytes": 1712,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "securityhub": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "wafv2": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "route53": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "cloudfront": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "events": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "logs": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "eks-audit": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 6000,
+        "duration_ms_max": 6000,
+        "api_calls": 14,
+        "bytes": 2706,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "flowlogs": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "trail-stream": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "backup": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 272,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "inspector2": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "beanstalk": {
+        "cells": 0,
+        "by_status": {
+          "OK": 0,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 0,
+        "bytes": 0,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "dataservices": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 170,
+        "bytes": 6494,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "ai-surface": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 442,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "cicd-identity": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 34,
+        "bytes": 714,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "cloudhsm": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 255,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "identity-center": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 2600,
+        "duration_ms_max": 1600,
+        "api_calls": 51,
+        "bytes": 850,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "ssm-parameters": {
+        "cells": 17,
+        "by_status": {
+          "OK": 17,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 17,
+        "bytes": 289,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      },
+      "account-contacts": {
+        "cells": 1,
+        "by_status": {
+          "OK": 1,
+          "PARTIAL": 0,
+          "FAILED": 0,
+          "SKIPPED": 0,
+          "SUSPECT_ZERO": 0,
+          "MISSING": 0,
+          "DENIED": 0,
+          "CAPPED": 0,
+          "STARVED": 0,
+          "EXCLUDED": 0
+        },
+        "duration_ms_sum": 0,
+        "duration_ms_max": 0,
+        "api_calls": 1,
+        "bytes": 40,
+        "errors": {
+          "throttle": 0,
+          "access_denied": 0,
+          "not_found": 0,
+          "timeout": 0,
+          "server": 0,
+          "client": 0,
+          "other": 0
+        },
+        "throttles": 0
+      }
+    },
+    "by_scope": [
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-2",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-3",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-south-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-2",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "ca-central-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-central-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-north-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-2",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-3",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "global",
+        "cluster": null,
+        "status_by_collector": [
+          0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0
+        ],
+        "expected": 3,
+        "ok": 3,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "sa-east-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 26,
+        "ok": 26,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-2",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-1",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "cluster": null,
+        "status_by_collector": [
+          -1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          0, -1, -1, 0, 0, 0, 0, 0, 0, -1
+        ],
+        "expected": 24,
+        "ok": 24,
+        "worst": "OK",
+        "error_class": null
+      },
+      {
+        "account": "123456789012",
+        "region": null,
+        "cluster": "reference-cluster",
+        "status_by_collector": [
+          -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+          -1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+        ],
+        "expected": 2,
+        "ok": 2,
+        "worst": "OK",
+        "error_class": null
+      }
+    ],
+    "by_scope_elided": 0,
+    "slowest": [
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 95000,
+        "status": "OK",
+        "api_calls": 192
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-2",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-3",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-south-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-2",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "ca-central-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-central-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-north-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-2",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-3",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "sa-east-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-2",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-1",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "cluster": null,
+        "collector": "cloudtrail-events",
+        "start_ms": 26400,
+        "duration_ms": 83500,
+        "status": "OK",
+        "api_calls": 169
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-2",
+        "cluster": null,
+        "collector": "apigateway",
+        "start_ms": 20400,
+        "duration_ms": 6000,
+        "status": "OK",
+        "api_calls": 4
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-1",
+        "cluster": null,
+        "collector": "apigateway",
+        "start_ms": 20400,
+        "duration_ms": 6000,
+        "status": "OK",
+        "api_calls": 4
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "cluster": null,
+        "collector": "apigateway",
+        "start_ms": 20400,
+        "duration_ms": 6000,
+        "status": "OK",
+        "api_calls": 4
+      },
+      {
+        "account": "123456789012",
+        "region": null,
+        "cluster": "reference-cluster",
+        "collector": "eks-audit",
+        "start_ms": 20400,
+        "duration_ms": 6000,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "cluster": null,
+        "collector": "s3",
+        "start_ms": 26400,
+        "duration_ms": 4500,
+        "status": "OK",
+        "api_calls": 11
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 7000,
+        "duration_ms": 2400,
+        "status": "OK",
+        "api_calls": 17
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 17000,
+        "duration_ms": 2400,
+        "status": "OK",
+        "api_calls": 17
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-2",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 7000,
+        "duration_ms": 2000,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 8400,
+        "duration_ms": 2000,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 1600,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-2",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 1600,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-3",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 1600,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-south-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 3000,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 3400,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-2",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 3400,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "ca-central-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 3400,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-central-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 4800,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-north-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 5200,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 5200,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-2",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 5200,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "eu-west-3",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 6600,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "sa-east-1",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 7000,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "cluster": null,
+        "collector": "ec2",
+        "start_ms": 9000,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 14
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-2",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 17000,
+        "duration_ms": 1800,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "global",
+        "cluster": null,
+        "collector": "orgs",
+        "start_ms": 0,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "us-east-1",
+        "cluster": null,
+        "collector": "eks",
+        "start_ms": 12200,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-1",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 12200,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-2",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 12200,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-northeast-3",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 12200,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-south-1",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 13800,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-1",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 13800,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ap-southeast-2",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 13800,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      },
+      {
+        "account": "123456789012",
+        "region": "ca-central-1",
+        "cluster": null,
+        "collector": "guardduty",
+        "start_ms": 13800,
+        "duration_ms": 1600,
+        "status": "OK",
+        "api_calls": 13
+      }
+    ],
+    "slowest_elided": 364,
+    "families": [],
+    "event_source": "trail_stream",
+    "trail": {
+      "delivery_lag_s_max": 300,
+      "window_shortfall_s": null,
+      "stream_lag_s": 40
+    },
+    "unwatched": {
+      "accounts": 0,
+      "regions": 0,
+      "clusters": 0,
+      "new_since_prev": 0
+    }
+  },
+  "intel": {
+    "model_state": "off",
+    "tripped_until": null,
+    "calls": [],
+    "run_usd_micros": 0,
+    "day_usd_micros": 0,
+    "day_cap_micros": 0,
+    "run_cap_micros": 0,
+    "gates": {},
+    "fq_refusals": {},
+    "claims": [],
+    "canary": {
+      "planted": {
+        "projector": 0,
+        "lane": 0,
+        "prompt_leak": 0,
+        "decoy": 0
+      },
+      "hits": []
+    },
+    "phase_a": {
+      "cases": 0,
+      "skipped": 0,
+      "row_visits": 0,
+      "wall_ms": 0
+    },
+    "phase_b": {
+      "calls": 0,
+      "row_visits": 0,
+      "wall_ms": 0
+    },
+    "graph": null
+  },
+  "estate": {
+    "open": {
+      "info": 0,
+      "low": 0,
+      "medium": 0,
+      "high": 0,
+      "critical": 0
+    },
+    "opened": {
+      "info": 0,
+      "low": 0,
+      "medium": 0,
+      "high": 0,
+      "critical": 0
+    },
+    "resolved": {
+      "info": 0,
+      "low": 0,
+      "medium": 0,
+      "high": 0,
+      "critical": 0
+    },
+    "ttd": {
+      "info": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "low": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "medium": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "high": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "critical": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      }
+    },
+    "ttr": {
+      "info": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "low": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "medium": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "high": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      },
+      "critical": {
+        "b": "ttx_s",
+        "c": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "sum": 0,
+        "n": 0
+      }
+    },
+    "exposure_open": {
+      "internet": 0,
+      "anyone": 0,
+      "external_principal": 0
+    },
+    "techniques": {}
+  },
+  "integrity": {
+    "rc": {
+      "verified": true,
+      "prev16": "0000000000000000",
+      "length": 1
+    },
+    "authority": null,
+    "defend": null,
+    "witness": null
+  },
+  "self_codes": [],
+  "self_codes_elided": 0,
+  "alarms": [],
+  "alarms_read_at": null,
+  "license": {
+    "state": "valid",
+    "days_left": 200,
+    "kid": "wd1-6540bc2b7d5f5437",
+    "bound": true
+  },
+  "delivery_prev": null,
+  "exports_prev": [],
+  "obs_prev": {
+    "scrapes_24h": null,
+    "otlp_failures_24h": null,
+    "endpoint_ready": null,
+    "netpol_probe": "unread"
+  },
+  "footprint": {
+    "objects_written": 12,
+    "bytes_written": 40000,
+    "ledger_bytes": 900,
+    "api_calls": 30
+  },
+  "died": [],
+  "died_elided": 0,
+  "spans": [],
+  "spans_elided": 0,
+  "slo": {
+    "computed_at": "2026-10-01T03:00:00.000Z",
+    "levels": [
+      {
+        "slo": "completeness",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "completeness",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "cadence",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "cadence",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "freshness",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "freshness",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "coverage",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "coverage",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "duration",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "duration",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "witness",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "witness",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "delivery",
+        "window": "7d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      },
+      {
+        "slo": "delivery",
+        "window": "30d",
+        "ratio_permille": 1000,
+        "target_permille": 970,
+        "met": true,
+        "budget_left": 1,
+        "bad_events": 0,
+        "source": "witness"
+      }
+    ]
+  },
+  "health": {
+    "scope": "full",
+    "verdict": "healthy",
+    "driver": "none",
+    "as_of": "2026-10-01T03:00:00.000Z",
+    "headline": "healthy",
+    "slots": {
+      "full_ago_s": 300,
+      "log_ago_s": 120,
+      "witness_ago_s": 60,
+      "ok": 900,
+      "wanted": 900
+    },
+    "checks": [
+      {
+        "id": "cadence.full",
+        "status": "pass",
+        "since": "2026-10-01T03:00:00.000Z",
+        "value": 0,
+        "target": null,
+        "runbook": "R-01"
+      },
+      {
+        "id": "cadence.log",
+        "status": "pass",
+        "since": null,
+        "value": 1,
+        "target": null,
+        "runbook": "R-02"
+      },
+      {
+        "id": "cadence.orders",
+        "status": "pass",
+        "since": "2026-10-01T02:59:58.000Z",
+        "value": 2,
+        "target": null,
+        "runbook": "R-03"
+      },
+      {
+        "id": "run.state",
+        "status": "pass",
+        "since": null,
+        "value": 3,
+        "target": null,
+        "runbook": "R-04"
+      },
+      {
+        "id": "run.died",
+        "status": "pass",
+        "since": "2026-10-01T02:59:56.000Z",
+        "value": 4,
+        "target": null,
+        "runbook": "R-05"
+      },
+      {
+        "id": "coverage.reads",
+        "status": "pass",
+        "since": null,
+        "value": 5,
+        "target": null,
+        "runbook": "R-06"
+      },
+      {
+        "id": "coverage.places",
+        "status": "pass",
+        "since": "2026-10-01T02:59:54.000Z",
+        "value": 6,
+        "target": null,
+        "runbook": "R-07"
+      },
+      {
+        "id": "coverage.families",
+        "status": "pass",
+        "since": null,
+        "value": 7,
+        "target": null,
+        "runbook": "R-08"
+      },
+      {
+        "id": "freshness.trail",
+        "status": "pass",
+        "since": "2026-10-01T02:59:52.000Z",
+        "value": 8,
+        "target": null,
+        "runbook": "R-09"
+      },
+      {
+        "id": "steps.budget",
+        "status": "pass",
+        "since": null,
+        "value": 9,
+        "target": null,
+        "runbook": "R-10"
+      },
+      {
+        "id": "memory",
+        "status": "pass",
+        "since": "2026-10-01T02:59:50.000Z",
+        "value": 10,
+        "target": null,
+        "runbook": "R-11"
+      },
+      {
+        "id": "chain.run",
+        "status": "pass",
+        "since": null,
+        "value": 11,
+        "target": null,
+        "runbook": "R-12"
+      },
+      {
+        "id": "chain.authority",
+        "status": "pass",
+        "since": "2026-10-01T02:59:48.000Z",
+        "value": 12,
+        "target": null,
+        "runbook": "R-13"
+      },
+      {
+        "id": "chain.defend",
+        "status": "pass",
+        "since": null,
+        "value": 13,
+        "target": null,
+        "runbook": "R-14"
+      },
+      {
+        "id": "defend.sweep",
+        "status": "pass",
+        "since": "2026-10-01T02:59:46.000Z",
+        "value": 14,
+        "target": null,
+        "runbook": "R-15"
+      },
+      {
+        "id": "witness.fresh",
+        "status": "pass",
+        "since": null,
+        "value": 15,
+        "target": null,
+        "runbook": "R-16"
+      },
+      {
+        "id": "witness.checks",
+        "status": "pass",
+        "since": "2026-10-01T02:59:44.000Z",
+        "value": 16,
+        "target": null,
+        "runbook": "R-17"
+      },
+      {
+        "id": "self.critical",
+        "status": "pass",
+        "since": null,
+        "value": 17,
+        "target": null,
+        "runbook": "R-18"
+      },
+      {
+        "id": "assurance.drift",
+        "status": "pass",
+        "since": "2026-10-01T02:59:42.000Z",
+        "value": 18,
+        "target": null,
+        "runbook": "R-19"
+      },
+      {
+        "id": "model.canary",
+        "status": "pass",
+        "since": null,
+        "value": 19,
+        "target": null,
+        "runbook": "R-20"
+      },
+      {
+        "id": "model.spend",
+        "status": "pass",
+        "since": "2026-10-01T02:59:40.000Z",
+        "value": 20,
+        "target": null,
+        "runbook": "R-21"
+      },
+      {
+        "id": "license",
+        "status": "pass",
+        "since": null,
+        "value": 21,
+        "target": null,
+        "runbook": "R-22"
+      },
+      {
+        "id": "delivery.notify",
+        "status": "pass",
+        "since": "2026-10-01T02:59:38.000Z",
+        "value": 22,
+        "target": null,
+        "runbook": "R-23"
+      },
+      {
+        "id": "export.lag",
+        "status": "pass",
+        "since": null,
+        "value": 23,
+        "target": null,
+        "runbook": "R-24"
+      },
+      {
+        "id": "alarms.pager",
+        "status": "pass",
+        "since": "2026-10-01T02:59:36.000Z",
+        "value": 24,
+        "target": null,
+        "runbook": "R-25"
+      },
+      {
+        "id": "obs.telemetry",
+        "status": "pass",
+        "since": null,
+        "value": 25,
+        "target": null,
+        "runbook": "R-26"
+      },
+      {
+        "id": "obs.rollup",
+        "status": "pass",
+        "since": "2026-10-01T02:59:34.000Z",
+        "value": 26,
+        "target": null,
+        "runbook": "R-27"
+      },
+      {
+        "id": "obs.scrape",
+        "status": "pass",
+        "since": null,
+        "value": 27,
+        "target": null,
+        "runbook": "R-01"
+      },
+      {
+        "id": "obs.filters",
+        "status": "pass",
+        "since": "2026-10-01T02:59:32.000Z",
+        "value": 28,
+        "target": null,
+        "runbook": "R-02"
+      },
+      {
+        "id": "obs.projection",
+        "status": "pass",
+        "since": null,
+        "value": 29,
+        "target": null,
+        "runbook": "R-03"
+      },
+      {
+        "id": "log.override",
+        "status": "pass",
+        "since": "2026-10-01T02:59:30.000Z",
+        "value": 30,
+        "target": null,
+        "runbook": "R-04"
+      }
+    ]
+  },
+  "health_integrity": {
+    "scope": "integrity",
+    "verdict": "healthy",
+    "driver": "none",
+    "as_of": "2026-10-01T03:00:00.000Z",
+    "headline": "healthy",
+    "slots": {
+      "full_ago_s": 300,
+      "log_ago_s": 120,
+      "witness_ago_s": 60,
+      "ok": 900,
+      "wanted": 900
+    },
+    "checks": [
+      {
+        "id": "cadence.full",
+        "status": "pass",
+        "since": "2026-10-01T03:00:00.000Z",
+        "value": 0,
+        "target": null,
+        "runbook": "R-01"
+      },
+      {
+        "id": "cadence.log",
+        "status": "pass",
+        "since": null,
+        "value": 1,
+        "target": null,
+        "runbook": "R-02"
+      },
+      {
+        "id": "cadence.orders",
+        "status": "pass",
+        "since": "2026-10-01T02:59:58.000Z",
+        "value": 2,
+        "target": null,
+        "runbook": "R-03"
+      },
+      {
+        "id": "run.state",
+        "status": "pass",
+        "since": null,
+        "value": 3,
+        "target": null,
+        "runbook": "R-04"
+      },
+      {
+        "id": "run.died",
+        "status": "pass",
+        "since": "2026-10-01T02:59:56.000Z",
+        "value": 4,
+        "target": null,
+        "runbook": "R-05"
+      },
+      {
+        "id": "coverage.reads",
+        "status": "pass",
+        "since": null,
+        "value": 5,
+        "target": null,
+        "runbook": "R-06"
+      },
+      {
+        "id": "coverage.places",
+        "status": "pass",
+        "since": "2026-10-01T02:59:54.000Z",
+        "value": 6,
+        "target": null,
+        "runbook": "R-07"
+      },
+      {
+        "id": "coverage.families",
+        "status": "pass",
+        "since": null,
+        "value": 7,
+        "target": null,
+        "runbook": "R-08"
+      },
+      {
+        "id": "freshness.trail",
+        "status": "pass",
+        "since": "2026-10-01T02:59:52.000Z",
+        "value": 8,
+        "target": null,
+        "runbook": "R-09"
+      },
+      {
+        "id": "steps.budget",
+        "status": "pass",
+        "since": null,
+        "value": 9,
+        "target": null,
+        "runbook": "R-10"
+      },
+      {
+        "id": "memory",
+        "status": "pass",
+        "since": "2026-10-01T02:59:50.000Z",
+        "value": 10,
+        "target": null,
+        "runbook": "R-11"
+      },
+      {
+        "id": "chain.run",
+        "status": "pass",
+        "since": null,
+        "value": 11,
+        "target": null,
+        "runbook": "R-12"
+      },
+      {
+        "id": "chain.authority",
+        "status": "pass",
+        "since": "2026-10-01T02:59:48.000Z",
+        "value": 12,
+        "target": null,
+        "runbook": "R-13"
+      },
+      {
+        "id": "chain.defend",
+        "status": "pass",
+        "since": null,
+        "value": 13,
+        "target": null,
+        "runbook": "R-14"
+      },
+      {
+        "id": "defend.sweep",
+        "status": "pass",
+        "since": "2026-10-01T02:59:46.000Z",
+        "value": 14,
+        "target": null,
+        "runbook": "R-15"
+      },
+      {
+        "id": "witness.fresh",
+        "status": "pass",
+        "since": null,
+        "value": 15,
+        "target": null,
+        "runbook": "R-16"
+      },
+      {
+        "id": "witness.checks",
+        "status": "pass",
+        "since": "2026-10-01T02:59:44.000Z",
+        "value": 16,
+        "target": null,
+        "runbook": "R-17"
+      },
+      {
+        "id": "self.critical",
+        "status": "pass",
+        "since": null,
+        "value": 17,
+        "target": null,
+        "runbook": "R-18"
+      },
+      {
+        "id": "assurance.drift",
+        "status": "pass",
+        "since": "2026-10-01T02:59:42.000Z",
+        "value": 18,
+        "target": null,
+        "runbook": "R-19"
+      },
+      {
+        "id": "model.canary",
+        "status": "pass",
+        "since": null,
+        "value": 19,
+        "target": null,
+        "runbook": "R-20"
+      },
+      {
+        "id": "model.spend",
+        "status": "pass",
+        "since": "2026-10-01T02:59:40.000Z",
+        "value": 20,
+        "target": null,
+        "runbook": "R-21"
+      },
+      {
+        "id": "license",
+        "status": "pass",
+        "since": null,
+        "value": 21,
+        "target": null,
+        "runbook": "R-22"
+      },
+      {
+        "id": "delivery.notify",
+        "status": "pass",
+        "since": "2026-10-01T02:59:38.000Z",
+        "value": 22,
+        "target": null,
+        "runbook": "R-23"
+      },
+      {
+        "id": "export.lag",
+        "status": "pass",
+        "since": null,
+        "value": 23,
+        "target": null,
+        "runbook": "R-24"
+      },
+      {
+        "id": "alarms.pager",
+        "status": "pass",
+        "since": "2026-10-01T02:59:36.000Z",
+        "value": 24,
+        "target": null,
+        "runbook": "R-25"
+      },
+      {
+        "id": "obs.telemetry",
+        "status": "pass",
+        "since": null,
+        "value": 25,
+        "target": null,
+        "runbook": "R-26"
+      },
+      {
+        "id": "obs.rollup",
+        "status": "pass",
+        "since": "2026-10-01T02:59:34.000Z",
+        "value": 26,
+        "target": null,
+        "runbook": "R-27"
+      },
+      {
+        "id": "obs.scrape",
+        "status": "pass",
+        "since": null,
+        "value": 27,
+        "target": null,
+        "runbook": "R-01"
+      },
+      {
+        "id": "obs.filters",
+        "status": "pass",
+        "since": "2026-10-01T02:59:32.000Z",
+        "value": 28,
+        "target": null,
+        "runbook": "R-02"
+      },
+      {
+        "id": "obs.projection",
+        "status": "pass",
+        "since": null,
+        "value": 29,
+        "target": null,
+        "runbook": "R-03"
+      },
+      {
+        "id": "log.override",
+        "status": "pass",
+        "since": "2026-10-01T02:59:30.000Z",
+        "value": 30,
+        "target": null,
+        "runbook": "R-04"
+      }
+    ]
+  },
+  "labels_refused": 0
+}

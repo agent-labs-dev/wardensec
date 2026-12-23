@@ -1,0 +1,429 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "HoldPolicies",
+      "Effect": "Deny",
+      "Action": ["iam:DetachRolePolicy", "iam:DetachUserPolicy"],
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": {
+          "iam:PolicyARN": "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Defend-FenceWriter",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/AWSCloudFormationStackSetExecutionRole"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldAdd",
+      "Effect": "Deny",
+      "Action": ["iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:AttachGroupPolicy"],
+      "NotResource": "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+      "Condition": {
+        "ArnLike": {
+          "iam:PolicyARN": "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Defend-FenceWriter"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldDCi",
+      "Effect": "Deny",
+      "Action": ["iam:DetachRolePolicy", "iam:DetachUserPolicy"],
+      "Resource": "*",
+      "Condition": {
+        "StringEqualsIgnoreCase": {
+          "iam:PolicyARN": [
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-DenyAll",
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-DenyAllBoundary",
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-Perimeter",
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-Fence-<INSTALL_ID>"
+          ]
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Defend-FenceWriter",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/AWSCloudFormationStackSetExecutionRole"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldACi",
+      "Effect": "Deny",
+      "Action": ["iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:AttachGroupPolicy"],
+      "NotResource": "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+      "Condition": {
+        "StringEqualsIgnoreCase": {
+          "iam:PolicyARN": [
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-DenyAll",
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-DenyAllBoundary",
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-Perimeter",
+            "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-Fence-<INSTALL_ID>"
+          ]
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Defend-FenceWriter"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "Pin",
+      "Effect": "Deny",
+      "Action": ["iam:Attach*Policy", "iam:Detach*Policy"],
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": { "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Defend-FenceWriter" },
+        "ArnNotEquals": {
+          "iam:PolicyARN": "arn:<P>:iam::${aws:PrincipalAccount}:policy/wardensec/Wardensec-Defend-Fence-${aws:PrincipalTag/wardensec:install}"
+        }
+      }
+    },
+    {
+      "Sid": "Grp",
+      "Effect": "Deny",
+      "Action": ["iam:AttachGroupPolicy", "iam:DetachGroupPolicy"],
+      "Resource": "*",
+      "Condition": { "ArnLike": { "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Defend-FenceWriter" } }
+    },
+    {
+      "Sid": "HoldId",
+      "Effect": "Deny",
+      "Action": ["iam:*PermissionsBoundary", "iam:TagRole", "iam:UntagRole", "iam:TagUser", "iam:UntagUser"],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec-held": "false"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldKey",
+      "Effect": "Deny",
+      "Action": ["iam:UpdateAccessKey", "iam:CreateAccessKey", "iam:TagUser", "iam:UntagUser"],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec-key-held": "false"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldVm",
+      "Effect": "Deny",
+      "Action": ["ec2:Modify*", "ec2:Attach*", "ec2:Detach*", "ec2:Associate*", "ec2:Terminate*", "ec2:Stop*"],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec:isolated": "false"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldSg",
+      "Effect": "Deny",
+      "Action": ["ec2:Authorize*", "ec2:Revoke*", "ec2:ModifySecurityGroupRules", "ec2:DeleteSecurityGroup"],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec:isolation": "false"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldEks",
+      "Effect": "Deny",
+      "Action": ["eks:UpdateAccessEntry", "eks:*AccessPolicy", "eks:DeleteAccessEntry", "eks:UntagResource"],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec:suspended": "false"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldTag",
+      "Effect": "Deny",
+      "Action": ["ec2:CreateTags", "ec2:DeleteTags", "iam:Tag*", "iam:Untag*"],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringLike": {
+          "aws:TagKeys": ["wardensec-*", "wardensec:isolat*", "wardensec:suspended"]
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "HoldEksTag",
+      "Effect": "Deny",
+      "Action": ["eks:TagResource", "eks:UntagResource", "eks:CreateAccessEntry"],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEqualsIgnoreCase": {
+          "aws:TagKeys": ["wardensec:suspended"]
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act",
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+          ]
+        },
+        "StringNotLike": {
+          "aws:userid": ["<BREAKGLASS_USERIDS>"]
+        }
+      }
+    },
+    {
+      "Sid": "Fence",
+      "Effect": "Deny",
+      "NotAction": ["lambda:Get*", "lambda:List*", "lambda:Invoke*"],
+      "Resource": "arn:<P>:lambda:*:*:function:wardensec-fence-writer*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/stacksets-exec-*",
+            "arn:<P>:iam::*:role/AWSCloudFormationStackSetExecutionRole",
+            "arn:<P>:iam::*:role/Wardensec-MemberExec"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "Invoke",
+      "Effect": "Deny",
+      "Action": "lambda:Invoke*",
+      "Resource": "arn:<P>:lambda:*:*:function:wardensec-fence-writer*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Defend-Act"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendRoles",
+      "Effect": "Deny",
+      "NotAction": ["iam:Get*", "iam:List*", "iam:Generate*", "iam:Simulate*", "sts:*"],
+      "Resource": [
+        "arn:<P>:iam::*:role/*Wardensec-*Defend-*",
+        "arn:<P>:iam::*:user/*Wardensec-*Defend-*",
+        "arn:<P>:iam::*:group/*Wardensec-*Defend-*",
+        "arn:<P>:iam::*:policy/*Wardensec-Boundary-Defend-*",
+        "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-DenyAll*",
+        "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-Perimeter",
+        "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-Actions-*",
+        "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-Guard-*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/stacksets-exec-*",
+            "arn:<P>:iam::*:role/AWSCloudFormationStackSetExecutionRole",
+            "arn:<P>:iam::*:role/Wardensec-MemberExec"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "Adm",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:DeletePolicy",
+        "cloudformation:*"
+      ],
+      "Resource": [
+        "arn:<P>:iam::*:policy/wardensec/Wardensec-Defend-Fence-*",
+        "arn:<P>:cloudformation:*:*:stack/wardensec-member-fence-admin-*/*"
+      ],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-*",
+            "arn:<P>:iam::*:role/wardensec-*",
+            "arn:<P>:iam::*:role/wardensec/IAM",
+            "arn:<P>:iam::*:role/stacksets-exec-*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "Squat",
+      "Effect": "Deny",
+      "Action": ["iam:CreateRole", "iam:TagRole", "iam:CreateUser"],
+      "Resource": ["arn:<P>:iam::*:role/wardensec-*", "arn:<P>:iam::*:user/wardensec-*"],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/stacksets-exec-*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "Exec",
+      "Effect": "Deny",
+      "NotAction": ["iam:Get*", "iam:List*", "iam:Generate*", "iam:Simulate*", "sts:*"],
+      "Resource": "arn:<P>:iam::*:role/stacksets-exec-*"
+    },
+    {
+      "Sid": "Nodes",
+      "Effect": "Deny",
+      "Action": "autoscaling:AttachInstances",
+      "Resource": ["arn:<P>:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/<WARDEN_NODE_GROUPS>"],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "New",
+      "Effect": "Deny",
+      "Action": "eks:CreateAccessEntry",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "eks:username": "wardensec-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "Edit",
+      "Effect": "Deny",
+      "Action": "eks:UpdateAccessEntry",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "eks:username": "wardensec-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::*:role/Wardensec-Defend-Act"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "Act",
+      "Effect": "Deny",
+      "Action": "eks:UpdateAccessEntry",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "eks:username": "wardensec-*"
+        },
+        "StringNotLike": {
+          "eks:username": "wardensec-suspended:*"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Defend-Act"
+        }
+      }
+    },
+    {
+      "Sid": "KGrp",
+      "Effect": "Deny",
+      "Action": ["eks:CreateAccessEntry", "eks:UpdateAccessEntry"],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringLike": {
+          "eks:kubernetesGroups": "wardensec-*"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::*:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    }
+  ]
+}

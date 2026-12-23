@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "name": "X25519MLKEM768",
+      "algorithm": "ML-KEM",
+      "parameter": "768",
+      "construction": "hybrid",
+      "classicalComponent": "X25519",
+      "comment": "TLS Supported Groups registry entry 4588."
+    },
+    {
+      "name": "SecP256r1MLKEM768",
+      "algorithm": "ML-KEM",
+      "parameter": "768",
+      "construction": "hybrid",
+      "classicalComponent": "P-256",
+      "comment": "TLS Supported Groups registry entry 4587."
+    },
+    {
+      "name": "SecP384r1MLKEM1024",
+      "algorithm": "ML-KEM",
+      "parameter": "1024",
+      "construction": "hybrid",
+      "classicalComponent": "P-384",
+      "comment": "TLS Supported Groups registry entry 4589."
+    },
+    {
+      "name": "MLKEM1024",
+      "algorithm": "ML-KEM",
+      "parameter": "1024",
+      "construction": "pure",
+      "comment": "TLS Supported Groups registry entry 514."
+    },
+    {
+      "name": "secp384r1",
+      "algorithm": "ECDH",
+      "parameter": "P-384",
+      "construction": "classical",
+      "comment": "TLS Supported Groups registry entry 24."
+    },
+    {
+      "name": "secp256r1",
+      "algorithm": "ECDH",
+      "parameter": "P-256",
+      "construction": "classical",
+      "comment": "TLS Supported Groups registry entry 23."
+    },
+    {
+      "name": "secp521r1",
+      "algorithm": "ECDH",
+      "parameter": "P-521",
+      "construction": "classical",
+      "comment": "TLS Supported Groups registry entry 25."
+    },
+    {
+      "name": "x25519",
+      "algorithm": "ECDH",
+      "parameter": "X25519",
+      "construction": "classical",
+      "comment": "TLS Supported Groups registry entry 29."
+    },
+    {
+      "name": "MLKEM1024X448",
+      "algorithm": "ML-KEM",
+      "parameter": "1024",
+      "construction": "hybrid",
+      "classicalComponent": "X448",
+      "comment": "TLS Supported Groups registry entry 4591."
+    }
+  ],
+  "policyNames": [
+    "ELBSecurityPolicy-TLS13-1-3-CNSA2-INTEROP1-FIPS-PQ-2026-07",
+    "ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP3-FIPS-PQ-2026-07",
+    "ELBSecurityPolicy-TLS13-1-3-PQ-2025-09",
+    "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+  ],
+  "adapters": [
+    {
+      "id": "elb-describe-ssl-policies",
+      "source": "Application load balancer security policies, key exchange groups table.",
+      "aliases": {
+        "SecP384r1": "secp384r1"
+      }
+    }
+  ]
+}

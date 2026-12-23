@@ -1,0 +1,38 @@
+{
+  "name": "license: a renewal long past the grace",
+  "idea": "The 72-hour grace keeps a containment alive across a lapse; it does not last a month.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "set": [
+      [["intent"], "renew"],
+      [["act_ref"], "7777777777777777777777777777777777777777777777777777777777777777"],
+      [["plan", "intent"], "renew"]
+    ]
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "license": "expired",
+    "live_act": {
+      "cls": "standard",
+      "started": "2026-10-09T11:30:00Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 1,
+    "why": "unlicensed"
+  }
+}

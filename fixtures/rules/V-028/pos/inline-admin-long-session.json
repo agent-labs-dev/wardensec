@@ -1,0 +1,367 @@
+{
+  "name": "a permission set whose inline policy allows everything keeps sessions open for twelve hours",
+  "rule_id": "V-028",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "identity-center",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/DwxhvF9trpts",
+        "ahash": "b256deba94328a7d1a12e499d440da7aa0ba624173a707a4f66de3d590d003b9",
+        "vhash": "1cfb7e26a667c622d3f8b514d0d0dbe79b59de508c1e916672501a04ffb5d3fb",
+        "kind": "identitycenter.instance",
+        "source": {
+          "api": "sso:ListInstances",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "3eab2fe02b8d5515e8ff277e647b06b353c08791bedf4a376db1cbe1cfd3b309",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::SSO::Instance",
+          "stable_id_h": "ec0e70011f9e5602245bc55ab666f075",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "ownerAccountId": "123456789012",
+          "status": "ACTIVE"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/He8JegkrX6HN",
+        "ahash": "533e829dc781f6df581481e1a27701a34810fd20488ee9adb501d4dc8f5b3bd8",
+        "vhash": "ead417b74c7379b56891c5066eb6a2f990df377168b719bd530163e8c5223417",
+        "kind": "identitycenter.permission_set",
+        "source": {
+          "api": "sso:DescribePermissionSet",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "75776cb5084ae80e7bc97b07ba97538d341c9c58923a91769f0de14c8e1c8ed8",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::SSO::PermissionSet",
+          "stable_id_h": "4ba55cad710b3d04091e5dd1d721235c",
+          "handle": "res-11"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "permissionSetArn_h": "4ba55cad710b3d04091e5dd1d721235c",
+          "instanceArn_h": "ec0e70011f9e5602245bc55ab666f075",
+          "sessionDurationSeconds": 43200,
+          "relayState": false
+        },
+        "volatile": {},
+        "untrusted": {
+          "material.name": "STR#4401"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/55NeJw5wRGeJ",
+        "ahash": "ae3468b6a0b858c4cc50498612ed6883deb4871f549aa1a59f89aecf800dea25",
+        "vhash": "492afcaeb22722ccad9c5d004b42e2cd8697ef26c29f3432e716cfde0cfc997a",
+        "kind": "identitycenter.permission_policies",
+        "source": {
+          "api": "sso:GetInlinePolicyForPermissionSet",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "27d742e2e31ae3520d3e07a15aef505063e9f730846f421fb202935ebd478942",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::SSO::PermissionSetPolicies",
+          "stable_id_h": "b2bef50fa8d246f0881d1ac866e75613",
+          "handle": "res-12"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "permissionSetArn_h": "4ba55cad710b3d04091e5dd1d721235c",
+          "managedPolicies": [],
+          "customerManagedCount": 0,
+          "inlinePresent": true,
+          "inlineAdmin": true,
+          "inlineWildcardAction": true
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BjyS3KfmMSQj",
+        "ahash": "65fedf563544bc72ea1e5c49737dedfe55142af1a81f547cf933b20e6b0e7ff4",
+        "vhash": "679435ffe171c10b352f3069354a62119278b81ab7ad6cc1f833cf6887205acb",
+        "kind": "identitycenter.assignment",
+        "source": {
+          "api": "sso:ListAccountAssignments",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "2e0571ede670dc750cb340beaf2aa592d30e94f94a454801861bce42682734d5",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::SSO::Assignment",
+          "stable_id_h": "84ba0b5c723d105f3caee961bafe5a7e",
+          "handle": "res-13"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "accountId": "210987654321",
+          "permissionSetArn_h": "4ba55cad710b3d04091e5dd1d721235c",
+          "principalType": "GROUP",
+          "principalId_h": "44388152ba423e707494d6e6135ca259"
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 1,
+    "severities": {
+      "check=long_admin_session": "medium"
+    },
+    "titles": [
+      "Administrator permission set keeps sessions open for more than eight hours"
+    ],
+    "facts": [
+      {
+        "check": "long_admin_session",
+        "session_hours": 12
+      }
+    ]
+  }
+}

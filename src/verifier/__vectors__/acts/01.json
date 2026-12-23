@@ -1,0 +1,28 @@
+{
+  "name": "license: a license without the defend feature",
+  "idea": "A valid license for the watch alone does not buy new acts.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "license": "no_feature"
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 1,
+    "why": "unlicensed"
+  }
+}

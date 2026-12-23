@@ -1,0 +1,11 @@
+# The signed release as the cluster sees it (release.txt, release.json, the root files and
+# the signatures), in one immutable ConfigMap named by the first sixteen hex of its content's SHA-256, like config.yaml.
+# The release build fills these values; nothing here is chosen by a person.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wardensec-release-{{ .Values.release.sha16 }}
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/config: release, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+immutable: true
+data: {{ .Values.release.data | toJson }}

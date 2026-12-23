@@ -1,0 +1,626 @@
+{
+  "name": "the flow logs and the events were both unread: nothing is called quiet",
+  "rule_id": "V-017",
+  "kind": "empty",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "FAILED",
+        "pages": 1,
+        "next_token_exhausted": false,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1",
+        "reason": "AccessDenied"
+      },
+      {
+        "collector": "flowlogs",
+        "account": "123456789012",
+        "status": "FAILED",
+        "pages": 1,
+        "next_token_exhausted": false,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1",
+        "reason": "AccessDenied"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/HQQ3bNUpytf8",
+        "ahash": "b8d33f2713660d740723a21c2b2f5ccfa04416a26fed81a1e218b5a173b3bcfe",
+        "vhash": "c91935dccee32d192c3f1b39aa275a76589d7ec5d044f3924299a60b11af2e3a",
+        "kind": "flow.egress_peer",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "45a5763ad6b2510382ff0d9c3c866e77ee89d81604ff41b17386d7cd86e91448",
+          "request": {
+            "query": "egress_peer",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowEgressPeer",
+          "stable_id_h": "16e02d8ebec14e36481df9a43c260c16",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "50117a0c1dca5690d3dc76924c7b8997",
+          "peer_class": "tor_exit"
+        },
+        "volatile": {
+          "peers_count": 1,
+          "peers_total": 40,
+          "flows": 12,
+          "bytes": 9000,
+          "bytes_bucket": 13,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5qD2xz4nC6sV",
+        "ahash": "f09e91f88b8b0adb01cef37dbe6b466af21fd5e4bcb464f1f5ca6bf492096010",
+        "vhash": "9c16bec1846a4d6e09097bc6cfff2f11964e27d66e04191b16fdcc38715b984e",
+        "kind": "flow.egress_peer",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "b74a8f9c0f4f649f7c593d7c8f3990d4a7f15973c15753c5327b166c53f33994",
+          "request": {
+            "query": "egress_peer",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowEgressPeer",
+          "stable_id_h": "433b3304476ac269986eda6bb78dae4f",
+          "handle": "res-10"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "50117a0c1dca5690d3dc76924c7b8997",
+          "peer_class": "known_bad"
+        },
+        "volatile": {
+          "peers_count": 3,
+          "peers_total": 40,
+          "flows": 300,
+          "bytes": 90000000,
+          "bytes_bucket": 26,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/3GqD9Jntbibo",
+        "ahash": "5e96f5af126dd130d0b4bd39f3b12c124eee10428dc4067a294d19c2479ed299",
+        "vhash": "12dda886adc037c4905886de3c762af7b77936407e6aa8f60ce193fd8e7dabdf",
+        "kind": "flow.egress_peer",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "ab15828daf6697bc5ddc01d0a8ac9106a662a1c43e9d84495ac2b7f25dda1056",
+          "request": {
+            "query": "egress_peer",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowEgressPeer",
+          "stable_id_h": "2c7c847a93f02539bf41aff02910c68b",
+          "handle": "res-11"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "50117a0c1dca5690d3dc76924c7b8997",
+          "peer_class": "aws_cloud"
+        },
+        "volatile": {
+          "peers_count": 12,
+          "peers_total": 40,
+          "flows": 9000,
+          "bytes": 4000000000,
+          "bytes_bucket": 31,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/4dCW6Mr73tEg",
+        "ahash": "17b80059691e1b905d220b73430bce8e128d2410d2154dddfbfb97cfb06ea4ad",
+        "vhash": "649bccae6f7292d2b0f4303f39ee928bfad41bdd6f3c3d894cd50d5d23bdab8d",
+        "kind": "flow.egress_peer",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "fbb0288ff29fdf45151987f6e2e384bdd0edeadecced025f169b59ea9ad45b37",
+          "request": {
+            "query": "egress_peer",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowEgressPeer",
+          "stable_id_h": "3c8e61b0bd2a32e861c8e0d10853d8da",
+          "handle": "res-12"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "8683c8e86cfc240eb5bc328b573b117d",
+          "peer_class": "unknown"
+        },
+        "volatile": {
+          "peers_count": 20,
+          "peers_total": 300,
+          "flows": 4000,
+          "bytes": 70000000,
+          "bytes_bucket": 26,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/126PmdfD1z3G",
+        "ahash": "53fd30e1ef7c1056f4d27aa0e539282a136705b4377c4834a94ad08dd6ae51eb",
+        "vhash": "72d56e578567f73d318270173c74dc5206b009055842ea119b3906c2fdbfcad0",
+        "kind": "flow.egress_peer",
+        "source": {
+          "api": "athena:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "cfb30ad3c92a44b82e80be4a7980affc316a3bd9b269982a1b9f40587aa0eeaf",
+          "request": {
+            "query": "egress_peer",
+            "hours": 25
+          }
+        },
+        "resource": {
+          "type": "VPC::FlowEgressPeer",
+          "stable_id_h": "49170fcc1bea41d0221497af05b207d3",
+          "handle": "res-13"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "log_region": "us-east-1",
+          "interface_id_h": "8683c8e86cfc240eb5bc328b573b117d",
+          "peer_class": "aws_service"
+        },
+        "volatile": {
+          "peers_count": 5,
+          "peers_total": 300,
+          "flows": 800,
+          "bytes": 8000000,
+          "bytes_bucket": 22,
+          "from": "2026-09-07T05:00:00.000Z",
+          "to": "2026-09-08T06:00:00Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000028-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "RunInstances",
+        "read_only": false,
+        "principal": {
+          "arn_h": "77777777777777777777777777777777",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555",
+          "net_h": "99999999999999999999999999999999"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000029-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:08.000Z",
+        "account": "123456789012",
+        "region": "us-east-2",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "DescribeInstances",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77777777777777777777777777777777",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555",
+          "net_h": "99999999999999999999999999999999"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000030-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:16.000Z",
+        "account": "123456789012",
+        "region": "us-west-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "DescribeInstances",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77777777777777777777777777777777",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555",
+          "net_h": "99999999999999999999999999999999"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000031-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:24.000Z",
+        "account": "123456789012",
+        "region": "us-west-2",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "DescribeInstances",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77777777777777777777777777777777",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555",
+          "net_h": "99999999999999999999999999999999"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000032-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:32.000Z",
+        "account": "123456789012",
+        "region": "eu-west-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "DescribeInstances",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77777777777777777777777777777777",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555",
+          "net_h": "99999999999999999999999999999999"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      },
+      {
+        "tid": "t/00000033-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:50:40.000Z",
+        "account": "123456789012",
+        "region": "eu-central-1",
+        "event_source": "ec2.amazonaws.com",
+        "event_name": "DescribeInstances",
+        "read_only": true,
+        "principal": {
+          "arn_h": "77777777777777777777777777777777",
+          "handle": "user-7",
+          "type": "IAMUser",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "unknown",
+          "ip_h": "55555555555555555555555555555555",
+          "net_h": "99999999999999999999999999999999"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {},
+        "resources": []
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0,
+    "unobserved": true,
+    "skipped": true
+  }
+}

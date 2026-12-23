@@ -1,0 +1,37 @@
+{
+  "id": "T6-trail-tamper",
+  "version": 1,
+  "title": "Audit trail tampered with",
+  "sentence": "When anyone but Warden's own roles stops, deletes or changes a trail Warden depends on, or puts, re-targets, strips, disables or deletes one of Warden's own rules, stop the caller: deactivate its access key, or attach Warden's deny policy to its role or user. A change CloudFormation makes for a stack is held for a person.",
+  "trigger": {
+    "events": [
+      { "source": "cloudtrail.amazonaws.com", "name": "StopLogging" },
+      { "source": "cloudtrail.amazonaws.com", "name": "DeleteTrail" },
+      { "source": "cloudtrail.amazonaws.com", "name": "UpdateTrail" },
+      { "source": "cloudtrail.amazonaws.com", "name": "PutEventSelectors" },
+      { "source": "events.amazonaws.com", "name": "PutRule" },
+      { "source": "events.amazonaws.com", "name": "PutTargets" },
+      { "source": "events.amazonaws.com", "name": "DeleteRule" },
+      { "source": "events.amazonaws.com", "name": "DisableRule" },
+      { "source": "events.amazonaws.com", "name": "RemoveTargets" }
+    ],
+    "clause": "trail_tamper",
+    "creator": "any"
+  },
+  "bind": {
+    "targets": [
+      { "binder": "caller.access_key", "action": "aws.iam.access_key.deactivate" },
+      { "binder": "caller.role", "action": "aws.iam.role.fence" },
+      { "binder": "caller.user", "action": "aws.iam.user.fence" }
+    ],
+    "origin_max": "listed"
+  },
+  "ceilings": {
+    "per_hour": 6,
+    "per_activation": 3,
+    "live": 6,
+    "box_s": 14400,
+    "rehearsal_min_s": 86400,
+    "class_min": "critical"
+  }
+}

@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+
+# Baked reference data is byte-for-byte what its refresh tool downloaded: the manifest digests it, so no line-ending
+# conversion may ever touch it.
+data/threat-feeds/* -text
+data/ip-ranges.json -text
+data/public-suffix-list.dat -text

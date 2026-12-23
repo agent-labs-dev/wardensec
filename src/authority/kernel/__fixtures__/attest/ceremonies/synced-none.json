@@ -1,0 +1,28 @@
+{
+  "input": {
+    "ceremony": {
+      "credential_id": "_rYOAiNZQXbxRQoLEMmjVlHSPqD82Ivys2gxSKOjz10",
+      "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiUTRWbVllalVZdjRqc21Xa2ZUSzI3TFh0OFNjbWRKVjlxWk1TMjBnSWpNRSIsIm9yaWdpbiI6Imh0dHBzOi8vc2lnbi53ZC5leGFtcGxlLnRlc3QifQ",
+      "attestation_object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikriblde5MDzmZmWzV_razgS2sJyMf42rkOqGPf8ceGVddAAAAAAAAAAAAAAAAAAAAAAAAAAAAIP62DgIjWUF28UUKCxDJo1ZR0j6g_NiL8rNoMUijo89dpQECAyYgASFYIA-u0v5HWvas1KasOfTeSTB3uwtSr7EYkprLL44XrgtsIlggE0cF12swbRihjvtNjJzsYBkmVw96_s5t7U6G8RtS5-g"
+    },
+    "challenge": "Q4VmYejUYv4jsmWkfTK27LXt8ScmdJV9qZMS20gIjME",
+    "claim": {
+      "credential_id": "_rYOAiNZQXbxRQoLEMmjVlHSPqD82Ivys2gxSKOjz10",
+      "alg": -7,
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAED67S_kda9qzUpqw59N5JMHe7C1KvsRiSmssvjheuC2wTRwXXazBtGKGO-02MnOxgGSZXD3r-zm3tTobxG1Ln6A",
+      "aaguid": "00000000-0000-0000-0000-000000000000"
+    },
+    "last_modified_ms": 1791201600000,
+    "party": {
+      "rp_id": "sign.wd.example.test",
+      "origin": "https://sign.wd.example.test"
+    },
+    "models": [],
+    "restricted_aaguids": []
+  },
+  "expect": {
+    "key_class": "synced",
+    "attestation": "none",
+    "backed_up": true
+  }
+}

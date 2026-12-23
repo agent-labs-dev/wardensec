@@ -1,0 +1,30 @@
+{
+  "id": "enumeration-ai-paced",
+  "name": "LLM-paced enumeration with jittered 2 to 20 second gaps",
+  "design": "5.1 A-2",
+  "seed": 1503,
+  "world": {
+    "kind": "enumeration",
+    "actors": 3,
+    "minutes_per_actor": 15,
+    "gap_s": [2, 20]
+  },
+  "expect": {
+    "status": "active_attack",
+    "cases": 1,
+    "lineage_actors_min": 3,
+    "linked_actors_max": 0,
+    "swarm": {
+      "present": true,
+      "members_min": 3,
+      "kinds_include": ["agent_pace", "broad_enumeration"]
+    },
+    "plan_request": {
+      "items_min": 1,
+      "only_lineage": true
+    },
+    "never_in_plan": [],
+    "plan_within_min": 45,
+    "hold_min": 90
+  }
+}

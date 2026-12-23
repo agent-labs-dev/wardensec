@@ -1,0 +1,627 @@
+{
+  "name": "RBAC and aws-auth written by a person, anonymous access, the GitOps account impersonated, a token minted",
+  "rule_id": "V-029",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012",
+      "admission_managers_h": [
+        "d507ba5598016d91d14938eb522c63ce"
+      ]
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/GETrkYUgytYa",
+        "ahash": "1b950e07a78b5ca1123249fdcbccaeea3998de906a67fb04710204919554ad64",
+        "vhash": "bf8f82d5856fe4c9b412026e7dda896345a8ae416af00fedef810be5828e5bfe",
+        "kind": "eksaudit.rbac_write",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "f0853579254f9d6d9ee31bd85f247d5959a9daea985c806d6c0374f9fb4ccf81",
+          "request": {
+            "query": "rbac_write",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditRbacWrite",
+          "stable_id_h": "453410940c852d3eeadf9cbb02916274",
+          "handle": "res-1"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "fdeb7700679bdd56b42cb8be627d354c",
+          "identity": "iam_mapped",
+          "verb": "create",
+          "resource": "clusterrolebindings",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5rtTbUtzkxLk",
+        "ahash": "4a89a53b8efd25012c1e94287ed988c90cbeaec26b82b7bc36ad5a26ae257bf8",
+        "vhash": "b3f9b5a4c991298f933e8c5b459d66708c21a8a0a6e8a481694473531d80e521",
+        "kind": "eksaudit.rbac_write",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "f893685ceb7222b23a56eca5468a980d3e835b9af9760caea34d841e5483f3d9",
+          "request": {
+            "query": "rbac_write",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditRbacWrite",
+          "stable_id_h": "cb0f8c3cb3a60847588f8aa7119b23dd",
+          "handle": "res-2"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "fdeb7700679bdd56b42cb8be627d354c",
+          "identity": "iam_mapped",
+          "verb": "patch",
+          "resource": "rolebindings",
+          "namespace_h": "ed266cab2ac19adf16d9ac4868393ce1",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/9Tmg9t7wn71k",
+        "ahash": "68577f01987430ebd824676cff68025afd15f9e3447a6f5fb3e91d25ded05ebb",
+        "vhash": "edbb45d788afc5f57bd6fe68671634e7af6bd3f22f25703d5f0c4080b074a628",
+        "kind": "eksaudit.awsauth_write",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "b996dff5219d585696b770999c8420436bb0833d3134510f951b4d862cd3d908",
+          "request": {
+            "query": "awsauth_write",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditAwsAuthWrite",
+          "stable_id_h": "0abddfdd8ef1844e81df6e305630a0e4",
+          "handle": "res-3"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "fdeb7700679bdd56b42cb8be627d354c",
+          "identity": "iam_mapped",
+          "verb": "update",
+          "resource": "configmaps",
+          "namespace": "kube-system",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": true,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/EEeNYN3zTbZM",
+        "ahash": "493d3d31c6489bfe1b2996f21d85bdccc963b79d88fdc29991688deca9a4e5e4",
+        "vhash": "d7006ee553e78fd1795ebccd6cc61e268b968cfd6839a9b21c4908ebee7c0016",
+        "kind": "eksaudit.anonymous",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "ddf9f8af0a7f501e6c893c6c1aee0a5b6469677b562c2add5e1acca90622892b",
+          "request": {
+            "query": "anonymous",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditAnonymous",
+          "stable_id_h": "c1de39a5960519f39af98d2b3c5696ec",
+          "handle": "res-4"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "85168b0218710afb6d578267a2147594",
+          "identity": "anonymous",
+          "verb": "list",
+          "resource": "pods",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": false,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/5fJFD8fGp2zv",
+        "ahash": "935923bb283b4ce90409755dba2fd7d0dcf709492e4937e476818ef19f105d01",
+        "vhash": "7816c02c147190111d54d0bdfb7b99d73fa31b4c3547cd54e191fd45b16752bd",
+        "kind": "eksaudit.self_admission",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "15337dd4967e8421c0e033fcab5907e0915a17c28532d2010838328144f03826",
+          "request": {
+            "query": "self_admission",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditSelfAdmission",
+          "stable_id_h": "de87b140a78e418154b71756f960f506",
+          "handle": "res-5"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "c46648cb0b7560b42a6cdbdc34fc3d7f",
+          "identity": "iam_mapped",
+          "verb": "patch",
+          "resource": "validatingadmissionpolicies",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": true,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false,
+          "impersonated_user_h": "d507ba5598016d91d14938eb522c63ce",
+          "impersonates_wardensec": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BUaPtmitmmMi",
+        "ahash": "0594770518d291d5eb85696f25f316a5438f59e4d825b43edcf42531f574ad1c",
+        "vhash": "334c0eb63a9fe7473a1adc78e30b53d7dd9b8257c7726e26b3d0fccf5d60dacc",
+        "kind": "eksaudit.self_admission",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "2329107d33e1dc1f78b7de0e6064060b29cfd9c0cf5ad00de65bfbd15f3352c7",
+          "request": {
+            "query": "self_admission",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditSelfAdmission",
+          "stable_id_h": "80ac6337bc0d8cc9f2f3235634cb9bd8",
+          "handle": "res-6"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "c46648cb0b7560b42a6cdbdc34fc3d7f",
+          "identity": "iam_mapped",
+          "verb": "create",
+          "resource": "serviceaccounts",
+          "subresource": "token",
+          "namespace": "kube-system",
+          "self_namespace": false,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false,
+          "token_subject_h": "339d7fea33e5e34730c3cd41ba9c5319"
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/y7QRPZBu8pZt",
+        "ahash": "74c45d70347b86ffdc2739bd80f95c14285684bc3bb81e52f4f7fdb19dacb21c",
+        "vhash": "d3816dfd496df51624794f5056e82d8f7cff7471671161036245d45fddc4f5d0",
+        "kind": "eksaudit.self_admission",
+        "source": {
+          "api": "logs:GetQueryResults",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "b2e2e6b2f4754509028bf44ab034cb200b504d50e383b357394ee3f01a4123bd",
+          "request": {
+            "query": "self_admission",
+            "hours": 2
+          }
+        },
+        "resource": {
+          "type": "K8s::AuditSelfAdmission",
+          "stable_id_h": "9961297a8e30068453db70e41a0fb48d",
+          "handle": "res-7"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "username_h": "c46648cb0b7560b42a6cdbdc34fc3d7f",
+          "identity": "iam_mapped",
+          "verb": "update",
+          "resource": "configmaps",
+          "namespace_h": "20010ebffe2f079f5626290705b387d8",
+          "self_namespace": true,
+          "decision": "allow",
+          "code": 200,
+          "has_credential": false,
+          "bound": false,
+          "impersonated": false,
+          "aws_auth": false,
+          "agent_class": "other",
+          "iam_mapped": true,
+          "pod_bound": false
+        },
+        "volatile": {
+          "count": 1,
+          "first": "2026-09-08T05:10:00.000Z",
+          "last": "2026-09-08T05:50:00.000Z",
+          "sources": 1
+        },
+        "untrusted": {
+          "material.username": "STR#1"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 7,
+    "severities": {
+      "code=ADMISSION_MANAGER_IMPERSONATED": "critical",
+      "code=AWSAUTH_WRITE": "critical",
+      "code=ANONYMOUS_ALLOWED": "high",
+      "code=TOKEN_FOR_SYSTEM_SA": "high",
+      "code=SELF_NAMESPACE_WRITE_BY_NON_DEPLOYER": "high"
+    },
+    "facts": [
+      {
+        "code": "ADMISSION_MANAGER_IMPERSONATED",
+        "target_h": "d507ba5598016d91d14938eb522c63ce"
+      },
+      {
+        "code": "ANONYMOUS_ALLOWED",
+        "verb": "list",
+        "resource": "pods"
+      },
+      {
+        "code": "AWSAUTH_WRITE",
+        "deployer": false
+      },
+      {
+        "code": "RBAC_WRITE_BY_NON_DEPLOYER",
+        "resource": "clusterrolebindings"
+      },
+      {
+        "code": "RBAC_WRITE_BY_NON_DEPLOYER",
+        "resource": "rolebindings"
+      },
+      {
+        "code": "SELF_NAMESPACE_WRITE_BY_NON_DEPLOYER",
+        "resource": "configmaps"
+      },
+      {
+        "code": "TOKEN_FOR_SYSTEM_SA",
+        "kube_system": true
+      }
+    ]
+  }
+}

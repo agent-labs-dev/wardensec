@@ -1,0 +1,1562 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden edge (install act A10, 15 to 25 minutes): the console's front door. One internet-facing load balancer signs
+  every person in with Amazon Cognito before it forwards anything; with it come the certificate, the addresses, a web
+  firewall, change alerts, the first operator and the signer function. What the internet can reach: port 443 (and a
+  redirect on 80) on that load balancer and an AWS-hosted sign-in page. One page on the console host answers
+  before sign-in: /sign-in-help, a static page that shows nothing of the install. Everything else in Warden
+  needs a sign-in with a password plus an authenticator app or a passkey first. `warden setup` fills every value in from reads it made
+  with your own session in acts A08 and A09.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: You type}
+        Parameters: [FirstOperatorEmail, FirstOperatorDisplayName, AlertEmail]
+      - Label: {default: Switches}
+        Parameters:
+          [EdgeEnabled, SessionHours, PasskeySignIn, SigningHostnameChange, ControllerDenyWaiver]
+      - Label: {default: Filled in by wardensec-address}
+        Parameters:
+          - InstallId
+          - ZoneName
+          - ZoneId
+          - WhereDnsLives
+          - ConsoleHostname
+          - SigningHostname
+          - ClusterName
+          - VpcId
+          - ClusterSecurityGroupId
+          - EdgeSubnetCidrs
+          - EdgeAvailabilityZones
+          - InternetGatewayId
+          - ZoneNameServers
+          - RepositoryUrl
+          - ControllerRoleArn
+          - ControllerServiceAccount
+          - PagerTopicArn
+      - Label: {default: Filled in by the release}
+        Parameters:
+          - ReleaseBucket
+          - Release
+          - SignerCodeVersion
+          - CodeSigningConfigArn
+          - SignedCodeBucket
+          - SignerSignedKey
+          - SignerCodeSha256
+          - ReviewedCapabilities
+    ParameterLabels:
+      FirstOperatorEmail: {default: First operator's e-mail}
+      FirstOperatorDisplayName: {default: First operator's display name (optional)}
+      AlertEmail: {default: E-mail for change alerts}
+  # The authored half of this act's plan (tools/plan.ts). The derived half - what it creates, what it keeps, the
+  # actions it needs, and the "it will not" list - is read out of the resources below and never written here.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::EC2::Subnet: >-
+          two small private ranges inside the VPC you already have, for the load balancer and nothing else. They come
+          out of the address space you gave, which is why the launch link asks you for two free ranges.
+        AWS::EC2::RouteTable: one route table for those two ranges.
+        AWS::EC2::Route: the route out, through the internet gateway your VPC already has.
+        AWS::EC2::SubnetRouteTableAssociation: attaches that table to each of the two new ranges.
+        AWS::EC2::SecurityGroup: >-
+          one group in front of the load balancer, admitting 443 and the redirect on 80. The signer function has no
+          network of its own to guard.
+        AWS::ElasticLoadBalancingV2::LoadBalancer: >-
+          the front door. It is the only thing here the internet can reach, and it signs every person in before it
+          forwards anything. Its verified post-create update enables deletion protection; the uninstall plan turns it off as
+          one of its listed steps.
+        AWS::ElasticLoadBalancingV2::Listener: 443, and a redirect on 80 so nobody reaches Warden in the clear.
+        AWS::ElasticLoadBalancingV2::ListenerRule: >-
+          routes for the console, signing page, sign-out and sign-in recovery.
+          Everything else gets a 404.
+        AWS::ElasticLoadBalancingV2::TargetGroup: >-
+          one for the console, one for the signing page (the signer function).
+        AWS::CertificateManager::Certificate: >-
+          the certificate for both addresses, validated through DNS in the zone you named. Public certificates from
+          AWS are free.
+        AWS::Cognito::UserPool: >-
+          where the people who may sign in live. Admin-created only, no federation, no self sign-up, and an
+          authenticator app is always required. It carries deletion protection from the first create, like the front
+          door, and the stack keeps it when the stack is deleted or a create rolls back. Setup removes a kept pool left
+          by a create that failed, only when nobody has signed in to it; the uninstall removes it after the stack. The
+          change alerts report a deleted user.
+        AWS::Cognito::UserPoolUser: >-
+          the first person, at the e-mail you typed: the door account. Cognito mails it a temporary password, and the
+          first sign-in sets a new one and enrols an authenticator app.
+        AWS::Cognito::UserPoolClient: the one application that pool signs people in for, which is this load balancer.
+        AWS::Cognito::UserPoolDomain: the AWS-hosted sign-in page's address.
+        AWS::Cognito::ManagedLoginBranding: "the sign-in page's appearance: Warden's name, colours and logo."
+        AWS::WAFv2::WebACL: >-
+          the web firewall in front of the door: two AWS-managed rule groups and two rate limits, one of them on the
+          sign-in path specifically.
+        AWS::WAFv2::WebACLAssociation: attaches that firewall to the load balancer, and to the hosted sign-in page.
+        AWS::WAFv2::LoggingConfiguration: sends what the firewall blocked to its own log group.
+        AWS::IAM::Role: >-
+          one: the signer's, which may write its own log group and nothing else.
+        AWS::Lambda::Function: >-
+          the signer: the page that shows a keeper every decision in words and asks their passkey to sign it, from this
+          release's zip. It is the only function in this stack.
+        AWS::Lambda::Version: the signer's code as published from this release, which nothing can change afterwards.
+        AWS::Lambda::Alias: live, the one name the load balancer calls the signer by, pointing at that version.
+        AWS::Lambda::Permission: lets the load balancer call the signer, and nothing else call it.
+        AWS::Logs::LogGroup: >-
+          two of them, for the signer and the firewall.
+        AWS::S3::Bucket: where the load balancer writes its access and connection logs.
+        AWS::S3::BucketPolicy: lets the load balancer write there, refuses anything unencrypted, and refuses deletes.
+        AWS::SNS::Topic: the topic the change alerts go to.
+        AWS::SNS::TopicPolicy: the one statement that lets EventBridge and CloudWatch publish to it.
+        AWS::SNS::Subscription: >-
+          the address the alerts reach. It delivers nothing until a human opens the mail and confirms it. The click is
+          the control, not a chore.
+        AWS::CloudWatch::Alarm: >-
+          five: the console and the signing page each losing every healthy target or gaining an unhealthy one, and the
+          certificate approaching expiry. The signer is healthy when the load balancer's own check of the function
+          passes.
+        AWS::Events::Rule: >-
+          the watchers on this front door: the load balancer, the firewall, the certificate, the security groups, the
+          routes, the user pool, who registered an authenticator, and any change to the signer function.
+        AWS::EC2::SecurityGroupIngress: >-
+          one rule added to the console security group created by the Warden runtime, admitting port 8080 from the load balancer's
+          group only, for the console. It is the single change here to something you already had.
+        AWS::Route53::RecordSet: >-
+          four records in the zone you named: the two addresses, and a CAA record on each of them saying only Amazon
+          may issue a certificate for that name. Nothing is written at the top of the zone.
+      modifies:
+        - resource: ClusterSgIngress
+          what: adds one inbound rule to Warden's console security group, from the load balancer's group, on port 8080. It adds a rule and removes none.
+        - resource: CaaRecords
+          what: adds a CAA record on the console's address, saying only Amazon may issue a certificate for it.
+        - resource: SignerCaaRecords
+          what: adds a CAA record on the signing page's address, saying only Amazon may issue a certificate for it.
+        - resource: ConsoleAddress
+          what: adds the console's address to the zone you named.
+        - resource: SignerAddress
+          what: adds the signing page's address to the zone you named.
+      cost:
+        - line: the front door
+          unit: load balancer
+          countOf: AWS::ElasticLoadBalancingV2::LoadBalancer
+          count: 1
+          charge: fixed
+          note: Load balancer capacity usage is billed separately.
+        - line: the alarms
+          unit: alarm
+          countOf: AWS::CloudWatch::Alarm
+          count: 5
+          charge: fixed
+        - line: sign-in
+          unit: person who signs in during the month
+          count: 0
+          charge: usage
+          note: Cognito Essentials bills per active user. The template cannot know the number of users.
+        - line: the load balancer's own logs
+          unit: bucket
+          countOf: AWS::S3::Bucket
+          count: 1
+          charge: usage
+          note: AWS bills for data retained in the bucket. Set a lifecycle rule if traffic warrants it.
+        - line: the signer log group
+          unit: log group
+          countOf: AWS::Logs::LogGroup
+          count: 1
+          charge: usage
+          note: AWS bills for log ingestion and retention, including blocked requests.
+        - line: the certificate, the DNS records, the alert topic and the signer function
+          unit: item
+          count: 0
+          charge: usage
+          note: AWS public certificates are free. DNS and Lambda usage are billed separately.
+      irreversible:
+        - >-
+          The signing page's address becomes permanent at the first decision anybody signs. Changing it afterwards
+          stops every decision already recorded from applying, for good, which is why the parameter that changes it
+          is spelled out rather than merely typed.
+      failure:
+        - when: it reports CREATE_FAILED and rolls back
+          leaves:
+            - the load balancer's log bucket, which is kept rather than removed
+            - the user pool, when it was created before the failure, which is kept rather than removed
+          recovery: >-
+            Read the first failure in the events rather than the last. `warden setup` read the zone, its
+            delegation and the cluster network before this card, so a failure here is usually a range taken since, a
+            name already taken, or a delegation that stopped answering. Run the act again: setup shows what the
+            failed create kept, removes the user pool and the log bucket when it can prove they are this create's and
+            unused, and deletes the empty stack. Its load balancer is created with deletion protection off so rollback can remove it.
+        - when: it reaches ROLLBACK_COMPLETE or ROLLBACK_FAILED
+          leaves:
+            - the stack itself, in a state that cannot be relaunched under the same name
+          recovery: >-
+            Check the recorded create and retained resources, then retry the failed create through setup.
+
+Parameters:
+  DeployRoleSuffix: {Type: String, Default: "", AllowedValues: ["", V2]}
+  EdgeUserPoolId: {Type: String, AllowedPattern: "^[a-z0-9-]+_[A-Za-z0-9]+$"}
+  EdgeUserPoolArn: {Type: String, AllowedPattern: "^arn:aws:cognito-idp:[a-z0-9-]+:[0-9]{12}:userpool/[a-z0-9-]+_[A-Za-z0-9]+$"}
+  EdgeClientId: {Type: String, AllowedPattern: "^[a-z0-9]{1,128}$"}
+  EdgeDomain: {Type: String, AllowedPattern: "^wardensec-edge-[a-z2-7]{8}$"}
+  EdgeWebAclArn: {Type: String, AllowedPattern: "^arn:aws:wafv2:[a-z0-9-]+:[0-9]{12}:regional/webacl/wardensec-edge/[0-9a-f-]{36}$"}
+  ConsoleTargetNaming:
+    Type: String
+    Default: legacy
+    AllowedValues: [legacy, install]
+    Description: New embedded installs include the install ID in the console target group name.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    ConstraintDescription: eight characters of a-z and 2-7
+    Description: >-
+      The hub's InstallId. The load balancer's log bucket outlives this stack, so its name carries it.
+  ZoneName:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{2,93}[a-z0-9]$"
+  ZoneId:
+    Type: String
+    AllowedPattern: "^Z[A-Z0-9]{1,32}$"
+  # Read by `warden setup` from the zone itself (route53:GetHostedZone) before this act, and written into
+  # ValuesForRender. Nothing in this stack reads them.
+  ZoneNameServers:
+    Type: CommaDelimitedList
+    Description: The zone's four name servers, as Route 53 reports them.
+  WhereDnsLives:
+    Type: String
+    AllowedValues: [elsewhere, route53-here]
+  ConsoleHostname:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{2,101}[a-z0-9]$"
+    Description: The console, console.<ZoneName>.
+  SigningHostname:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{2,98}[a-z0-9]$"
+    Description: The signing page, sign.<ZoneName>. It becomes permanent at the first decision.
+  ClusterName:
+    Type: String
+    AllowedPattern: "^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$"
+  VpcId:
+    Type: String
+    AllowedPattern: "^vpc-[0-9a-f]{8,17}$"
+  AdministratorAlbSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The embedded load balancer security group held by the administrator.
+  AdministratorConsoleSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The embedded console destination security group held by the administrator.
+  ClusterSecurityGroupId:
+    Type: String
+    AllowedPattern: "^sg-[0-9a-f]{8,17}$"
+  EdgeSubnetCidrs:
+    Type: CommaDelimitedList
+    Description: Two free private /26 ranges in the VPC for the load balancer and nothing else.
+  EdgeAvailabilityZones:
+    Type: CommaDelimitedList
+    Description: Two Availability Zone ids, one per edge subnet.
+  InternetGatewayId:
+    Type: String
+    AllowedPattern: "^igw-[0-9a-f]{8,17}$"
+  ControllerRoleArn:
+    Type: String
+    AllowedPattern: "^(|arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512})$"
+    Description: The AWS Load Balancer Controller's IAM role, empty when it could not be told apart.
+  ControllerServiceAccount:
+    Type: String
+    AllowedPattern: "^(|system:serviceaccount:[a-z0-9][-a-z0-9]*:[a-z0-9][-a-z0-9.]*)$"
+  PagerTopicArn:
+    Type: String
+    AllowedPattern: "^(|arn:aws:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256})$"
+    Description: The hub's wardensec-pager topic; empty sends alerts to this stack's own topic and AlertEmail.
+  ReleaseBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+  Release:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+  SignerCodeVersion:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9._+/=-]{1,1024}$"
+    ConstraintDescription: the S3 object version of releases/<Release>/wardensec-signer.zip
+    Description: >-
+      The S3 object version of releases/<Release>/wardensec-signer.zip (on the release page): the exact object the
+      install's own signing profile signs. The function runs the signed copy (SignerSignedKey), never this one.
+  # The signer runs only code this account's own signing profile signed.
+  CodeSigningConfigArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:code-signing-config:csc-[a-z0-9]{17}$"
+    Description: >-
+      The hub stack's CodeSigningConfigArn output (UntrustedArtifactOnDeployment Enforce). Lambda refuses any signer
+      code this account's own signing profile did not sign.
+  SignedCodeBucket:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: The hub stack's SignedCodeBucketName output, where the signing job wrote the signed signer zip.
+  SignerSignedKey:
+    Type: String
+    AllowedPattern: "^signed/wardensec-signer/[0-9a-f]{64}/[A-Za-z0-9._-]{1,128}$"
+    Description: >-
+      The signed signer zip's key: signed/wardensec-signer/<the release zip's hex SHA-256>/<the signing job>. Setup
+      signs the release's zip only after it hashed to the release's digest.
+  SignerCodeSha256:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9+/]{43}=$"
+    ConstraintDescription: Lambda's CodeSha256, the base64 of the zip's SHA-256 (44 characters)
+    Description: >-
+      The SHA-256 of the signed signer zip, in Lambda's base64 form. The version is published only if the function's
+      code hashes to this, so a zip swapped in the bucket is never live.
+  ReviewedCapabilities:
+    Type: String
+    AllowedPattern: "^(|[0-9a-f]{64})$"
+    ConstraintDescription: the 64-character sha256 of the capability manifest, or empty
+    Description: >-
+      The sha256 of the capability manifest you reviewed (on the release page). SignerRole carries it as a tag, which
+      is what makes changing it a change CloudFormation will make.
+  FirstOperatorEmail:
+    Type: String
+    AllowedPattern: "^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\\.[a-z0-9-]{1,63})*\\.[a-z]{2,63}$"
+    ConstraintDescription: a lower-case e-mail address
+    Description: >-
+      Type the address you will sign in with. It becomes the first Cognito user, the door account, and Cognito mails
+      it a temporary password. Nothing fills this in for you: there is no default, and no Warden link carries it.
+  AlertEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[^@\\s\"]{1,64}@[a-z0-9.-]{1,253})$"
+    Description: Only when PagerTopicArn is empty. AWS sends a confirmation e-mail first.
+  ConsoleIngressCidrs:
+    Type: String
+    Default: "0.0.0.0/0"
+    AllowedPattern: "^(((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/(3[0-2]|[12][0-9]|[0-9]))(,(((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/(3[0-2]|[12][0-9]|[0-9]))){0,3}$"
+    Description: Up to four comma-separated IPv4 ranges admitted by the load balancer security group Warden creates.
+  SignerIngressCidrs:
+    Type: String
+    Default: ""
+    AllowedPattern: '^(?:(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([1-9]|[12][0-9]|3[0-2]))(,(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([1-9]|[12][0-9]|3[0-2]))){0,2})?$'
+    Description: Up to three additional source IPv4 ranges for the signing page. Empty keeps the load balancer security group's admission.
+  EdgeEnabled:
+    Type: String
+    Default: "yes"
+    AllowedValues: ["yes", "no"]
+    Description: "no closes the console with HTTP 503 and keeps the signing page reachable."
+  SigningHostnameChange:
+    Type: String
+    Default: ""
+    AllowedValues: ["", discard-every-decision]
+    Description: >-
+      Only to change SigningHostname on purpose. Every recorded decision stops applying for good. `warden setup`
+      refuses an update that moves the signing address unless this is typed; the signer function carries it as a tag.
+  ControllerDenyWaiver:
+    Type: String
+    Default: ""
+    MaxLength: 1024
+    Description: A written waiver for finishing setup before the controller Deny is applied (install row R9).
+  EdgeTraffic:
+    Type: String
+    Default: active
+    AllowedValues: [active, pending]
+    Description: The signed replacement temporarily releases the approved target groups before attaching the next generation.
+  EdgeDeletionProtection:
+    Type: String
+    Default: "off"
+    AllowedValues: ["off", "on"]
+    Description: Enabled by a separate verified update after the load balancer is created.
+  EdgeGeneration:
+    Type: String
+    Default: "1"
+    AllowedPattern: "^[1-9][0-9]{0,11}$"
+    Description: The generation of the load balancer named in the approved plan.
+  SessionHours:
+    Type: Number
+    Default: 8
+    AllowedValues: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+    Description: How long a sign-in lasts before Cognito asks again.
+  PasskeySignIn:
+    Type: String
+    Default: "on"
+    AllowedValues: ["off", "on"]
+    Description: >-
+      on by default: offers a passkey for console sign-in. The password and authenticator app still work and stay for
+      recovery. Cognito Essentials bills per active user per month either way. See `warden door`.
+  FirstOperatorDisplayName:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9 ._'-]{1,64}$"
+    Description: Optional display name for the initial owner account in Cognito.
+  # Read back off this stack by the checklist rows, which have no other way to know where this install's documents
+  # live: on a first install there is no CI role yet to read a repository out of. No resource uses it.
+  RepositoryUrl:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})$"
+    ConstraintDescription: https://github.com/<owner>/<repository>, or empty
+    Description: >-
+      Your copy of the Warden repository. The checklist rows link its INSTALL steps and the Connect the console
+      workflow there; empty leaves those rows naming the step without a link.
+
+Mappings:
+  SessionSeconds:
+    "1": {Seconds: "3600"}
+    "2": {Seconds: "7200"}
+    "3": {Seconds: "10800"}
+    "4": {Seconds: "14400"}
+    "5": {Seconds: "18000"}
+    "6": {Seconds: "21600"}
+    "7": {Seconds: "25200"}
+    "8": {Seconds: "28800"}
+    "9": {Seconds: "32400"}
+    "10": {Seconds: "36000"}
+    "11": {Seconds: "39600"}
+    "12": {Seconds: "43200"}
+    "13": {Seconds: "46800"}
+    "14": {Seconds: "50400"}
+    "15": {Seconds: "54000"}
+    "16": {Seconds: "57600"}
+    "17": {Seconds: "61200"}
+    "18": {Seconds: "64800"}
+    "19": {Seconds: "68400"}
+    "20": {Seconds: "72000"}
+    "21": {Seconds: "75600"}
+    "22": {Seconds: "79200"}
+    "23": {Seconds: "82800"}
+    "24": {Seconds: "86400"}
+  # Who delivers load balancer logs to the bucket, by Region: the Elastic Load Balancing account of a Region that opened
+  # before August 2022, the log delivery service for one that opened later. The only account and Region literals in the
+  # template. A Region missing here stops the stack at template processing, before anything is created.
+  ElbLogDelivery:
+    us-east-1: {Principal: "127311923021"}
+    us-east-2: {Principal: "033677994240"}
+    us-west-1: {Principal: "027434742980"}
+    us-west-2: {Principal: "797873946194"}
+    af-south-1: {Principal: "098369216593"}
+    ap-east-1: {Principal: "754344448648"}
+    ap-southeast-3: {Principal: "589379963580"}
+    ap-south-1: {Principal: "718504428378"}
+    ap-northeast-3: {Principal: "383597477331"}
+    ap-northeast-2: {Principal: "600734575887"}
+    ap-southeast-1: {Principal: "114774131450"}
+    ap-southeast-2: {Principal: "783225319266"}
+    ap-northeast-1: {Principal: "582318560864"}
+    ca-central-1: {Principal: "985666609251"}
+    eu-central-1: {Principal: "054676820928"}
+    eu-west-1: {Principal: "156460612806"}
+    eu-west-2: {Principal: "652711504416"}
+    eu-south-1: {Principal: "635631232127"}
+    eu-west-3: {Principal: "009996457667"}
+    eu-north-1: {Principal: "897822967062"}
+    me-south-1: {Principal: "076674570225"}
+    sa-east-1: {Principal: "507241528517"}
+    ap-south-2: {Principal: service}
+    ap-southeast-4: {Principal: service}
+    ap-southeast-5: {Principal: service}
+    ap-southeast-6: {Principal: service}
+    ap-southeast-7: {Principal: service}
+    ap-east-2: {Principal: service}
+    ca-west-1: {Principal: service}
+    eu-central-2: {Principal: service}
+    eu-south-2: {Principal: service}
+    il-central-1: {Principal: service}
+    me-central-1: {Principal: service}
+    mx-central-1: {Principal: service}
+
+# Checked before a single resource is created, and on every update. Without this the two empty defaults combine into a
+# stack whose six change watchers publish to a topic nobody is subscribed to: every alert in plan section 3.5 item 2, silently
+# dropped, with nothing else in the template noticing.
+Rules:
+  AdmissionUsesOwnedGroup:
+    RuleCondition: !Not [!Equals [!Ref AdministratorAlbSecurityGroupId, ""]]
+    Assertions:
+      - Assert: !Equals [!Ref ConsoleIngressCidrs, "0.0.0.0/0"]
+        AssertDescription: Set allowed addresses on the administrator-owned load balancer security group.
+  AlertsMustReachSomeone:
+    Assertions:
+      - Assert: !Not [!And [!Equals [!Ref PagerTopicArn, ""], !Equals [!Ref AlertEmail, ""]]]
+        AssertDescription: >-
+          Warden's change alerts need somewhere to go. Keep PagerTopicArn as Launch 1 filled it in, or, on a first
+          install where no wardensec-pager topic exists yet, put an address in AlertEmail: AWS sends it a confirmation
+          e-mail, and the hub row later tells you to point PagerTopicArn at the hub's pager topic instead.
+
+Conditions:
+  AdministratorOwnsAlbGroup: !Not [!Equals [!Ref AdministratorAlbSecurityGroupId, ""]]
+  CreateAlbGroup: !Equals [!Ref AdministratorAlbSecurityGroupId, ""]
+  ConsoleIngressCidr2: !Not [!Equals [!Select [1, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], ""]]
+  ConsoleIngressCidr3: !Not [!Equals [!Select [2, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], ""]]
+  ConsoleIngressCidr4: !Not [!Equals [!Select [3, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], ""]]
+  RestrictSignerIngress: !Not [!Equals [!Ref SignerIngressCidrs, ""]]
+  # Three exact matches leave two of the five evaluations on a rule for source ranges.
+  # Pad before selecting so an empty list or a shorter list is safe to evaluate.
+  ThirdSignerRange: !Not [!Equals [!Select [2, !Split [",", !Sub "${SignerIngressCidrs},,"]], ""]]
+  ScopedConsoleTarget: !Equals [!Ref ConsoleTargetNaming, install]
+  EdgeOn: !Equals [!Ref EdgeEnabled, "yes"]
+  EdgeTransferPending: !Equals [!Ref EdgeTraffic, pending]
+  EdgeTransferClear: !Not [!Condition EdgeTransferPending]
+  ForwardEdgeTraffic: !And [!Condition EdgeOn, !Not [!Condition EdgeTransferPending]]
+  ProtectEdgeLoadBalancer: !Equals [!Ref EdgeDeletionProtection, "on"]
+  PasskeysOn: !Equals [!Ref PasskeySignIn, "on"]
+  HasFirstOperatorDisplayName: !Not [!Equals [!Ref FirstOperatorDisplayName, ""]]
+  HasPagerTopic: !Not [!Equals [!Ref PagerTopicArn, ""]]
+  OwnTopic: !Equals [!Ref PagerTopicArn, ""]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  OwnTopicWithEmail: !And [!Condition OwnTopic, !Condition HasAlertEmail]
+  HasControllerRole: !Not [!Equals [!Ref ControllerRoleArn, ""]]
+  ElbLogServicePrincipal: !Equals [!FindInMap [ElbLogDelivery, !Ref "AWS::Region", Principal], service]
+
+Resources:
+  # No function here checks anything before the stack is built. The pre-stack reads - the
+  # zone, its delegation, the cluster network - are made by `warden setup` with your own session in acts A08 and
+  # A09, before this act's card is shown. The one function here is the signer.
+
+  # ---- edge subnets: the load balancer and nothing else, no kubernetes.io/role/elb tag (plan section 3.4, D8) --------
+  EdgeSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: !Select [0, !Ref EdgeSubnetCidrs]
+      AvailabilityZoneId: !Select [0, !Ref EdgeAvailabilityZones]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: "wardensec-edge-a"}
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  EdgeSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: !Select [1, !Ref EdgeSubnetCidrs]
+      AvailabilityZoneId: !Select [1, !Ref EdgeAvailabilityZones]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: "wardensec-edge-b"}
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  EdgeRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VpcId
+      Tags:
+        - {Key: Name, Value: "wardensec-edge"}
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  EdgeDefaultRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref EdgeRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGatewayId
+
+  EdgeSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref EdgeSubnetA
+      RouteTableId: !Ref EdgeRouteTable
+
+  EdgeSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref EdgeSubnetB
+      RouteTableId: !Ref EdgeRouteTable
+
+  # ---- security groups: the load balancer's, and the one rule on the cluster's (plan section 3.4) ----------------------
+  AlbSecurityGroup:
+    Condition: CreateAlbGroup
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: "wardensec-edge-alb"
+      GroupDescription: Warden load balancer; 443 and 80 from the internet, 8080 to the console pods only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Select [0, !Split [",", !Ref ConsoleIngressCidrs]], Description: HTTPS to the Warden load balancer}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Select [0, !Split [",", !Ref ConsoleIngressCidrs]], Description: HTTP redirected to HTTPS}
+        - !If [ConsoleIngressCidr2, {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Select [1, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], Description: HTTPS to the Warden load balancer}, !Ref AWS::NoValue]
+        - !If [ConsoleIngressCidr2, {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Select [1, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], Description: HTTP redirected to HTTPS}, !Ref AWS::NoValue]
+        - !If [ConsoleIngressCidr3, {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Select [2, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], Description: HTTPS to the Warden load balancer}, !Ref AWS::NoValue]
+        - !If [ConsoleIngressCidr3, {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Select [2, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], Description: HTTP redirected to HTTPS}, !Ref AWS::NoValue]
+        - !If [ConsoleIngressCidr4, {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Select [3, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], Description: HTTPS to the Warden load balancer}, !Ref AWS::NoValue]
+        - !If [ConsoleIngressCidr4, {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Select [3, !Split [",", !Sub "${ConsoleIngressCidrs},,,"]], Description: HTTP redirected to HTTPS}, !Ref AWS::NoValue]
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 8080, ToPort: 8080, DestinationSecurityGroupId: !Ref ClusterSecurityGroupId, Description: the console pods}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: Cognito token and user info endpoints}
+      Tags:
+        - {Key: Name, Value: "wardensec-edge-alb"}
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  ClusterSgIngress:
+    Condition: CreateAlbGroup
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: {Fn::ImportValue: !Sub "wardensec-console-group-${InstallId}"}
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !GetAtt AlbSecurityGroup.GroupId
+      Description: "wardensec-edge ALB to console (CloudFormation-owned)"
+
+  # ---- certificate and CAA (plan section 6.5) -----------------------------------------------------------------------
+  # One CAA record on each Warden name, never on the zone you named. That zone can be the top of your own domain
+  # (WhereDnsLives route53-here), and a record there would bind every other certificate in it - another CA, any
+  # wildcard - at its next renewal. On the two names, the record speaks only for what this stack owns.
+  CaaRecords:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref ZoneId
+      Name: !Ref ConsoleHostname
+      Type: CAA
+      TTL: "300"
+      ResourceRecords: ['0 issue "amazon.com"', '0 issuewild ";"']
+
+  SignerCaaRecords:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref ZoneId
+      Name: !Ref SigningHostname
+      Type: CAA
+      TTL: "300"
+      ResourceRecords: ['0 issue "amazon.com"', '0 issuewild ";"']
+
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    DependsOn: [CaaRecords, SignerCaaRecords]
+    Properties:
+      DomainName: !Ref ConsoleHostname
+      SubjectAlternativeNames: [!Ref SigningHostname]
+      ValidationMethod: DNS
+      KeyAlgorithm: EC_secp384r1
+      CertificateTransparencyLoggingPreference: ENABLED
+      DomainValidationOptions:
+        - {DomainName: !Ref ConsoleHostname, HostedZoneId: !Ref ZoneId}
+        - {DomainName: !Ref SigningHostname, HostedZoneId: !Ref ZoneId}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+
+  # ---- load balancer logs ------------------------------------------------------------------------------------------
+  EdgeLogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "wardensec-edge-logs-${AWS::AccountId}-${InstallId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - {Id: expire-after-90-days, Status: Enabled, ExpirationInDays: 90}
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+
+  EdgeLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref EdgeLogBucket
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"LoadBalancerLogDelivery","Effect":"Allow","Principal": !If [ElbLogServicePrincipal, {"Service":"logdelivery.elasticloadbalancing.amazonaws.com"},
+            {"AWS": !Sub ["arn:${AWS::Partition}:iam::${ElbAccount}:root", {"ElbAccount": !FindInMap [ElbLogDelivery, !Ref "AWS::Region", Principal]}]}],
+          "Action":"s3:PutObject","Resource": !Sub "arn:${AWS::Partition}:s3:::${EdgeLogBucket}/*/AWSLogs/${AWS::AccountId}/*"},
+         {"Sid":"DenyInsecureTransport","Effect":"Deny","Principal":"*","Action":"s3:*","Resource":[!Sub "arn:${AWS::Partition}:s3:::${EdgeLogBucket}", !Sub "arn:${AWS::Partition}:s3:::${EdgeLogBucket}/*"],
+          "Condition":{"Bool":{"aws:SecureTransport":"false"}}},
+         {"Sid":"DenyLogDeletes","Effect":"Deny","Principal":"*","Action":["s3:DeleteObject","s3:DeleteObjectVersion"],"Resource": !Sub "arn:${AWS::Partition}:s3:::${EdgeLogBucket}/*"}]}
+
+  # ---- the load balancer (plan section 3.2) -----------------------------------------------------------------------
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: [EdgeLogBucketPolicy, EdgeDefaultRoute, EdgeSubnetARouteTableAssociation, EdgeSubnetBRouteTableAssociation]
+    Properties:
+      Name: !Sub "wardensec-${InstallId}-e${EdgeGeneration}"
+      Type: application
+      Scheme: internet-facing
+      IpAddressType: ipv4
+      Subnets: [!Ref EdgeSubnetA, !Ref EdgeSubnetB]
+      SecurityGroups: [!If [AdministratorOwnsAlbGroup, !Ref AdministratorAlbSecurityGroupId, !GetAtt AlbSecurityGroup.GroupId]]
+      LoadBalancerAttributes:
+        - {Key: deletion_protection.enabled, Value: !If [ProtectEdgeLoadBalancer, "true", "false"]}
+        - {Key: routing.http.drop_invalid_header_fields.enabled, Value: "true"}
+        - {Key: routing.http.desync_mitigation_mode, Value: strictest}
+        - {Key: routing.http.preserve_host_header.enabled, Value: "true"}
+        - {Key: routing.http.xff_header_processing.mode, Value: remove}
+        # Longer than the console's chat wait (src/llm/chat.ts CHAT_WAIT_MS, 75 s) and shorter than Cloudflare's 100 s
+        # edge budget, so a slow model answer reaches the person as the console's own timeout sentence rather than this
+        # load balancer's plain-text 504. tools/edge-template.test.ts holds the two numbers together.
+        - {Key: idle_timeout.timeout_seconds, Value: "90"}
+        - {Key: waf.fail_open.enabled, Value: "false"}
+        - {Key: access_logs.s3.enabled, Value: "true"}
+        - {Key: access_logs.s3.bucket, Value: !Ref EdgeLogBucket}
+        - {Key: access_logs.s3.prefix, Value: access}
+        - {Key: connection_logs.s3.enabled, Value: "true"}
+        - {Key: connection_logs.s3.bucket, Value: !Ref EdgeLogBucket}
+        - {Key: connection_logs.s3.prefix, Value: connection}
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # Health checks send GET / and expect the pods' Host gate to answer 421 (D13): no route answers before sign-in.
+  ConsoleTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !If [ScopedConsoleTarget, !Sub "wardensec-edge-con-${InstallId}", "wardensec-edge-con"]
+      TargetType: ip
+      Protocol: HTTP
+      ProtocolVersion: HTTP1
+      Port: 8080
+      VpcId: !Ref VpcId
+      HealthCheckEnabled: true
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+      HealthCheckPort: traffic-port
+      Matcher: {HttpCode: "421"}
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - {Key: deregistration_delay.timeout_seconds, Value: "10"}
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # The signer is a pinned function, not a pod: the target group is of type lambda and holds the
+  # function's live alias alone. Its health check sends GET / with no signing Host and expects the same 421 the pods
+  # gave, so a function that cannot read its configuration, or throws, is unhealthy within two minutes. The name is not
+  # the pod-era -sig: a target group's type cannot change in place, and a replacement needs a name of its own.
+  SignerTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    DependsOn: SignerInvokePermission
+    Properties:
+      Name: "wardensec-edge-sgn"
+      TargetType: lambda
+      TargetGroupAttributes: [{Key: lambda.multi_value_headers.enabled, Value: "true"}]
+      HealthCheckEnabled: true
+      HealthCheckPath: /
+      Matcher: {HttpCode: "421"}
+      HealthCheckIntervalSeconds: 60
+      HealthCheckTimeoutSeconds: 30
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Targets:
+        - Id: !Ref SignerAlias
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 80
+      Protocol: HTTP
+      ListenerAttributes:
+        - Key: routing.http.response.strict_transport_security.header_value
+          Value: max-age=31536000
+        - Key: routing.http.response.x_frame_options.header_value
+          Value: DENY
+        - Key: routing.http.response.content_security_policy.header_value
+          Value: "default-src 'none'; base-uri 'none'; form-action 'none'"
+        - Key: routing.http.response.x_content_type_options.header_value
+          Value: nosniff
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig: {Protocol: HTTPS, Port: "443", Host: "#{host}", Path: "/#{path}", Query: "#{query}", StatusCode: HTTP_301}
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-3-PQ-2025-09
+      # ALB has no Referrer-Policy attribute. Protect every fixed HTML response in the document.
+      # A listener CSP would overwrite the console and signer's per-response nonces and sign-in form destinations.
+      ListenerAttributes:
+        - Key: routing.http.response.strict_transport_security.header_value
+          Value: max-age=31536000
+        - Key: routing.http.response.x_frame_options.header_value
+          Value: DENY
+        - Key: routing.http.response.x_content_type_options.header_value
+          Value: nosniff
+      Certificates:
+        - CertificateArn: !Ref Certificate
+      DefaultActions:
+        - Type: fixed-response
+          FixedResponseConfig: {StatusCode: "404", ContentType: text/html, MessageBody: "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>Page not found.</p></html>"}
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  # ---- Cognito (D2, plan section 3.7): admin-created users only, MFA always, recovery by admins, no federation --------
+  # Retained, with deletion protection ACTIVE: a create that rolls back cannot delete a protected pool, and CloudFormation
+  # would stop in ROLLBACK_FAILED with no way out. The pool is kept instead and the rollback finishes; the gate's
+  # recovery removes it, protection off first, only when it is this create's and nobody has signed in (src/gate/recover).
+  # The uninstall removes it the same way, after the stack. The name carries the install id, as a kept resource's must.
+
+
+
+  # The sign-in page in Warden's own name, colours and logo. The values are generated, not written: tools/edge-branding.ts
+  # builds them from the console's tokens and drawings, and tools/edge-template.test.ts fails, printing this YAML, when
+  # the two differ. Managed login cannot change its wording, so the e-mail label stays the pool's own "Username" (the
+  # pool keeps AliasAttributes: [email] and the invitation mail tells you to sign in with your e-mail address); ClientId
+  # and UserPoolId are unchanged, so the update replaces nothing.
+
+  # ---- the first operator, while setup is open (plan section 3.7) -----------------------------------------------------
+
+  # ---- the door account (distribution 3.11.5, OWNER-DECISIONS B1) ----------------------------------------------------
+  # The first person, created by CloudFormation itself: no function, no code in a secret. Cognito mails the address a
+  # temporary password; the sign-in that uses it must set a new password and enrol an authenticator app (MFA is ON).
+  # It is the door into the console and nothing else: keeper.confirm keeps it out of the trust path. It is the
+  # pre-genesis door, wd-owner; every later door is the install gate's (src/gate/door.ts), never a resource here, and
+  # the install gate manages this user too.
+  FirstOperator:
+    Type: AWS::Cognito::UserPoolUser
+    DependsOn: [ConsoleAddress, SignerAddress]
+    Properties:
+      UserPoolId: !Ref EdgeUserPoolId
+      Username: wd-owner
+      DesiredDeliveryMediums: [EMAIL]
+      UserAttributes:
+        - {Name: email, Value: !Ref FirstOperatorEmail}
+        - {Name: email_verified, Value: "true"}
+        - !If [HasFirstOperatorDisplayName, {Name: name, Value: !Ref FirstOperatorDisplayName}, !Ref "AWS::NoValue"]
+
+  # Only the exact GET routes for sign-in help and signer sign-out forward without authentication.
+  SignedOutRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 1
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref ConsoleHostname]}}
+        - {Field: path-pattern, PathPatternConfig: {Values: [/signed-out]}}
+      Actions: !If
+        - EdgeOn
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "200"
+              ContentType: text/html
+              MessageBody: !Sub '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src ''none''; base-uri ''none''; form-action ''none''"><title>Warden</title><main><h1>You are signed out of Warden</h1><a href="https://${ConsoleHostname}/">Sign in again</a></main></html>'
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig: {StatusCode: "503", ContentType: text/html, MessageBody: "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>The console is closed. The signing page stays reachable so reopening can be signed.</p></html>"}
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  ConsoleSignInRestartRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 2
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref ConsoleHostname]}}
+        - {Field: path-pattern, PathPatternConfig: {Values: [/sign-in/restart, "/sign-in/restart/*"]}}
+      Actions: !If
+        - EdgeOn
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "400"
+              ContentType: text/html
+              MessageBody: '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src ''none''; base-uri ''none''; form-action ''none''"><meta name="viewport" content="width=device-width"><title>Restart sign-in</title><p>Warden needs a fresh sign-in.</p><a href="/sign-in/restart/0" referrerpolicy="no-referrer">Restart sign-in</a></html>'
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig: {StatusCode: "503", ContentType: text/html, MessageBody: "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>The console is closed. The signing page stays reachable so reopening can be signed.</p></html>"}
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  # The one page a signed-out person can reach: static sign-in help that shows nothing of the install. The exact
+  # path and GET only, so no other console route, prefix or method passes without signing in.
+  SignInHelpRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 3
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref ConsoleHostname]}}
+        - {Field: path-pattern, PathPatternConfig: {Values: [/sign-in-help]}}
+        - {Field: http-request-method, HttpRequestMethodConfig: {Values: [GET]}}
+      Actions: !If
+        - ForwardEdgeTraffic
+        - - {Type: forward, Order: 1, TargetGroupArn: !Ref ConsoleTargetGroup}
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "503"
+              ContentType: text/html
+              MessageBody: !If [EdgeTransferPending, "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>Warden is replacing the console load balancer. Run warden upgrade to resume.</p></html>", "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>The console is closed. The signing page stays reachable so reopening can be signed.</p></html>"]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  ConsoleRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 10
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref ConsoleHostname]}}
+      Actions: !If
+        - ForwardEdgeTraffic
+        - - Type: authenticate-cognito
+            Order: 1
+            AuthenticateCognitoConfig:
+              UserPoolArn: !Ref EdgeUserPoolArn
+              UserPoolClientId: !Ref EdgeClientId
+              UserPoolDomain: !Ref EdgeDomain
+              Scope: openid email
+              SessionCookieName: WardensecConsoleAuth
+              SessionTimeout: !FindInMap [SessionSeconds, !Ref SessionHours, Seconds]
+              OnUnauthenticatedRequest: authenticate
+          - {Type: forward, Order: 2, TargetGroupArn: !Ref ConsoleTargetGroup}
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "503"
+              ContentType: text/html
+              MessageBody: !If [EdgeTransferPending, "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>Warden is replacing the console load balancer. Run warden upgrade to resume.</p></html>", "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>The console is closed. The signing page stays reachable so reopening can be signed.</p></html>"]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}, {Key: "wardensec:passkey-sign-in", Value: !Ref PasskeySignIn}]
+
+  # Sign-out clears the signer cookies before the final redirect to the identity provider.
+  SignerSignOutRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 19
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref SigningHostname]}}
+        - {Field: path-pattern, PathPatternConfig: {Values: [/signout]}}
+        - {Field: http-request-method, HttpRequestMethodConfig: {Values: [GET]}}
+        - !If
+          - RestrictSignerIngress
+          - Field: source-ip
+            SourceIpConfig:
+              Values: !If
+                - ThirdSignerRange
+                - [!Select [0, !Split [",", !Ref SignerIngressCidrs]], !Select [1, !Split [",", !Ref SignerIngressCidrs]]]
+                - !Split [",", !Ref SignerIngressCidrs]
+          - !Ref AWS::NoValue
+      Actions: !If
+        - EdgeTransferClear
+        - - {Type: forward, Order: 1, TargetGroupArn: !Ref SignerTargetGroup}
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "503"
+              ContentType: text/html
+              MessageBody: '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src ''none''; base-uri ''none''; form-action ''none''"><title>Warden</title><p>Warden is replacing the load balancer. Try signing out again shortly.</p></html>'
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  SignerSignOutThirdRangeRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: ThirdSignerRange
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 18
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref SigningHostname]}}
+        - {Field: path-pattern, PathPatternConfig: {Values: [/signout]}}
+        - {Field: http-request-method, HttpRequestMethodConfig: {Values: [GET]}}
+        - Field: source-ip
+          SourceIpConfig: {Values: [!Select [2, !Split [",", !Ref SignerIngressCidrs]]]}
+      Actions: !If
+        - EdgeTransferClear
+        - - {Type: forward, Order: 1, TargetGroupArn: !Ref SignerTargetGroup}
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "503"
+              ContentType: text/html
+              MessageBody: '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src ''none''; base-uri ''none''; form-action ''none''"><title>Warden</title><p>Warden is replacing the load balancer. Try signing out again shortly.</p></html>'
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  SignerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 20
+      Conditions:
+        - {Field: host-header, HostHeaderConfig: {Values: [!Ref SigningHostname]}}
+        - !If
+          - RestrictSignerIngress
+          - Field: source-ip
+            SourceIpConfig: {Values: !Split [",", !Ref SignerIngressCidrs]}
+          - !Ref AWS::NoValue
+      Actions: !If
+        - EdgeTransferClear
+        - - Type: authenticate-cognito
+            Order: 1
+            AuthenticateCognitoConfig:
+              UserPoolArn: !Ref EdgeUserPoolArn
+              UserPoolClientId: !Ref EdgeClientId
+              UserPoolDomain: !Ref EdgeDomain
+              Scope: openid email
+              SessionCookieName: WardensecSignerAuth
+              SessionTimeout: !FindInMap [SessionSeconds, !Ref SessionHours, Seconds]
+              OnUnauthenticatedRequest: authenticate
+          - {Type: forward, Order: 2, TargetGroupArn: !Ref SignerTargetGroup}
+        - - Type: fixed-response
+            Order: 1
+            FixedResponseConfig:
+              StatusCode: "503"
+              ContentType: text/html
+              MessageBody: !If [EdgeTransferPending, "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>Warden is replacing the console load balancer. Run warden upgrade to resume.</p></html>", "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'\"><title>Warden</title><p>Warden is switched off at its front door (EdgeEnabled=no).</p></html>"]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  # ---- web firewall (D15): on the load balancer and the user pool; no body inspection, so decide forms pass ------------
+
+  WebAclAlbAssociation:
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref Alb
+      WebACLArn: !Ref EdgeWebAclArn
+
+
+
+
+  # ---- change alerts (plan section 3.5 item 2): the hub's pager topic, or this stack's own topic with AlertEmail -------
+  EdgeTopic:
+    Type: AWS::SNS::Topic
+    Condition: OwnTopic
+    Properties:
+      TopicName: "wardensec-edge-alerts"
+      DisplayName: Warden
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+
+  EdgeTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Condition: OwnTopic
+    Properties:
+      Topics: [!Ref EdgeTopic]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Sid":"AlarmsAndWatchers","Effect":"Allow","Principal":{"Service":["cloudwatch.amazonaws.com","events.amazonaws.com"]},"Action":"sns:Publish","Resource": !Ref EdgeTopic,
+          "Condition":{"StringEquals":{"aws:SourceAccount": !Ref "AWS::AccountId"}}}]}
+
+  EdgeTopicSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: OwnTopicWithEmail
+    Properties:
+      TopicArn: !Ref EdgeTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # ---- the front door's own health (K2, K7) ---------------------------------------------------------------------------
+  # The watchers below page when somebody *changes* the edge. These five page when it stops working without anybody
+  # touching it: a bad rollout, a drained node, an evicted pod, an ESO secret that stopped refreshing, or a certificate
+  # nobody renewed. The console and the signer share one certificate and one load balancer, so either failure takes the
+  # place a decision is recorded as well as the place it is read - which is why the signer gets the same pair of alarms
+  # as the console rather than sharing one. HealthyHostCount treats missing data as breaching: a target group that
+  # stopped reporting is a target group with nothing in it, and silence must not read as health.
+  ConsoleNoHealthyTargetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-edge-console-no-healthy-targets"
+      AlarmDescription: !Sub >-
+        No healthy console target behind the load balancer for five minutes: https://${ConsoleHostname} is unavailable.
+        The load balancer expects HTTP 421 from a healthy console target. The alarm can fire while setup is still
+        connecting the console and clears when a target becomes healthy.
+        First read: in the AWS console, open the load balancer's console target group and read each target's health reason.
+        Runbook: https://${ConsoleHostname}/runbooks/R-console-edge, "The console stopped answering".
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - {Name: TargetGroup, Value: !GetAtt ConsoleTargetGroup.TargetGroupFullName}
+        - {Name: LoadBalancer, Value: !GetAtt Alb.LoadBalancerFullName}
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+      OKActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+
+  ConsoleUnhealthyTargetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-edge-console-unhealthy-targets"
+      AlarmDescription: !Sub >-
+        At least one console target has been failing its health check for five minutes. A remaining healthy target may
+        still serve https://${ConsoleHostname}.
+        First read: in the AWS console, open the load balancer's console target group and read each target's health reason.
+        Runbook: https://${ConsoleHostname}/runbooks/R-console-edge, "The console stopped answering".
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - {Name: TargetGroup, Value: !GetAtt ConsoleTargetGroup.TargetGroupFullName}
+        - {Name: LoadBalancer, Value: !GetAtt Alb.LoadBalancerFullName}
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+      OKActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+
+  SignerNoHealthyTargetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-edge-signer-no-healthy-targets"
+      AlarmDescription: !Sub >-
+        The signer function has failed the load balancer's health check for five minutes: https://${SigningHostname}
+        is answering nothing, so no decision can be signed and none can be recorded. The console may still look
+        healthy, which is what makes this one worth paging on: the approval button simply stops working.
+        First read: aws elbv2 describe-target-health --target-group-arn <SignerTargetGroupArn> for the reason, then the
+        function's Errors and Throttles in AWS/Lambda (FunctionName wardensec-signer) and its log group
+        /aws/lambda/wardensec-signer. Runbook: https://${ConsoleHostname}/runbooks/R-console-edge, "The door stopped answering".
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - {Name: TargetGroup, Value: !GetAtt SignerTargetGroup.TargetGroupFullName}
+        - {Name: LoadBalancer, Value: !GetAtt Alb.LoadBalancerFullName}
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+      OKActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+
+  SignerUnhealthyTargetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-edge-signer-unhealthy-targets"
+      AlarmDescription: !Sub >-
+        The signer function's live alias has been failing its health check for five minutes: it answers something
+        other than the empty 421 a request without the signing Host gets, or nothing at all. https://${SigningHostname}
+        cannot be trusted to show a decision until it passes again.
+        First read: aws elbv2 describe-target-health --target-group-arn <SignerTargetGroupArn> for the reason, then the
+        function's Errors in AWS/Lambda (FunctionName wardensec-signer).
+        Runbook: https://${ConsoleHostname}/runbooks/R-console-edge, "The door stopped answering".
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - {Name: TargetGroup, Value: !GetAtt SignerTargetGroup.TargetGroupFullName}
+        - {Name: LoadBalancer, Value: !GetAtt Alb.LoadBalancerFullName}
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+      OKActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+
+  # One certificate carries both host names and renews through this stack's own zone, so a delegation the operator
+  # moved or re-delegated is a renewal that quietly fails and surfaces thirteen months later as a browser interstitial
+  # on the console and the signer at the same moment. Twenty-one days is two full digests plus a working week.
+  # Missing data is missing: ACM publishes DaysToExpiry once a day, so a certificate issued with the install has no
+  # datapoint for up to a day, and a breaching gap would page the owner on the day he installs. The cost: a certificate
+  # ACM stops reporting on reads INSUFFICIENT_DATA in CloudWatch and pages nobody; its expiry still pages while ACM
+  # reports it.
+  CertificateExpiryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: "wardensec-edge-certificate-expiry"
+      AlarmDescription: !Sub >-
+        The certificate for ${ConsoleHostname} and ${SigningHostname} expires in under 21 days. ACM renews it automatically only while the validation records still resolve in
+        the hosted zone this stack created, so this almost always means the delegation moved: when it expires, the
+        console and the signer stop together and no decision can be signed.
+        First read: aws acm describe-certificate --certificate-arn <the arn in this alarm's dimension> and look at
+        RenewalSummary and DomainValidationOptions; then check the four NS records at the parent still point at
+        ZoneNameServers. Runbook: https://${ConsoleHostname}/runbooks/R-console-edge, "The certificate is close to expiry".
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - {Name: CertificateArn, Value: !Ref Certificate}
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 3
+      Threshold: 21
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: missing
+      AlarmActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+      OKActions: [!If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]]
+
+  # W1: any change to the load balancer, its listeners, rules or target groups.
+  EdgeLoadBalancerWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w1-load-balancer"
+      Description: A change to the Warden load balancer, its listeners, rules or target groups
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{
+          "eventName":["CreateListener","ModifyListener","DeleteListener","CreateRule","ModifyRule","DeleteRule","SetRulePriorities","AddListenerCertificates",
+            "RemoveListenerCertificates","ModifyLoadBalancerAttributes","ModifyListenerAttributes","SetSecurityGroups","SetSubnets","SetIpAddressType","DeleteLoadBalancer",
+            "ModifyTargetGroup","ModifyTargetGroupAttributes","DeleteTargetGroup","AddTags","RemoveTags"],
+          "$or":[
+            {"requestParameters":{"loadBalancerArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e${EdgeGeneration}/"}]}},
+            {"requestParameters":{"listenerArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-${InstallId}-e${EdgeGeneration}/"}]}},
+            {"requestParameters":{"ruleArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-${InstallId}-e${EdgeGeneration}/"}]}},
+            {"requestParameters":{"rulePriorities":{"ruleArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-${InstallId}-e${EdgeGeneration}/"}]}}},
+            {"requestParameters":{"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]}},
+            {"requestParameters":{"resourceArns":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e${EdgeGeneration}/"},
+              {"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]}}],
+          "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check the console load balancer (edge-w1-load-balancer). Someone other than Warden''s install changed the console''s load balancer, a listener, a rule or a target group. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  # Only a named controller can be excluded. The shared ECS service role cannot identify the
+  # registering service. A separate rule covers calls without a role session.
+  EdgeRegistrationWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w2-registrations"
+      Description: RegisterTargets or DeregisterTargets on a Warden target group by a role session other than the load balancer controller's
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["RegisterTargets","DeregisterTargets"],
+          "requestParameters":{"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]},
+          "userIdentity":{"sessionContext":{"sessionIssuer":{"arn":[
+            !If [HasControllerRole, {"anything-but": !Ref ControllerRoleArn}, {"exists":true}]]}}}}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check console target changes (edge-w2-registrations). Someone other than the console''s controller added or removed a target behind the console''s load balancer. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  EdgeRegistrationNoSessionWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w2-registrations-no-session"
+      Description: RegisterTargets or DeregisterTargets on a Warden target group by a principal without a role session
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["RegisterTargets","DeregisterTargets"],
+          "requestParameters":{"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]},
+          "userIdentity":{"sessionContext":{"sessionIssuer":{"arn":[{"exists":false}]}}}}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check manual target changes (edge-w2-registrations-no-session). A user or root session added or removed a target behind the console''s load balancer. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  # W3: the user pool's settings, clients, identity providers, domain, MFA and every admin change to a user - and the
+  # two deletes. DeleteUserPool and AdminDeleteUser are in this list because while setup is open the pool carries
+  # DeletionProtection: INACTIVE, deliberately, so a failed first install can roll itself back. The protection is the
+  # control the rest of the time; during the window there is none, and an unwatched delete of the identity store that
+  # gates the whole install would be silent. Watching it is not preventing it, and the Finish act says so in words.
+  EdgePoolWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w3-user-pool"
+      Description: A change to the Warden user pool or an admin change to one of its users
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.cognito-idp"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["UpdateUserPool","UpdateUserPoolClient","CreateUserPoolClient",
+          "DeleteUserPoolClient","CreateIdentityProvider","UpdateIdentityProvider","UpdateUserPoolDomain","DeleteUserPoolDomain","SetUserPoolMfaConfig","AdminCreateUser",
+          "AdminSetUserPassword","AdminDeleteSoftwareToken","AdminResetUserPassword","AdminSetUserMFAPreference","AdminEnableUser","AdminUpdateUserAttributes",
+          "DeleteUserPool","AdminDeleteUser"],"requestParameters":{"userPoolId":[!Ref EdgeUserPoolId]},
+          "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Review console sign-in changes (edge-w3-user-pool). Someone other than Warden''s install changed the console''s user pool, its sign-in settings or one of its users. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  # W5: the firewall and its logging, the certificate, the security group rules, and the edge route table.
+  EdgeFirewallWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w5-firewall"
+      Description: A change to the Warden web ACL, its associations or its logging
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.wafv2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"$or":[
+          {"eventName":["UpdateWebACL","DeleteWebACL"],"requestParameters":{"name":["wardensec-edge"]}},
+          {"eventName":["AssociateWebACL","DisassociateWebACL"],"requestParameters":{"resourceArn":[!Ref Alb, !Ref EdgeUserPoolArn]}},
+          {"eventName":["PutLoggingConfiguration","DeleteLoggingConfiguration"],"requestParameters":{"resourceArn":[!Ref EdgeWebAclArn]}}]}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check the console firewall (edge-w5-firewall). Someone changed the console''s web firewall, its attachments or its logging. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  EdgeCertificateWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w5-certificate"
+      Description: Deletion of the Warden edge certificate
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.acm"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["DeleteCertificate","UpdateCertificateOptions"],"requestParameters":{"certificateArn":[!Ref Certificate]}}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check the console certificate (edge-w5-certificate). Someone deleted the console''s certificate or changed its options. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  EdgeSecurityGroupWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w5-security-groups"
+      Description: A rule change on the load balancer's security group, or on the console security group rule it depends on
+      State: ENABLED
+      EventPattern:
+        !If
+          - AdministratorOwnsAlbGroup
+          - {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["AuthorizeSecurityGroupIngress","AuthorizeSecurityGroupEgress",
+              "RevokeSecurityGroupIngress","RevokeSecurityGroupEgress","ModifySecurityGroupRules","DeleteSecurityGroup","UpdateSecurityGroupRuleDescriptionsIngress",
+              "UpdateSecurityGroupRuleDescriptionsEgress"],"$or":[{"requestParameters":{"groupId":[!Ref AdministratorAlbSecurityGroupId, !Ref AdministratorConsoleSecurityGroupId]}},
+              {"requestParameters":{"ModifySecurityGroupRulesRequest":{"GroupId":[!Ref AdministratorAlbSecurityGroupId, !Ref AdministratorConsoleSecurityGroupId]}}}]}}
+          - {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["AuthorizeSecurityGroupIngress","AuthorizeSecurityGroupEgress",
+              "RevokeSecurityGroupIngress","RevokeSecurityGroupEgress","ModifySecurityGroupRules","DeleteSecurityGroup","UpdateSecurityGroupRuleDescriptionsIngress",
+              "UpdateSecurityGroupRuleDescriptionsEgress"],"$or":[
+              {"requestParameters":{"groupId":[!GetAtt AlbSecurityGroup.GroupId]}},
+              {"requestParameters":{"ModifySecurityGroupRulesRequest":{"GroupId":[!GetAtt AlbSecurityGroup.GroupId, !Ref ClusterSecurityGroupId]}}},
+              {"requestParameters":{"securityGroupRuleIds":{"items":{"securityGroupRuleId":[!GetAtt ClusterSgIngress.Id]}}}},
+              {"requestParameters":{"groupId":[!Ref ClusterSecurityGroupId],"ipPermissions":{"items":{"groups":{"items":{"groupId":[!GetAtt AlbSecurityGroup.GroupId]}}}}}}]}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Review console access rules (edge-w5-security-groups). Someone changed a security group rule in front of the console. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  EdgeRouteWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w5-routes"
+      Description: A route or association change on the edge route table or the edge subnets
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["CreateRoute","ReplaceRoute","DeleteRoute","DeleteRouteTable",
+          "AssociateRouteTable","DisassociateRouteTable","ReplaceRouteTableAssociation"],"$or":[
+          {"requestParameters":{"routeTableId":[!Ref EdgeRouteTable]}},
+          {"requestParameters":{"associationId":[!Ref EdgeSubnetARouteTableAssociation, !Ref EdgeSubnetBRouteTableAssociation]}},
+          {"requestParameters":{"subnetId":[!Ref EdgeSubnetA, !Ref EdgeSubnetB]}}]}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check console network routes (edge-w5-routes). Someone changed a route or a route table association of the console''s subnets. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  # Any change to the signer function, its versions, its alias or who may invoke it.
+  # CloudTrail records Lambda's calls with the API version in the event name, so each is a prefix, and the function
+  # may be named by its name, its ARN or its ARN with a qualifier.
+  EdgeSignerWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-edge-w7-signer"
+      Description: Any change to the signer function's code, code signing, configuration, permissions, concurrency, alias or versions, or its deletion
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.lambda"],"detail-type":["AWS API Call via CloudTrail"],
+         "detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
+           {"prefix":"PutFunctionConcurrency"},{"prefix":"DeleteFunction"},{"prefix":"CreateAlias"},{"prefix":"UpdateAlias"},{"prefix":"DeleteAlias"},
+           {"prefix":"PublishVersion"},{"prefix":"CreateFunctionUrlConfig"},{"prefix":"PutFunctionCodeSigningConfig"},{"prefix":"DeleteFunctionCodeSigningConfig"}],
+           "requestParameters":{"functionName":[{"prefix":"wardensec-signer"},{"wildcard":"*:function:wardensec-signer*"}]},
+           "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
+      Targets:
+        - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Review the signing function (edge-w7-signer). Someone other than Warden''s install changed the signing page''s function, its code signing, settings, permissions or versions. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+
+  # ---- the signer, a pinned function -----------------------------------------------------------------------------------
+  # The page that shows a keeper every decision in words and asks their passkey to sign it. It is a function rather
+  # than a pod so that whoever controls the image, the chart or the hub cluster cannot serve script at the signing
+  # origin. It has no VPC and no permission beyond its own log group and one object: the Defend verifier's heartbeat
+  # which it reads for a /warrant page to warn a keeper when Defend has not checked in.
+  # The org guard's ProtectNotary statement keeps wardensec-signer* as the deploy roles built it, and W7 below pages
+  # on any change to it. Lambda decrypts the three environment values with this role at every cold start, which is the
+  # one action beyond its log group it is allowed. Its health is AWS/Lambda (Invocations, Errors, Duration, Throttles) and the target group's
+  # healthy hosts; it has no metrics listener.
+  SignerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: "/aws/lambda/wardensec-signer"
+      RetentionInDays: 30
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+
+  SignerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: "wardensec-signer"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Signer"
+      Description: Warden signer function; writes its own log group and reads the Defend heartbeat, nothing else
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Sid":"LambdaInThisAccount","Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole",
+          "Condition":{"StringEquals":{"aws:SourceAccount": !Ref "AWS::AccountId"}}}]}
+      Policies:
+        - PolicyName: OwnLogsOnly
+          PolicyDocument:
+            {"Version":"2012-10-17","Statement":[
+             {"Sid":"OnlyOwnFunction","Effect":"Deny","Action":"*","Resource":"*","Condition":{"Null":{"lambda:SourceFunctionArn":"false"},"ArnNotEquals":{"lambda:SourceFunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-signer"}}},
+             {"Sid":"OwnLogGroup","Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],
+              "Resource": !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/wardensec-signer:*"},
+             {"Sid":"DecryptOwnEnvironment","Effect":"Allow","Action":"kms:Decrypt","Resource":"*",
+              "Condition":{"StringEquals":{"kms:ViaService": !Sub "lambda.${AWS::Region}.amazonaws.com"},
+               "ForAnyValue:StringEquals":{"kms:ResourceAliases":"alias/aws/lambda"}}},
+             {"Sid":"ReadDefendHeartbeat","Effect":"Allow","Action":"s3:GetObject",
+              "Resource": !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/defend/heartbeat.json"},
+             {"Sid":"OnlyTheHeartbeat","Effect":"Deny","Action":"s3:GetObject",
+              "NotResource": !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/defend/heartbeat.json"},
+             {"Sid":"NothingElse","Effect":"Deny","NotAction":["logs:CreateLogStream","logs:PutLogEvents","kms:Decrypt","s3:GetObject"],"Resource":"*"}]}
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        # The same attestation the hub template carries on HubRole: without a resource property that moves with it, an
+        # update whose only difference was the reviewed hash would be no change at all and CloudFormation would refuse
+        # it. It moved here from the edge helper's role when that role went (D-T5); the signer's role is the one role
+        # this stack keeps for the life of the install. R3 reads the stack's parameter, not this tag.
+        - {Key: "wardensec:reviewed-capabilities", Value: !Ref ReviewedCapabilities}
+
+  SignerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: SignerLogGroup
+    Properties:
+      FunctionName: "wardensec-signer"
+      Description: Warden signer (https://<signing hostname>, behind sign-in)
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt SignerRole.Arn
+      CodeSigningConfigArn: !Ref CodeSigningConfigArn
+      Code:
+        S3Bucket: !Ref SignedCodeBucket
+        S3Key: !Ref SignerSignedKey
+      Environment:
+        Variables:
+          WARDEN_CONSOLE_HOSTNAME: !Ref ConsoleHostname
+          WARDEN_SIGNING_HOSTNAME: !Ref SigningHostname
+          WARDEN_LOGIN_ORIGIN: !Sub "https://${EdgeDomain}.auth.${AWS::Region}.amazoncognito.com"
+          WARDEN_INSTALL_ID: !Ref InstallId
+          WARDEN_STATE_BUCKET: !Sub "wardensec-state-${AWS::AccountId}-${InstallId}"
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        # Empty, or the phrase a person typed to move the signing address on purpose. It records on the function that
+        # serves the signing page that the move was asked for; `warden setup` refuses the move without it.
+        - {Key: "wardensec:signing-hostname-change", Value: !Ref SigningHostnameChange}
+
+  # A version is immutable, and CloudFormation publishes a new one only when this resource's own properties change:
+  # CodeSha256 for the code, the description for every value the environment comes from (at most 237 of its 256).
+  SignerVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref SignerFunction
+      CodeSha256: !Ref SignerCodeSha256
+      Description: !Sub "${ConsoleHostname} ${SigningHostname} ${EdgeDomain} ${InstallId}"
+
+  SignerAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      Name: live
+      FunctionName: !Ref SignerFunction
+      FunctionVersion: !GetAtt SignerVersion.Version
+
+  # Only the signer's target group may invoke the live alias; the ARN is spelled out so the permission can exist first.
+  SignerInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SignerAlias
+      Action: lambda:InvokeFunction
+      Principal: elasticloadbalancing.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-sgn/*"
+
+  # ---- addresses, last: nothing answers at them before every rule and the firewall are in place ------------------------
+  ConsoleAddress:
+    Type: AWS::Route53::RecordSet
+    DependsOn: [SignedOutRule, ConsoleSignInRestartRule, ConsoleRule, SignerSignOutRule, SignerRule, WebAclAlbAssociation, HttpListener]
+    Properties:
+      HostedZoneId: !Ref ZoneId
+      Name: !Ref ConsoleHostname
+      Type: A
+      AliasTarget: {DNSName: !GetAtt Alb.DNSName, HostedZoneId: !GetAtt Alb.CanonicalHostedZoneID, EvaluateTargetHealth: false}
+
+  SignerAddress:
+    Type: AWS::Route53::RecordSet
+    DependsOn: [SignedOutRule, ConsoleSignInRestartRule, ConsoleRule, SignerSignOutRule, SignerRule, WebAclAlbAssociation, HttpListener]
+    Properties:
+      HostedZoneId: !Ref ZoneId
+      Name: !Ref SigningHostname
+      Type: A
+      AliasTarget: {DNSName: !GetAtt Alb.DNSName, HostedZoneId: !GetAtt Alb.CanonicalHostedZoneID, EvaluateTargetHealth: false}
+
+Outputs:
+  ConsoleTargetNaming:
+    Value: !Ref ConsoleTargetNaming
+  "1OpenWardensec":
+    Description: Where Warden opens
+    Value: !Sub "https://${ConsoleHostname}/"
+  # The door. Where the temporary password went, how long it lasts, and the one command that mails a new one.
+  "2YourFirstSignIn":
+    Description: Your first sign-in
+    Value: !Sub "Amazon Cognito sends 'Warden console: your first sign-in' to ${FirstOperatorEmail}. Sign in with that e-mail address and the temporary password, valid 7 days. Open https://${ConsoleHostname}/, expect ${EdgeDomain}.auth.${AWS::Region}.amazoncognito.com. Have ready: a new password of at least 16 characters (uppercase, lowercase, number, symbol), an authenticator app, the 27 setup words from your setup terminal, and a passkey for first approval. Help: https://${ConsoleHostname}/sign-in-help. To get a new invitation, run warden door reissue <e-mail> (add --reset-used if you have signed in before)."
+  "3WhatIsExposed":
+    Description: What the internet can reach
+    Value: !Sub "Port 443 on load balancer wardensec-edge for https://${ConsoleHostname} and https://${SigningHostname} (port 80 only redirects), and the sign-in page https://${EdgeDomain}.auth.${AWS::Region}.amazoncognito.com. One page answers before sign-in: https://${ConsoleHostname}/sign-in-help, a static page that shows nothing of this install and only explains how to sign in. Everything else needs a sign-in with a password plus an authenticator app or a passkey first."
+  "4PermissionsAdded":
+    Description: The roles this stack added
+    Value: "https://console.aws.amazon.com/iam/home#/roles/details/wardensec-signer (the signer function: its own log group and nothing else)"
+  ValuesForRender:
+    Description: Paste into the Connect the console workflow. ARNs, ids, CIDRs and host names only.
+    Value: !Sub
+      - '{"v":1,"region":"${AWS::Region}","account":"${AWS::AccountId}","zone":"${ZoneName}","zone_name_servers":["${Ns0}","${Ns1}","${Ns2}","${Ns3}"],"console_hostname":"${ConsoleHostname}","signing_hostname":"${SigningHostname}","alb_arn":"${Alb}","user_pool_id":"${EdgeUserPoolId}","client_id":"${EdgeClientId}","cognito_domain":"${EdgeDomain}.auth.${AWS::Region}.amazoncognito.com","tg_console_arn":"${ConsoleTargetGroup}","tg_signer_arn":"${SignerTargetGroup}","edge_subnet_cidrs":["${Cidr0}","${Cidr1}"],"setup_secret_name":"wardensec/${InstallId}/bootstrap-operator","first_operator":"${FirstOperatorEmail}","stack_id":"${AWS::StackId}","lb_controller_service_account":"${ControllerServiceAccount}"}'
+      - Ns0: !Select [0, !Ref ZoneNameServers]
+        Ns1: !Select [1, !Ref ZoneNameServers]
+        Ns2: !Select [2, !Ref ZoneNameServers]
+        Ns3: !Select [3, !Ref ZoneNameServers]
+        Cidr0: !Select [0, !Ref EdgeSubnetCidrs]
+        Cidr1: !Select [1, !Ref EdgeSubnetCidrs]
+  AlbArn:
+    Value: !Ref Alb
+  AlbSecurityGroupId:
+    Value: !If [AdministratorOwnsAlbGroup, !Ref AdministratorAlbSecurityGroupId, !GetAtt AlbSecurityGroup.GroupId]
+  ConsoleTargetGroupArn:
+    Value: !Ref ConsoleTargetGroup
+  SignerTargetGroupArn:
+    Value: !Ref SignerTargetGroup
+  UserPoolId:
+    Value: !Ref EdgeUserPoolId
+  UserPoolClientId:
+    Value: !Ref EdgeClientId
+  CognitoIssuer:
+    Value: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${EdgeUserPoolId}"
+  CognitoDomain:
+    Value: !Sub "${EdgeDomain}.auth.${AWS::Region}.amazoncognito.com"
+  EdgeSubnetCidrs:
+    Value: !Join [",", !Ref EdgeSubnetCidrs]
+  ZoneNameServers:
+    Value: !Join [",", !Ref ZoneNameServers]
+  AlertTopicArn:
+    Description: Where this stack's six change watchers publish. R6 checks it has a confirmed subscriber.
+    Value: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
+  ControllerDenyStatement:
+    Description: For the platform owner to add to the load balancer controller's role (install row R9)
+    Value: !Sub
+      - '{"Sid":"KeepOffWardensecEdge","Effect":"Deny","Action":["elasticloadbalancing:CreateListener","elasticloadbalancing:ModifyListener","elasticloadbalancing:DeleteListener","elasticloadbalancing:CreateRule","elasticloadbalancing:ModifyRule","elasticloadbalancing:DeleteRule","elasticloadbalancing:SetRulePriorities","elasticloadbalancing:AddListenerCertificates","elasticloadbalancing:RemoveListenerCertificates","elasticloadbalancing:ModifyLoadBalancerAttributes","elasticloadbalancing:SetSecurityGroups","elasticloadbalancing:SetSubnets","elasticloadbalancing:SetIpAddressType","elasticloadbalancing:SetWebAcl","elasticloadbalancing:DeleteLoadBalancer","elasticloadbalancing:ModifyTargetGroup","elasticloadbalancing:ModifyTargetGroupAttributes","elasticloadbalancing:DeleteTargetGroup","elasticloadbalancing:AddTags","elasticloadbalancing:RemoveTags"],"Resource":["arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-*/*","arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-*/*/*","arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-*/*/*/*","arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-*/*"]},{"Sid":"KeepOffWardensecEdgeSgAndPool","Effect":"Deny","Action":["ec2:AuthorizeSecurityGroupIngress","ec2:RevokeSecurityGroupIngress","ec2:AuthorizeSecurityGroupEgress","ec2:RevokeSecurityGroupEgress","ec2:DeleteSecurityGroup","cognito-idp:DescribeUserPoolClient"],"Resource":["arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${AlbGroupId}","${EdgeUserPoolArn}"]}'
+      - AlbGroupId: !If [AdministratorOwnsAlbGroup, !Ref AdministratorAlbSecurityGroupId, !GetAtt AlbSecurityGroup.GroupId]

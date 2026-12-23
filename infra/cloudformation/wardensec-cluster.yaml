@@ -1,0 +1,374 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden cluster readiness (about ten minutes): registers the cluster's IAM OIDC provider, installs the EKS Pod
+  Identity agent and creates the dedicated node group Warden's pods run on, in a private subnet read from the route
+  tables before this stack is planned rather than one anybody types. The same reads refuse it, before anything is built,
+  on the two things it deliberately will not change for you: a control plane EKS no longer serves, and a managed VPC CNI with
+  NetworkPolicy enforcement off. No Kubernetes credential is used or needed.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: Your cluster}
+        Parameters: [ClusterName, NodeGroupName]
+      - Label: {default: Where the node goes}
+        Parameters: [NodeSubnetIds, InstanceTypes, AmiType, CapacityType, NodeCount, VolumeGiB, FootprintSize]
+      - Label: {default: What is already there}
+        Parameters: [ExistingPodIdentityAddon, ExistingOidcProviderArn, NodeRoleArn]
+      - Label: {default: Read from your cluster}
+        Parameters: [OidcIssuerHost, ClusterSecurityGroupId]
+    ParameterLabels:
+      ClusterName: {default: EKS cluster name}
+      NodeGroupName: {default: The node group's name}
+      NodeSubnetIds: {default: Private subnets for the node group}
+  # The authored half of this act's plan (tools/plan.ts). The derived half is read out of the resources below.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::IAM::Role: >-
+          the node group's, created only when you do not pass one of your own, and it carries exactly three AWS-managed
+          policies - AmazonEKSWorkerNodePolicy, AmazonEKS_CNI_Policy and AmazonEC2ContainerRegistryPullOnly. The CNI
+          policy lets a node delete its own network interfaces, which is why this act does not claim it deletes
+          nothing. It carries no SSM agent policy and it is NOT under the hub's permissions boundary: that boundary is
+          shaped for read-only collector roles and a node under it could not pull an image or manage an ENI.
+        AWS::EKS::AccessEntry: >-
+          with Defend only: maps Defend's Kubernetes role into this cluster as the group wardensec-defend, with no
+          access policy. What that group may do is the chart's role and admission policy, nothing more.
+        AWS::EC2::LaunchTemplate: >-
+          the node's own settings, which exist only because the IMDSv2 hop limit is a launch-template property: tokens
+          required, hop limit 1, and two encrypted gp3 volumes.
+        AWS::IAM::OIDCProvider: >-
+          the cluster's own OIDC issuer, registered as an identity provider in this account, only when you do not name
+          one that is already there. It is kept when this stack is deleted: every IRSA role in the cluster trusts it,
+          including roles Warden did not make.
+        AWS::EKS::Nodegroup: >-
+          dedicated nodes for Warden's pods, labeled and tainted, in the private subnets read from your route tables
+          before you approve. Deleting this stack removes the node group.
+        AWS::EKS::Addon: >-
+          the EKS Pod Identity agent, only when you do not say it is already installed. It is what turns the hub's Pod
+          Identity associations into credentials a pod can use. It is kept when this stack is deleted, because other
+          workloads on this cluster may already depend on it.
+      cost:
+
+        - line: the Pod Identity agent
+          unit: EKS add-on
+          countOf: AWS::EKS::Addon
+          count: 1
+          charge: none
+          note: EKS charges nothing for the add-on; it is a DaemonSet on nodes you are already paying for.
+        - line: the IAM identity provider
+          unit: OIDC provider
+          countOf: AWS::IAM::OIDCProvider
+          count: 1
+          charge: none
+          note: IAM charges nothing for an OIDC provider.
+        - line: the node's own settings
+          unit: launch template
+          countOf: AWS::EC2::LaunchTemplate
+          count: 1
+          charge: none
+          note: EC2 charges nothing for a launch template.
+      failure:
+        - when: the cluster is refused
+          leaves:
+            - nothing - the cluster is read before this stack is planned, so a refusal strands nothing
+          recovery: >-
+            The refusal names what it read and the command that changes it. Fix it and run the act again.
+        - when: the launch fails after the node group has been created
+          leaves:
+            - the IAM OIDC provider, when this stack created one, because every IRSA role in the cluster trusts it
+            - the Pod Identity agent add-on, because other workloads on this cluster may already depend on it
+          recovery: >-
+            Delete this stack and launch again; it will find both and finish without creating them. To remove them
+            yourself: aws iam delete-open-id-connect-provider --open-id-connect-provider-arn <arn>, and aws eks
+            delete-addon --cluster-name <cluster> --addon-name eks-pod-identity-agent. Warden runs neither.
+
+Parameters:
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install this stack belongs to; every resource carries it as its wardensec:install tag.
+  ClusterName:
+    Type: String
+    AllowedPattern: "^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$"
+    ConstraintDescription: an EKS cluster name, as shown at EKS > Clusters
+    Description: The EKS cluster Warden runs in, in this Region (EKS > Clusters).
+  # Not derivable and not readable: on a first install the node group does not exist yet, and the name has to equal
+  # NODE_GROUP in the operator's own deploy values file, which nothing in setup mode reads.
+  NodeGroupName:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+    ConstraintDescription: an EKS node group name
+    Description: >-
+      The node group's name. It must equal NODE_GROUP in your deploy values file: it renders the
+      node-group label every Warden pod selects on and the dedicated taint it tolerates.
+  # Distribution 3.11.5: read, never typed. The cluster's VPC, route tables and NAT gateways are read and only a
+  # subnet that passes the private test is offered (src/setup/resolve.ts; params.json class `derived`, so the gate
+  # refuses a caller's value). There is no default: a plan without that read has no value to submit.
+  NodeSubnetIds:
+    Type: CommaDelimitedList
+    Description: Private subnets of the cluster's VPC, read from its route tables.
+  InstanceTypes:
+    Type: CommaDelimitedList
+    Default: m5.large
+    Description: The node's instance type. m5.large covers the scanner plus the agent DaemonSets.
+  AmiType:
+    Type: String
+    Default: BOTTLEROCKET_x86_64
+    AllowedValues: [BOTTLEROCKET_x86_64, BOTTLEROCKET_ARM_64]
+    Description: >-
+      x86_64 is the default because this repository's own workflow publishes linux/amd64 images only. Move to an arm64
+      AMI and a t4g instance type only once your image is built for arm64. Bottlerocket only: the launch template's
+      2 GiB /dev/xvda is its OS volume, smaller than any other AMI's root snapshot.
+  CapacityType:
+    Type: String
+    Default: ON_DEMAND
+    AllowedValues: [ON_DEMAND, SPOT]
+    Description: ON_DEMAND. A spot node that goes away takes the scanner's next run with it.
+  NodeCount:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 10
+    Description: Desired node count. With one node in one zone, console, scans and live reads can stop while it is replaced.
+  VolumeGiB:
+    Type: Number
+    Default: 20
+    MinValue: 10
+    MaxValue: 200
+    Description: The node's data volume, in GiB. The operating system volume is a further 2 GiB.
+  # The three "this already exists" answers. They are parameters because CloudFormation evaluates Conditions from
+  # parameters at change-set time, and because eks:CreateAddon and iam:CreateOpenIDConnectProvider fail the stack
+  # rather than adopting what is there.
+  FootprintSize:
+    Type: String
+    Default: standard
+    AllowedValues: [standard, small]
+    Description: >-
+      The install's size: standard runs two console and two egress replicas behind disruption budgets, small
+      one of each and no budgets. A keeper choice, signed with install.params; the chart reads it from this stack.
+  ExistingPodIdentityAddon:
+    Type: String
+    Default: ""
+    AllowedValues: ["", eks-pod-identity-agent]
+    Description: >-
+      Empty creates the Pod Identity agent add-on. Set it to eks-pod-identity-agent if the cluster already has one and
+      this act should leave it alone.
+  ExistingOidcProviderArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/[A-Za-z0-9._/-]{1,240})$"
+    ConstraintDescription: an IAM OIDC provider ARN, or empty
+    Description: >-
+      Empty registers the cluster's OIDC issuer as an IAM identity provider. Give the ARN if one is already registered
+      and this act should leave it alone.
+  NodeRoleArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512})$"
+    ConstraintDescription: an IAM role ARN, or empty
+    Description: >-
+      Empty creates a minimal node role with three AWS-managed policies and nothing else. Give an ARN only if your
+      policy forbids new IAM roles, and only the one wardensec-base names (the nodeRoleArn answer, set before A02):
+      the deploy role passes no other. A role borrowed from another node group can do whatever that node group can.
+  # Distribution 3.11.5: read with eks:DescribeCluster, where the removed cluster check read them.
+  OidcIssuerHost:
+    Type: String
+    AllowedPattern: "^oidc\\.eks\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?/id/[A-Z0-9]{8,64}$"
+    ConstraintDescription: the cluster's OIDC issuer without its scheme
+    Description: The cluster's OIDC issuer without https://, read with eks:DescribeCluster.
+  AdministratorNodeSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The dedicated node group security group from the administrator network stack.
+  ClusterSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|sg-[0-9a-f]{8,17})$"
+    Description: The cluster's own security group, read with eks:DescribeCluster; used only with Defend.
+  DefendEnabled:
+    Type: String
+    Default: "no"
+    AllowedValues: ["yes", "no"]
+    Description: >-
+      "yes" once the signed defend.enable record names this cluster and its account's wardensec-member-defend stack
+      exists: Defend's access entry. "no" renders this template exactly as it is
+      without Defend.
+  VerifierSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|sg-[0-9a-f]{8,17})$"
+    Description: The Defend stack's VerifierSecurityGroupId output; required for resident Defend configuration.
+
+Rules:
+  DefendNeedsTheVerifierGroup:
+    RuleCondition: !Equals [!Ref DefendEnabled, "yes"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref VerifierSecurityGroupId, ""]]
+        AssertDescription: >-
+          Defend reaches this control plane from the enclave's verifier group; DefendEnabled=yes needs
+          VerifierSecurityGroupId.
+      - Assert: !Not [!Equals [!Ref ClusterSecurityGroupId, ""]]
+        AssertDescription: >-
+          DefendEnabled=yes needs the resident cluster identity, including its security group.
+
+Conditions:
+  CreateNodeRole: !Equals [!Ref NodeRoleArn, ""]
+  CreateOidcProvider: !Equals [!Ref ExistingOidcProviderArn, ""]
+  CreatePodIdentityAgent: !Equals [!Ref ExistingPodIdentityAddon, ""]
+  DefendOn: !Equals [!Ref DefendEnabled, "yes"]
+
+Resources:
+  # A fresh minimal role rather than one borrowed from a neighbouring node group, which is what the hand-made recipe
+  # told operators to do: reuse means Warden's node can do whatever every other node in the cluster can.
+  NodeRole:
+    Type: AWS::IAM::Role
+    Condition: CreateNodeRole
+    Properties:
+      RoleName: "wardensec-node"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Node"
+      Description: Warden's dedicated node group; the three policies an EKS node needs and nothing else
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        {"Version":"2012-10-17","Statement":[{"Sid":"Ec2Nodes","Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+
+  # This exists because the IMDSv2 hop limit is a launch-template property and nothing else. EKS stops applying its own
+  # default disk size the moment a launch template is supplied, which is why the volumes are spelled here - and why
+  # the node group below must not set DiskSize, a combination EKS refuses.
+  NodeLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: "wardensec-node"
+      VersionDescription: IMDSv2 required, hop limit 1, encrypted gp3
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+      LaunchTemplateData:
+        SecurityGroupIds: [!Ref AdministratorNodeSecurityGroupId]
+        # Set at registration. The EKS node group Labels API reserves the Kubernetes prefix.
+        UserData:
+          Fn::Base64: |
+            [settings.kubernetes.node-labels]
+            "node.kubernetes.io/exclude-from-external-load-balancers" = "true"
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: {VolumeSize: 2, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+          - DeviceName: /dev/xvdb
+            Ebs: {VolumeSize: !Ref VolumeGiB, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+        # EKS checks the node group creator's own RunInstances against these tags, so each resource the launch creates
+        # carries the install tag the deploy role's create pin reads.
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - {Key: "wardensec:edge", Value: "wardensec-edge"}
+              - {Key: "wardensec:install", Value: !Ref InstallId}
+          - ResourceType: volume
+            Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+          - ResourceType: network-interface
+            Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+          - ResourceType: spot-instances-request
+            Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  # Retained on purpose: every IRSA role in the cluster trusts this provider, including roles Warden did not make, and
+  # deleting it with the stack would break all of them.
+  OidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: !Sub "https://${OidcIssuerHost}"
+      ClientIdList: [sts.amazonaws.com]
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+
+  # Subnets is the read NodeSubnetIds. That is the whole safety property: there is no path, typed or
+  # defaulted, by which a public subnet reaches AWS::EKS::Nodegroup.
+  NodeGroup:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      ClusterName: !Ref ClusterName
+      NodegroupName: !Ref NodeGroupName
+      NodeRole: !If [CreateNodeRole, !GetAtt NodeRole.Arn, !Ref NodeRoleArn]
+      Subnets: !Ref NodeSubnetIds
+      LaunchTemplate:
+        Id: !Ref NodeLaunchTemplate
+        Version: !GetAtt NodeLaunchTemplate.LatestVersionNumber
+      AmiType: !Ref AmiType
+      InstanceTypes: !Ref InstanceTypes
+      CapacityType: !Ref CapacityType
+      ScalingConfig:
+        MinSize: !Ref NodeCount
+        MaxSize: !Ref NodeCount
+        DesiredSize: !Ref NodeCount
+      # Not choices. These are what the deploy values file renders into the pods' nodeSelector and toleration; a node
+      # group that disagrees leaves every Warden pod Pending.
+      Labels:
+        node-group: !Ref NodeGroupName
+      Taints:
+        - {Key: dedicated, Value: !Ref NodeGroupName, Effect: NO_SCHEDULE}
+      Tags:
+        "wardensec:edge": "wardensec-edge"
+        "wardensec:install": !Ref InstallId
+
+  # Last, and after the node group, on purpose: the agent is a DaemonSet, and on a cluster with no schedulable node its
+  # add-on never reaches ACTIVE. Retained, because other workloads here may already depend on Pod Identity.
+  PodIdentityAgent:
+    Type: AWS::EKS::Addon
+    Condition: CreatePodIdentityAgent
+    DependsOn: NodeGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ClusterName: !Ref ClusterName
+      AddonName: eks-pod-identity-agent
+      ResolveConflicts: OVERWRITE
+      Tags:
+        - {Key: "wardensec:edge", Value: "wardensec-edge"}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # ---- Defend in the resident cluster -------------------------------------------------------------------------------
+  # Session name wd-<o|d|a|r>-<act12>-<uid32> becomes the username, so the audit log names the mode, the act and the
+  # object. No access policy: what Defend may do is the chart's ClusterRole wardensec-defend and the admission policy
+  # wardensec-defend-guard, which identifies Defend by the role EKS authenticated, never by this username.
+  DefendAccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: DefendOn
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Defend-K8s"
+      Type: STANDARD
+      Username: "wardensec-defend:{{SessionName}}"
+      KubernetesGroups: [wardensec-defend]
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+
+Outputs:
+  FootprintSize:
+    Description: The install's size as signed (footprint.size in the chart values)
+    Value: !Ref FootprintSize
+  NodeGroupName:
+    Description: The node group's name, which must equal NODE_GROUP in the deploy values file
+    Value: !Ref NodeGroupName
+  OidcProviderArn:
+    Description: The cluster's IAM identity provider, which the hub's roles trust
+    Value: !If
+      - CreateOidcProvider
+      - !Ref OidcProvider
+      - !Ref ExistingOidcProviderArn
+  NodeInstanceRoleArn:
+    Description: The node group's IAM role, whether this stack created it or you named one
+    Value: !If [CreateNodeRole, !GetAtt NodeRole.Arn, !Ref NodeRoleArn]

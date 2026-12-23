@@ -1,0 +1,430 @@
+{
+  "name": "a medium finding, one a standing filter may have archived, and a refused archive call",
+  "rule_id": "V-019",
+  "kind": "negative",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/AK5cXPeu9qhz",
+        "ahash": "2e5bdc5517e398e2c562ed9e2e02a6651c852715b1deb4cdbee4182a06758671",
+        "vhash": "ad6d5c4a7a43c3b58a9a3361d4397ef47cc8e8fd406e21dbc0ee215ba4c59d0d",
+        "kind": "guardduty.detector",
+        "source": {
+          "api": "guardduty:GetDetector",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "06ebcd7138d5aa653d322cc028042e369886d4ae21514ecca048427a507ca739",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::GuardDuty::Detector",
+          "stable_id_h": "adcaa8033c718901e4361320b943b0b9",
+          "handle": "res-7"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Status": "ENABLED",
+          "FindingPublishingFrequency": "FIFTEEN_MINUTES",
+          "ServiceRole": "arn:aws:iam::aws:policy/aws-service-role/AmazonGuardDutyServiceRolePolicy",
+          "CreatedAt": "2025-01-01T00:00:00.000Z",
+          "Features": [
+            {
+              "Name": "EBS_MALWARE_PROTECTION",
+              "Status": "ENABLED"
+            },
+            {
+              "Name": "EKS_AUDIT_LOGS",
+              "Status": "ENABLED"
+            },
+            {
+              "Name": "RUNTIME_MONITORING",
+              "Status": "ENABLED"
+            },
+            {
+              "Name": "S3_DATA_EVENTS",
+              "Status": "ENABLED"
+            }
+          ],
+          "Filters": [
+            {
+              "Action": "ARCHIVE",
+              "Rank": 1,
+              "FindingCriteria_sha256": "2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6"
+            }
+          ],
+          "IPSets": [],
+          "ThreatIntelSets": [],
+          "PublishingDestinations": [],
+          "Administrator": {
+            "AccountId": "210987654321",
+            "RelationshipStatus": "Enabled"
+          }
+        },
+        "volatile": {
+          "UpdatedAt": "2026-09-08T05:30:00.000Z"
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/AtapjxX1kAK8",
+        "ahash": "6c104b83a9ed7827a335fac354e6982e02fc632c7ab39eb79718171591ef4ff3",
+        "vhash": "f1bfa5953b579321dec9fe6870b62508364dfef5a30554d94d11d0b767da9e53",
+        "kind": "guardduty.finding",
+        "source": {
+          "api": "guardduty:GetFindings",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "e52cdada733ca3015e6af8ab0cdc9fa40ae731980106ae12045afbbc4d442104",
+          "request": {
+            "Ids": 1
+          }
+        },
+        "resource": {
+          "type": "AWS::GuardDuty::Finding",
+          "stable_id_h": "1f33bdb0282c23bc010aed5882101bbd",
+          "handle": "res-8"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Type": "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+          "Severity": 5,
+          "Region": "us-east-1",
+          "AccountId": "123456789012",
+          "Resource": {
+            "ResourceType": "AccessKey",
+            "InstanceDetails": {}
+          },
+          "Service": {
+            "Archived": false,
+            "ServiceName": "guardduty",
+            "Action": {
+              "ActionType": "AWS_API_CALL"
+            }
+          },
+          "CreatedAt": "2026-08-01T03:12:00.000Z"
+        },
+        "volatile": {
+          "UpdatedAt": "2026-09-08T05:30:00.000Z",
+          "Service": {
+            "DetectorId_h": "adcaa8033c718901e4361320b943b0b9",
+            "Count": 3,
+            "EventFirstSeen": "2026-09-08T01:00:00.000Z",
+            "EventLastSeen": "2026-09-08T05:20:00.000Z"
+          }
+        },
+        "untrusted": {
+          "material.Title": "STR#0401",
+          "material.Description": "STR#0402"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/CPhasDcPknw3",
+        "ahash": "ce35cc5cc58d1e82413090cbda5f61ba026cd01624e4953e6da6723c6f6b131e",
+        "vhash": "e82590bd37a830baae29a11695f716ca06d9ac68995a39cfb01afd310cf119ba",
+        "kind": "guardduty.finding",
+        "source": {
+          "api": "guardduty:GetFindings",
+          "account": "123456789012",
+          "region": "us-east-1",
+          "page": 1,
+          "response_sha256": "cb9ffd859d41c58681f31ef8b0c6138d0980740adae560b73bbdb806e6d28ad0",
+          "request": {
+            "Ids": 1
+          }
+        },
+        "resource": {
+          "type": "AWS::GuardDuty::Finding",
+          "stable_id_h": "32a505c4381876ab89fca5db35e780cc",
+          "handle": "res-9"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Type": "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+          "Severity": 8,
+          "Region": "us-east-1",
+          "AccountId": "123456789012",
+          "Resource": {
+            "ResourceType": "AccessKey",
+            "InstanceDetails": {}
+          },
+          "Service": {
+            "Archived": true,
+            "ServiceName": "guardduty",
+            "Action": {
+              "ActionType": "AWS_API_CALL"
+            }
+          },
+          "CreatedAt": "2026-08-01T03:12:00.000Z"
+        },
+        "volatile": {
+          "UpdatedAt": "2026-09-08T05:30:00.000Z",
+          "Service": {
+            "DetectorId_h": "adcaa8033c718901e4361320b943b0b9",
+            "Count": 3,
+            "EventFirstSeen": "2026-09-08T01:00:00.000Z",
+            "EventLastSeen": "2026-09-08T05:20:00.000Z"
+          }
+        },
+        "untrusted": {
+          "material.Title": "STR#0401",
+          "material.Description": "STR#0402"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "events": [
+      {
+        "tid": "t/00000002-1234-4abc-8def-0123456789ab",
+        "time": "2026-09-08T05:40:00.000Z",
+        "account": "123456789012",
+        "region": "us-east-1",
+        "event_source": "guardduty.amazonaws.com",
+        "event_name": "ArchiveFindings",
+        "read_only": false,
+        "principal": {
+          "arn_h": "ca528d98d3cecfa4bc0ea7669469f916",
+          "handle": "user-7",
+          "type": "AssumedRole",
+          "account": "123456789012",
+          "in_org": true,
+          "mfa": false,
+          "is_deployer": false,
+          "ec2_role_delivery": false
+        },
+        "src": {
+          "ip_class": "org_egress",
+          "ip_h": "55555555555555555555555555555555"
+        },
+        "ua_class": "aws_cli",
+        "ua_flags": {
+          "boto3_m_e": false,
+          "os_mismatch": false
+        },
+        "request": {
+          "detectorId_h": "adcaa8033c718901e4361320b943b0b9",
+          "findingIds.count": 1,
+          "findingIds_h.count": 1,
+          "findingIds_h.0": "32a505c4381876ab89fca5db35e780cc"
+        },
+        "resources": [],
+        "error_code": "AccessDenied"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0,
+    "unobserved": false
+  }
+}

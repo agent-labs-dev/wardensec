@@ -1,0 +1,93 @@
+Resources:
+  ApplierBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Boundary-Applier
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: OnlyOwnFunction
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              "Null": {"lambda:SourceFunctionArn": "false"}
+              ArnNotEquals:
+                "lambda:SourceFunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-applier"
+          - {Effect: Deny, Action: "cloudformation:*", Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-applier/*"}
+          - {Effect: Allow, Action: [s3:GetObject, s3:GetObjectVersion, s3:ListBucket], Resource: [!Sub "arn:${AWS::Partition}:s3:::wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}", !Sub "arn:${AWS::Partition}:s3:::wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}"]}
+          - Effect: Allow
+            Action: s3:GetObjectVersion
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/releases/*/wardensec-signer.zip"
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/releases/*/wardensec-verifier.zip"
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/releases/*/wardensec-fence-writer.zip"
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/signed/wardensec-signer/*"
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/signed/wardensec-verifier/*"
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/signed/wardensec-fence-writer/*"
+          - Effect: Allow
+            Action: s3:ListBucketVersions
+            Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}"
+            Condition: {StringLike: {"s3:prefix": ["signed/wardensec-signer/*", "signed/wardensec-verifier/*", "signed/wardensec-fence-writer/*"]}}
+          - {Effect: Allow, Action: [s3:ListBucketVersions, s3:GetObjectVersion, s3:GetObjectRetention],
+              Resource: [!Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??", !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??/r/*"]}
+          - {Effect: Allow, Action: s3:PutObject, Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}/claims/*", Condition: {StringEquals: {"s3:if-none-match": "*"}}}
+          - {Effect: Allow, Action: s3:GetObject, Resource: [!Sub "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}/claims/applied/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}/claims/member-pending/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}/claims/attempts/*", !Sub "arn:${AWS::Partition}:s3:::wardensec-apply-${AWS::AccountId}-${AWS::Region}-${InstallId}/claims/configurations/*"]}
+          # The administrator-owned attached policy supplies the independent denies for the write actions.
+          - Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeChangeSet
+              - cloudformation:GetTemplate
+              - cloudformation:CreateChangeSet
+              - cloudformation:ExecuteChangeSet
+              - cloudformation:DeleteChangeSet
+              - cloudformation:ContinueUpdateRollback
+              - cloudformation:GetStackPolicy
+              - cloudformation:SetStackPolicy
+            Resource:
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-gate/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-cluster/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-edge/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-defend/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-member-defend/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-address/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-org/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-${!aws:RequestedRegion}/*"
+          - {Effect: Allow, Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackEvents, cloudformation:DescribeChangeSet, cloudformation:GetTemplate], Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-base/*"}
+          - {Effect: Allow, Action: [cloudformation:DescribeStackSet, cloudformation:DescribeStackInstance, cloudformation:DescribeStackSetOperation, cloudformation:ListStackSetOperationResults], Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stackset/wardensec-member-defend:*"}
+          - Effect: Allow
+            Action: cloudformation:UpdateStackInstances
+            Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stackset/wardensec-member-defend:*"
+            Condition:
+              StringEquals: {"aws:ResourceTag/wardensec:member-executor": !Ref InstallId}
+              ForAllValues:StringEquals: {"cloudformation:TargetRegion": [!Ref AWS::Region, us-east-1]}
+              "Null": {"cloudformation:TargetRegion": "false"}
+          - Effect: Allow
+            Action: [lambda:GetAlias, lambda:ListVersionsByFunction, signer:DescribeSigningJob, sns:ListSubscriptionsByTopic, iam:ListRoleTags, s3:GetObject, s3:PutObject]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/deploy-window.json"
+              - !Sub "arn:${AWS::Partition}:signer:${AWS::Region}:${AWS::AccountId}:/signing-jobs/*"
+              - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate"
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire"
+          - {Effect: Allow, Action: iam:PassRole, Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy", Condition: {StringEquals: {"iam:PassedToService": cloudformation.amazonaws.com}}}
+          - {Effect: Allow, Action: [iam:ListRoleTags, iam:ListAttachedRolePolicies, iam:ListRolePolicies], Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"}
+          - Effect: Allow
+            Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+            Condition:
+              ArnLike: {"iam:PolicyARN": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-?"}
+              StringLike: {"iam:PolicyARN": ["*1", "*2", "*3", "*4", "*5", "*6"]}
+          - Effect: Allow
+            Action: [iam:TagRole, iam:UntagRole]
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy"
+            Condition:
+              "Null": {"aws:TagKeys": "false"}
+              "ForAllValues:StringLike": {"aws:TagKeys": "wardensec:window:*"}

@@ -1,0 +1,264 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ProtectDefend",
+      "Effect": "Deny",
+      "Action": [
+        "lambda:Add*",
+        "lambda:Create*",
+        "lambda:Delete*",
+        "lambda:Publish*",
+        "lambda:Put*",
+        "lambda:Remove*",
+        "lambda:Tag*",
+        "lambda:Untag*",
+        "lambda:Update*",
+        "iam:PassRole",
+        "events:Delete*",
+        "events:Disable*",
+        "events:Enable*",
+        "events:Put*",
+        "events:Remove*",
+        "events:Tag*",
+        "events:Untag*"
+      ],
+      "Resource": [
+        "arn:<P>:lambda:*:<HUB_ACCT>:function:wardensec-defend*",
+        "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier",
+        "arn:<P>:events:*:<HUB_ACCT>:rule/wardensec-defend-*",
+        "arn:<P>:events:*:<HUB_ACCT>:rule/*/wardensec-defend-*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectStackSetExec",
+      "Effect": "Deny",
+      "NotAction": ["iam:Get*", "iam:List*", "iam:Generate*", "iam:Simulate*", "sts:*"],
+      "Resource": "arn:<P>:iam::<HUB_ACCT>:role/stacksets-exec-*"
+    },
+    {
+      "Sid": "ProtectStateNotifications",
+      "Effect": "Deny",
+      "Action": "s3:PutBucketNotification",
+      "Resource": "arn:<P>:s3:::<STATE_BUCKET>",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendNetwork",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:Accept*",
+        "ec2:Allocate*",
+        "ec2:Assign*",
+        "ec2:Associate*",
+        "ec2:Attach*",
+        "ec2:Authorize*",
+        "ec2:Create*",
+        "ec2:Delete*",
+        "ec2:Detach*",
+        "ec2:Disable*",
+        "ec2:Disassociate*",
+        "ec2:Enable*",
+        "ec2:Modify*",
+        "ec2:Reboot*",
+        "ec2:Reject*",
+        "ec2:Release*",
+        "ec2:Replace*",
+        "ec2:Reset*",
+        "ec2:Revoke*",
+        "ec2:Run*",
+        "ec2:Start*",
+        "ec2:Stop*",
+        "ec2:Terminate*",
+        "ec2:Unassign*",
+        "ec2:Update*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec:defend-net": "false"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendNetworkVerifier",
+      "Effect": "Deny",
+      "NotAction": ["ec2:CreateNetworkInterface", "ec2:Describe*"],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/wardensec:defend-net": "false"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendNetworkTag",
+      "Effect": "Deny",
+      "Action": ["ec2:CreateTags", "ec2:DeleteTags"],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEquals": {
+          "aws:TagKeys": "wardensec:defend-net"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendNetworkVpc",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:RunInstances",
+        "ec2:CreateVpcEndpoint",
+        "ec2:AssociateRouteTable",
+        "ec2:ReplaceRouteTableAssociation",
+        "ec2:DisassociateRouteTable",
+        "ec2:ReplaceNetworkAclAssociation"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": {
+          "ec2:Vpc": "arn:<P>:ec2:*:<HUB_ACCT>:vpc/<DEFEND_VPC_ID>"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendNetworkEni",
+      "Effect": "Deny",
+      "Action": "ec2:CreateNetworkInterface",
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": {
+          "ec2:Vpc": "arn:<P>:ec2:*:<HUB_ACCT>:vpc/<DEFEND_VPC_ID>"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendNetworkLambda",
+      "Effect": "Deny",
+      "Action": ["lambda:CreateFunction", "lambda:UpdateFunctionConfiguration"],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "lambda:VpcIds": "<DEFEND_VPC_ID>"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "DenyInvokeDefend",
+      "Effect": "Deny",
+      "Action": "lambda:Invoke*",
+      "Resource": "arn:<P>:lambda:*:<HUB_ACCT>:function:wardensec-defend*"
+    },
+    {
+      "Sid": "ProtectDefendLedger",
+      "Effect": "Deny",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": [
+        "arn:<P>:logs:*:<HUB_ACCT>:log-group:/wardensec/ledger-defend",
+        "arn:<P>:logs:*:<HUB_ACCT>:log-group:/wardensec/ledger-defend:*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Defend-Verifier"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectDefendLedgerFilters",
+      "Effect": "Deny",
+      "Action": ["logs:PutSubscriptionFilter", "logs:DeleteSubscriptionFilter"],
+      "Resource": [
+        "arn:<P>:logs:*:<HUB_ACCT>:log-group:/wardensec/ledger-defend",
+        "arn:<P>:logs:*:<HUB_ACCT>:log-group:/wardensec/ledger-defend:*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ProtectConfirmTopic",
+      "Effect": "Deny",
+      "Action": [
+        "sns:SetSubscriptionAttributes",
+        "sns:SetTopicAttributes",
+        "sns:AddPermission",
+        "sns:RemovePermission",
+        "sns:Unsubscribe",
+        "sns:CreateTopic",
+        "sns:DeleteTopic"
+      ],
+      "Resource": [
+        "arn:<P>:sns:*:<HUB_ACCT>:wardensec-defend-confirm",
+        "arn:<P>:sns:*:<HUB_ACCT>:wardensec-defend-confirm:*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>"
+        }
+      }
+    },
+    {
+      "Sid": "ConfirmSubscribe",
+      "Effect": "Deny",
+      "Action": "sns:Subscribe",
+      "Resource": "arn:<P>:sns:*:<HUB_ACCT>:wardensec-defend-confirm",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Gate"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OnlyGatePassesDeploy",
+      "Effect": "Deny",
+      "Action": "iam:PassRole",
+      "Resource": "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Deploy<DEPLOY_ROLE_SUFFIX>",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Applier",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-BootstrapDeployment",
+            "arn:<P>:iam::<HUB_ACCT>:role/Wardensec-Gate-Retire"
+          ]
+        }
+      }
+    }
+  ]
+}

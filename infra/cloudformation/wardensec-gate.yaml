@@ -1,0 +1,1816 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# Warden install gate. Four functions run one zip, the gate's
+# own copy of the release's wardensec-gate.zip (GateZipKey under gate/, at the version the gate's own put returned;
+# on the first create, before any gate exists to write gate/, GateZipKey is "stock" and the code is the stocked
+# sha256/<GateZipSha256>, the one key the A02 bootstrap may put):
+#   wardensec-gate             the head: plans and applies stacks, never deletes, never in a VPC;
+#   wardensec-gate-kube        the hands: Kubernetes GET, dry run and server-side apply, in the cluster's VPC;
+#   wardensec-gate-retire      the only stack deletes, under an in-force decommission; never base or gate;
+#   wardensec-gate-retire-kube Kubernetes DELETE of the chart's objects, in the cluster's VPC.
+# With Hosting=ecs there is no cluster: only the head and retire exist, with no access entry and nothing in a VPC.
+# Each has its own bounded role, an alias `live` on a published version, the runtime
+# moved only by a stack update, and no reserved concurrency (a reservation is a ceiling any invoker can hold, and Lambda
+# refuses one that leaves fewer than 100 unreserved). All four log to /wardensec/gate, codes and hashes only; their
+# embedded counts there are dashboard-only, except the drift count, which backs one presence alarm (forged
+# points can page, never silence). The sweep runs hourly from its own schedule group, and the sweep-silent alarm reads
+# the scheduler's own AWS/Scheduler count, so nothing a function writes can hold it quiet.
+Description: Warden install gate (head, hands, retire), its schedule, access entries and alarms
+
+Parameters:
+  DeployRoleSuffix: {Type: String, Default: "", AllowedValues: ["", V2]}
+  ApprovedEksReadersSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[a-f0-9]{64})$"
+    Description: Digest of the administrator reader receipts committed by own-network setup.
+  SbomKeyArn: {Type: String, Default: "", AllowedPattern: "^$|^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36}$"}
+  LogsKeyArn: {Type: String, AllowedPattern: "^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36}$"}
+  EdgeUserPoolArn: {Type: String, AllowedPattern: "^arn:aws:cognito-idp:[a-z0-9-]+:[0-9]{12}:userpool/[a-z0-9-]+_[A-Za-z0-9]+$"}
+  EdgeUserPoolId: {Type: String, AllowedPattern: "^[a-z0-9-]+_[A-Za-z0-9]+$"}
+  EdgeClientId: {Type: String, AllowedPattern: "^[a-z0-9]{1,128}$"}
+  EdgeDomain: {Type: String, AllowedPattern: "^wardensec-edge-[a-z2-7]{8}$"}
+  EdgeWebAclArn: {Type: String, AllowedPattern: "^arn:aws:wafv2:[a-z0-9-]+:[0-9]{12}:regional/webacl/wardensec-edge/[0-9a-f-]{36}$"}
+  BootstrapObjectUIDs:
+    Type: String
+    Default: ""
+    MaxLength: 4096
+    Description: Kubernetes object identities recorded by the cluster administrator before setup.
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+  GenesisHash:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{64})?$"
+  GateBootstrap:
+    Type: String
+    Default: "no"
+    AllowedValues: ["yes", "no"]
+    Description: The install service refuses unsigned bootstrap operations when this marker is no or 72 hours have passed since stack creation.
+  BreakglassPrincipals:
+    Type: String
+    Default: ""
+    AllowedPattern: "^((arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_-]{1,64})(,(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_-]{1,64})){0,2})?$"
+    Description: Up to three break-glass roles, comma-separated; each a person's access as the gate, time-boxed.
+  # Where Warden's workloads run. On ecs there is no cluster: the gate is the same install service with no Kubernetes
+  # half (no hands, no retire-kube, no access entries), and the four values below are empty (the Rules hold both).
+  Hosting:
+    Type: String
+    Default: "eks"
+    AllowedValues: ["eks", "ecs"]
+  ClusterName:
+    Type: String
+    AllowedPattern: "^([0-9A-Za-z][A-Za-z0-9_-]{0,99})?$"
+  ClusterSecurityGroupId:
+    Type: String
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+  VpcId:
+    Type: String
+    AllowedPattern: "^(vpc-[0-9a-f]{8,17})?$"
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+  AdministratorHandsSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The administrator-owned install and removal functions security group.
+  AdministratorNodeSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The administrator-owned dedicated node security group.
+  AdministratorAlbSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The approved embedded alb security group from the administrator network stack.
+  AdministratorConsoleSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The approved embedded console security group from the administrator network stack.
+  AdministratorChecksSecurityGroupId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sg-[0-9a-f]{8,17})?$"
+    Description: The approved embedded check function security group from the administrator network stack.
+  S3PrefixListId:
+    Type: String
+    AllowedPattern: "^pl-[0-9a-f]{8,17}$"
+    Description: The AWS-owned S3 prefix list of this region, read by the gate.
+  GateZipKey:
+    Type: String
+    AllowedPattern: "^(gate/[0-9a-f]{16}/wardensec-gate\\.zip|stock)$"
+  GateZipVersion:
+    Type: String
+    AllowedPattern: '^[!-~]{1,1024}$'
+  GateZipSha256:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{64}$"
+  # The base stack's release bucket, wardensec-release-<account>-<InstallId>: the roles below read the install id from
+  # its fourth hyphen-separated field.
+  ReleaseBucket:
+    Type: String
+    AllowedPattern: "^wardensec-release-[0-9]{12}-[a-z2-7]{8}$"
+  AuthorityBucket:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(wardensec-authority-[0-9]{12}-[a-z2-7]{8}-g[0-9]{2})?$"
+    Description: The hub's authority bucket. Empty until act A06c sets it from the hub stack's output.
+  PagerEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[^@\\s\"]{1,64}@[a-z0-9.-]{1,253})$"
+    Description: The email address for first-install Pager confirmation.
+  OwnerEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(|[^@\\s\"]{1,64}@[a-z0-9.-]{1,253})$"
+    Description: The owner address (your e-mail at setup); set by the launcher, changed only by install.params.
+  NodeRoleArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512})?$"
+    Description: The role of the nodes that run Warden, carried from the base stack.
+
+Rules:
+  # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+  # policies are sized for.
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+  ClusterOnEks:
+    RuleCondition: !Equals [!Ref Hosting, "eks"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ClusterName, ""]]
+        AssertDescription: On EKS the install service needs the cluster's name.
+      - Assert: !Not [!Equals [!Ref ClusterSecurityGroupId, ""]]
+        AssertDescription: On EKS the install service needs the cluster's security group.
+      - Assert: !Not [!Equals [!Ref VpcId, ""]]
+        AssertDescription: On EKS the install service needs the cluster's VPC.
+      - Assert:
+          Fn::Not: [{"Fn::Contains": [!Ref PrivateSubnetIds, ""]}]
+        AssertDescription: On EKS the install service needs the cluster's private subnets.
+  NoClusterOnEcs:
+    RuleCondition: !Equals [!Ref Hosting, "ecs"]
+    Assertions:
+      - Assert: !And
+          - !Equals [!Ref ClusterName, ""]
+          - !Equals [!Ref ClusterSecurityGroupId, ""]
+          - !Equals [!Ref VpcId, ""]
+          - Fn::EachMemberEquals: [!Ref PrivateSubnetIds, ""]
+        AssertDescription: On ECS there is no cluster, so the cluster, its security group, VPC and subnets are empty.
+
+Conditions:
+  HasExportKey: !Not [!Equals [!Ref SbomKeyArn, ""]]
+  SerialDeploy: !Equals [!Ref DeployRoleSuffix, V2]
+  CreatePagerSubscription: !Not [!Equals [!Ref PagerEmail, ""]]
+  IsEks: !Equals [!Ref Hosting, "eks"]
+  IsEcs: !Equals [!Ref Hosting, "ecs"]
+  GateFromStock: !Equals [!Ref GateZipKey, "stock"]
+  # The list padded with two commas, so selecting the second or third entry of a shorter list reads "".
+  HasBreakglass1: !Not [!Equals [!Select [0, !Split [",", !Sub "${BreakglassPrincipals},,"]], ""]]
+  HasBreakglass2: !Not [!Equals [!Select [1, !Split [",", !Sub "${BreakglassPrincipals},,"]], ""]]
+  HasBreakglass3: !Not [!Equals [!Select [2, !Split [",", !Sub "${BreakglassPrincipals},,"]], ""]]
+  # Break glass is a cluster access entry, so it exists only on EKS.
+  Breakglass1OnEks: !And [!Condition IsEks, !Condition HasBreakglass1]
+  Breakglass2OnEks: !And [!Condition IsEks, !Condition HasBreakglass2]
+  Breakglass3OnEks: !And [!Condition IsEks, !Condition HasBreakglass3]
+
+Resources:
+  PagerTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: "wardensec-pager"
+      DisplayName: Warden
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: managed-by, Value: cloudformation}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # Only this account's alarms and rules publish here. Defend's writes in other accounts and Regions arrive on the trail
+  # bus through each account's forwarder, and the Defend stack's rule on that bus, in this account, publishes them.
+  # Only the deploy role (this stack's own subscriptions) and the gate (the first keeper's address) subscribe.
+  PagerTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref PagerTopic]
+      PolicyDocument:
+        {"Version":"2012-10-17","Statement":[
+         {"Sid":"AlarmsAndWatchers","Effect":"Allow","Principal":{"Service":["cloudwatch.amazonaws.com","events.amazonaws.com"]},"Action":"sns:Publish","Resource": !Ref PagerTopic,
+          "Condition":{"StringEquals":{"aws:SourceAccount": !Ref "AWS::AccountId"}}},
+         {"Sid":"OnlyDeployOrTheGateSubscribes","Effect":"Deny","Principal":"*","Action":"sns:Subscribe","Resource": !Ref PagerTopic,
+          "Condition":{"ArnNotEquals":{"aws:PrincipalArn":[
+            !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}",
+            !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"]}}}]}
+
+  PagerSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: CreatePagerSubscription
+    DependsOn: PagerTopicPolicy
+    Properties:
+      TopicArn: !Ref PagerTopic
+      Protocol: email
+      Endpoint: !Ref PagerEmail
+
+  # The ceiling over the gate's roles: the union of what they are granted, each on its own resources, and the stack
+  # changes no gate role may ever make, denied by name. A grant outside it does nothing.
+
+  GateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /wardensec/gate
+      RetentionInDays: 400
+      KmsKeyId: !Ref LogsKeyArn
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # ---- the head ---------------------------------------------------------------------------------------------------
+  GateMeasurementAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Gate-Measure
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/wardensec/IAM"
+            Condition:
+              ArnEquals:
+                lambda:SourceFunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate"
+
+  GateRegionalAuditPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Gate-RegionalAudit
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If [HasExportKey, {Sid: ReservedExportKeyState, Effect: Allow, Action: [kms:DescribeKey, kms:EnableKey, kms:DisableKey], Resource: !Ref SbomKeyArn}, !Ref AWS::NoValue]
+          # Earlier gate grants for function and secret encryption must never allow using the export key.
+          - !If [HasExportKey, {Sid: NoExportKeyDataUse, Effect: Deny, Action: [kms:Decrypt, kms:GenerateDataKey], Resource: !Ref SbomKeyArn}, !Ref AWS::NoValue]
+          - Sid: EdgePhysicalReadback
+            Effect: Allow
+            Action: [elasticloadbalancing:DescribeTargetGroups, elasticloadbalancing:DescribeLoadBalancerAttributes]
+            Resource: "*"
+            Condition: {StringEquals: {"aws:RequestedRegion": !Ref "AWS::Region"}}
+          - Sid: SignedPoolSettings
+            Effect: Allow
+            Action: [cognito-idp:DescribeUserPool, cognito-idp:GetUserPoolMfaConfig, cognito-idp:DescribeUserPoolClient, cognito-idp:UpdateUserPool, cognito-idp:SetUserPoolMfaConfig, cognito-idp:UpdateUserPoolClient]
+            Resource: !Ref EdgeUserPoolArn
+          - Sid: ReadApplierStacks
+            Effect: Allow
+            Action: [cloudformation:DescribeChangeSet, cloudformation:GetTemplate, cloudformation:DescribeStacks,
+              cloudformation:DescribeEvents, cloudformation:DescribeStackEvents]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-gate/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-cluster/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-edge/*"
+              - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-defend/*"
+          - Sid: HeadCannotMutateStacks
+            Effect: Deny
+            Action: [cloudformation:CreateStack, cloudformation:UpdateStack, cloudformation:DeleteStack,
+              cloudformation:CreateChangeSet, cloudformation:ExecuteChangeSet, cloudformation:DeleteChangeSet,
+              cloudformation:ContinueUpdateRollback, cloudformation:RollbackStack, cloudformation:SetStackPolicy,
+              cloudformation:CreateStackSet, cloudformation:UpdateStackSet, cloudformation:DeleteStackSet,
+              cloudformation:CreateStackInstances, cloudformation:UpdateStackInstances, cloudformation:DeleteStackInstances,
+              cloudformation:ImportStacksToStackSet, cloudformation:UpdateTerminationProtection,
+              cloudformation:CreateStackRefactor, cloudformation:ExecuteStackRefactor, cloudformation:CancelUpdateStack]
+            Resource: "*"
+          - Sid: HeadCannotPassDeploy
+            Effect: Deny
+            Action: iam:PassRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+          - Sid: AdministratorOwnsApplierStack
+            Effect: Deny
+            Action: [cloudformation:CreateStack, cloudformation:UpdateStack, cloudformation:DeleteStack,
+              cloudformation:CreateChangeSet, cloudformation:ExecuteChangeSet, cloudformation:DeleteChangeSet,
+              cloudformation:ContinueUpdateRollback, cloudformation:RollbackStack,
+              cloudformation:SetStackPolicy, cloudformation:UpdateTerminationProtection]
+            Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-applier/*"
+          - Sid: ReadRegionalAudit
+            Effect: Allow
+            Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackEvents, cloudformation:DescribeEvents, cloudformation:DescribeChangeSet, cloudformation:GetTemplate]
+            Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+          - Sid: ReadRegionalAuditRules
+            Effect: Allow
+            Action: events:DescribeRule
+            Resource:
+              - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail"
+              - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail-ecr"
+              - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/wardensec-trail-integrity"
+
+  GateRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Gate
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Gate"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns: [!Ref GateRegionalAuditPolicy, !Ref GateMeasurementAccess]
+      Policies:
+        - PolicyName: gate
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Only its own function may use this role, as on every Lambda role: a function someone else creates and
+              # passes it to is refused every call. A call AWS makes for the role carries no lambda:SourceFunctionArn.
+              - Sid: OnlyOwnFunction
+                Effect: Deny
+                Action: "*"
+                Resource: "*"
+                Condition:
+                  "Null": {"lambda:SourceFunctionArn": "false"}
+                  ArnNotEquals: {"lambda:SourceFunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate"}
+              # ReadDeploymentStacks
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:GetTemplate
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeEvents
+                  # A window marker's operation: the token on its stack's newest event.
+                  - cloudformation:DescribeStackEvents
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-address/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-defend/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-member-defend/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-org/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+                  # A Defend cluster stack in its cluster's Region.
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+              # Read both fixed hosting names when checking the installed scope.
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks]
+                Resource: !If [IsEcs, !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-cluster/*", !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"]
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackEvents]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-base/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-release/*"
+              - Sid: ReadDefendKeyOwner
+                Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-boundaries/*"
+              # Signed deployment requests go to the administrator-owned applier; fuse deadlines go to its fuse clock.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-applier"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-applier-fuse"
+              # The deploy window on role/Wardensec-Deploy: its leases and stack markers, the generated policies'
+              # attach and detach, and their read-back.
+              # DeployWindowPolicies
+              - Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  # The boundary selects the hosting's generated policy names and the fuse's name.
+                  ArnLike:
+                    iam:PolicyARN:
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-?", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-?"]
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Fuse", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Fuse"]
+                  StringLike:
+                    iam:PolicyARN: ["*1", "*2", "*3", "*4", "*5", "*6", "*Fuse"]
+              - Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  StringEquals: {"aws:ResourceTag/wardensec:defend": defend}
+                  ArnEquals:
+                    iam:PolicyARN:
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Defend-1", !Ref AWS::NoValue]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-1"]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-2"]
+              - Effect: Allow
+                Action: iam:DetachRolePolicy
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN:
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Defend-1", !Ref AWS::NoValue]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-1"]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-2"]
+              # DeployWindowFuse: read-only verification of the hosting's fuse policy; writes belong to wardensec-applier-fuse.
+              - Effect: Allow
+                Action: [iam:GetPolicy, iam:GetPolicyVersion]
+                Resource: !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Fuse", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Fuse"]
+              - Sid: DeployWindowTags
+                Effect: Allow
+                Action: [iam:TagRole, iam:UntagRole]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  ForAllValues:StringLike:
+                    aws:TagKeys: "wardensec:window:*"
+              # DeployWindowReads
+              - Effect: Allow
+                Action: [iam:ListRoleTags, iam:ListAttachedRolePolicies, iam:ListRolePolicies, !If [SerialDeploy, iam:GetRole, !Ref AWS::NoValue]]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+              # Every version of the authority bucket, as the notary lists it, and the version the gate's own
+              # put of a template copy returned.
+              # ReadInstallImage
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:BatchCheckLayerAvailability]
+                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/wardensec/${InstallId}/wardensec"
+              # ReadReleaseAndAuthority
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:ListBucket, s3:ListBucketVersions]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??/r/????????????.json"
+              - Sid: ReadCurrentProtectedGateArchive
+                Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}/code/${GateZipSha256}"
+              - Sid: MemberPlanRead
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/member-plans/*"
+              # WriteIndexAndGatePrefix
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/index/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/*"
+              # The door users of the edge pool, by AdminCreateUser and AdminDeleteUser,
+              # never a template resource. The code touches only wd- users (src/awslite/svc/cognito.ts); IAM cannot
+              # condition on a username, so the pool is pinned by the edge's own tag. The people key proves each
+              # stored address against its record's email_hmac before a user is made.
+              # DoorUsers
+              - Effect: Allow
+                Action:
+                  - cognito-idp:AdminCreateUser
+                  - cognito-idp:AdminGetUser
+                  - cognito-idp:AdminDeleteUser
+                  - cognito-idp:ListUsers
+                Resource: !Ref EdgeUserPoolArn
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/wardensec:edge: wardensec-edge
+              # DoorPeopleKey
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub ["arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${Id}/people-key-??????", {Id: !Select [3, !Split ["-", !Ref ReleaseBucket]]}]
+              # DoorPeopleKeyDecrypt
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+              # After a signed defend.enable, each keeper's confirmation address on the
+              # confirm topic, whose policy admits only Wardensec-Deploy and this role to subscribe. Read to subscribe
+              # only the addresses it lacks; never Unsubscribe, never a topic attribute. The first keeper's
+              # address on the hub's pager topic the same way, whose policy admits the same two roles.
+              # DefendConfirm
+              - Effect: Allow
+                Action: sns:Subscribe
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-defend-confirm"
+                  - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+              # Before a sole approver's viewer gets a sign-in, one notice to the install's own pager naming them.
+              # ViewerNotice
+              - Effect: Allow
+                Action: [sns:Publish]
+                Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+              # DefendSignedZipsList
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}"
+                Condition:
+                  StringLike:
+                    s3:prefix: ["signed/wardensec-verifier/*", "signed/wardensec-fence-writer/*"]
+              # DefendSignedZipsRead
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/signed/wardensec-verifier/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/signed/wardensec-fence-writer/*"
+              # The member-defend StackSet's DefendEnabled per instance, where an estate has one. Never a
+              # create or a delete: the bell drives only instances that exist.
+              # MemberDefendInstances
+              - Effect: Allow
+                Action:
+                  - cloudformation:ListStackInstances
+                  - cloudformation:DescribeStackInstance
+                  - cloudformation:DescribeStackSetOperation
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stackset/wardensec-member-defend:*"
+              # The push step's staged values, proved against each applied secret.stage's fingerprint, into
+              # the one secret the scanner mounts. A write and never a read; the secret's own policy admits no other
+              # writer. GenerateDataKey through Secrets Manager only, for its CMK.
+              # PushStagedWrite
+              - Effect: Allow
+                Action: secretsmanager:PutSecretValue
+                Resource: !Sub ["arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${Id}/push-staged-??????", {Id: !Select [3, !Split ["-", !Ref ReleaseBucket]]}]
+              # PushStagedEncrypt
+              - Effect: Allow
+                Action: kms:GenerateDataKey
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+              - !If
+                - IsEcs
+                - !Ref AWS::NoValue
+                # InvokeTheHands
+                - Effect: Allow
+                  Action: lambda:InvokeFunction
+                  Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-kube:live"
+              # The live-alias proof (src/gate/code-pin.ts): both reads name the function alone, so IAM authorizes
+              # each on the function's unqualified ARN, never on an alias's.
+              - Effect: Allow
+                Action: [lambda:GetAlias, lambda:ListVersionsByFunction]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire"
+                  - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-kube"]
+                  - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire-kube"]
+              - Effect: Allow
+                Action: lambda:GetFunctionConfiguration
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-defend"
+              # The genesis and recovery commitments the fold verifies position 0 against.
+              # HubCommitmentTags
+              - Effect: Allow
+                Action: iam:ListRoleTags
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"
+              # FactReads
+              - Effect: Allow
+                Action:
+                  - account:ListRegions
+                  - eks:DescribeCluster
+                Resource: "*"
+              # The security groups Warden's own stacks created, each read by its stack and logical id, for the same
+              # judgement: the gate's hands and the hub's checks function and endpoints. No other stack's resources.
+              # OwnStackResources
+              - Effect: Allow
+                Action: cloudformation:DescribeStackResources
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-gate/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-defend/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-member-defend/*"
+                  # On ECS, the ECS stack's task definitions, which the readback holds the cluster to.
+                  - !If
+                    - IsEcs
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+                    - !Ref AWS::NoValue
+              # Paged resource listings for the stacks observeStacks inventories for the console's install roles view.
+              # ObservedStackResources
+              - Effect: Allow
+                Action: cloudformation:ListStackResources
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-gate/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+                  - !If
+                    - IsEcs
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+                    - !Ref AWS::NoValue
+              # On ECS there is no admission control: after an apply and in every sweep the head reads Warden's own
+              # services, tasks and task definitions back against the ECS stack (src/gate/ecs-runtime.ts). Read only,
+              # in the cluster wardensec: never a register, a run, a stop or an update.
+              - !If
+                - IsEcs
+                # EcsRuntimeReadback
+                - Effect: Allow
+                  Action: ecs:DescribeServices
+                  Resource:
+                    - !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/wardensec/wardensec-console"
+                    - !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/wardensec/wardensec-egress"
+                    - !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/wardensec/wardensec-lane"
+                    - !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/wardensec/wardensec-preview"
+                - !Ref AWS::NoValue
+              - !If
+                - IsEcs
+                - Effect: Allow
+                  Action: ecs:DescribeTasks
+                  Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/wardensec/*"
+                - !Ref AWS::NoValue
+              - !If
+                - IsEcs
+                # EcsRuntimeTasks
+                - Effect: Allow
+                  Action: ecs:ListTasks
+                  Resource: "*"
+                  Condition:
+                    ArnEquals:
+                      ecs:cluster: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/wardensec"
+                - !Ref AWS::NoValue
+              - !If
+                - IsEcs
+                # EcsRuntimeTaskDefinitions
+                - Effect: Allow
+                  # ECS names no resource for this read.
+                  Action: ecs:DescribeTaskDefinition
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              # OwnLogGroup
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/gate:*"
+              # OwnEnvironment
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "lambda.${AWS::Region}.amazonaws.com"
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:gate-bootstrap", Value: !Ref GateBootstrap}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  GateFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: GateLogGroup
+    Properties:
+      FunctionName: wardensec-gate
+      Description: Warden install gate head; plans and applies signed records, never deletes
+      Runtime: nodejs22.x
+      RuntimeManagementConfig: {UpdateRuntimeOn: FunctionUpdate}
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 1024
+      Timeout: 900
+      Role: !GetAtt GateRole.Arn
+      LoggingConfig: {LogGroup: /wardensec/gate, LogFormat: Text}
+      Code:
+        S3Bucket: !Ref ReleaseBucket
+        S3Key: !If [GateFromStock, !Sub "sha256/${GateZipSha256}", !Ref GateZipKey]
+        S3ObjectVersion: !Ref GateZipVersion
+      Environment:
+        Variables:
+          GENESIS_HASH: !Ref GenesisHash
+          DEPLOY_ROLE_SUFFIX: !If [SerialDeploy, V2, !Ref "AWS::NoValue"]
+          RELEASE_BUCKET: !Ref ReleaseBucket
+          AUTHORITY_BUCKET: !Ref AuthorityBucket
+          HOSTING: !If [IsEks, !Ref AWS::NoValue, !Ref Hosting]
+          CLUSTER_ARN: !If
+            - IsEks
+            - !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}"
+            - ""
+          INSTALL_ID: !Ref InstallId
+          HOME_REGION: !Ref AWS::Region
+          OWNER_EMAIL: !Ref OwnerEmail
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref GateFunction
+      Description: !Sub "wardensec-gate.zip ${GateZipSha256} a${AuthorityBucket} g${GenesisHash}"
+  GateAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref GateFunction
+      FunctionVersion: !GetAtt GateVersion.Version
+      Name: live
+  GateInvokedByInstaller:
+    Type: AWS::Lambda::Permission
+    DependsOn: GateAlias
+    Properties:
+      FunctionName: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate:live"
+      Action: lambda:InvokeFunction
+      Principal: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"
+  GateInvokedBySchedule:
+    Type: AWS::Lambda::Permission
+    DependsOn: GateAlias
+    Properties:
+      FunctionName: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate:live"
+      Action: lambda:InvokeFunction
+      Principal: !GetAtt SchedulerRole.Arn
+
+  # ---- the hands --------------------------------------------------------------------------------------------------
+  HandsRole:
+    Type: AWS::IAM::Role
+    Condition: IsEks
+    Properties:
+      RoleName: Wardensec-Gate-Kube
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Gate"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: hands
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OnlyOwnFunction
+                Effect: Deny
+                Action: "*"
+                Resource: "*"
+                Condition:
+                  "Null": {"lambda:SourceFunctionArn": "false"}
+                  ArnNotEquals: {"lambda:SourceFunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-kube"}
+              - Sid: ReadReleaseBytesAndChartRecords
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/sha256/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/stock/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/cluster.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/renders/????????????????????????????????????????????????????????????????.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/plans/????????????????????????????????????????????????????????????????.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/applied/????????????????????????????????????????????????????????????????.json"
+              - Sid: DenyFunctionInterfaceChanges
+                Effect: Deny
+                Action: [ec2:CreateNetworkInterface, ec2:DeleteNetworkInterface, ec2:DetachNetworkInterface, ec2:AssignPrivateIpAddresses, ec2:UnassignPrivateIpAddresses]
+                Resource: "*"
+                Condition:
+                  ArnEquals:
+                    lambda:SourceFunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-kube"
+              - Sid: LambdaInTheVpc
+                Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeSubnets
+                  - ec2:DeleteNetworkInterface
+                  - ec2:AssignPrivateIpAddresses
+                  - ec2:UnassignPrivateIpAddresses
+                Resource: "*"
+              - Sid: OwnLogGroup
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/gate:*"
+              - Sid: OwnEnvironment
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "lambda.${AWS::Region}.amazonaws.com"
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  HandsFunction:
+    Type: AWS::Lambda::Function
+    Condition: IsEks
+    DependsOn: GateLogGroup
+    Properties:
+      FunctionName: wardensec-gate-kube
+      Description: Warden install gate hands; applies only head-written plans it re-verifies
+      Runtime: nodejs22.x
+      RuntimeManagementConfig: {UpdateRuntimeOn: FunctionUpdate}
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 1024
+      Timeout: 300
+      Role: !GetAtt HandsRole.Arn
+      LoggingConfig: {LogGroup: /wardensec/gate, LogFormat: Text}
+      Environment:
+        Variables:
+          RELEASE_BUCKET: !Ref ReleaseBucket
+          CLUSTER_ARN: !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}"
+          INSTALL_ID: !Ref InstallId
+      VpcConfig:
+        SubnetIds: !Ref PrivateSubnetIds
+        SecurityGroupIds: [!Ref AdministratorHandsSecurityGroupId]
+      Code:
+        S3Bucket: !Ref ReleaseBucket
+        S3Key: !If [GateFromStock, !Sub "sha256/${GateZipSha256}", !Ref GateZipKey]
+        S3ObjectVersion: !Ref GateZipVersion
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  HandsVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref HandsFunction
+      Description: !Sub "wardensec-gate.zip ${GateZipSha256}"
+    Condition: IsEks
+  HandsAlias:
+    Type: AWS::Lambda::Alias
+    Condition: IsEks
+    Properties:
+      FunctionName: !Ref HandsFunction
+      FunctionVersion: !GetAtt HandsVersion.Version
+      Name: live
+  HandsInvokedByHead:
+    Type: AWS::Lambda::Permission
+    Condition: IsEks
+    Properties:
+      FunctionName: !Ref HandsAlias
+      Action: lambda:InvokeFunction
+      Principal: !GetAtt GateRole.Arn
+
+  # ---- retire -----------------------------------------------------------------------------------------------------
+  RetireRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Gate-Retire
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Gate-Retire"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: retire
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OnlyOwnFunction
+                Effect: Deny
+                Action: "*"
+                Resource: "*"
+                Condition:
+                  "Null": {"lambda:SourceFunctionArn": "false"}
+                  ArnNotEquals: {"lambda:SourceFunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire"}
+              # The global watchers' stack lives in the global region whatever the install's region (act A07).
+              # Delete The Hub Stacks.
+              - Effect: Allow
+                Action: [cloudformation:DeleteStack, cloudformation:UpdateTerminationProtection, cloudformation:ListStackResources]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-edge/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-address/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-defend/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-member-defend/*"
+                  # ECS hosting: Warden's own network and tasks, deleted where the cluster stack is on EKS.
+                  - !If
+                    - IsEcs
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-ecs/*"
+                    - !Ref AWS::NoValue
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-cluster/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"
+              # A closer reads every stack a window marker names, and the token on its newest event, by name in the
+              # marker's Region: the gate's three patterns, which hold every stack any opener marks.
+              - Sid: DeleteRegionalStacks
+                Effect: Allow
+                Action: [cloudformation:DeleteStack, cloudformation:UpdateTerminationProtection, cloudformation:ListStackResources]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+                Condition:
+                  StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}
+              # Read Marked Stacks.
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackEvents]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-*/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/wardensec-hub-global/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-defend-cluster-*/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-member-audit-*/*"
+              # Deletes Under Deploy.
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: cloudformation.amazonaws.com
+              # The deploy window on role/Wardensec-Deploy: each stack delete's lease and marker,
+              # the generated policies' attach and detach, and their read-back.
+              # DeployWindowPolicies
+              - Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  # The boundary selects the hosting's generated policy names and the fuse's name.
+                  ArnLike:
+                    iam:PolicyARN:
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-?", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-?"]
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Fuse", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Fuse"]
+                  StringLike:
+                    iam:PolicyARN: ["*1", "*2", "*3", "*4", "*5", "*6", "*Fuse"]
+              - Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  StringEquals: {"aws:ResourceTag/wardensec:defend": defend}
+                  ArnEquals:
+                    iam:PolicyARN:
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Defend-1", !Ref AWS::NoValue]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-1"]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-2"]
+              - Effect: Allow
+                Action: iam:DetachRolePolicy
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN:
+                      - !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Defend-1", !Ref AWS::NoValue]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-1"]
+                      - !If [IsEcs, !Ref AWS::NoValue, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Defend-2"]
+              - Sid: DeployWindowFuse
+                Effect: Allow
+                Action: [iam:GetPolicy, iam:GetPolicyVersion]
+                Resource: !If [IsEcs, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Ecs-Fuse", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Deploy-Fuse"]
+              - Sid: InvokeFuseClock
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-applier-fuse"
+              - Sid: DeployWindowTags
+                Effect: Allow
+                Action: [iam:TagRole, iam:UntagRole]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+                Condition:
+                  ForAllValues:StringLike:
+                    aws:TagKeys: "wardensec:window:*"
+              # DeployWindowReads
+              - Effect: Allow
+                Action: [iam:GetRole, iam:ListRoleTags, iam:ListAttachedRolePolicies, iam:ListRolePolicies]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"
+              - !If
+                - IsEks
+                - Sid: InvokeTheKubeHalf
+                  Effect: Allow
+                  Action: lambda:InvokeFunction
+                  Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire-kube:live"
+                - !Ref AWS::NoValue
+              # Pin Retirement Targets.
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??/uninstall/manifests/*"
+              - Sid: ClaimStoppedUninstall
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??/uninstall/genesis-claim.json"
+                Condition:
+                  StringEquals:
+                    s3:if-none-match: "*"
+              - Sid: DrainApprovedCreateReceipts
+                Effect: Allow
+                Action: s3:DeleteObjectVersion
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/create-receipts/*"
+              # Read The Ledger And Release.
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:ListBucket, s3:ListBucketVersions]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"
+              # The bucket name ends in its generation. On first create the empty parameter selects g01.
+              - Effect: Allow
+                Action: [s3:ListBucket, s3:ListBucketVersions]
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-${Gen}", {Gen: !Select [4, !Split ["-", !Sub "${AuthorityBucket}----g01"]]}]
+              - Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-${Gen}/r/????????????.json", {Gen: !Select [4, !Split ["-", !Sub "${AuthorityBucket}----g01"]]}]
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-${Gen}/uninstall/manifests/????????????????????????????????????????????????????????????????", {Gen: !Select [4, !Split ["-", !Sub "${AuthorityBucket}----g01"]]}]
+              # A stopped installation resolves the hub independently of the configured generation.
+              - Effect: Allow
+                Action: s3:ListBucketVersions
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??"
+                Condition:
+                  StringEquals:
+                    s3:prefix: r/000000000000.json
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??/uninstall/genesis-claim.json"
+              # The genesis and recovery commitments its fold verifies position 0 against, like the head's.
+              - Sid: HubCommitmentTags
+                Effect: Allow
+                Action: iam:ListRoleTags
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"
+              - Sid: ListUninstallFootprint
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+                Condition:
+                  StringEquals:
+                    s3:prefix: !Sub "wardensec/${InstallId}/footprint/"
+              - Sid: ListUninstallHolds
+                Effect: Allow
+                Action: s3:ListBucketVersions
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - !Sub "wardensec/${InstallId}/defend/head.json"
+                      - !Sub "wardensec/${InstallId}/defend/ledger/*"
+              - Sid: ReadUninstallFootprint
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/footprint/*"
+              - Sid: ReadUninstallHolds
+                Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource:
+                  - !If [SerialDeploy, !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json", !Ref AWS::NoValue]
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/defend/head.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/defend/ledger/*"
+              - Sid: RecordUninstallProgress
+                Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/uninstall/*/progress.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/deploy-window.json"
+                  - !If [SerialDeploy, !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/gate/window-receipts/*", !Ref AWS::NoValue]
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/uninstall/preview.json"
+              - Sid: InspectSpoolLock
+                Effect: Allow
+                Action: s3:GetBucketObjectLockConfiguration
+                Resource: !Sub "arn:${AWS::Partition}:s3:::wardensec-spool-${AWS::AccountId}-${InstallId}"
+              - Sid: OwnLogGroup
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/gate:*"
+              - Sid: OwnEnvironment
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "lambda.${AWS::Region}.amazonaws.com"
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+
+  RetireFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: GateLogGroup
+    Properties:
+      FunctionName: wardensec-gate-retire
+      Description: Warden install gate retire; deletes the hub stacks only under an in-force decommission
+      Runtime: nodejs22.x
+      RuntimeManagementConfig: {UpdateRuntimeOn: FunctionUpdate}
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 512
+      Timeout: 900
+      Role: !GetAtt RetireRole.Arn
+      LoggingConfig: {LogGroup: /wardensec/gate, LogFormat: Text}
+      Environment:
+        Variables:
+          RELEASE_BUCKET: !Ref ReleaseBucket
+          AUTHORITY_BUCKET: !Ref AuthorityBucket
+          INSTALL_ID: !Ref InstallId
+          HOME_REGION: !Ref AWS::Region
+          # Only on ECS: no retire-kube exists, so the uninstall has no cluster step and no namespace to wait for.
+          HOSTING: !If [IsEks, !Ref AWS::NoValue, "ecs"]
+          DEPLOY_ROLE_SUFFIX: !If [SerialDeploy, V2, !Ref "AWS::NoValue"]
+      Code:
+        S3Bucket: !Ref ReleaseBucket
+        S3Key: !If [GateFromStock, !Sub "sha256/${GateZipSha256}", !Ref GateZipKey]
+        S3ObjectVersion: !Ref GateZipVersion
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  RetireVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref RetireFunction
+      Description: !Sub "wardensec-gate.zip ${GateZipSha256} a${AuthorityBucket}"
+  RetireAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref RetireFunction
+      FunctionVersion: !GetAtt RetireVersion.Version
+      Name: live
+  UninstallAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref RetireFunction
+      FunctionVersion: !GetAtt RetireVersion.Version
+      Name: uninstall
+
+  RetireKubeRole:
+    Type: AWS::IAM::Role
+    Condition: IsEks
+    Properties:
+      RoleName: Wardensec-Gate-Retire-Kube
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Gate"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: retire-kube
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OnlyOwnFunction
+                Effect: Deny
+                Action: "*"
+                Resource: "*"
+                Condition:
+                  "Null": {"lambda:SourceFunctionArn": "false"}
+                  ArnNotEquals: {"lambda:SourceFunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire-kube"}
+              # The ledger, and from the release bucket the adopted release's trust facts and the cluster's
+              # endpoint and CA the head wrote (gate/cluster.json).
+              - Sid: ReadTheLedger
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:ListBucket, s3:ListBucketVersions]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-*"
+                  - !Sub "arn:${AWS::Partition}:s3:::wardensec-authority-*/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ReleaseBucket}/*"
+              - Sid: DenyFunctionInterfaceChanges
+                Effect: Deny
+                Action: [ec2:CreateNetworkInterface, ec2:DeleteNetworkInterface, ec2:DetachNetworkInterface, ec2:AssignPrivateIpAddresses, ec2:UnassignPrivateIpAddresses]
+                Resource: "*"
+                Condition:
+                  ArnEquals:
+                    lambda:SourceFunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire-kube"
+              - Sid: LambdaInTheVpc
+                Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeSubnets
+                  - ec2:DeleteNetworkInterface
+                  - ec2:AssignPrivateIpAddresses
+                  - ec2:UnassignPrivateIpAddresses
+                Resource: "*"
+              - Sid: OwnLogGroup
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/gate:*"
+              - Sid: OwnEnvironment
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "lambda.${AWS::Region}.amazonaws.com"
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  RetireKubeFunction:
+    Type: AWS::Lambda::Function
+    Condition: IsEks
+    DependsOn: GateLogGroup
+    Properties:
+      FunctionName: wardensec-gate-retire-kube
+      Description: Warden install gate retire-kube; deletes the chart's objects under an in-force decommission
+      Runtime: nodejs22.x
+      RuntimeManagementConfig: {UpdateRuntimeOn: FunctionUpdate}
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 512
+      Timeout: 300
+      Role: !GetAtt RetireKubeRole.Arn
+      LoggingConfig: {LogGroup: /wardensec/gate, LogFormat: Text}
+      Environment:
+        Variables:
+          RELEASE_BUCKET: !Ref ReleaseBucket
+          AUTHORITY_BUCKET: !Ref AuthorityBucket
+          CLUSTER_ARN: !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}"
+          INSTALL_ID: !Ref InstallId
+          HOME_REGION: !Ref AWS::Region
+      VpcConfig:
+        SubnetIds: !Ref PrivateSubnetIds
+        SecurityGroupIds: [!Ref AdministratorHandsSecurityGroupId]
+      Code:
+        S3Bucket: !Ref ReleaseBucket
+        S3Key: !If [GateFromStock, !Sub "sha256/${GateZipSha256}", !Ref GateZipKey]
+        S3ObjectVersion: !Ref GateZipVersion
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  RetireKubeVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref RetireKubeFunction
+      Description: !Sub "wardensec-gate.zip ${GateZipSha256} a${AuthorityBucket}"
+    Condition: IsEks
+  RetireKubeAlias:
+    Type: AWS::Lambda::Alias
+    Condition: IsEks
+    Properties:
+      FunctionName: !Ref RetireKubeFunction
+      FunctionVersion: !GetAtt RetireKubeVersion.Version
+      Name: live
+  RetireKubeInvokedByRetire:
+    Type: AWS::Lambda::Permission
+    Condition: IsEks
+    DependsOn: [RetireKubeAlias, RetireRole]
+    Properties:
+      FunctionName: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate-retire-kube:live"
+      Action: lambda:InvokeFunction
+      Principal: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire"
+
+  # ---- access entries ---------------------------------------------------------------------------------------------
+  HandsAccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: IsEks
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !GetAtt HandsRole.Arn
+      Type: STANDARD
+      Username: wardensec-gate
+      KubernetesGroups: [wardensec-gate]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+  RetireKubeAccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: IsEks
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !GetAtt RetireKubeRole.Arn
+      Type: STANDARD
+      Username: wardensec-retire
+      KubernetesGroups: [wardensec-retire]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+  InstallerAccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: IsEks
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"
+      Type: STANDARD
+      Username: wardensec-installer
+      KubernetesGroups: [wardensec-installers]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+  Breakglass1AccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: Breakglass1OnEks
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !Select [0, !Split [",", !Sub "${BreakglassPrincipals},,"]]
+      Type: STANDARD
+      KubernetesGroups: [wardensec-breakglass]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+  Breakglass2AccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: Breakglass2OnEks
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !Select [1, !Split [",", !Sub "${BreakglassPrincipals},,"]]
+      Type: STANDARD
+      KubernetesGroups: [wardensec-breakglass]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+  Breakglass3AccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Condition: Breakglass3OnEks
+    Properties:
+      ClusterName: !Ref ClusterName
+      PrincipalArn: !Select [2, !Split [",", !Sub "${BreakglassPrincipals},,"]]
+      Type: STANDARD
+      KubernetesGroups: [wardensec-breakglass]
+      Tags: [{Key: "wardensec:install", Value: !Ref InstallId}]
+
+  # ---- the sweep --------------------------------------------------------------------------------------------------
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Gate-Scheduler
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Gate"
+      Policies:
+        - PolicyName: InvokeTheHeadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate:live"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  SweepScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: wardensec-gate
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  SweepSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: wardensec-gate-sweep
+      GroupName: !Ref SweepScheduleGroup
+      ScheduleExpression: rate(1 hour)
+      FlexibleTimeWindow: {Mode: "OFF"}
+      State: ENABLED
+      Target:
+        Arn: !Ref GateAlias
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{"op":"sweep"}'
+
+  # ---- the bell --------------------------------------------------------------------------------------------------
+  # Two callers of {op: reconcile} and of nothing else: a rule on every record the notary puts under r/ in this
+  # install's authority bucket, any generation, and a 15-minute schedule. Both hand the head a fixed input, never the
+  # event, so a ring carries nothing: the gate drives the install to what the ledger and the adopted release already
+  # say. The schedule has its own group, so its attempts can never hold the sweep-silent alarm quiet.
+  BellOnRecord:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: wardensec-gate-bell
+      Description: A record written to the authority bucket rings the install gate's reconcile; the event is not passed.
+      State: ENABLED
+      EventPattern:
+        source: [aws.s3]
+        detail-type: [Object Created]
+        detail:
+          bucket:
+            name: [{prefix: !Sub "wardensec-authority-${AWS::AccountId}-${InstallId}-g"}]
+          object:
+            key: [{prefix: "r/"}]
+      Targets:
+        - Id: reconcile
+          Arn: !Ref GateAlias
+          Input: '{"op":"reconcile"}'
+  GateInvokedByBell:
+    Type: AWS::Lambda::Permission
+    DependsOn: [GateAlias, BellOnRecord]
+    Properties:
+      FunctionName: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wardensec-gate:live"
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/wardensec-gate-bell"
+  BellScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: wardensec-gate-bell
+      Tags:
+        - {Key: product, Value: wardensec}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  BellSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: wardensec-gate-reconcile
+      GroupName: !Ref BellScheduleGroup
+      ScheduleExpression: rate(15 minutes)
+      FlexibleTimeWindow: {Mode: "OFF"}
+      State: ENABLED
+      Target:
+        Arn: !Ref GateAlias
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{"op":"reconcile"}'
+
+  # ---- alarms -----------------------------------------------------------------------------------------------------
+  GateDriftAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-drift
+      AlarmDescription: The gate's sweep found a Warden object in the cluster that differs from the last applied plan (GATE_KUBE_DRIFT). Run warden status.
+      Namespace: Wardensec/Gate
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      MetricName: KubeDrift
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # A reconcile that reset a parameter someone else changed (GATE_DRIFT). The bell's callers discard its answer, so the
+  # head counts each drifted parameter itself (src/gate/handler.ts reportReconcile); the line beside the count names
+  # the parameter from the closed list of derived ones. Presence, like GateDriftAlarm: forged points can page, never
+  # silence it.
+  GateReconcileDriftAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-reconcile-drift
+      AlarmDescription: The gate's reconcile found a stack parameter that was neither the signed value nor the last one it applied, and reset it (GATE_DRIFT). Someone with write access changed the install outside the gate. Run warden status.
+      Namespace: Wardensec/Gate
+      MetricName: ReconcileDrift
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # A bell or a sweep that keeps refusing. Their callers discard the answer, so the head counts each
+  # refused run itself (src/gate/handler.ts); a refusal in each of four 15-minute windows (the bell's whole hour), or
+  # in each of two hours (the sweep's), pages. Presence, like the drift alarms: forged points can page, never silence.
+  GateBellRefusingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-bell-refusing
+      AlarmDescription: The gate's reconcile refused every run for an hour (it could not read or fold the ledger), so nothing keepers signed is applied and nothing changed outside the gate is reverted. Run warden status.
+      Namespace: Wardensec/Gate
+      MetricName: GateBellRefused
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 4
+      DatapointsToAlarm: 4
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # A function's catch-all answered: its configuration, ports or operation threw, so every operation it serves is
+  # refused. The Lambda counts no error for a caught throw, so the function counts it itself (src/gate/handler.ts
+  # GateFoldFailed) and its log group holds one fold_failed line naming the stage. Presence: one in an hour pages.
+  GateFoldFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-fold-failed
+      AlarmDescription: A gate function could not read its configuration or build its ports, or threw while it ran, so it refused every operation it was asked. Its log group /wardensec/gate holds an install_gate.fold_failed line naming the stage and the AWS error. Run warden status.
+      Namespace: Wardensec/Gate
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      MetricName: GateFoldFailed
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateSweepRefusingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-sweep-refusing
+      AlarmDescription: The gate's hourly sweep found a time-boxed value live past its window that it could not set back, or one whose signed value it could not read, two hours running, so an emergency-access or first-install grant may be outliving its window. A stack already at no first-install grant and no emergency-access role never fires it. Each refusal's install_gate.sweep_refused line in /wardensec/gate names the parameter and the stack. Run warden status.
+      Namespace: Wardensec/Gate
+      MetricName: GateSweepRefused
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # The release bucket refused the head's write of gate/cluster.json (403), so the hands and retire-kube keep a stale
+  # endpoint or CA and every Kubernetes step of the gate fails. The bell's callers discard its answer, so the head counts
+  # each refusal itself (src/gate/handler.ts). A refusal is a policy answer, never normal: one in an hour pages.
+  # Presence: forged points can page, never silence it.
+  GateClusterRecordRefusedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-cluster-record-refused
+      AlarmDescription: The release bucket refused the gate's write of its cluster record (gate/cluster.json), so the gate's Kubernetes functions still dial the old endpoint or CA and its cluster steps fail. Someone changed the release bucket's policy. Run warden status.
+      Namespace: Wardensec/Gate
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      MetricName: ClusterRecordRefused
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # The existing alarm tracks failed closure after the first signature. The first install's clock expiry is a
+  # lifecycle notice and publishes no point here. Presence: forged points can page, never silence it.
+  GateBootstrapNarrowedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-bootstrap-narrowed
+      AlarmDescription: The install service could not close the expired first-install window after the first signature, so its install grant may still be live. Run warden status and review Install in the console.
+      Namespace: Wardensec/Gate
+      MetricName: BootstrapCloseFailed
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # Principle 6: a signed wardensec-base value waits on the AWS administrator's own update, which no gate role
+  # can make. Each reconcile that still finds one unapplied counts it (src/gate/handler.ts reportBaseAdminPending); a
+  # count in every hour of a day pages. The bell runs four times an hour, so a pending value fills each hour; once the
+  # live base holds the value no count is written and the alarm clears. Presence: forged points can page, never silence.
+  GateBaseAdminPendingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-base-admin-pending
+      AlarmDescription: A value keepers signed for the wardensec-base stack has waited a day for the AWS administrator's own update, so it is not in force. Install, Parameters names the step. Run warden status.
+      Namespace: Wardensec/Gate
+      MetricName: BaseAdminActPending
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 24
+      DatapointsToAlarm: 24
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # role/Wardensec-Deploy holds its grant only while a window is open. A bell or sweep ring that finds the policies
+  # attached without a lease or marker, or held for more than an hour, counts one DeployWindowStale (src/gate/handler.ts
+  # reportDeployWindow) and writes the warn line naming the marked stacks; every ring counts again while it lasts, so
+  # one count pages and a period with none can clear. Presence: forged points can page, never silence.
+  GateDeployWindowStaleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: presence
+    Properties:
+      AlarmName: wardensec-gate-deploy-window-stale
+      AlarmDescription: "Warden's deploy role, Wardensec-Deploy, still holds deploy permissions that no setup step is using: an attachment with no live setup step behind it, a permission a deploy window never gives, or an idle window more than an hour old. An all-clear follows once the permissions are gone. First read: warden setup window-status, which says what is held and the one command that clears it: warden setup recover --clear-stale-window for a tag left behind, warden setup recover --window for an unfinished step. The install_gate.deploy_window_stale line in the /wardensec/gate log group names each stack still in progress or not read, with its Region, or says none is and the detach is failing. Runbook: R-01, The deploy window stale alarm. Runbooks are in your Warden console; warden status prints its address."
+      Namespace: Wardensec/Gate
+      Dimensions: [{Name: InstallId, Value: !Ref InstallId}]
+      MetricName: DeployWindowStale
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # The bell's own silence (review fix v1-19b): its schedule has its own group, so the sweep's attempts never hold
+  # this quiet, and the head-uninvoked alarm, which the sweep does hold quiet, cannot stand in for it. Four attempts an
+  # hour is the schedule; none in an hour is a disabled or deleted schedule. A rule that cannot deliver a ring is the
+  # rule's own FailedInvocations; a disabled rule is caught by the schedule, which reverts drift within 15 minutes.
+  GateBellSilentAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-bell-silent
+      AlarmDescription: The gate's 15-minute reconcile schedule made no attempt for an hour, so nothing reverts a change made outside the gate. Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Scheduler
+      MetricName: InvocationAttemptCount
+      Dimensions:
+        - {Name: ScheduleGroup, Value: wardensec-gate-bell}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateBellTargetErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-bell-failing
+      AlarmDescription: The scheduler could not invoke the gate's reconcile (its target or permission changed). Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Scheduler
+      MetricName: TargetErrorCount
+      Dimensions:
+        - {Name: ScheduleGroup, Value: wardensec-gate-bell}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateBellRuleFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-bell-rule-failing
+      AlarmDescription: A keeper's record rang the gate's reconcile and EventBridge could not deliver it (the rule's target or permission changed). Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Events
+      MetricName: FailedInvocations
+      Dimensions:
+        - {Name: RuleName, Value: wardensec-gate-bell}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateSweepSilentAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-sweep-silent
+      AlarmDescription: The gate's hourly sweep has not been invoked for two hours, so no expired grant is set back. Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Scheduler
+      MetricName: InvocationAttemptCount
+      Dimensions:
+        - {Name: ScheduleGroup, Value: wardensec-gate}
+      Statistic: Sum
+      Period: 7200
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # An attempt is not a sweep. These read what AWS itself counts of the attempt landing: a schedule whose invocations
+  # fail (the permission removed, the target gone), a head that errors, and a head nothing invoked for two hours (the
+  # schedule's target moved elsewhere). The sweep's own SweepCompleted absence alarm is D-G14's, with its metric.
+  GateSweepTargetErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-sweep-failing
+      AlarmDescription: The scheduler could not invoke the gate's hourly sweep (its target or permission changed). Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Scheduler
+      MetricName: TargetErrorCount
+      Dimensions:
+        - {Name: ScheduleGroup, Value: wardensec-gate}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateHeadErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-head-errors
+      AlarmDescription: The gate's head (wardensec-gate:live) failed an invocation, so what it was asked to do did not happen. Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - {Name: FunctionName, Value: wardensec-gate}
+        - {Name: Resource, Value: "wardensec-gate:live"}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GateHeadUninvokedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: PagerTopicPolicy
+    Metadata:
+      Wardensec:
+        TrustClass: aws
+    Properties:
+      AlarmName: wardensec-gate-head-uninvoked
+      AlarmDescription: Nothing invoked the gate's head (wardensec-gate:live) for two hours, so neither its hourly sweep nor its bell ran. Check Health in the Warden console; warden status prints its address.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - {Name: FunctionName, Value: wardensec-gate}
+        - {Name: Resource, Value: "wardensec-gate:live"}
+      Statistic: Sum
+      Period: 7200
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref PagerTopic]
+      OKActions: [!Ref PagerTopic]
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+Outputs:
+  DeployWindowProtocol: {Value: !If [SerialDeploy, "3", "1"]}
+  AdministratorChecksSecurityGroupId:
+    Condition: IsEks
+    Value: !Ref AdministratorChecksSecurityGroupId
+  AdministratorConsoleSecurityGroupId:
+    Condition: IsEks
+    Value: !Ref AdministratorConsoleSecurityGroupId
+  AdministratorAlbSecurityGroupId:
+    Condition: IsEks
+    Value: !Ref AdministratorAlbSecurityGroupId
+  AdministratorHandsSecurityGroupId:
+    Condition: IsEks
+    Value: !Ref AdministratorHandsSecurityGroupId
+  AdministratorNodeSecurityGroupId:
+    Condition: IsEks
+    Value: !Ref AdministratorNodeSecurityGroupId
+  ApprovedEksReadersSha256:
+    Condition: IsEcs
+    Value: !Ref ApprovedEksReadersSha256
+  BootstrapObjectUIDs:
+    Condition: IsEks
+    Value: !Ref BootstrapObjectUIDs
+  GateFunctionArn:
+    Value: !Ref GateAlias
+  GatePublishedVersion:
+    Value: !GetAtt GateVersion.Version
+  HandsPublishedVersion:
+    Condition: IsEks
+    Value: !GetAtt HandsVersion.Version
+  RetirePublishedVersion:
+    Value: !GetAtt RetireVersion.Version
+  RetireKubePublishedVersion:
+    Condition: IsEks
+    Value: !GetAtt RetireKubeVersion.Version
+  HandsRoleArn:
+    Condition: IsEks
+    Value: !GetAtt HandsRole.Arn
+  RetireFunctionArn:
+    Value: !Ref RetireAlias

@@ -1,0 +1,169 @@
+{
+  "v": 1,
+  "release": "origin-main",
+  "instance": "wardensec",
+  "read": {
+    "aws_roles": [
+      {
+        "role": "Wardensec-Hub-ReadOnly",
+        "accounts": "hub",
+        "managed": [
+          "SecurityAudit",
+          "ViewOnlyAccess",
+          "Wardensec-Deny-DataPlane",
+          "Wardensec-Deny-Secrets",
+          "Wardensec-ReadExtras"
+        ]
+      },
+      {
+        "role": "Wardensec-Spoke-ReadOnly",
+        "managed": ["SecurityAudit", "ViewOnlyAccess"]
+      },
+      {
+        "role": "Wardensec-Validate",
+        "accounts": "hub",
+        "managed": ["Wardensec-Deny-Secrets"],
+        "inline_sha256": "77dbf51e53191422978f68dce5f727937270fc52775ce1f6ca4900767bda730e",
+        "actions": ["iam:GetAccountSummary"]
+      },
+      {
+        "role": "wardensec-console",
+        "accounts": "hub",
+        "inline_sha256": "df40c65313eda48c880bfa3787f75f13b447f89cf41806fc8e279e31bf800b23",
+        "actions": ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:PutObject"]
+      },
+      {
+        "role": "wardensec-console-secrets-reader",
+        "accounts": "hub",
+        "inline_sha256": "0430fb1a3b7740892c4ae359b6c13d903f676e9cf711f15ee6eb2bf903980107",
+        "actions": ["kms:Decrypt", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+      },
+      {
+        "role": "wardensec-secrets-reader",
+        "accounts": "hub",
+        "inline_sha256": "67955bf08595bad2203d29892f7cf4faed329d0ca1f8d7fed4fb2f87808e1621",
+        "actions": ["kms:Decrypt", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+      },
+      {
+        "role": "wardensec-sink-secrets-reader",
+        "accounts": "hub",
+        "inline_sha256": "2496d812538f800a66a37650eba6ae7b3add866f2401a8c98449a0766569636d",
+        "actions": ["kms:Decrypt", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+      }
+    ],
+    "kubernetes": {
+      "wardensec/console-reads": ["jobs get,list", "cronjobs wardensec get"],
+      "wardensec-reader": {
+        "groups": [
+          "admissionregistration.k8s.io",
+          "apiextensions.k8s.io",
+          "apps",
+          "autoscaling",
+          "batch",
+          "certificates.k8s.io",
+          "coordination.k8s.io",
+          "core",
+          "discovery.k8s.io",
+          "eks.amazonaws.com",
+          "elbv2.k8s.aws",
+          "external-secrets.io",
+          "flowcontrol.apiserver.k8s.io",
+          "networking.k8s.aws",
+          "networking.k8s.io",
+          "node.k8s.io",
+          "policy",
+          "policy.networking.k8s.io",
+          "rbac.authorization.k8s.io",
+          "scheduling.k8s.io",
+          "storage.k8s.io",
+          "vpcresources.k8s.aws"
+        ],
+        "never": [
+          "secrets",
+          "pods/exec",
+          "pods/attach",
+          "pods/log",
+          "pods/portforward",
+          "serviceaccounts/token",
+          "nodes/proxy",
+          "services/proxy"
+        ]
+      },
+      "wardensec-sink-tokenreview": ["tokenreviews create"]
+    }
+  },
+  "write": [
+    {
+      "who": "console",
+      "where": "s3://wardensec-state-000000000000/wardensec/wardensec/console/*"
+    },
+    {
+      "who": "scanner",
+      "where": "logs:/wardensec/ledger"
+    },
+    {
+      "who": "scanner",
+      "where": "s3://wardensec-state-000000000000/wardensec/wardensec/*"
+    },
+    {
+      "who": "sink",
+      "where": "slack channel C0EXAMPLE1"
+    }
+  ],
+  "dial": {
+    "scanner_proxy": [
+      ".s3-control.eu-central-1.amazonaws.com",
+      ".s3.us-east-1.amazonaws.com",
+      "account.us-east-1.amazonaws.com",
+      "cloudtrail.ap-southeast-2.amazonaws.com",
+      "cloudtrail.eu-west-1.amazonaws.com",
+      "ec2.ap-southeast-2.amazonaws.com",
+      "ec2.eu-west-1.amazonaws.com",
+      "eks.ap-southeast-2.amazonaws.com",
+      "eks.eu-west-1.amazonaws.com",
+      "events.us-east-1.amazonaws.com",
+      "guardduty.ap-southeast-2.amazonaws.com",
+      "guardduty.eu-west-1.amazonaws.com",
+      "iam.amazonaws.com",
+      "kms.ap-southeast-2.amazonaws.com",
+      "kms.eu-west-1.amazonaws.com",
+      "logs.us-east-1.amazonaws.com",
+      "organizations.us-east-1.amazonaws.com",
+      "rds.ap-southeast-2.amazonaws.com",
+      "rds.eu-west-1.amazonaws.com"
+    ],
+    "sink": ["openrouter.ai", "slack.com"],
+    "console_proxy": ["example-team.cloudflareaccess.com"],
+    "install_responder": []
+  },
+  "receive": [
+    {
+      "host": "wardensec.example.invalid",
+      "auth": "cloudflare-access",
+      "to": "wardensec-console:8080"
+    },
+    {
+      "host": "sign.wardensec.example.invalid",
+      "auth": "cloudflare-access",
+      "to": "wardensec-signer:8080"
+    }
+  ],
+  "secrets": [
+    {
+      "name": "wardensec/wardensec/console",
+      "keys": ["tunnel_credentials"],
+      "readers": ["wardensec-console-secrets-reader"]
+    },
+    {
+      "name": "wardensec/wardensec/scanner",
+      "keys": ["*"],
+      "readers": ["wardensec-secrets-reader"]
+    },
+    {
+      "name": "wardensec/wardensec/sink",
+      "keys": ["*"],
+      "readers": ["wardensec-sink-secrets-reader"]
+    }
+  ],
+  "sha256": "7e2409a7ec5867ef6d490702bf1ce8db107af05ccd733a8e6c722d99293d10c1"
+}

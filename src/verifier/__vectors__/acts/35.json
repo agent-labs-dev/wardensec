@@ -1,0 +1,45 @@
+{
+  "name": "quorum: a confirmation claimed in another keeper's name",
+  "idea": "A confirmation with one keeper's credential, filed under another keeper.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "a2"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {
+    "class": "critical"
+  },
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "a2",
+        "keeper": "k_bob",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "pending_quorum"
+  }
+}

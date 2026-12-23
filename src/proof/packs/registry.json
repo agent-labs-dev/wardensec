@@ -1,0 +1,3747 @@
+{
+ "schema": 1,
+ "made_from": [
+  "src/rules/index.ts RULES",
+  "src/verifier/actions/table.ts DEFEND_ACTIONS",
+  "techniques.json"
+ ],
+ "rules": [
+  {
+   "id": "V-001",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "k8s.workload",
+    "k8s.pod",
+    "k8s.configmap",
+    "iam.access_key"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-002",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "log"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "cloudtrail.trail",
+    "s3.bucket",
+    "kms.key",
+    "eks.cluster",
+    "guardduty.detector",
+    "ev:tamper"
+   ],
+   "checks": [
+    {
+     "id": "trail_coverage",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_coverage_unobserved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "org_trail",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "org_trail_unobserved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_logging",
+     "mode": "log",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_validation",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_management_events",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_selectors_unobserved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_delivery",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_delivery_unobserved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_cwlogs",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_cwlogs_unobserved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_data_events",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_data_events_unobserved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail"
+     ]
+    },
+    {
+     "id": "trail_cmk_state",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "kms.key"
+     ]
+    },
+    {
+     "id": "trail_cmk_unresolved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "kms.key"
+     ]
+    },
+    {
+     "id": "trail_cmk_use",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "kms.key"
+     ]
+    },
+    {
+     "id": "bucket_unresolved",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_pab",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_versioning",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_public",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_policy_condition",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_logging",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_lifecycle",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "bucket_slice",
+     "mode": "state",
+     "needs": [
+      "cloudtrail.trail",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "eks_audit_logging",
+     "mode": "state",
+     "needs": [
+      "eks.cluster"
+     ]
+    },
+    {
+     "id": "eks_authenticator_logging",
+     "mode": "state",
+     "needs": [
+      "eks.cluster"
+     ]
+    },
+    {
+     "id": "eks_logging_unobserved",
+     "mode": "state",
+     "needs": [
+      "eks.cluster"
+     ]
+    },
+    {
+     "id": "gd_detector_absent",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_detector_unobserved",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "config_recorder_off",
+     "mode": "state",
+     "needs": []
+    },
+    {
+     "id": "gd_disabled",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_feature_off",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_admin_out_of_org",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_admin_relationship",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_not_delegated",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_admin_org_unobserved",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector"
+     ]
+    },
+    {
+     "id": "gd_destination_failing",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "gd_destination_owner_unobserved",
+     "mode": "state",
+     "needs": [
+      "guardduty.detector",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "ev_trail_stop",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_trail_update",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_trail_selectors",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_trail_insights",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_cmk",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_cmk_unresolved",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_bucket",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_bucket_unresolved",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_eks_logging",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_detector",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_filter",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_ipset",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_threatintel",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_destination",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_disassociate",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    },
+    {
+     "id": "ev_archive",
+     "mode": "log",
+     "needs": [
+      "ev:tamper"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-003",
+   "version": "1.0",
+   "modes": [
+    "diff",
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.user",
+    "iam.role",
+    "iam.policy",
+    "ev:identity",
+    "ev:key",
+    "ev:deploy"
+   ],
+   "checks": [
+    {
+     "id": "USER_CHAIN",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "USER_CHAIN_UNOBSERVED",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "POLICY_DEFAULT_VERSION",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "POLICY_DEFAULT_VERSION_UNOBSERVED",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "DEPLOYER_ROLE_PASSED",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "NEW_USER_BY_NON_DEPLOYER",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "NEW_ROLE_BY_NON_DEPLOYER",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "INSTALL_PRINCIPAL",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "SERVICE_LINKED_ROLE_CREATED",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "PRINCIPAL_UNWITNESSED",
+     "mode": "diff",
+     "needs": [
+      "iam.user",
+      "iam.role",
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "PRINCIPAL_UNWITNESSED_UNOBSERVED",
+     "mode": "diff",
+     "needs": [
+      "iam.user",
+      "iam.role",
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "INSTALL_PRINCIPAL_UNWITNESSED",
+     "mode": "diff",
+     "needs": [
+      "iam.user",
+      "iam.role",
+      "ev:identity",
+      "ev:key",
+      "ev:deploy"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-004",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "state",
+    "diff"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.access_key",
+    "iam.user",
+    "ev:key"
+   ],
+   "checks": [
+    {
+     "id": "burst",
+     "mode": "log",
+     "needs": [
+      "ev:key"
+     ]
+    },
+    {
+     "id": "post_revocation",
+     "mode": "log",
+     "needs": [
+      "ev:key"
+     ]
+    },
+    {
+     "id": "post_revocation_unobserved",
+     "mode": "log",
+     "needs": [
+      "ev:key"
+     ]
+    },
+    {
+     "id": "mint",
+     "mode": "log",
+     "needs": [
+      "iam.access_key",
+      "iam.user",
+      "ev:key"
+     ]
+    },
+    {
+     "id": "multi_active",
+     "mode": "state",
+     "needs": [
+      "iam.access_key",
+      "iam.user",
+      "ev:key"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-005",
+   "version": "1.0",
+   "modes": [
+    "behavioral",
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": 7,
+   "cadence": "hourly",
+   "selfplay": "not_detected",
+   "needs": [
+    "ev:sign/Sign",
+    "ev:sign/Decrypt",
+    "ev:sign/Encrypt",
+    "ev:sign/GetPublicKey"
+   ],
+   "checks": [
+    {
+     "id": "SIGN_PAIR_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:sign/Sign"
+     ]
+    },
+    {
+     "id": "SIGN_VOLUME_SPIKE",
+     "mode": "behavioral",
+     "needs": [
+      "ev:sign/Sign"
+     ]
+    },
+    {
+     "id": "SIGN_SPLIT",
+     "mode": "behavioral",
+     "needs": [
+      "ev:sign/Sign"
+     ]
+    },
+    {
+     "id": "SIGN_REFUSED_BURST",
+     "mode": "log",
+     "needs": [
+      "ev:sign/Sign",
+      "ev:sign/Decrypt",
+      "ev:sign/Encrypt"
+     ]
+    },
+    {
+     "id": "KEY_ENUMERATION",
+     "mode": "log",
+     "needs": [
+      "ev:sign/GetPublicKey"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-006",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "state",
+    "diff"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ev:tamper/ScheduleKeyDeletion",
+    "ev:tamper/DisableKey",
+    "ev:key_control/UpdateAlias",
+    "ev:key_control/ReplicateKey",
+    "ev:key_control/ImportKeyMaterial",
+    "ev:exposure/PutKeyPolicy",
+    "ev:exposure/CreateGrant",
+    "kms.key"
+   ],
+   "checks": [
+    {
+     "id": "KEY_DISABLED_IN_USE",
+     "mode": "log",
+     "needs": [
+      "ev:tamper/ScheduleKeyDeletion",
+      "ev:tamper/DisableKey"
+     ]
+    },
+    {
+     "id": "ALIAS_REPOINTED",
+     "mode": "log",
+     "needs": [
+      "ev:key_control/UpdateAlias"
+     ]
+    },
+    {
+     "id": "KEY_REPLICATED",
+     "mode": "log",
+     "needs": [
+      "ev:key_control/ReplicateKey"
+     ]
+    },
+    {
+     "id": "KEY_MATERIAL_IMPORTED",
+     "mode": "log",
+     "needs": [
+      "ev:key_control/ImportKeyMaterial"
+     ]
+    },
+    {
+     "id": "KEY_POLICY_REPLACED",
+     "mode": "log",
+     "needs": [
+      "ev:exposure/PutKeyPolicy"
+     ]
+    },
+    {
+     "id": "SIGN_GRANT_CREATED",
+     "mode": "log",
+     "needs": [
+      "ev:exposure/CreateGrant"
+     ]
+    },
+    {
+     "id": "SIGNING_KEY_ADDED",
+     "mode": "diff",
+     "needs": [
+      "kms.key"
+     ]
+    },
+    {
+     "id": "SIGNING_KEY_CHANGED",
+     "mode": "diff",
+     "needs": [
+      "kms.key"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-007",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "not_detected",
+   "needs": [
+    "iam.role",
+    "iam.user",
+    "kms.key",
+    "kms.grant"
+   ],
+   "checks": [
+    {
+     "id": "SIGN_ANY_KEY",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.user",
+      "kms.key"
+     ]
+    },
+    {
+     "id": "KEY_POLICY_ANYONE",
+     "mode": "state",
+     "needs": [
+      "kms.key"
+     ]
+    },
+    {
+     "id": "SIGN_GRANT_UNEXPECTED",
+     "mode": "state",
+     "needs": [
+      "kms.key",
+      "kms.grant",
+      "iam.role",
+      "iam.user"
+     ]
+    },
+    {
+     "id": "ALIAS_WRITE_ANY",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.user",
+      "kms.key"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-008",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "log"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ec2.snapshot",
+    "ec2.image",
+    "ec2.snapshot_block_public_access",
+    "rds.snapshot",
+    "rds.instance",
+    "rds.cluster",
+    "rds.export_task",
+    "kms.key",
+    "ev:snapshot",
+    "ev:exposure"
+   ],
+   "checks": [
+    {
+     "id": "share_event",
+     "mode": "log",
+     "needs": [
+      "ev:snapshot",
+      "ev:exposure"
+     ]
+    },
+    {
+     "id": "copy_export_event",
+     "mode": "log",
+     "needs": [
+      "ev:snapshot",
+      "ev:exposure"
+     ]
+    },
+    {
+     "id": "exposed_then_reverted",
+     "mode": "log",
+     "needs": [
+      "ev:snapshot",
+      "ev:exposure"
+     ]
+    },
+    {
+     "id": "rds_public_event",
+     "mode": "log",
+     "needs": [
+      "ev:snapshot",
+      "ev:exposure"
+     ]
+    },
+    {
+     "id": "create_key_chain",
+     "mode": "log",
+     "needs": [
+      "rds.snapshot",
+      "rds.export_task",
+      "kms.key",
+      "ev:snapshot",
+      "ev:exposure"
+     ]
+    },
+    {
+     "id": "ebs_snapshot_shared",
+     "mode": "state",
+     "needs": [
+      "ec2.snapshot",
+      "ec2.snapshot_block_public_access"
+     ]
+    },
+    {
+     "id": "ami_shared",
+     "mode": "state",
+     "needs": [
+      "ec2.image"
+     ]
+    },
+    {
+     "id": "rds_snapshot_shared",
+     "mode": "state",
+     "needs": [
+      "rds.snapshot"
+     ]
+    },
+    {
+     "id": "block_public_access",
+     "mode": "state",
+     "needs": [
+      "ec2.snapshot_block_public_access",
+      "ec2.snapshot"
+     ]
+    },
+    {
+     "id": "rds_public",
+     "mode": "state",
+     "needs": [
+      "rds.instance",
+      "rds.cluster"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-009",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff",
+    "log"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.role",
+    "iam.oidc_provider",
+    "eks.cluster",
+    "eks.pod_identity_assoc",
+    "ev:trust"
+   ],
+   "checks": [
+    {
+     "id": "external_account_trust",
+     "mode": "state",
+     "needs": [
+      "iam.role"
+     ]
+    },
+    {
+     "id": "third_party_no_external_id",
+     "mode": "state",
+     "needs": [
+      "iam.role"
+     ]
+    },
+    {
+     "id": "principal_any",
+     "mode": "state",
+     "needs": [
+      "iam.role"
+     ]
+    },
+    {
+     "id": "bare_principal_id",
+     "mode": "state",
+     "needs": [
+      "iam.role"
+     ]
+    },
+    {
+     "id": "web_identity_unbound",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.oidc_provider"
+     ]
+    },
+    {
+     "id": "web_identity_unbound_unobserved",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.oidc_provider"
+     ]
+    },
+    {
+     "id": "web_identity_wildcard_sub",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.oidc_provider"
+     ]
+    },
+    {
+     "id": "oidc_provider_dangling",
+     "mode": "state",
+     "needs": [
+      "iam.oidc_provider",
+      "eks.cluster"
+     ]
+    },
+    {
+     "id": "pod_identity_default_sa",
+     "mode": "state",
+     "needs": [
+      "eks.pod_identity_assoc"
+     ]
+    },
+    {
+     "id": "pod_identity_assoc_diff",
+     "mode": "diff",
+     "needs": [
+      "eks.pod_identity_assoc"
+     ]
+    },
+    {
+     "id": "pod_identity_assoc_self",
+     "mode": "diff",
+     "needs": [
+      "eks.pod_identity_assoc"
+     ]
+    },
+    {
+     "id": "pod_identity_trust_unconditioned",
+     "mode": "state",
+     "needs": [
+      "iam.role"
+     ]
+    },
+    {
+     "id": "trust_document_unreadable",
+     "mode": "state",
+     "needs": [
+      "iam.role"
+     ]
+    },
+    {
+     "id": "trust_event",
+     "mode": "log",
+     "needs": [
+      "ev:trust"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-010",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.user",
+    "iam.role",
+    "iam.group",
+    "iam.policy",
+    "iam.access_key",
+    "iam.credential_report",
+    "iam.instance_profile",
+    "eks.nodegroup",
+    "eks.pod_identity_assoc"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-011",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "lambda.function",
+    "sqs.queue",
+    "sns.topic",
+    "ecr.repository",
+    "backup.vault",
+    "secretsmanager.secret",
+    "kms.key",
+    "s3.bucket"
+   ],
+   "checks": [
+    {
+     "id": "lambda_policy",
+     "mode": "state",
+     "needs": [
+      "lambda.function"
+     ]
+    },
+    {
+     "id": "sqs_policy",
+     "mode": "state",
+     "needs": [
+      "sqs.queue"
+     ]
+    },
+    {
+     "id": "sns_policy",
+     "mode": "state",
+     "needs": [
+      "sns.topic"
+     ]
+    },
+    {
+     "id": "ecr_policy",
+     "mode": "state",
+     "needs": [
+      "ecr.repository"
+     ]
+    },
+    {
+     "id": "backup_policy",
+     "mode": "state",
+     "needs": [
+      "backup.vault"
+     ]
+    },
+    {
+     "id": "secret_policy",
+     "mode": "state",
+     "needs": [
+      "secretsmanager.secret"
+     ]
+    },
+    {
+     "id": "key_policy",
+     "mode": "state",
+     "needs": [
+      "kms.key"
+     ]
+    },
+    {
+     "id": "bucket_policy",
+     "mode": "state",
+     "needs": [
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "service_principal",
+     "mode": "state",
+     "needs": []
+    }
+   ]
+  },
+  {
+   "id": "V-011a",
+   "version": "1.1",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "orgs.organization",
+    "orgs.policy",
+    "ec2.instance",
+    "eks.cluster",
+    "rds.instance",
+    "rds.cluster"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-012",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff",
+    "log"
+   ],
+   "check_fact": "facet",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "k8s.rbac_binding",
+    "k8s.rbac_role",
+    "k8s.aws_auth",
+    "k8s.metrics",
+    "eks.cluster",
+    "eks.access_entry",
+    "ev:eks"
+   ],
+   "checks": [
+    {
+     "id": "event",
+     "mode": "log",
+     "needs": [
+      "ev:eks"
+     ]
+    },
+    {
+     "id": "binding",
+     "mode": "state",
+     "needs": [
+      "k8s.rbac_binding",
+      "k8s.rbac_role"
+     ]
+    },
+    {
+     "id": "role",
+     "mode": "state",
+     "needs": [
+      "k8s.rbac_role"
+     ]
+    },
+    {
+     "id": "aws_auth",
+     "mode": "state",
+     "needs": [
+      "k8s.aws_auth"
+     ]
+    },
+    {
+     "id": "aws_auth_unparsed",
+     "mode": "state",
+     "needs": [
+      "k8s.aws_auth"
+     ]
+    },
+    {
+     "id": "aws_auth_drift",
+     "mode": "diff",
+     "needs": [
+      "k8s.aws_auth"
+     ]
+    },
+    {
+     "id": "aws_auth_reserved_name",
+     "mode": "state",
+     "needs": [
+      "k8s.aws_auth"
+     ]
+    },
+    {
+     "id": "legacy_tokens",
+     "mode": "state",
+     "needs": [
+      "k8s.metrics"
+     ]
+    },
+    {
+     "id": "access_entry",
+     "mode": "state",
+     "needs": [
+      "eks.access_entry"
+     ]
+    },
+    {
+     "id": "bootstrap_admin",
+     "mode": "state",
+     "needs": [
+      "eks.cluster"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-013",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ec2.instance",
+    "eks.nodegroup"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-013a",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ec2.instance",
+    "ec2.imds_defaults",
+    "eks.nodegroup"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-014",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "rds.instance",
+    "ec2.security_group",
+    "ec2.instance",
+    "k8s.service",
+    "k8s.ingress"
+   ],
+   "checks": [
+    {
+     "id": "db_world_open",
+     "mode": "state",
+     "needs": [
+      "rds.instance",
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "db_groups_unobserved",
+     "mode": "state",
+     "needs": [
+      "rds.instance",
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "cdn_bypass_instance",
+     "mode": "state",
+     "needs": [
+      "ec2.instance",
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "cdn_bypass_service",
+     "mode": "state",
+     "needs": [
+      "k8s.service"
+     ]
+    },
+    {
+     "id": "cdn_bypass_ingress",
+     "mode": "state",
+     "needs": [
+      "k8s.ingress"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-014a",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "eks.cluster"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-014b",
+   "version": "1.3",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ec2.instance",
+    "ec2.security_group"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-015",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "s3.bucket",
+    "s3.account_pab"
+   ],
+   "checks": [
+    {
+     "id": "bucket_pab",
+     "mode": "state",
+     "needs": [
+      "s3.bucket",
+      "s3.account_pab"
+     ]
+    },
+    {
+     "id": "public_read",
+     "mode": "state",
+     "needs": [
+      "s3.bucket",
+      "s3.account_pab"
+     ]
+    },
+    {
+     "id": "referer_only",
+     "mode": "state",
+     "needs": [
+      "s3.bucket",
+      "s3.account_pab"
+     ]
+    },
+    {
+     "id": "bucket_detail_unread",
+     "mode": "state",
+     "needs": [
+      "s3.bucket"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-015a",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "s3.account_pab",
+    "s3.bucket",
+    "cloudtrail.trail"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-016",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:key",
+    "ev:tamper",
+    "ev:session_mint/GetSessionToken",
+    "ev:session_mint/GetFederationToken"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-017",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "behavioral"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "flow.egress_peer",
+    "ev:write_sample"
+   ],
+   "checks": [
+    {
+     "id": "EGRESS_LISTED_PEER",
+     "mode": "log",
+     "needs": [
+      "flow.egress_peer"
+     ]
+    },
+    {
+     "id": "REGION_SWEEP",
+     "mode": "log",
+     "needs": [
+      "ev:write_sample"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-017a",
+   "version": "1.4",
+   "modes": [
+    "log",
+    "behavioral"
+   ],
+   "check_fact": "code",
+   "warm_days": 7,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ev:identity",
+    "ev:write_sample",
+    "flow.source"
+   ],
+   "checks": [
+    {
+     "id": "LOGIN_PROBE",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "PRINCIPAL_NEW_NETWORK",
+     "mode": "behavioral",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "DENIED_OUT_OF_ORG",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "INSTANCE_CREDS_OFF_HOST",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "SHARED_NETWORK_FLEET",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "DENIED_IDENTITY_BURST",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "PORT_SCAN",
+     "mode": "log",
+     "needs": [
+      "flow.source"
+     ]
+    },
+    {
+     "id": "BRUTE_FORCE",
+     "mode": "log",
+     "needs": [
+      "flow.source"
+     ]
+    },
+    {
+     "id": "KNOWN_BAD_CALLER",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "ev:write_sample"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-018",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "behavioral"
+   ],
+   "check_fact": "code",
+   "warm_days": 7,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ev:ember_probe/GetSecretValue",
+    "ev:ember_probe/BatchGetSecretValue",
+    "ev:ember_probe/GetSecretValue",
+    "ev:ember_probe/BatchGetSecretValue",
+    "ev:ember_probe/GetParameter",
+    "ev:ember_probe/GetParameters",
+    "ev:ember_probe/GetSecretValue",
+    "ev:ember_probe/BatchGetSecretValue",
+    "ev:secret_recon/ListSecrets",
+    "ev:secret_recon/DescribeParameters",
+    "ev:ember_probe/GetParametersByPath",
+    "ev:sign/Decrypt",
+    "ev:sign/GenerateDataKey",
+    "ev:sign/GenerateDataKeyWithoutPlaintext",
+    "ev:secret_recon/GetPasswordData",
+    "ev:secret_recon/GetLaunchTemplateData",
+    "iam.role"
+   ],
+   "checks": [
+    {
+     "id": "SECRET_READS_REFUSED",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe/GetSecretValue",
+      "ev:ember_probe/BatchGetSecretValue"
+     ]
+    },
+    {
+     "id": "SECRET_SWEEP_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:ember_probe/GetSecretValue",
+      "ev:ember_probe/BatchGetSecretValue",
+      "ev:ember_probe/GetParameter",
+      "ev:ember_probe/GetParameters"
+     ]
+    },
+    {
+     "id": "SECRET_BURST",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe/GetSecretValue",
+      "ev:ember_probe/BatchGetSecretValue"
+     ]
+    },
+    {
+     "id": "STORE_LISTING_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:secret_recon/ListSecrets",
+      "ev:secret_recon/DescribeParameters"
+     ]
+    },
+    {
+     "id": "PARAMETER_PATH_DECRYPT",
+     "mode": "behavioral",
+     "needs": [
+      "ev:ember_probe/GetParametersByPath"
+     ]
+    },
+    {
+     "id": "KMS_DECRYPT_SPIKE",
+     "mode": "behavioral",
+     "needs": [
+      "ev:sign/Decrypt",
+      "ev:sign/GenerateDataKey",
+      "ev:sign/GenerateDataKeyWithoutPlaintext"
+     ]
+    },
+    {
+     "id": "INSTANCE_SECRET_HARVEST",
+     "mode": "log",
+     "needs": [
+      "ev:secret_recon/GetPasswordData",
+      "ev:secret_recon/GetLaunchTemplateData"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-019",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "guardduty.finding",
+    "guardduty.detector"
+   ],
+   "checks": [
+    {
+     "id": "GD_SEVERE",
+     "mode": "state",
+     "needs": [
+      "guardduty.finding"
+     ]
+    },
+    {
+     "id": "GD_ARCHIVED",
+     "mode": "state",
+     "needs": [
+      "guardduty.finding",
+      "guardduty.detector"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-019a",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": null,
+   "selfplay": "out_of_scope",
+   "needs": [
+    "guardduty.finding"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-020",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "cognito.pool"
+   ],
+   "checks": [
+    {
+     "id": "signup_open",
+     "mode": "state",
+     "needs": [
+      "cognito.pool"
+     ]
+    },
+    {
+     "id": "mfa_off",
+     "mode": "state",
+     "needs": [
+      "cognito.pool"
+     ]
+    },
+    {
+     "id": "password_weak",
+     "mode": "state",
+     "needs": [
+      "cognito.pool"
+     ]
+    },
+    {
+     "id": "client_password_flow",
+     "mode": "state",
+     "needs": [
+      "cognito.pool"
+     ]
+    },
+    {
+     "id": "client_enumeration",
+     "mode": "state",
+     "needs": [
+      "cognito.pool"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-020a",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "not_detected",
+   "needs": [
+    "ev:cognito"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-021",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ec2.security_group",
+    "ec2.address",
+    "ec2.nat_gateway"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-022",
+   "version": "1.1",
+   "modes": [
+    "state",
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.credential_report",
+    "iam.user",
+    "iam.role",
+    "iam.saml_provider",
+    "ev:identity"
+   ],
+   "checks": [
+    {
+     "id": "ROOT_ACCESS_KEY",
+     "mode": "state",
+     "needs": [
+      "iam.credential_report"
+     ]
+    },
+    {
+     "id": "ROOT_MFA_OFF",
+     "mode": "state",
+     "needs": [
+      "iam.credential_report"
+     ]
+    },
+    {
+     "id": "ROOT_ACTIVITY",
+     "mode": "log",
+     "needs": [
+      "ev:identity"
+     ]
+    },
+    {
+     "id": "CONSOLE_USER_NO_MFA",
+     "mode": "state",
+     "needs": [
+      "iam.credential_report"
+     ]
+    },
+    {
+     "id": "LOGIN_PROFILE_EXISTING_USER",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "iam.user"
+     ]
+    },
+    {
+     "id": "IAM_USER_CONSOLE_LOGIN",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "iam.credential_report",
+      "iam.role",
+      "iam.saml_provider"
+     ]
+    },
+    {
+     "id": "CONSOLE_LOGIN_NO_MFA",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "iam.credential_report",
+      "iam.role",
+      "iam.saml_provider"
+     ]
+    },
+    {
+     "id": "MFA_DEVICE_DEACTIVATED",
+     "mode": "log",
+     "needs": [
+      "ev:identity",
+      "iam.user"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-023",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "behavioral",
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ecr.repository",
+    "k8s.workload",
+    "k8s.pod"
+   ],
+   "checks": [
+    {
+     "id": "repo_public",
+     "mode": "state",
+     "needs": [
+      "ecr.repository"
+     ]
+    },
+    {
+     "id": "repo_external",
+     "mode": "state",
+     "needs": [
+      "ecr.repository"
+     ]
+    },
+    {
+     "id": "tag_mutable",
+     "mode": "state",
+     "needs": [
+      "ecr.repository"
+     ]
+    },
+    {
+     "id": "image_off_allowlist",
+     "mode": "state",
+     "needs": [
+      "k8s.workload",
+      "k8s.pod"
+     ]
+    },
+    {
+     "id": "image_unpinned",
+     "mode": "state",
+     "needs": [
+      "k8s.workload",
+      "k8s.pod"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-024",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ev:alert_cut",
+    "ev:tamper/CreateFilter",
+    "ev:tamper/UpdateFilter",
+    "ev:deploy",
+    "ev:alarm_path",
+    "config.recorder",
+    "insp.status"
+   ],
+   "checks": [
+    {
+     "id": "ALERT_CUT_EVENT",
+     "mode": "log",
+     "needs": [
+      "ev:alert_cut"
+     ]
+    },
+    {
+     "id": "SUPPRESSION_RULE_ADDED",
+     "mode": "log",
+     "needs": [
+      "ev:alert_cut",
+      "ev:tamper/CreateFilter",
+      "ev:tamper/UpdateFilter"
+     ]
+    },
+    {
+     "id": "ALERT_CUT_FLOOD",
+     "mode": "log",
+     "needs": [
+      "ev:alert_cut"
+     ]
+    },
+    {
+     "id": "DEPLOY_ROLE_DIRECT_USE",
+     "mode": "log",
+     "needs": [
+      "ev:deploy"
+     ]
+    },
+    {
+     "id": "SELF_ALARM_PATH_CUT",
+     "mode": "log",
+     "needs": [
+      "ev:alarm_path"
+     ]
+    },
+    {
+     "id": "RECORDER_OFF",
+     "mode": "state",
+     "needs": [
+      "config.recorder"
+     ]
+    },
+    {
+     "id": "INSPECTOR_OFF",
+     "mode": "state",
+     "needs": [
+      "insp.status"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-025",
+   "version": "1.0",
+   "modes": [
+    "meta"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [],
+   "checks": []
+  },
+  {
+   "id": "V-026",
+   "version": "1.0",
+   "modes": [
+    "behavioral",
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": 7,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:compute/RunInstances",
+    "ev:compute/RequestSpotInstances",
+    "ev:compute/RequestSpotFleet",
+    "ev:compute/CreateFleet",
+    "ev:compute/CreateNotebookInstance",
+    "ev:compute/CreateTrainingJob",
+    "ev:compute/CreateComputeEnvironment",
+    "ev:compute/PutUseCaseForModelAccess",
+    "ev:compute/CreateFoundationModelAgreement",
+    "ev:compute/PutFoundationModelEntitlement",
+    "ev:compute/DeleteModelInvocationLoggingConfiguration",
+    "ev:compute/DeleteGuardrail",
+    "ev:compute/PutAccountDetails",
+    "ev:compute/UpdateAccountSendingEnabled",
+    "ev:compute/VerifyEmailIdentity",
+    "ev:compute/VerifyDomainIdentity",
+    "ev:compute/CreateEmailIdentity"
+   ],
+   "checks": [
+    {
+     "id": "GPU_LAUNCH_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:compute/RunInstances"
+     ]
+    },
+    {
+     "id": "FLEET_REQUEST_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:compute/RequestSpotInstances",
+      "ev:compute/RequestSpotFleet",
+      "ev:compute/CreateFleet"
+     ]
+    },
+    {
+     "id": "ML_COMPUTE_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:compute/CreateNotebookInstance",
+      "ev:compute/CreateTrainingJob",
+      "ev:compute/CreateComputeEnvironment"
+     ]
+    },
+    {
+     "id": "MODEL_ACCESS_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:compute/PutUseCaseForModelAccess",
+      "ev:compute/CreateFoundationModelAgreement",
+      "ev:compute/PutFoundationModelEntitlement"
+     ]
+    },
+    {
+     "id": "AI_CONTROLS_REMOVED",
+     "mode": "log",
+     "needs": [
+      "ev:compute/DeleteModelInvocationLoggingConfiguration",
+      "ev:compute/DeleteGuardrail"
+     ]
+    },
+    {
+     "id": "MAIL_SENDING_NEW",
+     "mode": "behavioral",
+     "needs": [
+      "ev:compute/PutAccountDetails",
+      "ev:compute/UpdateAccountSendingEnabled",
+      "ev:compute/VerifyEmailIdentity",
+      "ev:compute/VerifyDomainIdentity",
+      "ev:compute/CreateEmailIdentity"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-027",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ev:bucket_impact",
+    "ev:tamper/PutBucketLifecycle",
+    "ev:tamper/PutBucketLifecycleConfiguration",
+    "ev:object_data",
+    "flow.egress_peer",
+    "cloudtrail.trail"
+   ],
+   "checks": [
+    {
+     "id": "VERSIONING_SUSPENDED",
+     "mode": "log",
+     "needs": [
+      "ev:bucket_impact"
+     ]
+    },
+    {
+     "id": "LIFECYCLE_EXPIRY",
+     "mode": "log",
+     "needs": [
+      "ev:tamper/PutBucketLifecycle",
+      "ev:tamper/PutBucketLifecycleConfiguration"
+     ]
+    },
+    {
+     "id": "ENCRYPTION_REMOVED",
+     "mode": "log",
+     "needs": [
+      "ev:bucket_impact"
+     ]
+    },
+    {
+     "id": "REPLICATION_OUT",
+     "mode": "log",
+     "needs": [
+      "ev:bucket_impact"
+     ]
+    },
+    {
+     "id": "SSE_C_WRITE",
+     "mode": "log",
+     "needs": [
+      "ev:object_data"
+     ]
+    },
+    {
+     "id": "DELETE_BURST",
+     "mode": "log",
+     "needs": [
+      "ev:object_data"
+     ]
+    },
+    {
+     "id": "READ_BURST",
+     "mode": "log",
+     "needs": [
+      "ev:object_data"
+     ]
+    },
+    {
+     "id": "EGRESS_VOLUME",
+     "mode": "log",
+     "needs": [
+      "flow.egress_peer"
+     ]
+    },
+    {
+     "id": "DATA_UNREAD",
+     "mode": "log",
+     "needs": [
+      "ev:object_data"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-028",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "identitycenter.instance",
+    "identitycenter.permission_set",
+    "identitycenter.permission_policies",
+    "identitycenter.assignment"
+   ],
+   "checks": [
+    {
+     "id": "admin_to_user",
+     "mode": "state",
+     "needs": [
+      "identitycenter.assignment",
+      "identitycenter.permission_policies"
+     ]
+    },
+    {
+     "id": "admin_in_management",
+     "mode": "state",
+     "needs": [
+      "identitycenter.assignment",
+      "identitycenter.permission_policies",
+      "identitycenter.instance"
+     ]
+    },
+    {
+     "id": "long_admin_session",
+     "mode": "state",
+     "needs": [
+      "identitycenter.permission_set",
+      "identitycenter.permission_policies"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-029",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "eksaudit.anonymous",
+    "eksaudit.rbac_write",
+    "eksaudit.awsauth_write",
+    "eksaudit.self_admission",
+    "eksaudit.sensitive_verb",
+    "eksaudit.legacy_token",
+    "eksaudit.denied",
+    "eksaudit.delete",
+    "eksaudit.node_identity",
+    "ec2.instance",
+    "iam.instance_profile"
+   ],
+   "checks": [
+    {
+     "id": "ANONYMOUS_ALLOWED",
+     "mode": "log",
+     "needs": [
+      "eksaudit.anonymous"
+     ]
+    },
+    {
+     "id": "RBAC_WRITE_BY_NON_DEPLOYER",
+     "mode": "log",
+     "needs": [
+      "eksaudit.rbac_write"
+     ]
+    },
+    {
+     "id": "AWSAUTH_WRITE",
+     "mode": "log",
+     "needs": [
+      "eksaudit.awsauth_write"
+     ]
+    },
+    {
+     "id": "ADMISSION_MANAGER_IMPERSONATED",
+     "mode": "log",
+     "needs": [
+      "eksaudit.self_admission"
+     ]
+    },
+    {
+     "id": "TOKEN_FOR_SYSTEM_SA",
+     "mode": "log",
+     "needs": [
+      "eksaudit.self_admission"
+     ]
+    },
+    {
+     "id": "SELF_NAMESPACE_WRITE_BY_NON_DEPLOYER",
+     "mode": "log",
+     "needs": [
+      "eksaudit.self_admission"
+     ]
+    },
+    {
+     "id": "EXEC_OR_ATTACH",
+     "mode": "log",
+     "needs": [
+      "eksaudit.sensitive_verb"
+     ]
+    },
+    {
+     "id": "SECRET_LIST_BY_NON_CONTROL_PLANE",
+     "mode": "log",
+     "needs": [
+      "eksaudit.sensitive_verb"
+     ]
+    },
+    {
+     "id": "LEGACY_TOKEN_USE",
+     "mode": "log",
+     "needs": [
+      "eksaudit.legacy_token"
+     ]
+    },
+    {
+     "id": "DENIED_BURST",
+     "mode": "log",
+     "needs": [
+      "eksaudit.denied"
+     ]
+    },
+    {
+     "id": "DELETE_BURST",
+     "mode": "log",
+     "needs": [
+      "eksaudit.delete"
+     ]
+    },
+    {
+     "id": "NODE_IDENTITY_OFF_NODE",
+     "mode": "log",
+     "needs": [
+      "eksaudit.node_identity",
+      "ec2.instance",
+      "iam.instance_profile"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-030",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "eksaudit.workload_write"
+   ],
+   "checks": [
+    {
+     "id": "WORKLOAD_OUTSIDE_GITOPS",
+     "mode": "log",
+     "needs": [
+      "eksaudit.workload_write"
+     ]
+    },
+    {
+     "id": "CRONJOB_OUTSIDE_GITOPS",
+     "mode": "log",
+     "needs": [
+      "eksaudit.workload_write"
+     ]
+    },
+    {
+     "id": "WEBHOOK_OUTSIDE_GITOPS",
+     "mode": "log",
+     "needs": [
+      "eksaudit.workload_write"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-031",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "k8s.workload",
+    "k8s.pod"
+   ],
+   "checks": [
+    {
+     "id": "privileged",
+     "mode": "state",
+     "needs": [
+      "k8s.workload",
+      "k8s.pod"
+     ]
+    },
+    {
+     "id": "host_namespace",
+     "mode": "state",
+     "needs": [
+      "k8s.workload",
+      "k8s.pod"
+     ]
+    },
+    {
+     "id": "host_mount",
+     "mode": "state",
+     "needs": [
+      "k8s.workload",
+      "k8s.pod"
+     ]
+    },
+    {
+     "id": "root",
+     "mode": "state",
+     "needs": [
+      "k8s.workload",
+      "k8s.pod"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-032",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:host_exec"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-033",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "cicd.project",
+    "cicd.source_credential",
+    "iam.role"
+   ],
+   "checks": [
+    {
+     "id": "role_admin",
+     "mode": "state",
+     "needs": [
+      "cicd.project",
+      "iam.role"
+     ]
+    },
+    {
+     "id": "webhook_open",
+     "mode": "state",
+     "needs": [
+      "cicd.project"
+     ]
+    },
+    {
+     "id": "project_public",
+     "mode": "state",
+     "needs": [
+      "cicd.project"
+     ]
+    },
+    {
+     "id": "plaintext_secret",
+     "mode": "state",
+     "needs": [
+      "cicd.project"
+     ]
+    },
+    {
+     "id": "static_credential",
+     "mode": "state",
+     "needs": [
+      "cicd.source_credential"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-034",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ai.endpoint",
+    "iam.role",
+    "iam.user",
+    "iam.group",
+    "iam.policy"
+   ],
+   "checks": [
+    {
+     "id": "ENDPOINT_OPEN",
+     "mode": "state",
+     "needs": [
+      "ai.endpoint"
+     ]
+    },
+    {
+     "id": "AGENT_WRITE_ACCESS",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.user",
+      "iam.group",
+      "iam.policy"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-035",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.access_key",
+    "iam.user"
+   ],
+   "checks": [
+    {
+     "id": "key_unmapped",
+     "mode": "state",
+     "needs": [
+      "iam.access_key",
+      "iam.user"
+     ]
+    },
+    {
+     "id": "key_shared",
+     "mode": "state",
+     "needs": [
+      "iam.access_key",
+      "iam.user"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-036",
+   "version": "1.0",
+   "modes": [
+    "state",
+    "diff"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "kms.key",
+    "ec2.instance",
+    "iam.instance_profile"
+   ],
+   "checks": [
+    {
+     "id": "enclave_key_unattested",
+     "mode": "state",
+     "needs": [
+      "kms.key",
+      "ec2.instance",
+      "iam.instance_profile"
+     ]
+    },
+    {
+     "id": "attestation_unpinned",
+     "mode": "state",
+     "needs": [
+      "kms.key"
+     ]
+    },
+    {
+     "id": "enclave_host_drift",
+     "mode": "diff",
+     "needs": [
+      "ec2.instance"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-037",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "s3.bucket",
+    "ev:object_data",
+    "ev:frontend"
+   ],
+   "checks": [
+    {
+     "id": "origin_no_source_scope",
+     "mode": "state",
+     "needs": [
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "origin_public",
+     "mode": "state",
+     "needs": [
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "origin_writable",
+     "mode": "state",
+     "needs": [
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "origin_write",
+     "mode": "log",
+     "needs": [
+      "ev:object_data",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "origin_write_unread",
+     "mode": "log",
+     "needs": [
+      "ev:object_data",
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "frontend_change",
+     "mode": "log",
+     "needs": [
+      "ev:frontend"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-038",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:hsm_control"
+   ],
+   "checks": [
+    {
+     "id": "control_plane",
+     "mode": "log",
+     "needs": [
+      "ev:hsm_control"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-040",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ssm.parameter",
+    "secretsmanager.secret"
+   ],
+   "checks": [
+    {
+     "id": "plaintext_recovery",
+     "mode": "state",
+     "needs": [
+      "ssm.parameter"
+     ]
+    },
+    {
+     "id": "plaintext_secret",
+     "mode": "state",
+     "needs": [
+      "ssm.parameter"
+     ]
+    },
+    {
+     "id": "token_no_expiry",
+     "mode": "state",
+     "needs": [
+      "ssm.parameter"
+     ]
+    },
+    {
+     "id": "secret_token_unrotated",
+     "mode": "state",
+     "needs": [
+      "secretsmanager.secret"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-041",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": null,
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.role",
+    "iam.user",
+    "iam.group",
+    "iam.access_key",
+    "iam.credential_report",
+    "iam.saml_provider",
+    "iam.oidc_provider",
+    "iam.instance_profile",
+    "iam.policy"
+   ],
+   "checks": []
+  },
+  {
+   "id": "V-043",
+   "version": "1.0",
+   "modes": [
+    "behavioral",
+    "log"
+   ],
+   "check_fact": "check",
+   "warm_days": 7,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:write_sample",
+    "ev:iam_recon/GetAccountAuthorizationDetails",
+    "ev:iam_recon/GetAccountSummary",
+    "ev:iam_recon/ListAccountAliases",
+    "ev:iam_recon/GetAccountPasswordPolicy",
+    "ev:iam_recon/GetCredentialReport",
+    "ev:iam_recon/ListUsers",
+    "ev:iam_recon/ListRoles",
+    "ev:iam_recon/ListGroups",
+    "ev:iam_recon/ListPolicies",
+    "ev:iam_recon/ListInstanceProfiles",
+    "ev:iam_recon/ListSAMLProviders",
+    "ev:iam_recon/ListOpenIDConnectProviders",
+    "ev:iam_recon/ListVirtualMFADevices",
+    "ev:iam_recon/ListAttachedUserPolicies",
+    "ev:iam_recon/ListAttachedRolePolicies",
+    "ev:iam_recon/ListAttachedGroupPolicies",
+    "ev:iam_recon/ListUserPolicies",
+    "ev:iam_recon/ListRolePolicies",
+    "ev:iam_recon/ListGroupsForUser",
+    "ev:iam_recon/ListAccessKeys",
+    "ev:iam_recon/ListMFADevices",
+    "ev:iam_recon/ListEntitiesForPolicy"
+   ],
+   "checks": [
+    {
+     "id": "NEW_API_FAMILY",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "NEW_REGION",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "NEW_UA_CLASS",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "NEW_HOUR",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "FIRST_PRIVILEGED_USE",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "VOLUME_SPIKE",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "COMPOSITE",
+     "mode": "behavioral",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "ENUMERATION_BURST",
+     "mode": "log",
+     "needs": [
+      "ev:iam_recon/GetAccountAuthorizationDetails",
+      "ev:iam_recon/GetAccountSummary",
+      "ev:iam_recon/ListAccountAliases",
+      "ev:iam_recon/GetAccountPasswordPolicy",
+      "ev:iam_recon/GetCredentialReport",
+      "ev:iam_recon/ListUsers",
+      "ev:iam_recon/ListRoles",
+      "ev:iam_recon/ListGroups",
+      "ev:iam_recon/ListPolicies",
+      "ev:iam_recon/ListInstanceProfiles",
+      "ev:iam_recon/ListSAMLProviders",
+      "ev:iam_recon/ListOpenIDConnectProviders",
+      "ev:iam_recon/ListVirtualMFADevices",
+      "ev:iam_recon/ListAttachedUserPolicies",
+      "ev:iam_recon/ListAttachedRolePolicies",
+      "ev:iam_recon/ListAttachedGroupPolicies",
+      "ev:iam_recon/ListUserPolicies",
+      "ev:iam_recon/ListRolePolicies",
+      "ev:iam_recon/ListGroupsForUser",
+      "ev:iam_recon/ListAccessKeys",
+      "ev:iam_recon/ListMFADevices",
+      "ev:iam_recon/ListEntitiesForPolicy"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-044",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "state"
+   ],
+   "check_fact": "code",
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:write_sample"
+   ],
+   "checks": [
+    {
+     "id": "BAIT_WRITTEN",
+     "mode": "log",
+     "needs": [
+      "ev:write_sample"
+     ]
+    },
+    {
+     "id": "BAIT_PRESENT",
+     "mode": "state",
+     "needs": []
+    },
+    {
+     "id": "BAIT_ATTEMPTED",
+     "mode": "log",
+     "needs": [
+      "ev:write_sample"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-045",
+   "version": "1.0",
+   "modes": [
+    "log",
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ev:ember_probe",
+    "ev:ember_probe/AssumeRole",
+    "ev:sign",
+    "ev:key",
+    "ev:trust",
+    "iam.credential_report",
+    "iam.access_key",
+    "iam.role"
+   ],
+   "checks": [
+    {
+     "id": "EMBER_KEY_USED",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe"
+     ]
+    },
+    {
+     "id": "EMBER_ROLE_ASSUMED",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe/AssumeRole"
+     ]
+    },
+    {
+     "id": "EMBER_PARAMETER_READ",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe"
+     ]
+    },
+    {
+     "id": "EMBER_SECRET_READ",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe"
+     ]
+    },
+    {
+     "id": "EMBER_KMS_USED",
+     "mode": "log",
+     "needs": [
+      "ev:sign"
+     ]
+    },
+    {
+     "id": "EMBER_ALTERED",
+     "mode": "log",
+     "needs": [
+      "ev:key",
+      "ev:trust"
+     ]
+    },
+    {
+     "id": "EMBER_INSPECTED",
+     "mode": "log",
+     "needs": [
+      "ev:ember_probe"
+     ]
+    },
+    {
+     "id": "EMBER_LAST_USED_CHANGED",
+     "mode": "state",
+     "needs": [
+      "iam.credential_report"
+     ]
+    },
+    {
+     "id": "EMBER_STATE",
+     "mode": "state",
+     "needs": [
+      "iam.access_key",
+      "iam.role"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-046",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "sw.package",
+    "sw.platform",
+    "sw.image",
+    "insp.finding"
+   ],
+   "checks": [
+    {
+     "id": "PACKAGE_VULNERABLE",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "PLATFORM_VULNERABLE",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "IMAGE_DECLARED_VULNERABLE",
+     "mode": "state",
+     "needs": [
+      "sw.image"
+     ]
+    },
+    {
+     "id": "CODE_WEAKNESS",
+     "mode": "state",
+     "needs": [
+      "insp.finding"
+     ]
+    },
+    {
+     "id": "MALICIOUS_NAME_MATCH",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "NEW_TODAY",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-047",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "sw.package",
+    "guardduty.finding"
+   ],
+   "checks": [
+    {
+     "id": "EXPLOITED_EXPOSED",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "EXPLOITED_POWERFUL",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "TAKEOVER_EXPOSED_POWERFUL",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "EXPLOITATION_HERE",
+     "mode": "state",
+     "needs": [
+      "guardduty.finding",
+      "sw.package"
+     ]
+    },
+    {
+     "id": "MALICIOUS_PACKAGE",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-048",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "eks.cluster",
+    "sw.platform",
+    "ec2.image",
+    "sw.image"
+   ],
+   "checks": [
+    {
+     "id": "EKS_SUPPORT",
+     "mode": "state",
+     "needs": [
+      "eks.cluster",
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "EKS_UPGRADE_BLOCKED",
+     "mode": "state",
+     "needs": [
+      "eks.cluster",
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "ENGINE_SUPPORT",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "RUNTIME_DEPRECATED",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "OS_END_OF_LIFE",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "AMI_OLD",
+     "mode": "state",
+     "needs": [
+      "ec2.image",
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "IMAGE_STALE",
+     "mode": "state",
+     "needs": [
+      "sw.image"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-049",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "sw.platform",
+    "sw.package"
+   ],
+   "checks": [
+    {
+     "id": "CACHE_SECURITY_UPDATE",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "DB_MAINTENANCE_PENDING",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "SEARCH_SOFTWARE_UPDATE",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "PATCHES_MISSING",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-050",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "insp.status",
+    "insp.coverage",
+    "sw.image",
+    "sw.package",
+    "insp.filter",
+    "sw.platform"
+   ],
+   "checks": [
+    {
+     "id": "INSPECTOR_NOT_ENABLED",
+     "mode": "state",
+     "needs": [
+      "insp.status"
+     ]
+    },
+    {
+     "id": "INSPECTOR_NOT_SCANNING",
+     "mode": "state",
+     "needs": [
+      "insp.coverage"
+     ]
+    },
+    {
+     "id": "ECR_SCANNING_OFF",
+     "mode": "state",
+     "needs": [
+      "sw.image"
+     ]
+    },
+    {
+     "id": "IMAGE_UNSCANNED_REGISTRY",
+     "mode": "state",
+     "needs": [
+      "sw.image"
+     ]
+    },
+    {
+     "id": "INSTANCE_NOT_MANAGED",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "INVENTORY_STALE",
+     "mode": "state",
+     "needs": [
+      "sw.package"
+     ]
+    },
+    {
+     "id": "VISIBILITY_LOST",
+     "mode": "state",
+     "needs": [
+      "sw.platform"
+     ]
+    },
+    {
+     "id": "SCANNER_SUPPRESSED",
+     "mode": "state",
+     "needs": [
+      "insp.filter"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-051",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "ec2.security_group",
+    "ec2.instance",
+    "iam.access_key",
+    "kms.key",
+    "rds.instance",
+    "config.recorder",
+    "accessanalyzer.inventory",
+    "ec2.volume",
+    "ec2.ebs_defaults"
+   ],
+   "checks": [
+    {
+     "id": "sg_all_world",
+     "mode": "state",
+     "needs": [
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "sg_admin_world",
+     "mode": "state",
+     "needs": [
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "sg_database_world",
+     "mode": "state",
+     "needs": [
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "sg_port_world",
+     "mode": "state",
+     "needs": [
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "default_sg_open",
+     "mode": "state",
+     "needs": [
+      "ec2.security_group"
+     ]
+    },
+    {
+     "id": "instance_public_address",
+     "mode": "state",
+     "needs": [
+      "ec2.instance"
+     ]
+    },
+    {
+     "id": "key_unrotated",
+     "mode": "state",
+     "needs": [
+      "iam.access_key"
+     ]
+    },
+    {
+     "id": "kms_pending_deletion",
+     "mode": "state",
+     "needs": [
+      "kms.key"
+     ]
+    },
+    {
+     "id": "kms_rotation_off",
+     "mode": "state",
+     "needs": [
+      "kms.key"
+     ]
+    },
+    {
+     "id": "rds_minor_upgrades_off",
+     "mode": "state",
+     "needs": [
+      "rds.instance"
+     ]
+    },
+    {
+     "id": "external_analyzer_missing",
+     "mode": "state",
+     "needs": [
+      "accessanalyzer.inventory"
+     ]
+    },
+    {
+     "id": "config_scope_partial",
+     "mode": "state",
+     "needs": [
+      "config.recorder"
+     ]
+    },
+    {
+     "id": "ebs_volume_unencrypted",
+     "mode": "state",
+     "needs": [
+      "ec2.volume"
+     ]
+    },
+    {
+     "id": "ebs_default_unencrypted",
+     "mode": "state",
+     "needs": [
+      "ec2.ebs_defaults"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-052",
+   "version": "1.0",
+   "modes": [
+    "log"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "hourly",
+   "selfplay": "detected",
+   "needs": [
+    "ev:write_sample"
+   ],
+   "checks": [
+    {
+     "id": "INTENT_MARKER",
+     "mode": "log",
+     "needs": [
+      "ev:write_sample"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "V-100",
+   "version": "1.0",
+   "modes": [
+    "state"
+   ],
+   "check_fact": "check",
+   "warm_days": null,
+   "cadence": "daily",
+   "selfplay": "detected",
+   "needs": [
+    "iam.password_policy",
+    "rds.instance",
+    "s3.bucket",
+    "iam.user",
+    "iam.role",
+    "iam.group",
+    "account.contact",
+    "secretsmanager.secret"
+   ],
+   "checks": [
+    {
+     "id": "password_policy",
+     "mode": "state",
+     "needs": [
+      "iam.password_policy"
+     ]
+    },
+    {
+     "id": "db_encryption",
+     "mode": "state",
+     "needs": [
+      "rds.instance"
+     ]
+    },
+    {
+     "id": "db_zones",
+     "mode": "state",
+     "needs": [
+      "rds.instance"
+     ]
+    },
+    {
+     "id": "bucket_versioning",
+     "mode": "state",
+     "needs": [
+      "s3.bucket"
+     ]
+    },
+    {
+     "id": "cloudshell",
+     "mode": "state",
+     "needs": [
+      "iam.user",
+      "iam.role",
+      "iam.group"
+     ]
+    },
+    {
+     "id": "security_contact",
+     "mode": "state",
+     "needs": [
+      "account.contact"
+     ]
+    },
+    {
+     "id": "secret_rotation",
+     "mode": "state",
+     "needs": [
+      "secretsmanager.secret"
+     ]
+    }
+   ]
+  }
+ ],
+ "acts": [
+  {
+   "id": "aws.iam.role.quarantine",
+   "target": "iam.role",
+   "caveats": [
+    "existing_connections_persist",
+    "kubernetes_access_persists",
+    "derived_sessions_persist",
+    "sessions_outlive_box",
+    "boundary_resource_policies",
+    "iac_reconciler_may_revert",
+    "role_used_last_hour",
+    "quota_near"
+   ]
+  },
+  {
+   "id": "aws.iam.user.quarantine",
+   "target": "iam.user",
+   "caveats": [
+    "existing_connections_persist",
+    "kubernetes_access_persists",
+    "derived_sessions_persist",
+    "sessions_outlive_box",
+    "boundary_resource_policies",
+    "iac_reconciler_may_revert",
+    "role_used_last_hour",
+    "quota_near"
+   ]
+  },
+  {
+   "id": "aws.iam.access_key.deactivate",
+   "target": "iam.access_key",
+   "caveats": [
+    "derived_sessions_persist",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "aws.ec2.instance.isolate",
+   "target": "ec2.instance",
+   "caveats": [
+    "existing_connections_persist",
+    "link_local_unfiltered",
+    "workload_sessions_fail",
+    "asg_replacement_launched",
+    "node_may_be_reclaimed",
+    "pods_will_be_rescheduled",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "aws.s3.bucket.block_public",
+   "target": "s3.bucket",
+   "caveats": [
+    "other_policies_admit",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "aws.eks.access_entry.suspend",
+   "target": "eks.access_entry",
+   "caveats": [
+    "tokens_valid_briefly",
+    "configmap_auth_enabled",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "k8s.pod.isolate",
+   "target": "Pod",
+   "caveats": [
+    "existing_connections_persist",
+    "liveness_may_restart",
+    "enforcement_unproven",
+    "cluster_audit_off",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "k8s.node.cordon",
+   "target": "Node",
+   "caveats": [
+    "cluster_audit_off",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "k8s.cronjob.suspend",
+   "target": "CronJob",
+   "caveats": [
+    "cluster_audit_off",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "aws.iam.role.fence",
+   "target": "iam.role",
+   "caveats": [
+    "kubernetes_access_persists",
+    "workload_sessions_fail",
+    "sessions_outlive_box",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "aws.iam.user.fence",
+   "target": "iam.user",
+   "caveats": [
+    "kubernetes_access_persists",
+    "workload_sessions_fail",
+    "sessions_outlive_box",
+    "iac_reconciler_may_revert"
+   ]
+  },
+  {
+   "id": "aws.iam.role.perimeter",
+   "target": "iam.role",
+   "caveats": [
+    "kubernetes_access_persists",
+    "iac_reconciler_may_revert",
+    "quota_near"
+   ]
+  },
+  {
+   "id": "aws.wafv2.ipset.block",
+   "target": "wafv2.ipset",
+   "caveats": [
+    "existing_connections_persist",
+    "other_policies_admit"
+   ]
+  },
+  {
+   "id": "aws.ec2.snapshot.unshare",
+   "target": "ec2.snapshot",
+   "caveats": [
+    "copies_persist"
+   ]
+  },
+  {
+   "id": "aws.ec2.image.unshare",
+   "target": "ec2.image",
+   "caveats": [
+    "copies_persist"
+   ]
+  },
+  {
+   "id": "aws.elbv2.listener.set_tls_policy",
+   "target": "elbv2.listener",
+   "caveats": [
+    "listener_policy_client_impact"
+   ]
+  },
+  {
+   "id": "aws.ecs.task.isolate",
+   "target": "ecs.task",
+   "caveats": [
+    "existing_connections_persist",
+    "link_local_unfiltered",
+    "workload_sessions_fail",
+    "iac_reconciler_may_revert"
+   ]
+  }
+ ]
+}

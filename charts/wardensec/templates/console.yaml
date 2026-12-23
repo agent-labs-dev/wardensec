@@ -1,0 +1,83 @@
+# The console, ported from the deploy templates. One image by digest; the config ConfigMap by
+# its hashed name, so a new release's config is a new name and the rollout follows from it (no checksum annotation).
+# Two replicas so signing survives a node drain during an incident; one with footprint.size small.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wardensec-console
+  namespace: wardensec
+  labels: {app: wardensec-console, app.kubernetes.io/name: wardensec-console, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+{{- if eq .Values.footprint.size "small" }}
+  replicas: 1
+{{- else }}
+  replicas: 2
+{{- end }}
+  revisionHistoryLimit: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  selector:
+    matchLabels: {app: wardensec-console}
+  template:
+    metadata:
+      labels: {app: wardensec-console, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+    spec:
+      serviceAccountName: wardensec-console
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      nodeSelector: {node-group: {{ .Values.nodes.group | quote }}}
+      tolerations: [{key: dedicated, value: {{ .Values.nodes.group | quote }}, effect: NoSchedule}]
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: wardensec-console}}}
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: wardensec-console}}}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: container
+          image: {{ .Values.image.ref | quote }}
+          args: ["--permission", "--allow-fs-read=/app", "--allow-fs-read=/var/run/secrets", "--allow-fs-read=/etc/wardensec", "--allow-fs-read=/tmp", "--allow-fs-write=/tmp",
+                 "--disallow-code-generation-from-strings", "--use-env-proxy", "--max-old-space-size=640", "/app/dist/main.js", "console"]
+          env:
+            - {name: HTTPS_PROXY, value: "http://wardensec-egress.wardensec.svc.cluster.local:3128"}
+            - {name: NO_PROXY, value: {{ .Values.network.noProxy | quote }}}
+            - {name: AWS_REGION, value: {{ .Values.aws.region | quote }}}
+            - {name: WARDEN_CONFIG, value: "/etc/wardensec/config.yaml"}
+            - {name: WARDEN_CONSOLE_LISTEN, value: "0.0.0.0:8080"}
+            # What the browser genesis signs, from the gate's value sources, never typed.
+            - {name: WARDEN_FOUNDER_EMAIL, value: {{ .Values.genesis.founderEmail | quote }}}
+            - {name: WARDEN_RELEASE_VERSION, value: {{ .Values.genesis.releaseVersion | quote }}}
+            - {name: WARDEN_RELEASE_SHA256, value: {{ .Values.genesis.releaseSha256 | quote }}}
+            - {name: WARDEN_RELEASE_SEQ, value: {{ .Values.genesis.releaseSeq | quote }}}
+            - {name: WARDEN_KERNEL_SHA256, value: {{ .Values.genesis.kernelSha256 | quote }}}
+            - {name: WARDEN_INSTALL_PARAMS, value: {{ .Values.genesis.installParams | quote }}}
+{{- if .Values.genesis.acceptedGaps }}
+            - {name: WARDEN_ACCEPTED_GAPS, value: {{ .Values.genesis.acceptedGaps | quote }}}
+{{- end }}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+          resources: {requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi}, limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, privileged: false, capabilities: {drop: [ALL]}, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          volumeMounts:
+            - {name: sa-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: config, mountPath: /etc/wardensec, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: sa-token
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+        - name: config
+          configMap: {name: wardensec-config-{{ .Values.configMaps.config.sha16 }}}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}

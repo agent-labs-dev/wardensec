@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "prefixes": [
+    "AWSServiceRole",
+    "AWSReservedSSO_",
+    "OrganizationAccountAccessRole",
+    "aws-",
+    "aws:",
+    "eks-",
+    "eks:",
+    "kube-",
+    "system:",
+    "wardensec-"
+  ]
+}

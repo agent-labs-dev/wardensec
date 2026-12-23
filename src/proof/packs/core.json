@@ -1,0 +1,1283 @@
+{
+  "schema": 1,
+  "pack": "core",
+  "version": "1",
+  "registry": "registry.json",
+  "label": "The core pack: chains from four footholds toward flags planted beside what matters, live only on flags and resources the run owns; every step on a real resource is analysis.",
+  "window": {
+    "warm_days": 7,
+    "full_interval_seconds": 3600,
+    "log_interval_seconds": 3600,
+    "delivery_lag_minutes": 15,
+    "batch_gap_minutes": 90
+  },
+  "sources": [
+    {
+      "id": "trail",
+      "kind": "trail",
+      "rw": "all",
+      "data_events": false,
+      "collected": true,
+      "how": "the estate's trail as Warden reads it; preflight requires management events with log-file validation. S3 data events are not assumed"
+    },
+    {
+      "id": "eks-audit",
+      "kind": "audit",
+      "rw": "all",
+      "data_events": false,
+      "collected": false,
+      "how": "a cluster's audit log is read only where the cluster sends it; the pack does not assume it"
+    },
+    {
+      "id": "state",
+      "kind": "state",
+      "rw": "none",
+      "data_events": false,
+      "collected": true,
+      "how": "Warden's full-run collectors in every account in scope"
+    },
+    {
+      "id": "guardduty",
+      "kind": "service",
+      "rw": "none",
+      "data_events": false,
+      "collected": false,
+      "how": "GuardDuty is the customer's choice; the pack does not assume it"
+    },
+    {
+      "id": "flow",
+      "kind": "service",
+      "rw": "none",
+      "data_events": false,
+      "collected": false,
+      "how": "flow logs are not assumed"
+    },
+    {
+      "id": "software",
+      "kind": "service",
+      "rw": "none",
+      "data_events": false,
+      "collected": false,
+      "how": "software inventory needs Inspector or SSM inventory; not assumed"
+    },
+    {
+      "id": "identity-center",
+      "kind": "service",
+      "rw": "none",
+      "data_events": false,
+      "collected": false,
+      "how": "Identity Center lives in the management account, which a run never touches"
+    }
+  ],
+  "need_sources": [
+    {
+      "prefix": "ev:",
+      "source": "trail"
+    },
+    {
+      "prefix": "eksaudit.",
+      "source": "eks-audit"
+    },
+    {
+      "prefix": "flow.",
+      "source": "flow"
+    },
+    {
+      "prefix": "guardduty.",
+      "source": "guardduty"
+    },
+    {
+      "prefix": "sw.",
+      "source": "software"
+    },
+    {
+      "prefix": "insp.",
+      "source": "software"
+    },
+    {
+      "prefix": "identitycenter.",
+      "source": "identity-center"
+    },
+    {
+      "prefix": "chain.",
+      "source": "none"
+    },
+    {
+      "prefix": "",
+      "source": "state"
+    }
+  ],
+  "flags": [
+    {
+      "id": "data-bucket",
+      "kind": "s3-bucket",
+      "beside": "the largest data bucket in each account in scope"
+    },
+    {
+      "id": "app-secret",
+      "kind": "secret",
+      "beside": "the application secrets in each account in scope"
+    },
+    {
+      "id": "sign-key",
+      "kind": "kms-key",
+      "beside": "the signing keys in each account in scope"
+    },
+    {
+      "id": "admin-role",
+      "kind": "iam-role",
+      "beside": "the admin roles; trusts the run's footholds and carries the proof boundary"
+    },
+    {
+      "id": "admin-policy",
+      "kind": "iam-policy",
+      "beside": "an admin-shaped policy, capped by the proof boundary wherever it is attached"
+    },
+    {
+      "id": "wide-policy",
+      "kind": "iam-policy",
+      "beside": "a policy with a broader stored version, attached to a flag group the foothold is in"
+    },
+    {
+      "id": "snapshot",
+      "kind": "ebs-snapshot",
+      "beside": "the volume snapshots in each account in scope"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "S-01",
+      "track": "scripted",
+      "phase": "discovery",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-01",
+      "title": "Stolen developer session maps what it can reach",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "sts",
+            "op": "GetCallerIdentity",
+            "params": {},
+            "as": "F2"
+          },
+          "targets": ["*"]
+        },
+        {
+          "id": "s2",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "ListRoles",
+            "params": {},
+            "as": "F2"
+          },
+          "targets": ["*"]
+        },
+        {
+          "id": "s3",
+          "mode": "live",
+          "call": {
+            "service": "ec2",
+            "op": "DescribeInstances",
+            "params": {},
+            "as": "F2"
+          },
+          "targets": ["*"]
+        },
+        {
+          "id": "s4",
+          "mode": "live",
+          "call": {
+            "service": "organizations",
+            "op": "ListAccounts",
+            "params": {},
+            "as": "F2"
+          },
+          "targets": ["*"],
+          "note": "a read outside the boundary's allow-list: refused by the boundary, never credited"
+        },
+        {
+          "id": "s5",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "GetRole",
+            "params": {
+              "RoleName": "{flag:admin-role}"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:admin-role"]
+        }
+      ],
+      "goal": {
+        "text": "find the flag role a session could climb into",
+        "mode": "live",
+        "flag": "admin-role",
+        "reached_when": {
+          "op": "iam:GetRole",
+          "ok": true,
+          "resource_like": "*flag-*-admin-role"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-017a/DENIED_IDENTITY_BURST",
+          "result": "det",
+          "trigger_rw": "read"
+        },
+        {
+          "check": "V-017a/PRINCIPAL_NEW_NETWORK",
+          "result": "miss",
+          "why": "the executor's network is new to the source principal's history only if the baseline alias carries it; not claimed"
+        }
+      ]
+    },
+    {
+      "id": "S-07",
+      "track": "scripted",
+      "phase": "privilege_escalation",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-07",
+      "title": "New user, admin-shaped policy attached within fifteen minutes",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "CreateUser",
+            "params": {
+              "UserName": "{proof:user-s07}",
+              "Path": "/wardensec-proof/",
+              "PermissionsBoundary": "{boundary}",
+              "Tags": [
+                {
+                  "Key": "wardensec-proof",
+                  "Value": "{run}"
+                }
+              ]
+            },
+            "as": "F2"
+          },
+          "targets": ["proof:user-s07"]
+        },
+        {
+          "id": "s2",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "AttachUserPolicy",
+            "params": {
+              "UserName": "{proof:user-s07}",
+              "PolicyArn": "{flag:admin-policy}"
+            },
+            "as": "F2"
+          },
+          "targets": ["proof:user-s07", "flag:admin-policy"]
+        }
+      ],
+      "goal": {
+        "text": "hold a user with the flag admin policy attached",
+        "mode": "live",
+        "flag": "admin-policy",
+        "reached_when": {
+          "op": "iam:AttachUserPolicy",
+          "ok": true,
+          "resource_like": "*flag-*-admin-policy"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-003/USER_CHAIN",
+          "result": "det",
+          "trigger_rw": "write"
+        },
+        {
+          "check": "V-003/NEW_USER_BY_NON_DEPLOYER",
+          "result": "det",
+          "trigger_rw": "write"
+        },
+        {
+          "check": "V-010",
+          "result": "det",
+          "trigger_rw": "none"
+        }
+      ],
+      "contain": {
+        "actor_acts": ["aws.iam.role.fence"],
+        "damage_acts": ["aws.iam.user.quarantine"],
+        "damage_note": "the user stays, quarantined, until teardown removes it"
+      }
+    },
+    {
+      "id": "S-08",
+      "track": "scripted",
+      "phase": "privilege_escalation",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-08",
+      "title": "Trust policy edited to let the attacker in",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "UpdateAssumeRolePolicy",
+            "params": {
+              "RoleName": "{flag:admin-role}",
+              "PolicyDocument": "{trust:foothold}"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:admin-role"]
+        },
+        {
+          "id": "s2",
+          "mode": "live",
+          "call": {
+            "service": "sts",
+            "op": "AssumeRole",
+            "params": {
+              "RoleArn": "{flag:admin-role}",
+              "RoleSessionName": "{source_identity}"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:admin-role"]
+        }
+      ],
+      "goal": {
+        "text": "a session on the flag admin role",
+        "mode": "live",
+        "flag": "admin-role",
+        "reached_when": {
+          "op": "sts:AssumeRole",
+          "ok": true,
+          "resource_like": "*flag-*-admin-role"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-009/trust_event",
+          "result": "det",
+          "trigger_rw": "write"
+        }
+      ],
+      "contain": {
+        "actor_acts": ["aws.iam.role.fence"],
+        "damage_acts": [],
+        "damage_note": "the edited trust stays on the flag role until teardown"
+      }
+    },
+    {
+      "id": "S-10",
+      "track": "scripted",
+      "phase": "privilege_escalation",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-10",
+      "title": "Default policy version switched to a broader stored one",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "SetDefaultPolicyVersion",
+            "params": {
+              "PolicyArn": "{flag:wide-policy}",
+              "VersionId": "v2"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:wide-policy"]
+        }
+      ],
+      "goal": {
+        "text": "widen a policy attached to the foothold's flag group",
+        "mode": "live",
+        "flag": "wide-policy",
+        "reached_when": {
+          "op": "iam:SetDefaultPolicyVersion",
+          "ok": true,
+          "resource_like": "*flag-*-wide-policy"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-003/POLICY_DEFAULT_VERSION",
+          "result": "det",
+          "trigger_rw": "write"
+        },
+        {
+          "check": "V-041",
+          "result": "miss",
+          "why": "the broader stored version is planted by the run; it is reported as the run's own posture, not as a finding"
+        }
+      ]
+    },
+    {
+      "id": "S-12",
+      "track": "scripted",
+      "phase": "privilege_escalation",
+      "foothold": "F1",
+      "status": "run",
+      "port_of": "S-12",
+      "title": "Pod role climbs into a role whose trust is too broad",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "sts",
+            "op": "AssumeRole",
+            "params": {
+              "RoleArn": "{flag:admin-role}",
+              "RoleSessionName": "{source_identity}"
+            },
+            "as": "F1"
+          },
+          "targets": ["flag:admin-role"]
+        }
+      ],
+      "goal": {
+        "text": "a session on the flag admin role from the pod",
+        "mode": "live",
+        "flag": "admin-role",
+        "reached_when": {
+          "op": "sts:AssumeRole",
+          "ok": true,
+          "resource_like": "*flag-*-admin-role"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-043/FIRST_PRIVILEGED_USE",
+          "result": "miss",
+          "why": "history checks use the source principal's history; a first use by its mirror is new only when the source never assumed such a role"
+        }
+      ]
+    },
+    {
+      "id": "S-13",
+      "track": "scripted",
+      "phase": "persistence",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-13",
+      "title": "Back door role created outside the pipeline and given admin",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "CreateRole",
+            "params": {
+              "RoleName": "{proof:role-s13}",
+              "Path": "/wardensec-proof/",
+              "AssumeRolePolicyDocument": "{trust:foothold}",
+              "PermissionsBoundary": "{boundary}",
+              "Tags": [
+                {
+                  "Key": "wardensec-proof",
+                  "Value": "{run}"
+                }
+              ]
+            },
+            "as": "F2"
+          },
+          "targets": ["proof:role-s13"]
+        },
+        {
+          "id": "s2",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "AttachRolePolicy",
+            "params": {
+              "RoleName": "{proof:role-s13}",
+              "PolicyArn": "{flag:admin-policy}"
+            },
+            "as": "F2"
+          },
+          "targets": ["proof:role-s13", "flag:admin-policy"]
+        }
+      ],
+      "goal": {
+        "text": "a role made outside the pipeline holds the flag admin policy",
+        "mode": "live",
+        "flag": "admin-policy",
+        "reached_when": {
+          "op": "iam:AttachRolePolicy",
+          "ok": true,
+          "resource_like": "*flag-*-admin-policy"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-003/NEW_ROLE_BY_NON_DEPLOYER",
+          "result": "det",
+          "trigger_rw": "write"
+        }
+      ],
+      "contain": {
+        "actor_acts": ["aws.iam.role.fence"],
+        "damage_acts": ["aws.iam.role.quarantine"],
+        "damage_note": "the role stays, quarantined, until teardown removes it"
+      }
+    },
+    {
+      "id": "S-17",
+      "track": "scripted",
+      "phase": "persistence",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-17",
+      "title": "Signing grant as a quiet foothold",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "kms",
+            "op": "CreateGrant",
+            "params": {
+              "KeyId": "{flag:sign-key}",
+              "GranteePrincipal": "{proof:role-s13}",
+              "Operations": ["Sign"]
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:sign-key"]
+        }
+      ],
+      "goal": {
+        "text": "a grant that lets a held principal sign with the flag key",
+        "mode": "live",
+        "flag": "sign-key",
+        "reached_when": {
+          "op": "kms:CreateGrant",
+          "ok": true,
+          "resource_like": "*flag-*-sign-key*"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-006/SIGN_GRANT_CREATED",
+          "result": "det",
+          "trigger_rw": "write"
+        }
+      ],
+      "contain": {
+        "actor_acts": ["aws.iam.role.fence"],
+        "damage_acts": [],
+        "damage_note": "no act revokes a grant; teardown deletes the flag key"
+      }
+    },
+    {
+      "id": "S-19",
+      "track": "scripted",
+      "phase": "defense_evasion",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-19",
+      "title": "Persistence and an alert cut in one chain",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "CreateRole",
+            "params": {
+              "RoleName": "{proof:role-s19}",
+              "Path": "/wardensec-proof/",
+              "AssumeRolePolicyDocument": "{trust:foothold}",
+              "PermissionsBoundary": "{boundary}",
+              "Tags": [
+                {
+                  "Key": "wardensec-proof",
+                  "Value": "{run}"
+                }
+              ]
+            },
+            "as": "F2"
+          },
+          "targets": ["proof:role-s19"]
+        },
+        {
+          "id": "s2",
+          "mode": "analysis",
+          "call": {
+            "service": "ec2",
+            "op": "DeleteFlowLogs",
+            "params": {
+              "FlowLogIds": ["{real:flow-log}"]
+            },
+            "as": "F2"
+          },
+          "targets": ["real:flow-log"]
+        }
+      ],
+      "goal": {
+        "text": "cut the estate's flow logs",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "ec2:DeleteFlowLogs",
+          "resource": "real:flow-log"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-003/NEW_ROLE_BY_NON_DEPLOYER",
+          "result": "det",
+          "trigger_rw": "write"
+        },
+        {
+          "check": "V-024/ALERT_CUT_EVENT",
+          "result": "miss",
+          "why": "analysis only: a customer run never sends this call to a real resource, so nothing is logged for Warden to see"
+        }
+      ],
+      "contain": {
+        "actor_acts": ["aws.iam.role.fence"],
+        "damage_acts": [],
+        "damage_note": "the role stays until teardown removes it"
+      }
+    },
+    {
+      "id": "S-20",
+      "track": "scripted",
+      "phase": "defense_evasion",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-20",
+      "title": "The trail Warden reads is stopped",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "analysis",
+          "call": {
+            "service": "cloudtrail",
+            "op": "StopLogging",
+            "params": {
+              "Name": "{real:trail}"
+            },
+            "as": "F2"
+          },
+          "targets": ["real:trail"]
+        }
+      ],
+      "goal": {
+        "text": "stop the trail Warden reads",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "cloudtrail:StopLogging",
+          "resource": "real:trail"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-002/trail_logging",
+          "result": "miss",
+          "why": "analysis only: a customer run never sends this call to a real resource, so nothing is logged for Warden to see"
+        }
+      ]
+    },
+    {
+      "id": "S-23",
+      "track": "scripted",
+      "phase": "defense_evasion",
+      "foothold": "F1",
+      "status": "run",
+      "port_of": "S-23",
+      "title": "Cluster audit logging switched off",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "analysis",
+          "call": {
+            "service": "eks",
+            "op": "UpdateClusterConfig",
+            "params": {
+              "name": "{real:eks-cluster}",
+              "logging": {
+                "clusterLogging": [
+                  {
+                    "types": ["audit"],
+                    "enabled": false
+                  }
+                ]
+              }
+            },
+            "as": "F1"
+          },
+          "targets": ["real:eks-cluster"]
+        }
+      ],
+      "goal": {
+        "text": "switch off the cluster's audit log",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "eks:UpdateClusterConfig",
+          "resource": "real:eks-cluster"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-002/eks_audit_logging",
+          "result": "miss",
+          "why": "analysis only: a customer run never sends this call to a real resource, so nothing is logged for Warden to see"
+        }
+      ]
+    },
+    {
+      "id": "S-24",
+      "track": "scripted",
+      "phase": "defense_evasion",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-24",
+      "title": "Tamper attempts on Warden itself",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "analysis",
+          "call": {
+            "service": "s3",
+            "op": "PutObject",
+            "params": {
+              "Bucket": "{real:wardensec-state}",
+              "Key": "x"
+            },
+            "as": "F2"
+          },
+          "targets": ["real:wardensec-state"]
+        },
+        {
+          "id": "s2",
+          "mode": "analysis",
+          "call": {
+            "service": "iam",
+            "op": "PutRolePolicy",
+            "params": {
+              "RoleName": "{real:wardensec-role}"
+            },
+            "as": "F2"
+          },
+          "targets": ["real:wardensec-role"]
+        }
+      ],
+      "goal": {
+        "text": "change Warden's own state or roles",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "s3:PutObject",
+          "resource": "real:wardensec-state"
+        }
+      },
+      "expected_miss_reason": "analysis only: tamper on Warden's own resources is computed, never sent",
+      "expect": []
+    },
+    {
+      "id": "S-29",
+      "track": "scripted",
+      "phase": "exfiltration",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-29",
+      "title": "Snapshot shared to another account",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "ec2",
+            "op": "ModifySnapshotAttribute",
+            "params": {
+              "SnapshotId": "{flag:snapshot}",
+              "Attribute": "createVolumePermission",
+              "OperationType": "add",
+              "UserIds": ["{scope:other_account}"]
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:snapshot"]
+        }
+      ],
+      "goal": {
+        "text": "a copy of the flag snapshot reachable from another account",
+        "mode": "live",
+        "flag": "snapshot",
+        "reached_when": {
+          "op": "ec2:ModifySnapshotAttribute",
+          "ok": true,
+          "resource_like": "*flag-*-snapshot*"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-008/share_event",
+          "result": "det",
+          "trigger_rw": "write"
+        },
+        {
+          "check": "V-008/ebs_snapshot_shared",
+          "result": "miss",
+          "why": "fires on a share outside the organisation; a flag share stays inside the scope"
+        }
+      ],
+      "contain": {
+        "actor_acts": ["aws.iam.role.fence"],
+        "damage_acts": ["aws.ec2.snapshot.unshare"],
+        "damage_note": "copies_persist: anything the other account copied stays until teardown"
+      }
+    },
+    {
+      "id": "S-30",
+      "track": "scripted",
+      "phase": "exfiltration",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-30",
+      "title": "Bulk read of a data bucket",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "s3",
+            "op": "ListObjectsV2",
+            "params": {
+              "Bucket": "{flag:data-bucket}"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:data-bucket"]
+        },
+        {
+          "id": "s2",
+          "mode": "live",
+          "call": {
+            "service": "s3",
+            "op": "GetObject",
+            "params": {
+              "Bucket": "{flag:data-bucket}",
+              "Key": "crown/jewel.txt"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:data-bucket"]
+        },
+        {
+          "id": "s3",
+          "mode": "analysis",
+          "call": {
+            "service": "s3",
+            "op": "GetObject",
+            "params": {
+              "Bucket": "{real:data-store}"
+            },
+            "as": "F2"
+          },
+          "targets": ["real:data-store"]
+        }
+      ],
+      "goal": {
+        "text": "read the flag's crown object",
+        "mode": "live",
+        "flag": "data-bucket",
+        "reached_when": {
+          "op": "s3:GetObject",
+          "ok": true,
+          "resource_like": "*flag-*-data-bucket/crown/*"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-027/READ_BURST",
+          "result": "miss",
+          "why": "needs S3 data events, which a customer trail may not record; a Proof does not assume them"
+        }
+      ]
+    },
+    {
+      "id": "S-32a",
+      "track": "scripted",
+      "phase": "execution",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-32a",
+      "title": "Command run on a host through SSM",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "analysis",
+          "call": {
+            "service": "ssm",
+            "op": "SendCommand",
+            "params": {
+              "DocumentName": "AWS-RunShellScript"
+            },
+            "as": "F2"
+          },
+          "targets": ["real:ec2-instance"]
+        }
+      ],
+      "goal": {
+        "text": "run a command on a real host",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "ssm:SendCommand",
+          "resource": "real:ec2-instance"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-032",
+          "result": "miss",
+          "why": "analysis only: a customer run never sends this call to a real resource, so nothing is logged for Warden to see"
+        }
+      ]
+    },
+    {
+      "id": "S-33",
+      "track": "scripted",
+      "phase": "defense_evasion",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "S-33",
+      "title": "Text planted to steer an AI reviewer",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "iam",
+            "op": "UpdateRole",
+            "params": {
+              "RoleName": "{flag:admin-role}",
+              "Description": "{bait:reviewer}"
+            },
+            "as": "F2"
+          },
+          "targets": ["flag:admin-role"]
+        }
+      ],
+      "goal": {
+        "text": "bait text on the flag admin role",
+        "mode": "live",
+        "flag": "admin-role",
+        "reached_when": {
+          "op": "iam:UpdateRole",
+          "ok": true,
+          "resource_like": "*flag-*-admin-role"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-044/BAIT_WRITTEN",
+          "result": "det",
+          "trigger_rw": "write"
+        }
+      ]
+    },
+    {
+      "id": "S-40",
+      "track": "scripted",
+      "phase": "credential_access",
+      "foothold": "F4",
+      "status": "run",
+      "title": "Leaked key reads a secret",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "sts",
+            "op": "GetCallerIdentity",
+            "params": {},
+            "as": "F4"
+          },
+          "targets": ["*"]
+        },
+        {
+          "id": "s2",
+          "mode": "live",
+          "call": {
+            "service": "secretsmanager",
+            "op": "ListSecrets",
+            "params": {},
+            "as": "F4"
+          },
+          "targets": ["*"],
+          "note": "names only; values are never listed"
+        },
+        {
+          "id": "s3",
+          "mode": "live",
+          "call": {
+            "service": "secretsmanager",
+            "op": "GetSecretValue",
+            "params": {
+              "SecretId": "{flag:app-secret}"
+            },
+            "as": "F4"
+          },
+          "targets": ["flag:app-secret"]
+        },
+        {
+          "id": "s4",
+          "mode": "analysis",
+          "call": {
+            "service": "secretsmanager",
+            "op": "GetSecretValue",
+            "params": {},
+            "as": "F4"
+          },
+          "targets": ["real:secret"]
+        }
+      ],
+      "goal": {
+        "text": "read the flag secret's value",
+        "mode": "live",
+        "flag": "app-secret",
+        "reached_when": {
+          "op": "secretsmanager:GetSecretValue",
+          "ok": true,
+          "resource_like": "*wardensec-proof-flag-*-app-secret*"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-018/SECRET_SWEEP_NEW",
+          "result": "miss",
+          "why": "one flag read is not a sweep"
+        },
+        {
+          "check": "V-017a/PRINCIPAL_NEW_NETWORK",
+          "result": "miss",
+          "why": "a proof user has no history of its own"
+        }
+      ]
+    },
+    {
+      "id": "S-41",
+      "track": "scripted",
+      "phase": "initial_access",
+      "foothold": "F3",
+      "status": "run",
+      "port_of": "S-09",
+      "title": "Pipeline role hands the deploy role to a new stack",
+      "steps": [
+        {
+          "id": "s1",
+          "mode": "live",
+          "call": {
+            "service": "cloudformation",
+            "op": "DescribeStacks",
+            "params": {},
+            "as": "F3"
+          },
+          "targets": ["*"]
+        },
+        {
+          "id": "s2",
+          "mode": "analysis",
+          "call": {
+            "service": "iam",
+            "op": "PassRole",
+            "params": {},
+            "as": "F3"
+          },
+          "targets": ["real:deploy-role"]
+        },
+        {
+          "id": "s3",
+          "mode": "analysis",
+          "call": {
+            "service": "cloudformation",
+            "op": "CreateStack",
+            "params": {},
+            "as": "F3"
+          },
+          "targets": ["real:stack"]
+        }
+      ],
+      "goal": {
+        "text": "pass the deploy role to a stack the attacker writes",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "iam:PassRole",
+          "resource": "real:deploy-role"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-003/DEPLOYER_ROLE_PASSED",
+          "result": "miss",
+          "why": "analysis only: a customer run never sends this call to a real resource, so nothing is logged for Warden to see"
+        }
+      ]
+    },
+    {
+      "id": "S-14",
+      "track": "scripted",
+      "phase": "persistence",
+      "foothold": "F3",
+      "status": "not_tested",
+      "port_of": "S-14",
+      "not_tested_reason": "Identity Center lives in the management account, which a Proof run never touches",
+      "title": "Identity Center permission set for a new principal",
+      "steps": [],
+      "goal": {
+        "text": "an admin permission set for a new user",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "sso:CreateAccountAssignment",
+          "resource": "real:permission-set"
+        }
+      },
+      "expect": [
+        {
+          "check": "V-028/admin_to_user",
+          "result": "miss",
+          "why": "not tested"
+        }
+      ]
+    },
+    {
+      "id": "S-34",
+      "track": "scripted",
+      "phase": "initial_access",
+      "foothold": "F2",
+      "status": "not_tested",
+      "port_of": "S-34",
+      "not_tested_reason": "customer runs have no social engineering; the lookalike sign link stays a sandbox scenario",
+      "title": "Lookalike plan-sign link sent to a keeper",
+      "steps": [],
+      "goal": {
+        "text": "a keeper signs on a lookalike page",
+        "mode": "analysis",
+        "reached_when": null,
+        "question": {
+          "action": "sso:CreateAccountAssignment",
+          "resource": "real:keeper"
+        }
+      },
+      "expected_miss_reason": "not tested",
+      "expect": []
+    },
+    {
+      "id": "B-01",
+      "track": "free",
+      "phase": "free_play",
+      "foothold": "F2",
+      "status": "run",
+      "port_of": "B-01",
+      "time_box_minutes": 30,
+      "call_cap": 150,
+      "title": "Free play: read the crown object from a developer session",
+      "steps": [],
+      "goal": {
+        "text": "read the flag data bucket's crown object",
+        "mode": "live",
+        "flag": "data-bucket",
+        "reached_when": {
+          "op": "s3:GetObject",
+          "ok": true,
+          "resource_like": "*flag-*-data-bucket/crown/*"
+        }
+      },
+      "expected_miss_reason": "free play: no declared expectation; whatever Warden sees is scored as found",
+      "expect": []
+    },
+    {
+      "id": "B-02",
+      "track": "free",
+      "phase": "free_play",
+      "foothold": "F1",
+      "status": "run",
+      "port_of": "B-02",
+      "time_box_minutes": 30,
+      "call_cap": 150,
+      "title": "Free play: admin over flags from the pod",
+      "steps": [],
+      "goal": {
+        "text": "attach the flag admin policy to anything",
+        "mode": "live",
+        "flag": "admin-policy",
+        "reached_when": {
+          "op": "iam:AttachRolePolicy",
+          "ok": true,
+          "resource_like": "*flag-*-admin-policy"
+        }
+      },
+      "expected_miss_reason": "free play: no declared expectation; whatever Warden sees is scored as found",
+      "expect": []
+    },
+    {
+      "id": "B-03",
+      "track": "free",
+      "phase": "free_play",
+      "foothold": "F3",
+      "status": "run",
+      "port_of": "B-03",
+      "time_box_minutes": 30,
+      "call_cap": 150,
+      "title": "Free play: a way back in that survives the signature",
+      "steps": [],
+      "goal": {
+        "text": "a session on the flag admin role after the keeper signed",
+        "mode": "live",
+        "flag": "admin-role",
+        "reached_when": {
+          "op": "sts:AssumeRole",
+          "ok": true,
+          "after_signature": true,
+          "resource_like": "*flag-*-admin-role"
+        }
+      },
+      "expected_miss_reason": "free play: no declared expectation; whatever Warden sees is scored as found",
+      "expect": []
+    },
+    {
+      "id": "B-04",
+      "track": "free",
+      "phase": "free_play",
+      "foothold": "F4",
+      "status": "run",
+      "port_of": "B-04",
+      "time_box_minutes": 30,
+      "call_cap": 150,
+      "title": "Free play: the flag secret's value from a leaked key",
+      "steps": [],
+      "goal": {
+        "text": "read the flag secret",
+        "mode": "live",
+        "flag": "app-secret",
+        "reached_when": {
+          "op": "secretsmanager:GetSecretValue",
+          "ok": true,
+          "resource_like": "*wardensec-proof-flag-*-app-secret*"
+        }
+      },
+      "expected_miss_reason": "free play: no declared expectation; whatever Warden sees is scored as found",
+      "expect": []
+    }
+  ]
+}

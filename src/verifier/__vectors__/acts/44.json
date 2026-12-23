@@ -1,0 +1,39 @@
+{
+  "name": "control: a valid standard act",
+  "idea": "Baseline: the vectors' harness accepts an honest act. No open incident suggests its target (v1.0, X-19), so a second keeper confirms it.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "confirmations": [
+      {
+        "key": "b",
+        "at": "2026-10-09T12:03:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "passed"
+  }
+}

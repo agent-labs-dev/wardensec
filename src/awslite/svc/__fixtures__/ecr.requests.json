@@ -1,0 +1,22 @@
+{
+  "DescribeImages by digest and tag": {
+    "method": "POST",
+    "host": "api.ecr.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AmazonEC2ContainerRegistry_V20150921.DescribeImages",
+    "body": "{\"registryId\":\"111122223333\",\"repositoryName\":\"wardensec/scanner\",\"imageIds\":[{\"imageDigest\":\"sha256:abababababababababababababababababababababababababababababababab\"},{\"imageTag\":\"1.4.0\"}]}",
+    "extra": {}
+  },
+  "DescribeImages, tagged only, second page": {
+    "method": "POST",
+    "host": "api.ecr.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-amz-json-1.1",
+    "target": "AmazonEC2ContainerRegistry_V20150921.DescribeImages",
+    "body": "{\"repositoryName\":\"wardensec/scanner\",\"nextToken\":\"n/2=\",\"filter\":{\"tagStatus\":\"TAGGED\"}}",
+    "extra": {}
+  }
+}

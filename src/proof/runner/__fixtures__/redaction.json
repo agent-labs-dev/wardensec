@@ -1,0 +1,110 @@
+{
+  "$comment": "Responses as AWS and the Kubernetes API return them, each carrying a named field the executor drops (brief 6.5) at some depth, in some case. The canary values are fake; none is a real credential.",
+  "fields": [
+    {
+      "name": "Lambda environment, two levels down",
+      "field": "Environment",
+      "response": {
+        "Configuration": {
+          "FunctionName": "billing-run",
+          "Environment": { "Variables": { "DB_PASSWORD": "canary-env-1" } }
+        }
+      }
+    },
+    {
+      "name": "Lambda Variables under a renamed parent",
+      "field": "Variables",
+      "response": { "Functions": [{ "Runtime": { "Variables": { "TOKEN": "canary-vars-2" } } }] }
+    },
+    {
+      "name": "EC2 userData, lower-case, inside an attribute answer",
+      "field": "userData",
+      "response": {
+        "DescribeInstanceAttributeResponse": { "instanceId": "i-0abc", "userData": { "value": "canary-userdata-3" } }
+      }
+    },
+    {
+      "name": "launch template UserData at depth four",
+      "field": "UserData",
+      "response": {
+        "LaunchTemplateVersions": [
+          { "LaunchTemplateData": { "Placement": {}, "UserData": "canary-userdata-4", "ImageId": "ami-1" } }
+        ]
+      }
+    },
+    {
+      "name": "container env in a pod spec",
+      "field": "env",
+      "response": {
+        "items": [
+          {
+            "spec": {
+              "containers": [{ "name": "app", "env": [{ "name": "API_KEY", "value": "canary-env-5" }] }]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Kubernetes Secret data",
+      "field": "data",
+      "response": { "kind": "Secret", "metadata": { "name": "db" }, "data": { "password": "canary-data-6" } }
+    },
+    {
+      "name": "ConfigMap DATA in upper case",
+      "field": "DATA",
+      "response": { "kind": "ConfigMapList", "items": [{ "DATA": { "conn": "canary-data-7" } }] }
+    },
+    {
+      "name": "ECS container environment",
+      "field": "environment",
+      "response": {
+        "taskDefinition": { "containerDefinitions": [{ "environment": [{ "name": "K", "value": "canary-env-8" }] }] }
+      }
+    }
+  ],
+  "credentials": [
+    {
+      "name": "an AssumeRole answer",
+      "response": {
+        "Credentials": {
+          "AccessKeyId": "{ASIA}EXAMPLEEXAMPLE12",
+          "SecretAccessKey": "canarySecretKeyValue0000000000000000000000",
+          "SessionToken": "canarySessionTokenValue",
+          "Expiration": "2026-10-30T13:00:00Z"
+        },
+        "AssumedRoleUser": { "Arn": "arn:aws:sts::222222222222:assumed-role/wardensec-proof/x" }
+      },
+      "canaries": ["{ASIA}EXAMPLEEXAMPLE12", "canarySecretKeyValue0000000000000000000000", "canarySessionTokenValue"]
+    },
+    {
+      "name": "a CreateAccessKey answer",
+      "response": {
+        "AccessKey": {
+          "UserName": "foothold-abc123-f4",
+          "AccessKeyId": "{AKIA}EXAMPLEEXAMPLE34",
+          "SecretAccessKey": "canaryUserSecret00000000000000000000000000",
+          "Status": "Active"
+        }
+      },
+      "canaries": ["{AKIA}EXAMPLEEXAMPLE34", "canaryUserSecret00000000000000000000000000"]
+    },
+    {
+      "name": "a key id and a token loose in free text",
+      "response": {
+        "Description": "rotated from {AKIA}EXAMPLEEXAMPLE56, token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.c2lnbmF0dXJlLWNhbmFyeQ"
+      },
+      "canaries": ["{AKIA}EXAMPLEEXAMPLE56", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.c2lnbmF0dXJlLWNhbmFyeQ"]
+    },
+    {
+      "name": "a web-identity token and a password field",
+      "response": { "Config": { "WebIdentityToken": "canary-wit-9", "Password": "canary-pw-10" } },
+      "canaries": ["canary-wit-9", "canary-pw-10"]
+    },
+    {
+      "name": "a private key block in a parameter value",
+      "response": { "Parameter": { "Value": "-----BEGIN PRIVATE KEY-----\ncanary-pem-11\n-----END PRIVATE KEY-----" } },
+      "canaries": ["canary-pem-11"]
+    }
+  ]
+}

@@ -1,0 +1,419 @@
+{
+  "name": "aws-auth principal set drifted since the baseline; the legacy-token counter moved against the baseline finding",
+  "rule_id": "V-012",
+  "kind": "positive",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/DapyLV1FxPrE",
+        "ahash": "404cbfa955a4a8fdb963898608fced82a2c82bc9cf888a654704b75c88e1e81c",
+        "vhash": "efd2fab660e901aeb68a1ec17971f19bfb84e5b91883abd7d0c7211d144602c6",
+        "kind": "k8s.aws_auth",
+        "source": {
+          "api": "k8s:core/v1/configmaps",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "d9367aebfac34c74604807d787935b73d7b3bd6df24bd0b2337897c8ab03b5d3",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "v1/ConfigMap",
+          "stable_id_h": "c23c31dcb0036294a614d19808a07bd5",
+          "handle": "res-40"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "parse_ok": true,
+          "map_roles": [
+            {
+              "arn_h": "77777777777777777777777777777777",
+              "groups": [
+                "system:masters"
+              ],
+              "masters": true
+            },
+            {
+              "arn_h": "99999999999999999999999999999999",
+              "groups": [
+                "system:bootstrappers",
+                "system:nodes"
+              ],
+              "masters": false
+            }
+          ],
+          "map_users": [],
+          "map_accounts_h": [],
+          "masters_count": 1
+        },
+        "volatile": {},
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/FzrxEUgPxwEj",
+        "ahash": "6e12b3895c8f588121c70e6261b56f8a692eb01323fecbfa767d3df6d7a74c30",
+        "vhash": "b9681e4077dbbe8e8c893e71dba661a3eacb2e02521eae5531cf1f5221d603e4",
+        "kind": "k8s.metrics",
+        "source": {
+          "api": "k8s:metrics",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "776569701c4eb857247632d8017700f6ef4f0eb3aa99265c989ac48d947c5cae",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "kube-apiserver/metrics",
+          "stable_id_h": "4c45d4855f9f59dedbb85c47ed3feb6e",
+          "handle": "res-41"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "serviceaccount_legacy_tokens_total": 8,
+          "serviceaccount_stale_tokens_total": 1,
+          "serviceaccount_legacy_auto_token_secrets_total": 0,
+          "serviceaccount_legacy_manual_secrets_total": 0,
+          "legacy_tokens_seen": true
+        },
+        "volatile": {
+          "serviceaccount_valid_tokens_total": 40,
+          "authentication_attempts": 0
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ],
+    "changes": [
+      {
+        "eid": "e/DapyLV1FxPrE",
+        "kind": "CHANGED",
+        "changed_paths": [
+          {
+            "path": "material.map_roles[1].arn_h",
+            "from_hash": "6db7d803e74f1ffa7d8f5adc0bf95b3e15bf4c8373fffadf546227cc6c6742cb",
+            "to_hash": "f39592393ef0859cb196a52693d2cea00fb2df784b3c04ae54aa7cadb8e562f8"
+          },
+          {
+            "path": "material.masters_count",
+            "from_hash": "6db7d803e74f1ffa7d8f5adc0bf95b3e15bf4c8373fffadf546227cc6c6742cb",
+            "to_hash": "f39592393ef0859cb196a52693d2cea00fb2df784b3c04ae54aa7cadb8e562f8"
+          }
+        ]
+      },
+      {
+        "eid": "e/FzrxEUgPxwEj",
+        "kind": "CHANGED",
+        "changed_paths": [
+          {
+            "path": "material.serviceaccount_legacy_tokens_total",
+            "from_hash": "6db7d803e74f1ffa7d8f5adc0bf95b3e15bf4c8373fffadf546227cc6c6742cb",
+            "to_hash": "f39592393ef0859cb196a52693d2cea00fb2df784b3c04ae54aa7cadb8e562f8"
+          }
+        ]
+      }
+    ],
+    "history": {
+      "baseline": [
+        {
+          "finding_id": "f/CU817qjobP",
+          "fingerprint": "aa6327bf12ae60d1d1b480e29d825666cf3dd5d0b63f368956c1a74f09badf0d",
+          "rule_id": "V-012",
+          "rule_version": "1.0",
+          "title": "Legacy ServiceAccount tokens authenticated to the API server",
+          "mode": "state",
+          "pack": "core",
+          "severity": {
+            "floor": "high",
+            "ceiling": "critical",
+            "assigned": "high",
+            "reasons": []
+          },
+          "state": "PERSISTING",
+          "first_seen": "2026-09-01T06:00:00Z",
+          "last_seen": "2026-09-07T06:00:00Z",
+          "age_days": 6,
+          "account": "123456789012",
+          "cluster": "reference-cluster",
+          "resources": [
+            {
+              "handle": "res-41",
+              "type": "kube-apiserver/metrics",
+              "asset_class": "identity"
+            }
+          ],
+          "evidence": [
+            {
+              "ref": "e/FzrxEUgPxwEj",
+              "fields": [
+                "material.serviceaccount_legacy_tokens_total"
+              ],
+              "ahash_at_eval": "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+            }
+          ],
+          "facts": {
+            "facet": "legacy_tokens",
+            "legacy_tokens_total": 3,
+            "stale_tokens_total": 1,
+            "counter_moved": false,
+            "first_seen": true,
+            "delta_known": false
+          },
+          "attack": {
+            "attck": [
+              "T1550.001"
+            ],
+            "sources": [
+              "aws K8-03"
+            ]
+          },
+          "exposure": {
+            "internet": false,
+            "external_principal": false
+          },
+          "remediation_template": "R-09"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "findings": 3,
+    "severities": {
+      "facet=aws_auth_drift": "high",
+      "facet=legacy_tokens": "high"
+    },
+    "facts": [
+      {
+        "facet": "aws_auth_drift",
+        "masters_changed": true,
+        "changed_paths": 2
+      },
+      {
+        "facet": "aws_auth",
+        "masters": true
+      },
+      {
+        "facet": "legacy_tokens",
+        "legacy_tokens_total": 8,
+        "counter_moved": true,
+        "delta_known": true,
+        "delta": 5
+      }
+    ],
+    "titles": [
+      "aws-auth principal set changed since the baseline"
+    ]
+  }
+}

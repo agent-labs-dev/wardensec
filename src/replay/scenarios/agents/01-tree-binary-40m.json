@@ -1,0 +1,31 @@
+{
+  "id": "tree-binary-40m",
+  "name": "Binary-tree replication, one child per 40 minutes",
+  "design": "5.1 A-2",
+  "seed": 1501,
+  "world": {
+    "kind": "tree",
+    "gap_min": 40,
+    "branch": 2,
+    "depth": 3,
+    "children": ["key", "user", "role"]
+  },
+  "expect": {
+    "status": "active_attack",
+    "cases": 1,
+    "lineage_actors_min": 3,
+    "linked_actors_max": 0,
+    "swarm": {
+      "present": true,
+      "members_min": 3,
+      "kinds_include": ["replicates"]
+    },
+    "plan_request": {
+      "items_min": 1,
+      "only_lineage": true
+    },
+    "never_in_plan": [],
+    "plan_within_min": 120,
+    "hold_min": 90
+  }
+}

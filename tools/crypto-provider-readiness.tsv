@@ -1,0 +1,6 @@
+surface	algorithm or observed state	custody
+Load-balancer token	ES256	AWS
+Access front-door token	RS256	Front-door provider
+Cognito sign-in	TLS key exchange group unobserved	AWS
+Console certificate	EC_secp384r1	AWS Certificate Manager
+CloudTrail digest and Lake sign file	SHA256withRSA	AWS

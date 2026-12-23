@@ -1,0 +1,32 @@
+{
+  "GetCallerIdentity": {
+    "method": "POST",
+    "host": "sts.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=GetCallerIdentity&Version=2011-06-15",
+    "extra": {}
+  },
+  "AssumeRole for the Witness reader: session name and source identity pinned": {
+    "method": "POST",
+    "host": "sts.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2FWardensec-Witness-Reader&RoleSessionName=wd-witness-01JA6K1W9S3Q5T7V9X1Z3B5D7F&DurationSeconds=900&SourceIdentity=wd-witness-01JA6K1W9S3Q5T7V9X1Z3B5D7F",
+    "extra": {}
+  },
+  "AssumeRole for a Defend act: a session policy, policy ARNs, tags, transitive keys and an external id": {
+    "method": "POST",
+    "host": "sts.eu-west-1.amazonaws.com",
+    "path": "/",
+    "query": "",
+    "contentType": "application/x-www-form-urlencoded",
+    "target": null,
+    "body": "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A444455556666%3Arole%2FWardensec-Defend-Act&RoleSessionName=wd-defend-0123456789abcdef0123456789abcdef&PolicyArns.member.1.arn=arn%3Aaws%3Aiam%3A%3Aaws%3Apolicy%2FReadOnlyAccess&Policy=%7B%22Version%22%3A%222012-10-17%22%2C%22Statement%22%3A%5B%7B%22Effect%22%3A%22Allow%22%2C%22Action%22%3A%22iam%3AUpdateAccessKey%22%2C%22Resource%22%3A%22%2A%22%7D%5D%7D&DurationSeconds=900&Tags.member.1.Key=wd-act&Tags.member.1.Value=0123456789abcdef&Tags.member.2.Key=wd%20mode&Tags.member.2.Value=act%3D1%2F2%2B%40%3A&TransitiveTagKeys.member.1=wd-act&ExternalId=wd-ext%3A0123&SourceIdentity=wd-defend-0123456789abcdef0123456789abcdef",
+    "extra": {}
+  }
+}

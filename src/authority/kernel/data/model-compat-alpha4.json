@@ -1,0 +1,653 @@
+{
+  "v": 1,
+  "release": "v0.1.0-alpha.4",
+  "commit": "a06adb2c98147f19e78152514497e26c19270a26",
+  "installedScannerModelRoute": false,
+  "defaults": {
+    "enabled": true,
+    "allowGlobal": false,
+    "models": {}
+  },
+  "roles": {
+    "lead": {
+      "maker": "anthropic",
+      "class": "opus",
+      "allow": ["anthropic.claude-opus-5-5", "anthropic.claude-opus-4-5-20251101-v1:0"],
+      "max_in": 48000,
+      "max_out": 4000
+    },
+    "triage": {
+      "maker": "anthropic",
+      "class": "haiku",
+      "allow": ["anthropic.claude-haiku-5-5", "anthropic.claude-haiku-4-5-20251001-v1:0"],
+      "max_in": 16000,
+      "max_out": 1500,
+      "escalate_to": "lead"
+    },
+    "hunt": {
+      "maker": "anthropic",
+      "class": "sonnet",
+      "allow": ["anthropic.claude-sonnet-5-5", "anthropic.claude-sonnet-4-6", "anthropic.claude-opus-5-5"],
+      "max_in": 32000,
+      "max_out": 2500
+    },
+    "refuter": {
+      "maker": "not:anthropic",
+      "allow": ["openai.gpt-oss-120b-1:0", "amazon.nova-pro-v1:0"],
+      "max_in": 16000,
+      "max_out": 1200
+    }
+  },
+  "serving": {
+    "anthropic.claude-opus-5-5": {
+      "on_demand": ["eu-west-2"],
+      "profiles": {
+        "au.anthropic.claude-opus-5-5": {
+          "ap-southeast-2": ["ap-southeast-2", "ap-southeast-4"]
+        },
+        "eu.anthropic.claude-opus-5-5": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-2": [
+            "eu-central-1",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-2",
+            "eu-west-3"
+          ],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"]
+        },
+        "jp.anthropic.claude-opus-5-5": {
+          "ap-northeast-1": ["ap-northeast-1", "ap-northeast-3"],
+          "ap-northeast-3": ["ap-northeast-1", "ap-northeast-3"]
+        },
+        "us.anthropic.claude-opus-5-5": {
+          "ca-central-1": ["ca-central-1", "us-east-1", "us-east-2", "us-west-2"],
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        }
+      },
+      "global": {
+        "id": "global.anthropic.claude-opus-5-5",
+        "sources": [
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-northeast-3",
+          "ap-south-1",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ca-central-1",
+          "eu-central-1",
+          "eu-north-1",
+          "eu-west-1",
+          "eu-west-2",
+          "eu-west-3",
+          "sa-east-1",
+          "us-east-1",
+          "us-east-2",
+          "us-west-1",
+          "us-west-2"
+        ]
+      },
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "anthropic.claude-haiku-5-5": {
+      "on_demand": [],
+      "profiles": {
+        "au.anthropic.claude-haiku-5-5": {
+          "ap-southeast-2": ["ap-southeast-2", "ap-southeast-4"]
+        },
+        "eu.anthropic.claude-haiku-5-5": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-2": [
+            "eu-central-1",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-2",
+            "eu-west-3"
+          ],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"]
+        },
+        "jp.anthropic.claude-haiku-5-5": {
+          "ap-northeast-1": ["ap-northeast-1", "ap-northeast-3"],
+          "ap-northeast-3": ["ap-northeast-1", "ap-northeast-3"]
+        },
+        "us.anthropic.claude-haiku-5-5": {
+          "ca-central-1": ["ca-central-1", "us-east-1", "us-east-2", "us-west-2"],
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        }
+      },
+      "global": {
+        "id": "global.anthropic.claude-haiku-5-5",
+        "sources": [
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-northeast-3",
+          "ap-south-1",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ca-central-1",
+          "eu-central-1",
+          "eu-north-1",
+          "eu-west-1",
+          "eu-west-2",
+          "eu-west-3",
+          "sa-east-1",
+          "us-east-1",
+          "us-east-2",
+          "us-west-1",
+          "us-west-2"
+        ]
+      },
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "anthropic.claude-sonnet-5-5": {
+      "on_demand": [],
+      "profiles": {
+        "au.anthropic.claude-sonnet-5-5": {
+          "ap-southeast-2": ["ap-southeast-2", "ap-southeast-4"]
+        },
+        "eu.anthropic.claude-sonnet-5-5": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-2": [
+            "eu-central-1",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-2",
+            "eu-west-3"
+          ],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"]
+        },
+        "us.anthropic.claude-sonnet-5-5": {
+          "ca-central-1": ["ca-central-1", "us-east-1", "us-east-2", "us-west-2"],
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        }
+      },
+      "global": {
+        "id": "global.anthropic.claude-sonnet-5-5",
+        "sources": [
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-northeast-3",
+          "ap-south-1",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ca-central-1",
+          "eu-central-1",
+          "eu-north-1",
+          "eu-west-1",
+          "eu-west-2",
+          "eu-west-3",
+          "sa-east-1",
+          "us-east-1",
+          "us-east-2",
+          "us-west-1",
+          "us-west-2"
+        ]
+      },
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "anthropic.claude-opus-4-5-20251101-v1:0": {
+      "on_demand": [],
+      "profiles": {
+        "us.anthropic.claude-opus-4-5-20251101-v1:0": {
+          "ca-central-1": ["ca-central-1", "us-east-1", "us-east-2", "us-west-2"],
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        },
+        "eu.anthropic.claude-opus-4-5-20251101-v1:0": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-central-2": [
+            "eu-central-1",
+            "eu-central-2",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-3"
+          ],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-south-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-south-2": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-2": [
+            "eu-central-1",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-2",
+            "eu-west-3"
+          ],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"]
+        }
+      },
+      "global": {
+        "id": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+        "sources": [
+          "af-south-1",
+          "ap-east-2",
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-northeast-3",
+          "ap-south-1",
+          "ap-south-2",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ap-southeast-3",
+          "ap-southeast-4",
+          "ap-southeast-5",
+          "ap-southeast-6",
+          "ap-southeast-7",
+          "ca-central-1",
+          "ca-west-1",
+          "eu-central-1",
+          "eu-central-2",
+          "eu-north-1",
+          "eu-south-1",
+          "eu-south-2",
+          "eu-west-1",
+          "eu-west-2",
+          "eu-west-3",
+          "il-central-1",
+          "me-central-1",
+          "me-south-1",
+          "mx-central-1",
+          "sa-east-1",
+          "us-east-1",
+          "us-east-2",
+          "us-west-1",
+          "us-west-2"
+        ]
+      },
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "anthropic.claude-haiku-4-5-20251001-v1:0": {
+      "on_demand": [],
+      "profiles": {
+        "us.anthropic.claude-haiku-4-5-20251001-v1:0": {
+          "ca-central-1": ["ca-central-1", "us-east-1", "us-east-2", "us-west-2"],
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        },
+        "eu.anthropic.claude-haiku-4-5-20251001-v1:0": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-central-2": [
+            "eu-central-1",
+            "eu-central-2",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-3"
+          ],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-south-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-south-2": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-2": [
+            "eu-central-1",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-2",
+            "eu-west-3"
+          ],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"]
+        },
+        "au.anthropic.claude-haiku-4-5-20251001-v1:0": {
+          "ap-southeast-2": ["ap-southeast-2", "ap-southeast-4"],
+          "ap-southeast-4": ["ap-southeast-2", "ap-southeast-4"],
+          "ap-southeast-6": ["ap-southeast-2", "ap-southeast-4", "ap-southeast-6"]
+        },
+        "jp.anthropic.claude-haiku-4-5-20251001-v1:0": {
+          "ap-northeast-1": ["ap-northeast-1", "ap-northeast-3"],
+          "ap-northeast-3": ["ap-northeast-1", "ap-northeast-3"]
+        },
+        "in.anthropic.claude-haiku-4-5-20251001-v1:0": {
+          "ap-south-1": ["ap-south-1", "ap-south-2"],
+          "ap-south-2": ["ap-south-1", "ap-south-2"]
+        }
+      },
+      "global": {
+        "id": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "sources": [
+          "af-south-1",
+          "ap-east-2",
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-northeast-3",
+          "ap-south-1",
+          "ap-south-2",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ap-southeast-3",
+          "ap-southeast-4",
+          "ap-southeast-5",
+          "ap-southeast-6",
+          "ap-southeast-7",
+          "ca-central-1",
+          "ca-west-1",
+          "eu-central-1",
+          "eu-central-2",
+          "eu-north-1",
+          "eu-south-1",
+          "eu-south-2",
+          "eu-west-1",
+          "eu-west-2",
+          "eu-west-3",
+          "il-central-1",
+          "me-central-1",
+          "me-south-1",
+          "mx-central-1",
+          "sa-east-1",
+          "us-east-1",
+          "us-east-2",
+          "us-west-1",
+          "us-west-2"
+        ]
+      },
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "anthropic.claude-sonnet-4-6": {
+      "on_demand": ["eu-west-2"],
+      "profiles": {
+        "au.anthropic.claude-sonnet-4-6": {
+          "ap-southeast-2": ["ap-southeast-2", "ap-southeast-4"],
+          "ap-southeast-4": ["ap-southeast-2", "ap-southeast-4"],
+          "ap-southeast-6": ["ap-southeast-2", "ap-southeast-4", "ap-southeast-6"]
+        },
+        "eu.anthropic.claude-sonnet-4-6": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-central-2": [
+            "eu-central-1",
+            "eu-central-2",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-3"
+          ],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-south-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-south-2": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-2": [
+            "eu-central-1",
+            "eu-north-1",
+            "eu-south-1",
+            "eu-south-2",
+            "eu-west-1",
+            "eu-west-2",
+            "eu-west-3"
+          ],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-3"]
+        },
+        "jp.anthropic.claude-sonnet-4-6": {
+          "ap-northeast-1": ["ap-northeast-1", "ap-northeast-3"],
+          "ap-northeast-3": ["ap-northeast-1", "ap-northeast-3"]
+        },
+        "us.anthropic.claude-sonnet-4-6": {
+          "ca-central-1": ["ca-central-1", "us-east-1", "us-east-2", "us-west-2"],
+          "ca-west-1": ["ca-west-1", "us-east-1", "us-east-2", "us-west-2"],
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        }
+      },
+      "global": {
+        "id": "global.anthropic.claude-sonnet-4-6",
+        "sources": [
+          "af-south-1",
+          "ap-east-2",
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-northeast-3",
+          "ap-south-1",
+          "ap-south-2",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ap-southeast-3",
+          "ap-southeast-4",
+          "ap-southeast-5",
+          "ap-southeast-6",
+          "ap-southeast-7",
+          "ca-central-1",
+          "ca-west-1",
+          "eu-central-1",
+          "eu-central-2",
+          "eu-north-1",
+          "eu-south-1",
+          "eu-south-2",
+          "eu-west-1",
+          "eu-west-2",
+          "eu-west-3",
+          "il-central-1",
+          "me-central-1",
+          "me-south-1",
+          "mx-central-1",
+          "sa-east-1",
+          "us-east-1",
+          "us-east-2",
+          "us-west-1",
+          "us-west-2"
+        ]
+      },
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "openai.gpt-oss-120b-1:0": {
+      "on_demand": [
+        "ap-northeast-1",
+        "ap-northeast-2",
+        "ap-south-1",
+        "ap-southeast-1",
+        "ap-southeast-2",
+        "ap-southeast-3",
+        "ap-southeast-4",
+        "eu-central-1",
+        "eu-north-1",
+        "eu-south-1",
+        "eu-west-1",
+        "eu-west-2",
+        "sa-east-1",
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "reason": "AWS serves it in-region on demand and publishes no geo profile for it in the aws partition.",
+      "profiles": {},
+      "global": null,
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    },
+    "amazon.nova-pro-v1:0": {
+      "on_demand": ["ap-southeast-2", "ap-southeast-3", "eu-west-2", "me-central-1", "us-east-1"],
+      "profiles": {
+        "us.amazon.nova-pro-v1:0": {
+          "us-east-1": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-east-2": ["us-east-1", "us-east-2", "us-west-2"],
+          "us-west-1": ["us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+          "us-west-2": ["us-east-1", "us-east-2", "us-west-2"]
+        },
+        "eu.amazon.nova-pro-v1:0": {
+          "eu-central-1": ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"],
+          "eu-north-1": ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"],
+          "eu-south-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-west-1", "eu-west-3"],
+          "eu-south-2": ["eu-central-1", "eu-north-1", "eu-south-2", "eu-west-1", "eu-west-3"],
+          "eu-west-1": ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"],
+          "eu-west-3": ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"],
+          "il-central-1": ["eu-central-1", "eu-north-1", "eu-south-1", "eu-west-1", "eu-west-3", "il-central-1"]
+        },
+        "apac.amazon.nova-pro-v1:0": {
+          "ap-east-2": [
+            "ap-east-2",
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-south-2",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-southeast-3",
+            "ap-southeast-4"
+          ],
+          "ap-northeast-1": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2"
+          ],
+          "ap-northeast-2": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2"
+          ],
+          "ap-northeast-3": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2"
+          ],
+          "ap-south-1": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2"
+          ],
+          "ap-southeast-1": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2"
+          ],
+          "ap-southeast-2": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2"
+          ],
+          "ap-southeast-3": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-south-2",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-southeast-3",
+            "ap-southeast-4"
+          ],
+          "ap-southeast-4": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-south-2",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-southeast-4"
+          ],
+          "ap-southeast-5": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-south-2",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-southeast-3",
+            "ap-southeast-4",
+            "ap-southeast-5"
+          ],
+          "ap-southeast-7": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-south-2",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-southeast-3",
+            "ap-southeast-4",
+            "ap-southeast-7"
+          ],
+          "me-central-1": [
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+            "ap-south-1",
+            "ap-south-2",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-southeast-3",
+            "ap-southeast-4",
+            "me-central-1"
+          ]
+        }
+      },
+      "global": null,
+      "lifecycle": {
+        "state": "active",
+        "eol": null
+      }
+    }
+  }
+}

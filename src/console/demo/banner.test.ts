@@ -1,0 +1,250 @@
+import { createRequire } from "node:module";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { localConsole } from "../../../tools/console-local.js";
+import { PLAN_READY_S } from "../__fixtures__/scenarios.js";
+import { NOW } from "../__fixtures__/signing.js";
+import { CONSOLE_CSS_PATH, CONSOLE_STYLESHEET } from "../html.js";
+import { DEMO_BANNER_COMPACT_MAX_PX, DEMO_BANNER_CSS, DEMO_BANNER_WORDS, decoratePage } from "./banner.js";
+import { demoRuntimeJs } from "./runtime.js";
+import { demoTourJs } from "./tour.js";
+
+// The demo banner in a real browser: at every width a visitor can reach (a phone, a tablet, a desktop window zoomed
+// to 200%, a wide screen), every control of the bar is inside the screen and reachable from the keyboard, either in
+// the row itself or under the Demo menu.
+
+describe("the demo banner's compact menu breakpoint", () => {
+  it("keeps the visible explanation in a full-width strip without changing other preview notices", () => {
+    const rule = /\.demo-preview\[data-demo-explain\]\{([^}]+)\}/.exec(DEMO_BANNER_CSS)?.[1];
+    expect(rule?.split(";")).toEqual(
+      expect.arrayContaining([
+        "max-width:none",
+        "margin:0",
+        "border-width:0 0 1px",
+        "border-radius:0",
+        "padding:4px 16px",
+        "font-size:13px",
+      ]),
+    );
+  });
+
+  it("folds the links under the Demo menu up to the width the full row needs, and never cuts a link's own width", () => {
+    const compact = new RegExp(`@media \\(max-width:${DEMO_BANNER_COMPACT_MAX_PX}px\\)\\{`);
+    expect(DEMO_BANNER_CSS).toMatch(compact);
+    // A 1,440 px window zoomed to 200% is 720 CSS px wide: the full row does not fit there.
+    expect(DEMO_BANNER_COMPACT_MAX_PX).toBeGreaterThanOrEqual(720);
+    expect(DEMO_BANNER_CSS).toMatch(/\.demo-banner \.demo-links\{[^}]*flex-shrink:0/);
+  });
+});
+
+interface PwPage {
+  keyboard: { press(key: string): Promise<void> };
+  goto(url: string, o: { waitUntil: "load" }): Promise<unknown>;
+  evaluate<T>(script: string): Promise<T>;
+  waitForFunction(fn: string): Promise<unknown>;
+  route(
+    url: string,
+    h: (r: {
+      request(): { url(): string };
+      fulfill(o: { status: number; headers: Record<string, string>; body: string }): Promise<void>;
+    }) => Promise<void>,
+  ): Promise<void>;
+}
+interface PwBrowser {
+  newContext(o: { viewport: { width: number; height: number }; deviceScaleFactor?: number }): Promise<{
+    newPage(): Promise<PwPage>;
+    close(): Promise<void>;
+  }>;
+  close(): Promise<void>;
+}
+interface PwModule {
+  chromium: { launch(o?: { args?: string[] }): Promise<PwBrowser> };
+}
+
+function loadPlaywright(): PwModule | null {
+  const require = createRequire(import.meta.url);
+  try {
+    return require("playwright-core") as PwModule;
+  } catch {
+    // try the next place
+  }
+  try {
+    return require("playwright") as PwModule;
+  } catch {
+    // try the next place
+  }
+  try {
+    return require("/opt/node-tools/node_modules/playwright") as PwModule;
+  } catch {
+    return null;
+  }
+}
+
+const PW = loadPlaywright();
+
+interface Box {
+  left: number;
+  right: number;
+  width: number;
+}
+interface BarRead {
+  explanation: Box;
+  innerWidth: number;
+  rootScroll: number;
+  barScroll: number;
+  barClient: number;
+  compact: boolean;
+  menu: Box;
+  linksScroll: number;
+  linksClient: number;
+  controls: { name: string; box: Box }[];
+}
+
+// Every control of the bar, read where it is drawn.
+const READ_BAR = `(() => {
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; };
+  const bar = document.querySelector('.demo-banner');
+  const links = bar.querySelector('.demo-links');
+  const menu = bar.querySelector('.demo-menu');
+  const controls = [...bar.querySelectorAll('a, button')]
+    .filter((el) => !el.classList.contains('demo-menu'))
+    .map((el) => ({ name: (el.textContent || '').trim(), box: box(el) }));
+  return {
+    explanation: box(document.querySelector('[data-demo-explain]')),
+    innerWidth: window.innerWidth,
+    rootScroll: document.documentElement.scrollWidth,
+    barScroll: bar.scrollWidth,
+    barClient: bar.clientWidth,
+    compact: getComputedStyle(menu).display !== 'none',
+    menu: box(menu),
+    linksScroll: links.scrollWidth,
+    linksClient: links.clientWidth,
+    controls,
+  };
+})()`;
+
+describe.skipIf(PW === null)("the demo banner in Chromium at every width", () => {
+  let browser: PwBrowser;
+  let homeHtml: string;
+
+  beforeAll(async () => {
+    const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" } as NodeJS.ProcessEnv, {
+      wall: () => NOW.getTime() + PLAN_READY_S * 1000,
+      board: { total: 120, critical: 10 },
+    });
+    const r = await c.serve({ method: "GET", url: "/", headers: { cookie: "wardensec_local_as=alice" }, body: "" });
+    const page = typeof r.body === "string" ? r.body : Buffer.from(r.body).toString("utf8");
+    homeHtml = decoratePage(page, "/").replace(/<script nonce="[^"]*">[\s\S]*?<\/script>/g, "");
+    browser = await (PW as PwModule).chromium.launch({ args: ["--no-sandbox"] });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  const manifestJs = `window.WD_DEMO = ${JSON.stringify({
+    v: "t1",
+    epoch: NOW.getTime(),
+    entry_s: PLAN_READY_S,
+    plans: { P1: PLAN_READY_S },
+    warrants: {},
+    tour: { case: "/cases", case_from_s: -46, cost: "/install" },
+    tracks: { main: { from: -85, end: 300, keys: [-85], frames: [[]] } },
+    live: {},
+    fixed: {},
+    pages: [],
+    chat: { main: { keys: [-85], frames: [{}] } },
+  })};`;
+
+  // The website's wrapper adds a link of its own to the bar's links; the bar must hold it too.
+  const WRAPPER_LINK = `document.querySelector('.demo-links .demo-cta').insertAdjacentHTML('beforebegin', '<a href="/early">Get early access</a> · ')`;
+
+  const open = async (width: number, height: number, dpr: number, wrapper: boolean) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr });
+    const p = await ctx.newPage();
+    await p.route("http://demo.test/**", async (route) => {
+      const u = new URL(route.request().url());
+      const js = (body: string) =>
+        route.fulfill({ status: 200, headers: { "content-type": "application/javascript" }, body });
+      if (u.pathname === CONSOLE_CSS_PATH) {
+        await route.fulfill({ status: 200, headers: { "content-type": "text/css" }, body: CONSOLE_STYLESHEET });
+      } else if (u.pathname === "/_demo/manifest.js") await js(manifestJs);
+      else if (u.pathname === "/_demo/runtime.js") await js(demoRuntimeJs("llm.enabled"));
+      else if (u.pathname === "/_demo/tour.js") await js(demoTourJs());
+      else
+        await route.fulfill({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: homeHtml });
+    });
+    await p.goto("http://demo.test/", { waitUntil: "load" });
+    await p.waitForFunction("!!document.querySelector('.demo-banner [data-demo-slot] button')");
+    if (wrapper) await p.evaluate(WRAPPER_LINK);
+    return { ctx, p };
+  };
+
+  // The control the keyboard has reached after pressing Tab until it lands on a control named `name`.
+  const tabTo = async (p: PwPage, name: string): Promise<string> => {
+    await p.evaluate("document.activeElement && document.activeElement.blur && document.activeElement.blur()");
+    for (let i = 0; i < 20; i++) {
+      await p.keyboard.press("Tab");
+      const at = await p.evaluate<string>(
+        "(document.activeElement && document.activeElement.textContent || '').trim()",
+      );
+      if (at === name) return at;
+    }
+    return "";
+  };
+
+  const WIDTHS: { width: number; height: number; dpr: number; why: string }[] = [
+    { width: 390, height: 844, dpr: 3, why: "a phone" },
+    { width: 600, height: 800, dpr: 1, why: "a small tablet" },
+    { width: 720, height: 406, dpr: 2, why: "a 1,440 px window zoomed to 200%" },
+    { width: 823, height: 465, dpr: 1.75, why: "a 1,440 px window zoomed to 175%" },
+    { width: 900, height: 700, dpr: 1, why: "the full row's narrowest miss" },
+    { width: DEMO_BANNER_COMPACT_MAX_PX, height: 700, dpr: 1, why: "the last compact width" },
+    { width: DEMO_BANNER_COMPACT_MAX_PX + 1, height: 542, dpr: 1.5, why: "a 1,440 px window zoomed to 150%" },
+    { width: 1024, height: 768, dpr: 1, why: "a tablet held wide" },
+    { width: 1100, height: 800, dpr: 1, why: "the label's two-line width" },
+    { width: 1101, height: 800, dpr: 1, why: "the label's one-line width" },
+    { width: 1440, height: 900, dpr: 1, why: "a desktop" },
+  ];
+
+  it("keeps Replay, the call to action and every link inside the screen and reachable by Tab, at every width, with and without the website's own link", async () => {
+    const cta = DEMO_BANNER_WORDS.cta;
+    const replay = DEMO_BANNER_WORDS.replay;
+    for (const vp of WIDTHS) {
+      for (const wrapper of [false, true]) {
+        const label = `${vp.width}px (${vp.why})${wrapper ? " with the website's link" : ""}`;
+        const { ctx, p } = await open(vp.width, vp.height, vp.dpr, wrapper);
+        try {
+          const before = await p.evaluate<BarRead>(READ_BAR);
+          // Nothing of the bar runs past the screen, whatever the page's own overflow rule would hide.
+          expect(before.explanation.left, label).toBe(0);
+          expect(before.explanation.width, label).toBe(before.innerWidth);
+          expect(before.rootScroll, label).toBeLessThanOrEqual(before.innerWidth);
+          expect(before.barScroll, label).toBeLessThanOrEqual(before.barClient);
+          expect(before.compact, label).toBe(vp.width <= DEMO_BANNER_COMPACT_MAX_PX);
+          if (before.compact) {
+            expect(before.menu.width, label).toBeGreaterThan(0);
+            expect(before.menu.left, label).toBeGreaterThanOrEqual(0);
+            expect(before.menu.right, label).toBeLessThanOrEqual(before.innerWidth);
+            // The Demo menu opens from the keyboard and holds every link, Replay and the call to action included.
+            expect(await tabTo(p, DEMO_BANNER_WORDS.menu), label).toBe(DEMO_BANNER_WORDS.menu);
+            await p.keyboard.press("Enter");
+          }
+          const shown = await p.evaluate<BarRead>(READ_BAR);
+          expect(shown.linksScroll, label).toBeLessThanOrEqual(shown.linksClient + 1);
+          const names = shown.controls.map((c) => c.name);
+          expect(names, label).toEqual(expect.arrayContaining([replay, cta, DEMO_BANNER_WORDS.site]));
+          for (const c of shown.controls) {
+            expect(c.box.width, `${label}: ${c.name}`).toBeGreaterThan(0);
+            expect(c.box.left, `${label}: ${c.name}`).toBeGreaterThanOrEqual(0);
+            expect(c.box.right, `${label}: ${c.name}`).toBeLessThanOrEqual(shown.innerWidth);
+          }
+          // In the order the bar draws them: the call to action, then Replay.
+          expect(await tabTo(p, cta), label).toBe(cta);
+          expect(await tabTo(p, replay), label).toBe(replay);
+        } finally {
+          await ctx.close();
+        }
+      }
+    }
+  }, 240_000);
+});

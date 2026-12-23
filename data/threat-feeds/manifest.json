@@ -1,0 +1,35 @@
+{
+  "written": "2026-09-24",
+  "feeds": {
+    "tor_exits": {
+      "sha256": "755f0525f82b991ecdc58f5174c1dd2063e0d1e20ffd25e0fd303eebc0489695",
+      "bytes": 19572,
+      "entries": 1380
+    },
+    "spamhaus_drop": {
+      "sha256": "d9e5daad1aba4ee3eb939626d90a7440937a7d413032bd87cd869e3a0b801b1b",
+      "bytes": 47594,
+      "entries": 1710
+    },
+    "spamhaus_dropv6": {
+      "sha256": "dec25d1259dd9bd64bb27c3e5706e6f2ab7d7dfcf0bb8ee26beea0d50750ea87",
+      "bytes": 2841,
+      "entries": 92
+    },
+    "feodo_c2": {
+      "sha256": "aecc9256c99eea01ddda464e990591eae339f29b0cdbcf55cab39c43ee655228",
+      "bytes": 565,
+      "entries": 5
+    },
+    "et_compromised": {
+      "sha256": "e418b5a526c9ddd7a044742d1d2de05a0309f9cbc435d8fe04fa2d74cdfad589",
+      "bytes": 9726,
+      "entries": 686
+    },
+    "cins_army": {
+      "sha256": "903ce709ad10098a6ded1dc61db0fbea35ef4e0a92ca5fe9c649178db59a8089",
+      "bytes": 213114,
+      "entries": 15000
+    }
+  }
+}

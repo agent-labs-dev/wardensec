@@ -1,0 +1,12 @@
+# Budget eight steady-state pods plus one terminating predecessor for each of the four Deployments.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: wardensec
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  hard:
+    pods: "12"
+    requests.cpu: "3"
+    limits.memory: 12032Mi

@@ -1,0 +1,30 @@
+# One disruption budget per long-running pod shape (the console and the egress proxy). No
+# signer budget.
+# With footprint.size small each Deployment runs one replica, and minAvailable 1 over one replica is a
+# budget no eviction can meet, so a node drain would hang on it. A small install has no budgets.
+{{- if eq .Values.footprint.size "small" }}
+{{- else }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: wardensec-console
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+  selector:
+    matchLabels: {app: wardensec-console}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: wardensec-egress
+  namespace: wardensec
+  labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+  selector:
+    matchLabels: {app: wardensec-egress}
+{{- end }}

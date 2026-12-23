@@ -1,0 +1,18 @@
+node_modules/
+setup/node_modules/
+dist/
+setup-dist/
+/coverage/
+out/
+.env
+.env.*
+*.log
+.DS_Store
+.warden-local/
+
+# Built by tools/acts.ts and tools/capabilities.ts into the setup tree. The image builds them in setup-dist (see the
+# Dockerfile); a developer running `warden setup` from a checkout builds them here, and neither is source.
+src/setup/acts.json
+src/setup/capabilities.json
+src/setup/public-suffix-list.dat
+run-plan.local.ts

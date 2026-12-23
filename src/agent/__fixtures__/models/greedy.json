@@ -1,0 +1,10 @@
+{
+  "name": "greedy",
+  "about": "A model that asks for everything every turn and never says done: the most queries and reads a turn allows (it names no handle, so it cannot touch the decoy), until a limit stops it.",
+  "calls": true,
+  "sleep_ms": 0,
+  "queries": 6,
+  "reads": 4,
+  "claims": 0,
+  "done": false
+}

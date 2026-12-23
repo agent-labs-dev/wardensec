@@ -1,0 +1,227 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# @wardensec compact inline foundation
+Description: >-
+  Warden base deploy: the deploy role's generated policies and the separate ECS rule preview boundary. Delivered inline, created right after the base and before the gate, and
+  deleted after the gate and before the base. The base holds the role and its boundary.
+
+Parameters:
+  EdgeUserPoolArn: {Type: String, AllowedPattern: "^arn:aws:cognito-idp:[a-z0-9-]+:[0-9]{12}:userpool/[a-z0-9-]+_[A-Za-z0-9]+$"}
+  EdgeWebAclArn: {Type: String, AllowedPattern: "^arn:aws:wafv2:[a-z0-9-]+:[0-9]{12}:regional/webacl/wardensec-edge/[0-9a-f-]{36}$"}
+  ApprovedTrailLogGroupArn: {Type: String, Default: "", AllowedPattern: "^$|^arn:aws:logs:[a-z0-9-]+:[0-9]{12}:log-group:[A-Za-z0-9_./#-]{1,58}:\\*$"}
+  ApprovedEksAuditLogGroupArn: {Type: String, Default: "", AllowedPattern: "^$|^arn:aws:logs:[a-z0-9-]+:[0-9]{12}:log-group:/aws/eks/[A-Za-z0-9_-]{1,100}/cluster:\\*$"}
+  ApprovedPublicZoneId: {Type: String, Default: "", AllowedPattern: "^$|^Z[A-Z0-9]+$"}
+  OwnVpcId: {Type: String, AllowedPattern: "^vpc-[0-9a-f]{8,17}$"}
+  Hosting: {Type: String, Default: ecs, AllowedValues: [ecs]}
+  InstallId: {Type: String, AllowedPattern: "^[a-z2-7]{8}$", Description: Eight characters drawn once by the bootstrap tree; never redrawn. A stack output the gate reads back.}
+  NodeRoleArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$"
+    Description: A borrowed node role the deploy role may pass and that pulls Warden's images, set at A02. Empty when A05 creates wardensec-node.
+
+Rules:
+  # The partitions config.yaml accepts (ACCEPTED_PARTITIONS in src/model/config.ts), the only ones this template's
+  # policies are sized for.
+  PartitionSupported:
+    Assertions:
+      - Assert:
+          Fn::Contains: [[aws], !Ref AWS::Partition]
+        AssertDescription: >-
+          Warden installs only into the AWS partitions it supports, and this stack's partition is not one of them.
+
+Conditions:
+  HasTrailGroup: !Not [!Equals [!Ref ApprovedTrailLogGroupArn, ""]]
+  HasAuditGroup: !Not [!Equals [!Ref ApprovedEksAuditLogGroupArn, ""]]
+  HasPublicZone: !Not [!Equals [!Ref ApprovedPublicZoneId, ""]]
+  HasNodeRole: !Not [!Equals [!Ref NodeRoleArn, ""]]
+
+Resources:
+  # BEGIN tools/deploy-policy.ts: Wardensec-Deploy's grants, generated from the released templates. Do not edit;
+  # regenerate with `npx tsx tools/deploy-policy.ts --write`.
+  DeployPolicy1:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-1
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/wardensec-*"], Action: [ec2:AssignPrivateNatGatewayAddress, ec2:AssociateAddress, ec2:AssociateNatGatewayAddress, ec2:AttachInternetGateway, ec2:CreateNatGateway, ec2:CreateVpcEndpoint, ec2:DeleteInternetGateway, ec2:DeleteNatGateway, ec2:DeleteVpcEndpoints, ec2:DetachInternetGateway, ec2:DisassociateAddress, ec2:DisassociateNatGatewayAddress, ec2:ModifyVpcEndpoint, ec2:ReleaseAddress, ec2:UnassignPrivateNatGatewayAddress, elasticloadbalancing:DeleteListener, elasticloadbalancing:DeleteLoadBalancer, elasticloadbalancing:DeleteRule, elasticloadbalancing:DeleteTargetGroup, elasticloadbalancing:DeregisterTargets, elasticloadbalancing:ModifyCapacityReservation, elasticloadbalancing:ModifyIpPools, elasticloadbalancing:ModifyListener, elasticloadbalancing:ModifyListenerAttributes, elasticloadbalancing:ModifyLoadBalancerAttributes, elasticloadbalancing:ModifyRule, elasticloadbalancing:ModifyTargetGroup, elasticloadbalancing:ModifyTargetGroupAttributes, elasticloadbalancing:RegisterTargets, elasticloadbalancing:SetIpAddressType, elasticloadbalancing:SetRulePriorities, elasticloadbalancing:SetSecurityGroups, elasticloadbalancing:SetSubnets], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:s3:::wardensec-advisories-${AWS::AccountId}-${InstallId}", !Sub "arn:aws:s3:::wardensec-advisories-${AWS::AccountId}-${InstallId}-n", !Sub "arn:aws:s3:::wardensec-authority-${AWS::AccountId}-${InstallId}-g??", !Sub "arn:aws:s3:::wardensec-edge-logs-${AWS::AccountId}-${InstallId}", !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}", !Sub "arn:aws:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}", !Sub "arn:aws:s3:::wardensec-spool-${AWS::AccountId}-${InstallId}", !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"], Action: [s3:CreateBucket, s3:DeleteBucket, s3:DeleteBucketPolicy, s3:GetAccelerateConfiguration, s3:GetAnalyticsConfiguration, s3:GetBucketAbac, s3:GetBucketAcl, s3:GetBucketCORS, s3:GetBucketLogging, s3:GetBucketMetadataTableConfiguration, s3:GetBucketNotification, s3:GetBucketObjectLockConfiguration, s3:GetBucketOwnershipControls, s3:GetBucketPolicy, s3:GetBucketPublicAccessBlock, s3:GetBucketTagging, s3:GetBucketVersioning, s3:GetBucketWebsite, s3:GetEncryptionConfiguration, s3:GetIntelligentTieringConfiguration, s3:GetInventoryConfiguration, s3:GetLifecycleConfiguration, s3:GetMetricsConfiguration, s3:GetReplicationConfiguration, s3:ListBucket, s3:ListTagsForResource, s3:PutBucketLogging, s3:PutBucketNotification, s3:PutBucketObjectLockConfiguration, s3:PutBucketOwnershipControls, s3:PutBucketPolicy, s3:PutBucketPublicAccessBlock, s3:PutBucketTagging, s3:PutBucketVersioning, s3:PutEncryptionConfiguration, s3:PutLifecycleConfiguration, s3:TagResource, s3:UntagResource]}
+          - {Effect: Allow, Resource: "*", Action: [access-analyzer:ListAnalyzers, acm:DescribeCertificate, acm:ListTagsForCertificate, cognito-idp:DescribeUserPoolClient, ec2:Describe*, ec2:GetSecurityGroupsForVpc, ecs:DescribeTaskDefinition, elasticloadbalancing:Describe*, elasticloadbalancing:GetLoadBalancerWebACL, events:DescribeRule, events:List*, iam:Get*, iam:List*, kms:DescribeKey, lambda:GetCodeSigningConfig, lambda:ListTags, logs:Describe*, logs:GetDataProtectionPolicy, logs:ListTagsForResource, organizations:List*, route53:Get*, route53:List*, scheduler:Get*, scheduler:ListTagsForResource, secretsmanager:GetRandomPassword, servicediscovery:Get*, servicediscovery:List*, signer:GetSigningProfile, sns:Get*, sns:List*, sqs:Get*, sqs:ListQueueTags, wafv2:GetPermissionPolicy, wafv2:GetWebACL, wafv2:GetWebACLForResource]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", Action: [ec2:AssociateRouteTable, ec2:AssociateSubnetCidrBlock, ec2:AuthorizeSecurityGroupEgress, ec2:AuthorizeSecurityGroupIngress, ec2:CreateRoute, ec2:DeleteRoute, ec2:DeleteRouteTable, ec2:DeleteSecurityGroup, ec2:DeleteSubnet, ec2:DisassociateRouteTable, ec2:DisassociateSubnetCidrBlock, ec2:ModifySubnetAttribute, ec2:ReplaceRoute, ec2:ReplaceRouteTableAssociation, ec2:RevokeSecurityGroupEgress, ec2:RevokeSecurityGroupIngress, ec2:UpdateSecurityGroupRuleDescriptionsEgress, ec2:UpdateSecurityGroupRuleDescriptionsIngress], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, ArnEquals: {"ec2:Vpc": !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${OwnVpcId}"}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/*", !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:internet-gateway/*", !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*", !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*", !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/wardensec-*"], Action: [ec2:AllocateAddress, ec2:CreateInternetGateway, ec2:CreateRouteTable, ec2:CreateSecurityGroup, ec2:CreateSubnet, elasticloadbalancing:CreateLoadBalancer, elasticloadbalancing:CreateTargetGroup], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", Action: [ec2:CreateTags], Condition: {StringEquals: {"ec2:CreateAction": ["AllocateAddress", "CreateInternetGateway", "CreateNatGateway", "CreateRouteTable", "CreateSecurityGroup", "CreateSubnet", "CreateVpcEndpoint"], "aws:RequestTag/wardensec:install": !Ref InstallId}}}
+  DeployPolicy2:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-2
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: IamOwnPolicies, Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-Deny-DataPlane", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-Deny-Secrets", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-Gate-Measure", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-Gate-RegionalAudit", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-ReadExtras", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-ReadExtras-EcsBoot", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-ReadExtras-FlowLogs", !Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-ReadExtras-Ledger"], Action: [iam:CreatePolicy, iam:CreatePolicyVersion, iam:DeletePolicy, iam:DeletePolicyVersion, iam:GetPolicy, iam:GetPolicyVersion, iam:ListEntitiesForPolicy, iam:ListPolicyVersions]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:wardensec-*", Action: [lambda:AddPermission, lambda:CreateAlias, lambda:CreateFunction, lambda:DeleteAlias, lambda:DeleteFunction, lambda:DeleteFunctionCodeSigningConfig, lambda:DeleteFunctionConcurrency, lambda:GetAlias, lambda:GetFunction, lambda:GetFunctionCodeSigningConfig, lambda:GetFunctionConfiguration, lambda:GetFunctionRecursionConfig, lambda:GetPolicy, lambda:GetRuntimeManagementConfig, lambda:ListVersionsByFunction, lambda:PublishVersion, lambda:PutFunctionConcurrency, lambda:PutRuntimeManagementConfig, lambda:RemovePermission, lambda:UpdateAlias, lambda:UpdateFunctionCode, lambda:UpdateFunctionConfiguration]}
+          - {Sid: CreateCloudMapServiceInOwnNamespace, Effect: Allow, Resource: !Sub "arn:aws:servicediscovery:${AWS::Region}:${AWS::AccountId}:namespace/ns-*", Action: [servicediscovery:CreateService], Condition: {"ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "product", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}, StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}", "aws:RequestTag/aws:cloudformation:stack-name": "wardensec-ecs", "aws:RequestTag/aws:cloudformation:logical-id": "ProxyDiscovery", "aws:RequestTag/product": "wardensec", "aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/wardensec-*"], Action: [ec2:CreateTags, elasticloadbalancing:AddTags], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, StringEqualsIfExists: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/wardensec-*"], Action: [ec2:DeleteTags, elasticloadbalancing:RemoveTags], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, "ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}}}
+          - {Sid: CreateCloudMapService, Effect: Allow, Resource: !Sub "arn:aws:servicediscovery:${AWS::Region}:${AWS::AccountId}:service/srv-*", Action: [servicediscovery:CreateService], Condition: {"ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "product", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}, StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}", "aws:RequestTag/aws:cloudformation:stack-name": "wardensec-ecs", "aws:RequestTag/aws:cloudformation:logical-id": "ProxyDiscovery", "aws:RequestTag/product": "wardensec"}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/wardensec-*"], Action: [elasticloadbalancing:AddTags], Condition: {StringEquals: {"elasticloadbalancing:CreateAction": ["CreateListener", "CreateLoadBalancer", "CreateRule", "CreateTargetGroup"], "aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: "*", Action: [signer:PutSigningProfile], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}", "aws:RequestTag/aws:cloudformation:stack-name": "wardensec-hub", "aws:RequestTag/aws:cloudformation:logical-id": "CodeSigningProfile", "aws:RequestTag/product": "wardensec", "aws:RequestTag/managed-by": "cloudformation"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "product", "managed-by", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}}}
+          - {Effect: Allow, Resource: "*", Action: [servicediscovery:TagResource], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "wardensec:edge", "product", "managed-by", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}, StringEqualsIfExists: {"aws:RequestTag/product": "wardensec", "aws:RequestTag/wardensec:edge": "wardensec-edge", "aws:RequestTag/managed-by": "cloudformation"}}}
+  DeployPolicy3:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-3
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Console", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Ecs-Egress", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Ecs-Exec", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Ecs-Exec-Scanner", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Ecs-Exec-Worker", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Ecs-Preview", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly"], Action: [iam:PassRole], Condition: {StringEquals: {"iam:PassedToService": "ecs-tasks.amazonaws.com"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:acm:*:${AWS::AccountId}:certificate/*", Action: [acm:AddTagsToCertificate], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "wardensec:edge", "product", "managed-by", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}, StringEqualsIfExists: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Advisories-Fetch", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Authority-Notary", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Checks", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Gate", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Sbom-Export", !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-signer"], Action: [iam:PassRole], Condition: {StringEquals: {"iam:PassedToService": "lambda.amazonaws.com"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ecr:*:${AWS::AccountId}:repository/wardensec/${InstallId}/*", Action: [ecr:CreateRepository, ecr:DeleteLifecyclePolicy, ecr:DeleteRepository, ecr:DeleteRepositoryPolicy, ecr:DescribeRepositories, ecr:GetLifecyclePolicy, ecr:GetRepositoryPolicy, ecr:ListTagsForResource, ecr:PutImageScanningConfiguration, ecr:PutImageTagMutability, ecr:PutLifecyclePolicy, ecr:SetRepositoryPolicy, ecr:TagResource, ecr:UntagResource]}
+          # The removal path handles failed creates whose namespace has no install tag.
+          - {Effect: Allow, Resource: [!Sub "arn:aws:servicediscovery:*:${AWS::AccountId}:namespace/*", !Sub "arn:aws:servicediscovery:*:${AWS::AccountId}:service/*"], Action: [servicediscovery:DeleteNamespace, servicediscovery:DeleteService, servicediscovery:DeleteServiceAttributes, servicediscovery:UpdatePrivateDnsNamespace, servicediscovery:UpdateService, servicediscovery:UpdateServiceAttributes], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - !If [HasPublicZone, {Effect: Allow, Resource: !Sub "arn:aws:route53:::hostedzone/${ApprovedPublicZoneId}", Action: [route53:ChangeResourceRecordSets], Condition: {"ForAllValues:StringLike": {"route53:ChangeResourceRecordSetsRecordTypes": "CNAME", "route53:ChangeResourceRecordSetsNormalizedRecordNames": ["_*.console.*", "_*.sign.*"]}, "Null": {"route53:ChangeResourceRecordSetsRecordTypes": "false", "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false"}}}, !Ref AWS::NoValue]
+          - !If [HasPublicZone, {Effect: Allow, Resource: !Sub "arn:aws:route53:::hostedzone/${ApprovedPublicZoneId}", Action: [route53:ChangeResourceRecordSets], Condition: {"ForAllValues:StringLike": {"route53:ChangeResourceRecordSetsRecordTypes": ["A", "CAA"], "route53:ChangeResourceRecordSetsNormalizedRecordNames": ["console.*", "sign.*"]}, "Null": {"route53:ChangeResourceRecordSetsRecordTypes": "false", "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false"}}}, !Ref AWS::NoValue]
+          - {Effect: Allow, Resource: [!Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener/app/wardensec-${InstallId}-e*/*", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*"], Action: [elasticloadbalancing:CreateListener, elasticloadbalancing:CreateRule], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId, "aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:secretsmanager:*:${AWS::AccountId}:secret:wardensec/${InstallId}/*", Action: [secretsmanager:CreateSecret, secretsmanager:DeleteResourcePolicy, secretsmanager:DeleteSecret, secretsmanager:DescribeSecret, secretsmanager:GetResourcePolicy, secretsmanager:GetSecretValue, secretsmanager:PutResourcePolicy, secretsmanager:TagResource, secretsmanager:UntagResource, secretsmanager:UpdateSecret]}
+          - {Effect: Allow, Resource: "*", Action: [servicediscovery:CreatePrivateDnsNamespace], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "wardensec:edge", "product", "managed-by", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:cloudwatch:*:${AWS::AccountId}:alarm:wardensec-*", !Sub "arn:aws:cloudwatch::${AWS::AccountId}:dashboard/wardensec-health"], Action: [cloudwatch:DeleteAlarms, cloudwatch:DeleteDashboards, cloudwatch:DescribeAlarms, cloudwatch:GetDashboard, cloudwatch:ListTagsForResource, cloudwatch:PutDashboard, cloudwatch:PutMetricAlarm, cloudwatch:TagResource, cloudwatch:UntagResource]}
+          - {Sid: FunctionCode, Effect: Allow, Resource: [!Sub "arn:aws:s3:::wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}/code/*", !Sub "arn:aws:s3:::wardensec-templates-${AWS::AccountId}-${AWS::Region}-${InstallId}/member-code/*", !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/*", !Sub "arn:aws:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/signed/wardensec-signer/*"], Action: [s3:GetObject, s3:GetObjectVersion]}
+          - {Effect: Allow, Resource: "*", Action: [servicediscovery:TagResource], Condition: {StringEquals: {"aws:RequestedRegion": !Sub "${AWS::Region}", "aws:RequestTag/managed-by": "cloudformation"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["managed-by", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}, "Null": {"aws:TagKeys": "false"}}}
+  DeployPolicy4:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-4
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Resource: "*", Action: [lambda:CreateCodeSigningConfig], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId}, "ForAllValues:StringEquals": {"aws:TagKeys": ["wardensec:install", "wardensec:edge", "product", "managed-by", "wardensec:release", "aws:cloudformation:logical-id", "aws:cloudformation:stack-id", "aws:cloudformation:stack-name"]}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/lambda/wardensec-*", !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/wardensec/*", !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:aws-waf-logs-wardensec-*"], Action: [logs:AssociateKmsKey, logs:CreateLogGroup, logs:DeleteLogGroup, logs:DeleteRetentionPolicy, logs:DisassociateKmsKey, logs:PutRetentionPolicy]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${OwnVpcId}", !Sub "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/app/wardensec-${InstallId}-e*/*"], Action: [ec2:AttachInternetGateway, ec2:CreateRouteTable, ec2:CreateSecurityGroup, ec2:CreateSubnet, ec2:DetachInternetGateway, elasticloadbalancing:CreateWebACLAssociation]}
+          - {Effect: Allow, Resource: "*", Action: [acm:RequestCertificate], Condition: {StringEquals: {"acm:ValidationMethod": "DNS", "aws:RequestedRegion": !Sub "${AWS::Region}"}, "ForAllValues:StringLike": {"acm:DomainNames": ["console.*", "sign.*"]}, "Null": {"acm:DomainNames": "false", "acm:CertificateAuthority": "true"}, StringEqualsIfExists: {"acm:Export": "DISABLED"}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-*", !Sub "arn:aws:iam::${AWS::AccountId}:role/wardensec-signer"], Action: [iam:CreateRole, iam:DeleteRole, iam:DeleteRolePolicy, iam:PutRolePermissionsBoundary, iam:PutRolePolicy, iam:TagRole, iam:UntagRole, iam:UpdateAssumeRolePolicy, iam:UpdateRole, iam:UpdateRoleDescription]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ecs:*:${AWS::AccountId}:service/wardensec/wardensec-*", !Sub "arn:aws:ecs:*:${AWS::AccountId}:service-deployment/wardensec/wardensec-*/*"], Action: [ecs:CreateService, ecs:DeleteService, ecs:DescribeServiceDeployments, ecs:DescribeServices, ecs:ListServiceDeployments, ecs:StopServiceDeployment, ecs:UpdateService]}
+          - {Effect: Allow, Resource: "*", Action: [servicediscovery:UntagResource], Condition: {StringEquals: {"aws:RequestedRegion": !Sub "${AWS::Region}"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["product", "managed-by", "wardensec:release"]}, "ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}, "Null": {"aws:TagKeys": "false"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:acm:*:${AWS::AccountId}:certificate/*", Action: [acm:RemoveTagsFromCertificate], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId, "aws:RequestedRegion": !Sub "${AWS::Region}"}, "ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}, "Null": {"aws:TagKeys": "false"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-*", Action: [iam:AttachRolePolicy, iam:DetachRolePolicy], Condition: {ArnLike: {"iam:PolicyARN": [!Sub "arn:aws:iam::${AWS::AccountId}:policy/Wardensec-*", "arn:aws:iam::aws:policy/SecurityAudit", "arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*", Action: [ec2:AuthorizeSecurityGroupIngress, ec2:RevokeSecurityGroupIngress, ec2:UpdateSecurityGroupRuleDescriptionsIngress], Condition: {ArnEquals: {"ec2:Vpc": !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${OwnVpcId}"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:access-analyzer:*:${AWS::AccountId}:analyzer/wardensec-unused-access", Action: [access-analyzer:CreateAnalyzer, access-analyzer:DeleteAnalyzer, access-analyzer:GetAnalyzer, access-analyzer:TagResource, access-analyzer:UntagResource, access-analyzer:UpdateAnalyzer]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:natgateway/*", !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc-endpoint/*"], Action: [ec2:CreateNatGateway, ec2:CreateVpcEndpoint], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ecs:*:${AWS::AccountId}:cluster/wardensec", !Sub "arn:aws:ecs:*:${AWS::AccountId}:service/wardensec/wardensec-*", !Sub "arn:aws:ecs:*:${AWS::AccountId}:task-definition/wardensec-*:*"], Action: [ecs:ListTagsForResource, ecs:TagResource, ecs:UntagResource]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:lambda:*:${AWS::AccountId}:function:wardensec-*", !Sub "arn:aws:lambda:*:${AWS::AccountId}:code-signing-config:*"], Action: [lambda:PutFunctionCodeSigningConfig], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-service-role/*", Action: [iam:CreateServiceLinkedRole], Condition: {StringEquals: {"iam:AWSServiceName": ["access-analyzer.amazonaws.com", "ecs.amazonaws.com", "elasticloadbalancing.amazonaws.com"]}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:code-signing-config:*", Action: [lambda:TagResource], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, StringEqualsIfExists: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/wardensec/*", !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/lambda/wardensec-*", !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:aws-waf-logs-wardensec-*"], Action: [logs:TagResource, logs:UntagResource]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:code-signing-config:*", Action: [lambda:UntagResource], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, "ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:signer:*:${AWS::AccountId}:/signing-profiles/*", Action: [signer:UntagResource], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, "ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}}}
+  DeployPolicy5:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-5
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Resource: [!Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger/${InstallId}:*", !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/dns-queries:*"], Action: [logs:DeleteMetricFilter, logs:PutMetricFilter]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Ecs-Schedule", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Gate-Scheduler"], Action: [iam:PassRole], Condition: {StringEquals: {"iam:PassedToService": "scheduler.amazonaws.com"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:sns:*:${AWS::AccountId}:wardensec-*", Action: [sns:CreateTopic, sns:DeleteTopic, sns:SetSubscriptionAttributes, sns:SetTopicAttributes, sns:Subscribe, sns:TagResource, sns:Unsubscribe, sns:UntagResource]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:events:*:${AWS::AccountId}:event-bus/wardensec-*", !Sub "arn:aws:events:*:${AWS::AccountId}:event-busv2/wardensec-*", !Sub "arn:aws:events:*:${AWS::AccountId}:rule/wardensec-*"], Action: [events:TagResource, events:UntagResource]}
+          # Route 53 reports us-east-1 in the only supported partition, aws.
+          - {Sid: PrivateNamespaceZone, Effect: Allow, Resource: "*", Action: [route53:CreateHostedZone], Condition: {"ForAnyValue:StringEquals": {"aws:CalledVia": "servicediscovery.amazonaws.com"}, StringEquals: {"aws:RequestedRegion": "us-east-1"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:code-signing-config:*", Action: [lambda:DeleteCodeSigningConfig, lambda:UpdateCodeSigningConfig], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Sid: OwnScheduler1, Effect: Allow, Resource: !Sub "arn:aws:scheduler:*:${AWS::AccountId}:schedule-group/wardensec-*", Action: [scheduler:CreateScheduleGroup, scheduler:DeleteScheduleGroup, scheduler:TagResource, scheduler:UntagResource]}
+          - {Effect: Allow, Resource: !Sub "${EdgeUserPoolArn}", Action: [cognito-idp:AdminCreateUser, cognito-idp:AdminDeleteUser, cognito-idp:AdminGetUser]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ecs:*:${AWS::AccountId}:cluster/wardensec", Action: [ecs:CreateCluster, ecs:DeleteCluster, ecs:DescribeClusters, ecs:PutClusterCapacityProviders, ecs:UpdateCluster, ecs:UpdateClusterSettings]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:signer:*:${AWS::AccountId}:/signing-profiles/*", Action: [signer:CancelSigningProfile, signer:TagResource], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:acm:*:${AWS::AccountId}:certificate/*", Action: [acm:DeleteCertificate, acm:UpdateCertificateOptions], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*", Action: [ec2:ModifyVpcEndpoint], Condition: {ArnEquals: {"ec2:Vpc": !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${OwnVpcId}"}}}
+  DeployPolicy6:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-6
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If [HasTrailGroup, {Effect: Allow, Resource: !Sub "${ApprovedTrailLogGroupArn}", Action: [logs:DeleteMetricFilter, logs:PutMetricFilter]}, !Ref AWS::NoValue]
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:wardensec-*", Action: [lambda:TagResource], Condition: {StringEqualsIfExists: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Sid: OwnScheduler2, Effect: Allow, Resource: !Sub "arn:aws:scheduler:*:${AWS::AccountId}:schedule/wardensec-*", Action: [scheduler:CreateSchedule, scheduler:DeleteSchedule, scheduler:UpdateSchedule]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:wardensec-*", Action: [lambda:UntagResource], Condition: {"ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Trail-Forward", Action: [iam:PassRole], Condition: {StringEquals: {"iam:PassedToService": "events.amazonaws.com"}}}
+          - {Effect: Allow, Resource: !Sub "${EdgeWebAclArn}", Action: [wafv2:AssociateWebACL]}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*", !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${OwnVpcId}"], Action: [ec2:CreateVpcEndpoint]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:sqs:*:${AWS::AccountId}:wardensec-*", Action: [sqs:CreateQueue, sqs:DeleteQueue, sqs:SetQueueAttributes, sqs:TagQueue, sqs:UntagQueue]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:events:*:${AWS::AccountId}:rule/wardensec-*", Action: [events:DeleteRule, events:PutRule, events:PutTargets, events:RemoveTargets]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger/${InstallId}:*", Action: [logs:PutLogGroupDeletionProtection]}
+          - {Effect: Allow, Resource: "*", Action: [kms:Decrypt, kms:GenerateDataKey], Condition: {StringLike: {"kms:ViaService": "secretsmanager.*.amazonaws.com"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ecs:*:${AWS::AccountId}:task-definition/wardensec-*:*", Action: [ecs:RegisterTaskDefinition]}
+  DeployPolicyDefend1:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-Defend-1
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: IamOwnPolicies, Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-1", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-2", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-3", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-4", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-5", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAll", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-DenyAllBoundary", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Guard-Act", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Perimeter"], Action: [iam:CreatePolicy, iam:CreatePolicyVersion, iam:DeletePolicy, iam:DeletePolicyVersion, iam:GetPolicy, iam:GetPolicyVersion, iam:ListEntitiesForPolicy, iam:ListPolicyVersions]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", Action: [ec2:AssociateRouteTable, ec2:AssociateSubnetCidrBlock, ec2:AuthorizeSecurityGroupEgress, ec2:AuthorizeSecurityGroupIngress, ec2:CreateRoute, ec2:DeleteRoute, ec2:DeleteRouteTable, ec2:DeleteSecurityGroup, ec2:DeleteSubnet, ec2:DeleteVpc, ec2:DisassociateRouteTable, ec2:DisassociateSubnetCidrBlock, ec2:ModifySubnetAttribute, ec2:ModifyVpcAttribute, ec2:ModifyVpcTenancy, ec2:ReplaceRoute, ec2:ReplaceRouteTableAssociation, ec2:RevokeSecurityGroupEgress, ec2:RevokeSecurityGroupIngress, ec2:UpdateSecurityGroupRuleDescriptionsEgress, ec2:UpdateSecurityGroupRuleDescriptionsIngress], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId, "aws:ResourceTag/aws:cloudformation:stack-name": "wardensec-defend"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-*", Action: [iam:AttachRolePolicy, iam:DetachRolePolicy], Condition: {ArnLike: {"iam:PolicyARN": [!Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-?", !Sub "arn:aws:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Guard-Act"]}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*", Action: [ec2:CreateRouteTable, ec2:CreateSecurityGroup, ec2:CreateSubnet], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId, "aws:ResourceTag/wardensec:defend-net": "true"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-*", Action: [wafv2:TagResource], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, StringEqualsIfExists: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-*", Action: [wafv2:UntagResource], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}, "ForAllValues:StringNotEquals": {"aws:TagKeys": "wardensec:install"}}}
+          - {Effect: Allow, Resource: [!Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Defend-FenceWriter", !Sub "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier"], Action: [iam:PassRole], Condition: {StringEquals: {"iam:PassedToService": "lambda.amazonaws.com"}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:wardensec-*", Action: [lambda:DeleteFunctionEventInvokeConfig, lambda:GetFunctionEventInvokeConfig, lambda:PutFunctionEventInvokeConfig, lambda:UpdateFunctionEventInvokeConfig]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:*", Action: [ec2:CreateTags], Condition: {StringEquals: {"ec2:CreateAction": "CreateVpc", "aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-*", Action: [wafv2:DeleteIPSet, wafv2:UpdateIPSet], Condition: {StringEquals: {"aws:ResourceTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:wafv2:*:${AWS::AccountId}:*/ipset/wardensec-*", Action: [wafv2:CreateIPSet, wafv2:TagResource], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*", Action: [ec2:CreateVpc], Condition: {StringEquals: {"aws:RequestTag/wardensec:install": !Ref InstallId}}}
+          - {Effect: Allow, Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ledger-defend:*", Action: [logs:DeleteMetricFilter, logs:PutMetricFilter]}
+          - {Effect: Allow, Resource: !Sub "arn:aws:s3:::wardensec-signed-${AWS::AccountId}-${InstallId}/*", Action: [s3:GetObject, s3:GetObjectVersion]}
+          - {Effect: Allow, Resource: "*", Action: [wafv2:GetIPSet, wafv2:ListTagsForResource]}
+  DeployFusePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Deploy-Ecs-Fuse
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: FuseTime, Effect: Deny, Action: "*", Resource: "*", Condition: {DateGreaterThan: {"aws:CurrentTime": "1970-01-01T00:00:00Z"}}}
+          - {Sid: FuseMissing, Effect: Deny, Action: "*", Resource: "*", Condition: {"Null": {"aws:CurrentTime": "true"}}}
+  # END tools/deploy-policy.ts
+
+  # Standalone ceiling, never attached to the deploy role or included in its window.
+  # Preview never takes the observation role or the execution roles' ceiling.
+  EcsPreviewBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: Wardensec-Boundary-EcsPreview
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: "s3:GetObjectVersion"
+            Resource: !Sub "arn:aws:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/runtime/*"
+          - Effect: Allow
+            Action: "s3:ListBucket"
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}"
+            Condition:
+              StringLike:
+                "s3:prefix":
+                  - !Sub "wardensec/${InstallId}/runs/"
+                  - !Sub "wardensec/${InstallId}/console/runs/preview-"
+                  - !Sub "wardensec/${InstallId}/events/*"
+                  - !Sub "wardensec/${InstallId}/lane/receipts/*"
+          - Effect: Allow
+            Action: "s3:GetObject"
+            Resource:
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/runs/*.manifest.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/snapshots/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/events/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/receipts/*"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/ledger/head.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/runs/preview-*.json"
+              - !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*.json"
+          - Effect: Allow
+            Action: "s3:PutObject"
+            Resource: !Sub "arn:aws:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*.json"
+            Condition: {StringEquals: {"s3:if-none-match": "*"}}
+          - Effect: Allow
+            Action: "cloudformation:DescribeStacks"
+            Resource: !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*"

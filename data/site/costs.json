@@ -1,0 +1,4 @@
+{
+  "page": "/docs/install",
+  "installed_ai_checks": "Fixed rules run by default. Approvers can choose a Bedrock model for each investigation lane in Settings → Agents. A signed choice gets one billed tool-response probe. Model findings are advisory."
+}

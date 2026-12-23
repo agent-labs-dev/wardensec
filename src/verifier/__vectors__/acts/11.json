@@ -1,0 +1,32 @@
+{
+  "name": "freshness: stored after not_after",
+  "idea": "A signed body held back and dropped in late.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "last_modified": "2026-10-09T12:15:01Z",
+    "now": {
+      "early": "2026-10-09T12:14:00Z",
+      "late": "2026-10-09T12:14:30Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 4,
+    "why": "expired"
+  }
+}

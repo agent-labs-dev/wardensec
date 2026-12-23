@@ -1,0 +1,31 @@
+{
+  "name": "quorum: a one-off act without its second keeper",
+  "idea": "A stolen passkey signs a standard act on a target no open incident suggests; with a second keeper on the roster it waits for that keeper (X-19).",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "expect": {
+    "outcome": "pending_quorum"
+  }
+}

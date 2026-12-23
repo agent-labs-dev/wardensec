@@ -1,0 +1,48 @@
+{
+  "name": "quorum: a late confirmation does not rescue a one-off act",
+  "idea": "A confirmation stored after the act's not_after is not counted, so the act ran out without its second keeper (X-19).",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    },
+    {
+      "id": "k_bob",
+      "keys": [
+        {
+          "name": "b"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "counted": {
+      "a": 1
+    },
+    "confirmations": [
+      {
+        "key": "b",
+        "at": "2026-10-09T12:15:02Z"
+      }
+    ],
+    "now": {
+      "early": "2026-10-09T12:15:03Z",
+      "late": "2026-10-09T12:15:05Z"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 8,
+    "why": "second_keeper_missing"
+  }
+}

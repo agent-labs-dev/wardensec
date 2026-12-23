@@ -1,0 +1,26 @@
+{
+  "name": "signature: the authority challenge instead of the tagged one",
+  "idea": "A signature over the untagged hash, collected as an authority record, reused as an act.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a",
+      "untagged": true
+    }
+  ],
+  "expect": {
+    "outcome": "refused",
+    "check": 7,
+    "why": "signature"
+  }
+}

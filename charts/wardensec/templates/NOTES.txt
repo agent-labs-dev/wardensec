@@ -1,0 +1,17 @@
+Warden {{ .Chart.Version }} in namespace {{ .Release.Namespace }}.
+
+Installed: the namespace, service accounts, network policies, the content-addressed config and release ConfigMaps, the
+scan, log and preview CronJobs, the console and the Services.
+{{- if .Values.integrations.externalSecrets }}
+Secrets come from Secrets Manager through External Secrets.
+{{- else }}
+External Secrets is off: the wardensec-secrets Secret is not created by this chart.
+{{- end }}
+{{- if .Values.console.loadBalancer.targetGroupBinding }}
+The console is bound to its target group.
+{{- else }}
+The console has no load balancer binding.
+{{- end }}
+
+Not checked by this chart: that the release is signed and adopted, that the admission policies are in place, and that
+the gate applied the cluster-scoped objects. The setup wizard and the scanner's self-checks report those.

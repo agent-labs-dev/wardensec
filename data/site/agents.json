@@ -1,0 +1,42 @@
+{
+  "installed_availability": "Fixed rules run by default. Approvers can choose a Bedrock model for each investigation lane in Settings → Agents. A signed choice gets one billed tool-response probe. Model findings are advisory.",
+  "offline": {
+    "cadence": {
+      "intro": "The agents run inside the full scan: once a day from 06:00 UTC by default, or at the interval the signed policy sets.",
+      "jobs": [
+        "Triage: on every full scan that finds something new, changed or reopened.",
+        "Investigate: on every full scan with a case over the bar, and for up to 5 vulnerability looks a day.",
+        "Hunt: when code finds oddities. Once each UTC day it looks over everything since its last daily look, up to two days back; on later full scans that day, over everything since its last look, up to two hours back.",
+        "Harden: once each UTC day, and on the first full scan that sees a case closed.",
+        "A hunt or harden that a ceiling or a stop cut short runs again on the next full scan.",
+        "While a case is active, hunt and harden wait for a full scan after it, and that case is worked first."
+      ]
+    },
+    "costs": {
+      "agents": {
+        "day_usd": 15,
+        "attack_reserve_usd": 30,
+        "chat_day_usd": 3,
+        "policy_cents": {
+          "day_usd": 1500,
+          "attack_reserve_usd": 3000,
+          "chat_day_usd": 300
+        },
+        "hard_ceiling": "Spending stops at $15 a day, plus $30 a day only while an attack is in progress."
+      },
+      "model": {
+        "run_cap_usd": 0.75,
+        "day_cap_usd": 15,
+        "chat_day_cap_usd": 2,
+        "month_at_daily_cap": {
+          "usd_month": 465,
+          "usd_basis": "31 days at the stated daily ceiling of $15.00"
+        },
+        "month_at_open_case_cap": {
+          "usd_month": 1395,
+          "usd_basis": "31 days at the open-case ceiling of $45.00 per day, including the reserve"
+        }
+      }
+    }
+  }
+}

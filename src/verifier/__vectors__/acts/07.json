@@ -1,0 +1,31 @@
+{
+  "name": "schema: a body signed for another install",
+  "idea": "A signature collected on one install replayed into another.",
+  "keepers": [
+    {
+      "id": "k_alice",
+      "keys": [
+        {
+          "name": "a"
+        }
+      ]
+    }
+  ],
+  "body": {},
+  "sign": [
+    {
+      "key": "a"
+    }
+  ],
+  "ctx": {
+    "env": {
+      "instance_id": "stage",
+      "hub_account_id": "111122223333"
+    }
+  },
+  "expect": {
+    "outcome": "refused",
+    "check": 3,
+    "why": "schema"
+  }
+}

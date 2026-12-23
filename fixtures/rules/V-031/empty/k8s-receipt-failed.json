@@ -1,0 +1,630 @@
+{
+  "name": "k8s FAILED: the rule is UNOBSERVED, never clean, even with a privileged template in hand",
+  "rule_id": "V-031",
+  "kind": "empty",
+  "input": {
+    "clock": {
+      "now": "2026-09-08T06:00:00Z"
+    },
+    "run": {
+      "run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      "hub_account": "123456789012"
+    },
+    "receipts": [
+      {
+        "collector": "iam",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "orgs",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "global"
+      },
+      {
+        "collector": "cloudtrail-posture",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "cloudtrail-events",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "kms",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "s3",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "ec2",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "rds",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "guardduty",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "region": "us-east-1"
+      },
+      {
+        "collector": "eks-audit",
+        "account": "123456789012",
+        "status": "OK",
+        "pages": 1,
+        "next_token_exhausted": true,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster"
+      },
+      {
+        "collector": "k8s",
+        "account": "123456789012",
+        "status": "FAILED",
+        "pages": 1,
+        "next_token_exhausted": false,
+        "items": 10,
+        "bytes": 1024,
+        "api_calls": 1,
+        "duration_ms": 50,
+        "errors": [],
+        "controls": [],
+        "expected_actions_denied": [],
+        "cluster": "reference-cluster",
+        "reason": "AccessDenied"
+      }
+    ],
+    "regions_by_account": {
+      "123456789012": [
+        "us-east-1"
+      ]
+    },
+    "clusters": [
+      {
+        "account": "123456789012",
+        "region": "us-west-2",
+        "name": "reference-cluster",
+        "resident": true
+      }
+    ],
+    "evidence": [
+      {
+        "eid": "e/6gG6SLyUwUxh",
+        "ahash": "e10c0d2281e668d231b3ef6adb146fbd6b6abbf34996af50392785658bfa9106",
+        "vhash": "fa0c7e2ecddf07e5bfd78f5fd2c75efc8211b60cd0a03684a8d228887c7f7dee",
+        "kind": "k8s.workload",
+        "source": {
+          "api": "k8s:apps/v1/deployments",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "c840dc6c244a0244c14d808064b52d48207b920ad48f622125e58890d5b25a64",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "apps/v1/Deployment",
+          "stable_id_h": "870841150aba8a148d3b0179341f1efc",
+          "handle": "res-19"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "workload_kind": "Deployment",
+          "system_namespace": false,
+          "template": {
+            "service_account_default": true,
+            "automount_sa_token": null,
+            "host_network": false,
+            "host_pid": false,
+            "host_ipc": false,
+            "pod_run_as_root": null,
+            "containers": [
+              {
+                "image_h": "4da596a58c96cff2e9508359ace33dd7",
+                "env": [],
+                "privileged": true,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "init_containers": [],
+            "ephemeral_containers": 0,
+            "fingerprint_count": 0,
+            "volumes": {
+              "secret": 0,
+              "config_map": 0,
+              "host_path": 0,
+              "host_path_sensitive": 0,
+              "projected_sa_token": 0,
+              "other": 0
+            }
+          }
+        },
+        "volatile": {
+          "uid": "uid-reference-cluster/Deployment/apps/agent",
+          "join": {
+            "ns": "apps"
+          }
+        },
+        "untrusted": {
+          "material.name": "STR#3101"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/97hkWhR3NGrn",
+        "ahash": "91e43938d5c2ea5929ce0d306fb6fb5b7040e0414db192dc01a29930924a902e",
+        "vhash": "e4918acd1b5cd66e1376dc0e218a8e64ed21dd853865084c5bf75e0f374e3be8",
+        "kind": "k8s.pod",
+        "source": {
+          "api": "k8s:core/v1/pods",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "c99ee6fb179bbbfd9f36e759ea884a1fdbd3c922f66c997e37cdc3a4f10d91a3",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "v1/Pod",
+          "stable_id_h": "5bf42d5486665f40aeb6877ff208ce7d",
+          "handle": "res-20"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "controller_kind": "ReplicaSet",
+          "system_namespace": false,
+          "spec": {
+            "service_account_default": true,
+            "automount_sa_token": null,
+            "host_network": false,
+            "host_pid": false,
+            "host_ipc": false,
+            "pod_run_as_root": null,
+            "containers": [
+              {
+                "image_h": "4da596a58c96cff2e9508359ace33dd7",
+                "env": [],
+                "privileged": true,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "init_containers": [],
+            "ephemeral_containers": 0,
+            "fingerprint_count": 0,
+            "volumes": {
+              "secret": 0,
+              "config_map": 0,
+              "host_path": 0,
+              "host_path_sensitive": 0,
+              "projected_sa_token": 0,
+              "other": 0
+            }
+          },
+          "running_digest_ids": [],
+          "running_digests_truncated": false
+        },
+        "volatile": {
+          "pod_count": 2,
+          "running_digests": [],
+          "join": {
+            "ns": "apps"
+          }
+        },
+        "untrusted": {
+          "material.name": "STR#3101"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/HQ76tzv1SkiC",
+        "ahash": "0989214cc1bcf39154f513eecca8e82d487f41b2f8d3b58db2a2440817a4146f",
+        "vhash": "30591b669e5b2f35ffeabce262ba2b9fb6eee008488b77808674fd3b8049dfd2",
+        "kind": "k8s.workload",
+        "source": {
+          "api": "k8s:apps/v1/deployments",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "b258c28340d9fb108599588e0d130270e736b37abf6bcc1abd66f8c5455be774",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "apps/v1/Deployment",
+          "stable_id_h": "1d0d0ea34dc51bfe4abb71dc195a1b89",
+          "handle": "res-21"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "workload_kind": "Deployment",
+          "system_namespace": false,
+          "template": {
+            "service_account_default": true,
+            "automount_sa_token": null,
+            "host_network": false,
+            "host_pid": false,
+            "host_ipc": false,
+            "pod_run_as_root": null,
+            "containers": [
+              {
+                "image_h": "766d9d1b6c570320180b04484af33c88",
+                "env": [],
+                "privileged": false,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "init_containers": [
+              {
+                "image_h": "ffecffb400e8b60d82da410583713216",
+                "env": [],
+                "privileged": true,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "ephemeral_containers": 0,
+            "fingerprint_count": 0,
+            "volumes": {
+              "secret": 0,
+              "config_map": 0,
+              "host_path": 0,
+              "host_path_sensitive": 0,
+              "projected_sa_token": 0,
+              "other": 0
+            }
+          }
+        },
+        "volatile": {
+          "uid": "uid-reference-cluster/Deployment/apps/builder",
+          "join": {
+            "ns": "apps"
+          }
+        },
+        "untrusted": {
+          "material.name": "STR#3101"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/A6w72hF6QFYd",
+        "ahash": "ac2db85fb795bdc873e0675d49c8812734aebe997e6cc3d96cc7c8d8f35ad735",
+        "vhash": "20a62f85cc9261081809b3b31d483d8691e39fed4a95009f8e5d49b7cbcde68a",
+        "kind": "k8s.workload",
+        "source": {
+          "api": "k8s:apps/v1/deployments",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "d0c604859afa712200ab85e897364bceeb1639db772b2d03d159c6f6d4f3c642",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "apps/v1/Deployment",
+          "stable_id_h": "3d3eece16904af53263c0c9b716a9aa3",
+          "handle": "res-22"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "workload_kind": "Deployment",
+          "system_namespace": false,
+          "template": {
+            "service_account_default": true,
+            "automount_sa_token": null,
+            "host_network": true,
+            "host_pid": false,
+            "host_ipc": false,
+            "pod_run_as_root": null,
+            "containers": [
+              {
+                "image_h": "625b5d80c198fdd384a47ed530acd356",
+                "env": [],
+                "privileged": false,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "init_containers": [],
+            "ephemeral_containers": 0,
+            "fingerprint_count": 0,
+            "volumes": {
+              "secret": 0,
+              "config_map": 0,
+              "host_path": 0,
+              "host_path_sensitive": 0,
+              "projected_sa_token": 0,
+              "other": 0
+            }
+          }
+        },
+        "volatile": {
+          "uid": "uid-reference-cluster/Deployment/apps/net-tool",
+          "join": {
+            "ns": "apps"
+          }
+        },
+        "untrusted": {
+          "material.name": "STR#3101"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/6haJW6PVHn9y",
+        "ahash": "23041e51e959e384d2577e2805858d793408b7cd94325e7f19185dcd48900f05",
+        "vhash": "311237042b3e9a3adfbe07ca06b58cdf6b027bedd13652cd7cbf7aaea27124bb",
+        "kind": "k8s.workload",
+        "source": {
+          "api": "k8s:apps/v1/deployments",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "95d408d730b087e8660be2436ef6ad51899ae930010f3a999b83dcd916ff3c90",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "apps/v1/Deployment",
+          "stable_id_h": "f46e4ee93b09d8f6ffa23712e3d2fc2b",
+          "handle": "res-23"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "workload_kind": "Deployment",
+          "system_namespace": false,
+          "template": {
+            "service_account_default": true,
+            "automount_sa_token": null,
+            "host_network": false,
+            "host_pid": true,
+            "host_ipc": true,
+            "pod_run_as_root": null,
+            "containers": [
+              {
+                "image_h": "8834d527d1167d0c9ebaf2a66baf7d50",
+                "env": [],
+                "privileged": false,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "init_containers": [],
+            "ephemeral_containers": 0,
+            "fingerprint_count": 0,
+            "volumes": {
+              "secret": 0,
+              "config_map": 0,
+              "host_path": 0,
+              "host_path_sensitive": 0,
+              "projected_sa_token": 0,
+              "other": 0
+            }
+          }
+        },
+        "volatile": {
+          "uid": "uid-reference-cluster/Deployment/apps/proc-reader",
+          "join": {
+            "ns": "apps"
+          }
+        },
+        "untrusted": {
+          "material.name": "STR#3101"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/pC8fe2XBJww6",
+        "ahash": "5c0c6cafcffdface2e621ba6c9968b75987df3d8a677c7a8371ecb5713cf7ceb",
+        "vhash": "4d3860aca14505e5a57b057aed8797c41a08e34ae5af43d23d0bcdae3a906ecc",
+        "kind": "k8s.workload",
+        "source": {
+          "api": "k8s:apps/v1/deployments",
+          "account": "123456789012",
+          "region": "us-west-2",
+          "cluster": "reference-cluster",
+          "page": 1,
+          "response_sha256": "6347878603689c122e2cfc05ad4c46aebc4686e8a571686a4067c1729451ec4a",
+          "request": {
+            "limit": 500
+          }
+        },
+        "resource": {
+          "type": "apps/v1/Deployment",
+          "stable_id_h": "f12ff56679c95f8107909e49f89df366",
+          "handle": "res-24"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "workload_kind": "Deployment",
+          "system_namespace": false,
+          "template": {
+            "service_account_default": true,
+            "automount_sa_token": null,
+            "host_network": false,
+            "host_pid": false,
+            "host_ipc": false,
+            "pod_run_as_root": null,
+            "containers": [
+              {
+                "image_h": "3f2f0734f85c75adf4fa2eb0a4c933ba",
+                "env": [],
+                "privileged": false,
+                "run_as_root": null,
+                "caps_add": []
+              }
+            ],
+            "init_containers": [],
+            "ephemeral_containers": 0,
+            "fingerprint_count": 0,
+            "volumes": {
+              "secret": 0,
+              "config_map": 0,
+              "host_path": 2,
+              "host_path_sensitive": 1,
+              "projected_sa_token": 0,
+              "other": 0
+            }
+          }
+        },
+        "volatile": {
+          "uid": "uid-reference-cluster/Deployment/apps/docker-proxy",
+          "join": {
+            "ns": "apps"
+          }
+        },
+        "untrusted": {
+          "material.name": "STR#3101"
+        },
+        "fingerprints": {},
+        "asset_class": "none",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      }
+    ]
+  },
+  "expect": {
+    "findings": 0,
+    "unobserved": true,
+    "skipped": true
+  }
+}

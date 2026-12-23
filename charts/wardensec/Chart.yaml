@@ -1,0 +1,14 @@
+# The one chart. No dependencies, no subcharts, no CRDs; templates use only the subset that
+# tools/chart-lint.ts allows. The release build sets version and appVersion to the release being built.
+# It relies on two controllers it does not install (src/install/kube/prerequisites.ts): the External Secrets
+# Operator 0.17 or later, serving external-secrets.io/v1, and the AWS Load Balancer Controller, serving
+# elbv2.k8s.aws/v1beta1 TargetGroupBinding. Setup refuses by name before any stack when either is missing. After an
+# apply that creates their objects or changes an ExternalSecret's or the TargetGroupBinding's spec, the gate reads
+# whether both controllers act on Warden's objects (install/kube/controllers.ts).
+apiVersion: v2
+name: wardensec
+description: Warden AI, a self-hosted security sentinel for AWS and Kubernetes
+type: application
+version: 0.1.0
+appVersion: v0.1.0
+kubeVersion: ">=1.32.0-0"
