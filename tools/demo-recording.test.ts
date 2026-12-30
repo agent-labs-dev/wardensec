@@ -32,6 +32,7 @@ import {
   STEP_EVERY_S,
   STEP_LEAD_S,
 } from "../src/console/__fixtures__/scenarios.js";
+import { everySection } from "../src/console/__fixtures__/settings-pages.js";
 import { ALICE, HOST, NOW, stubToken } from "../src/console/__fixtures__/signing.js";
 import { DEMO_BANNER_WORDS, decoratePage, visibleText } from "../src/console/demo/banner.js";
 import { demoWarrantJs, resolveTargetRef } from "../src/console/demo/signer.js";
@@ -193,10 +194,10 @@ describe("the recording's facts", () => {
     }
   });
 
-  it("shows the recording explanation and scanner limit before any script runs", () => {
+  it("shows the recording notice and scanner limit before any script runs", () => {
     const page = decoratePage('<html lang="en"><head></head><body><main>Findings</main></body></html>', "/findings");
-    expect(page).toMatch(/<p[^>]*data-demo-explain[^>]*>[^<]+<\/p>/);
-    expect(visibleText(page)).toContain(DEMO_BANNER_WORDS.explanation);
+    expect(page).toMatch(/<details[^>]*data-demo-preview[^>]*><summary>[^<]+<\/summary>/);
+    expect(visibleText(page)).toContain(DEMO_BANNER_WORDS.safety);
     expect(visibleText(page)).toContain(INSTALLED_MODEL_CHOICE);
   });
 });
@@ -439,7 +440,7 @@ describe("reconciliation helpers", () => {
     expect(targetRefs).toContain(`Target reference (${resolved.kind}): ${resolved.ref}`);
   });
 
-  it("chat and Install Footprint show the total from one inventory, and Settings points to that footprint", async () => {
+  it("chat and Install Footprint show the total from one inventory, each from the same reading", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" } as NodeJS.ProcessEnv, {
       wall: () => NOW.getTime() + 15_000,
       board: { total: 120, critical: 10 },
@@ -461,10 +462,6 @@ describe("reconciliation helpers", () => {
           body: "",
         })
       ).body,
-    );
-    const settingsHtml = String(
-      (await c.serve({ method: "GET", url: "/settings", headers: { cookie: "wardensec_local_as=alice" }, body: "" }))
-        .body,
     );
     const chatPage = String(
       (await c.serve({ method: "GET", url: "/chat", headers: { cookie: "wardensec_local_as=alice" }, body: "" })).body,
@@ -490,7 +487,6 @@ describe("reconciliation helpers", () => {
     );
     const chatHtml = (JSON.parse(chatRes.body) as { html: string }).html;
     const installTotal = installHtml.match(/data-cost-lead><b>(\$[\d,]+\.\d\d) a month:/)?.[1];
-    expect(settingsHtml).toContain('href="/install/reference/footprint"');
     const chatTotal = chatHtml.match(/Warden costs about (\$[\d,]+\.\d\d) a month/)?.[1];
     expect(installTotal).toBe(totalStr);
     expect(chatTotal).toBe(totalStr);
@@ -921,7 +917,6 @@ describe("recorded console at the first signing opportunity", () => {
       "/harden",
       "/needs",
       "/install",
-      "/settings",
       "/runs",
       "/findings",
       "/vulnerabilities",
@@ -933,6 +928,9 @@ describe("recorded console at the first signing opportunity", () => {
       expect(page.status, url).toBe(200);
       pages[url.split("/")[1] || "home"] = decoratePage(page.body.toString(), url);
     }
+    // Settings opens as an index now, so its section pages are read as one.
+    const section = async (_who: string, path: string) => ({ status: 200, body: String((await get(path)).body) });
+    pages.settings = decoratePage((await everySection({ get: section }, "alice")).body, "/settings");
     pages.health = String((await get("/install/reference/health")).body);
     pages.probe = (
       await c.harness.post(ALICE, "/install/check/bedrock_access", {}, installCheckForm("bedrock_access"))
@@ -1017,9 +1015,10 @@ describe("recorded console at the first signing opportunity", () => {
       const text = visibleText(page(key));
       for (const topic of ["Pager", "Notice"]) expect(text, key).toContain(`${topic} has 1 confirmed and 0 pending.`);
     }
-    expect(page("home")).toMatch(/data-confirmed-pager>Pager · Confirmed \(1 active\)/);
+    // Home names the alarm address only when no alarm reaches anyone. With a confirmed one Warden is working.
+    expect(page("home")).toContain('data-warden-state="working"');
     expect(page("home")).not.toContain('data-key="pager"');
-    expect(page("home")).toContain('class="pill health health-watching"');
+    expect(page("home")).not.toMatch(/class="pill health health-(?:failing|unknown)"/);
     expect(page("install")).not.toContain("Pager test needed");
     expect(page("install")).not.toMatch(/<li class="need need-look" data-check="alarms.pager"/);
   });
@@ -1067,15 +1066,21 @@ describe("recorded console at the first signing opportunity", () => {
     Object.defineProperty(sc, "recording", { get: () => false, configurable: true });
     const get = async (url: string) =>
       String((await c.serve({ method: "GET", url, headers: { cookie: "wardensec_local_as=alice" }, body: "" })).body);
-    for (const path of ["/settings", "/install/reference/footprint", "/install", "/install/reference/health"]) {
+    // Settings opens as an index now; the agents stand on their section page.
+    for (const path of [
+      "/settings?tab=agents",
+      "/install/reference/footprint",
+      "/install",
+      "/install/reference/health",
+    ]) {
       const html = await get(path);
       expect(html, path).toContain("<main");
       const elements =
-        path === "/settings"
+        path === "/settings?tab=agents"
           ? html.split('id="s-agents"')[1]?.split("</section>")[0]
           : html.split("<main")[1]?.split("</main>")[0];
       expect(elements, path).not.toContain("preview, not in this release");
-      if (path === "/settings") expect(html).toContain('id="s-agents"');
+      if (path === "/settings?tab=agents") expect(html).toContain('id="s-agents"');
       if (path.endsWith("footprint")) expect(html).toMatch(/a month for AI|AI today:/);
       if (path === "/install") expect(html).toContain("Model: On");
     }
@@ -1099,7 +1104,7 @@ describe("recorded console at the first signing opportunity", () => {
     expect(banner).toContain("Nothing you do leaves this page");
     expect(banner).toContain("EKS");
     expect(banner).toContain("/docs/supported-scope#limits-on-ecsfargate");
-    expect(DEMO_RELEASE.version).toBe("0.1.0");
+    expect(DEMO_RELEASE.version).toBe("0.1.1");
     expect(banner).toContain(`v${DEMO_RELEASE.version}`);
     expect(visibleText(page("install"))).toContain(`Version Running ${DEMO_RELEASE.version}`);
   });
@@ -1119,13 +1124,14 @@ describe("recorded console at the first signing opportunity", () => {
     expect(decision).not.toMatch(/case_refreshing|cannot match this case/);
   });
   it("shows the same first signing action and count on Home and Needs", () => {
-    const home = page("home").split('id="needs"')[1]?.split("</section>")[0] ?? "";
-    const count = (s: string) => Number(/data-count="needs_you">(\d+)/.exec(s)?.[1]);
-    expect(count(home)).toBeGreaterThanOrEqual(2);
-    expect(count(home)).toBe(count(page("needs")));
-    const first = (s: string) => /<li class="item need[^>]*>[\s\S]*?href="([^"]+)"/.exec(s)?.[1];
-    expect(first(home)).toMatch(/\/defend\/plans\/.+\/sign/);
-    expect(first(home)).toBe(first(page("needs")));
+    // Home keeps the steps of an attack in the attack's own card, so both pages share the number in the menu.
+    const count = (s: string) => Number(/data-needs-you="(\d+)"/.exec(s)?.[1]);
+    expect(count(page("home"))).toBeGreaterThanOrEqual(2);
+    expect(count(page("needs"))).toBe(count(page("home")));
+    expect(Number(/data-count="needs_you">(\d+)/.exec(page("needs"))?.[1])).toBe(count(page("home")));
+    const signs = /<a class="button sign" data-primary data-approver href="([^"]+)"/.exec(page("home"))?.[1];
+    expect(signs).toMatch(/\/defend\/plans\/.+\/sign/);
+    expect(/<li class="item need[^>]*>[\s\S]*?href="([^"]+)"/.exec(page("needs"))?.[1]).toBe(signs);
   });
   it("reports the same number of waves in text and tree", () => {
     const waves = visibleText(page("c")).match(/over \d+ waves/g) ?? [];
@@ -1147,7 +1153,8 @@ describe("recorded console at the first signing opportunity", () => {
   });
   it("uses the same cluster and Region inventory in Settings and vulnerabilities", () => {
     expect(page("vulnerabilities")).not.toContain("prod-main");
-    expect(visibleText(page("home"))).toContain(`Regions forwarding: ${DEMO_REGIONS.length}/${DEMO_REGIONS.length}`);
+    // Home speaks of Regions only when Warden did not check one of them.
+    expect(page("home")).not.toContain('data-sect="not-checked"');
     expect(visibleText(page("settings"))).toContain(`${DEMO_REGIONS.length} of ${DEMO_REGIONS.length} Regions covered`);
     for (const c of DEMO_CLUSTERS) expect(page("settings")).toContain(c.name);
     for (const r of DEMO_REGIONS) expect(page("settings")).toContain(r);

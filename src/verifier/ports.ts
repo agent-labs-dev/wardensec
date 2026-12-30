@@ -159,7 +159,8 @@ export function verifierAws(env: VerifierEnv, raw: Environment, transport?: Tran
     invokeAs: (keys: SessionKeys, r: string) => lambdaClient({ ...base, region: r, credentials: () => keys }),
     lastUseAs: (keys: SessionKeys) => iamClient({ ...base, credentials: () => keys }),
     iamReadAs: (keys: SessionKeys) => iamClient({ ...base, credentials: () => keys }),
-    trailAs: (keys: SessionKeys, r: string) => cloudTrailLookupClient({ ...base, region: r, credentials: () => keys }),
+    trailAs: (keys: SessionKeys, r: string) =>
+      cloudTrailLookupClient({ ...base, region: r, credentials: () => keys, retryReads: false }),
     historyTrailAs: (keys: SessionKeys) =>
       cloudTrailLookupClient({ ...base, region: CREATION_HISTORY_REGION, credentials: () => keys, deadlineMs: 2_000 }),
     historyS3: s3Client({ ...base, deadlineMs: 2_000 }),
@@ -680,6 +681,7 @@ export function actPorts(
   const partition = partitionOf(env);
   const lookup = trailLookup(aws);
   const clients = handClients(env, aws, scope, organization);
+  const principals = followReads(env, aws, now);
   return Object.freeze({
     store: core.store,
     echo: core.echo,
@@ -692,6 +694,11 @@ export function actPorts(
         iam: aws.iamAs,
         clients,
         protectedIds,
+        principalId: async (arn) => {
+          if (!scope().includes(arn.split(":")[4] ?? "")) return "outside";
+          const t = await principals.principal(arn);
+          return typeof t === "string" ? t : { id: String(t.unique_id) };
+        },
         nodeGroupHash,
         nodeGroups,
         inScope: (t) =>

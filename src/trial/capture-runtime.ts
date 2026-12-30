@@ -1,4 +1,11 @@
-import { type Captured, type HostPorts, HostRefused, type RunPlan, type TeardownReadback } from "./host.js";
+import {
+  type Captured,
+  HostInterrupted,
+  type HostPorts,
+  HostRefused,
+  type RunPlan,
+  type TeardownReadback,
+} from "./host.js";
 import { captureRoles, IsolationRefused, requireIsolation, type TrialIsolation } from "./isolation.js";
 
 export interface CaptureEngine {
@@ -35,6 +42,8 @@ export function capturePorts(
         try {
           return requireIsolation(await engine.isolation(plan, signal), plan.id, caller);
         } catch (error) {
+          if (error instanceof HostInterrupted) throw error;
+          if (error instanceof HostRefused) throw new HostRefused("TRIAL_ISOLATION", error.detail);
           throw new HostRefused("TRIAL_ISOLATION", [
             (error instanceof IsolationRefused ? error : new IsolationRefused("unread")).message,
           ]);

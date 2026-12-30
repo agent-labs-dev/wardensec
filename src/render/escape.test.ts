@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type DisplayName, displayNameOf } from "../normalise/handles.js";
 import { HOSTILE_CORPUS } from "../quarantine/hostile-corpus.js";
+import { startCpuTimer } from "../testing/__fixtures__/cpu-time.js";
 import {
   accountLabel,
   esc,
@@ -34,6 +35,77 @@ describe("escape", () => {
     expect(out.endsWith("…›")).toBe(true);
     expect(out.length - 2).toBe(UNTRUSTED_MAX);
     expect(expandUntrusted("<@U123|bob> & co")).toBe("‹&lt;＠U123|bob&gt; &amp; co›");
+  });
+
+  it("a value of any length is cut between words before the sweep, and what is shown is still redacted", () => {
+    const key = "AKIAEXAMPLE000000001";
+    const filler = "word ".repeat(100_000);
+    expect(expandUntrusted(`${key} ${filler}`).startsWith("‹[REDACTED:aws_access_key_id] word")).toBe(true);
+    // The key straddles the cut and everything before it folds into one marker: half of it must not be what is shown.
+    const pem = `-----BEGIN KEY-----${"a ".repeat(2_020)}-----END KEY-----`;
+    for (let at = 0; at < 24; at++) {
+      const out = expandUntrusted(`${pem} ${"b".repeat(at)} ${key} ${filler}`);
+      expect(out, String(at)).not.toMatch(/AKIA/);
+    }
+    // One word past the bound is not a name anyone wrote, and half a token is one no detector knows.
+    expect(expandUntrusted(`${"a".repeat(5_000)}@example.com`)).toBe("‹…›");
+    const elapsedCpuMs = startCpuTimer();
+    for (const run of ["a.b-", "eyJ-", "eyJ_"]) expandUntrusted(run.repeat(500_000));
+    expect(elapsedCpuMs()).toBeLessThan(5_000);
+  });
+
+  it("a recovery phrase the cut goes through shows none of its words where phrases are redacted", () => {
+    const phrase = "abandon ability able about above absent absorb abstract absurd abuse access accident";
+    const words = phrase.split(" ");
+    // One marker long once it is redacted, so what follows it is what is shown.
+    const block = (length: number) => `-----BEGIN KEY-----${"a".repeat(length - 36)}-----END KEY-----`;
+    const packs = ["core", "crypto"] as const;
+    for (let kept = 0; kept <= words.length; kept++) {
+      const before = words.slice(0, kept).join(" ").length;
+      for (const more of ["", ` ${"word ".repeat(5_000)}`, ` ${"0 ".repeat(5_000)}`]) {
+        const value = `${block(4_094 - before)} ${phrase}${more}`;
+        const out = expandUntrusted(value, packs);
+        expect(out.startsWith("‹[REDACTED:pem]"), String(kept)).toBe(true);
+        for (const w of words) expect(out, `${kept} words before the cut`).not.toContain(w);
+      }
+    }
+    // Lowercase words before it fill whole phrases first and leave its own start over.
+    const prose = Array.from({ length: 24 }, () => "words").join(" ");
+    const late = expandUntrusted(`${block(4_096 - prose.length - 30)} ${prose} ${phrase}`, packs);
+    for (const w of words) expect(late).not.toContain(w);
+    // A value that was not cut keeps its words.
+    expect(expandUntrusted("abandon ability able", packs)).toBe("‹abandon ability able›");
+  });
+
+  it("a phone number the cut goes through shows none of its digits", () => {
+    const block = (length: number) => `-----BEGIN KEY-----${"a".repeat(length - 36)}-----END KEY-----`;
+    expect(expandUntrusted(`${block(4_084)} +1 202 555 0100 ending`)).toBe("‹[REDACTED:pem] …›");
+    const phones = [
+      "+1 202 555 0100",
+      "1 202 555 0100",
+      "+1 (202) 555 0100",
+      "(202) 555 0100",
+      "+1-202 555 0100",
+      "+1 202.555 0100",
+      "+1 202 555-0100",
+      "123 4567 890",
+      "1234 567 8901",
+      "+441 2025 5550 0100",
+    ];
+    for (const phone of phones)
+      for (const packs of [["core"], ["core", "crypto"]] as const)
+        for (let at = 0; at <= phone.length + 2; at++) {
+          // One marker long once it is redacted, so what follows it is what is shown.
+          const out = expandUntrusted(`${block(4_095 - at)} ${phone} ending ${"word ".repeat(100)}`, packs);
+          expect(out.startsWith("‹[REDACTED:pem]"), `${phone} at ${at}`).toBe(true);
+          expect(out, `${phone} at ${at}`).not.toMatch(/[0-9]/);
+        }
+    // A number that no phone starts with stays, and so does a value that was not cut.
+    expect(expandUntrusted(`${block(4_084)} port 65536x ${"b".repeat(50)}`)).toBe("‹[REDACTED:pem] port 65536x…›");
+    expect(expandUntrusted("+1 202 555")).toBe("‹+1 202 555›");
+    const elapsedCpuMs = startCpuTimer();
+    for (const run of ["1", "1 ", "12 345 ", "+1 202 555 ", "(1) "]) expandUntrusted(run.repeat(500_000));
+    expect(elapsedCpuMs()).toBeLessThan(5_000);
   });
 
   it("a value carrying the tag delimiters cannot break out of its own frame", () => {

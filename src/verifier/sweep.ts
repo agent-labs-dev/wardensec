@@ -9,6 +9,8 @@
 // package): closed events, codes and counts. The closed graph is held by tools/verifier-imports.test.ts and its size
 // by tools/verifier-size.test.ts.
 
+import { readErrorCode } from "../authority/kernel/read.js";
+import { type LogId, logId } from "../obs/fields.js";
 import type { ObsLine } from "../obs/line.js";
 import { SWEEP_TIMEOUT_S } from "./heartbeat.js";
 import { readEnv, type VerifierEnv } from "./inputs.js";
@@ -69,12 +71,14 @@ export type VerdictKind = (typeof VERDICTS)[number];
 
 /**
  * What a sweep counts for its `tick`: act requests looked at, final verdicts written, and the held acts still waiting
- * (hold.ts `holdsPending`; the last whole count reported wins).
+ * (hold.ts `holdsPending`; the last whole count reported wins). `failed` keeps the first thrown error's AWS code for
+ * the sweep's line, and nothing else of the error.
  */
 export interface Tally {
   readonly actSeen: () => void;
   readonly verdict: (kind: VerdictKind) => void;
   readonly holdsPending: (n: number) => void;
+  readonly failed: (e: unknown) => "failed";
 }
 
 export interface SweepContext {
@@ -107,7 +111,7 @@ export const BUILT_STEPS: Steps = Object.freeze(
 export function chainSteps(...parts: readonly Step[]): Step {
   return async (ctx) => {
     const outs: StepOutcome[] = [];
-    for (const part of parts) outs.push(await part(ctx).catch((): StepOutcome => "failed"));
+    for (const part of parts) outs.push(await part(ctx).catch((e: unknown): StepOutcome => ctx.tally.failed(e)));
     if (outs.some((o) => o !== "ok" && o !== "unbuilt")) return "failed";
     return outs.length > 0 && outs.every((o) => o === "unbuilt") ? "unbuilt" : "ok";
   };
@@ -120,6 +124,8 @@ export interface SweepReport {
   readonly failed: number;
   readonly unbuilt: number;
   readonly first_failed: StepId | null;
+  /** AWS's code for the first error a step threw, `other` for any other error; null when none threw. */
+  readonly first_error: LogId<"aws_error_code"> | null;
   readonly aborted: boolean;
   readonly healthy: boolean;
   readonly ms: number;
@@ -145,10 +151,8 @@ export async function sweep(env: VerifierEnv, steps: Steps, now: () => number): 
   };
   let actsSeen = 0;
   let holds = 0;
-  const verdicts: Record<VerdictKind, number> = Object.fromEntries(VERDICTS.map((v) => [v, 0])) as Record<
-    VerdictKind,
-    number
-  >;
+  let firstError: SweepReport["first_error"] = null;
+  const verdicts = Object.fromEntries(VERDICTS.map((v) => [v, 0])) as Record<VerdictKind, number>;
   const tally: Tally = Object.freeze({
     actSeen: (): void => {
       actsSeen++;
@@ -158,6 +162,10 @@ export async function sweep(env: VerifierEnv, steps: Steps, now: () => number): 
     },
     holdsPending: (n: number): void => {
       if (Number.isSafeInteger(n) && n >= 0) holds = n;
+    },
+    failed: (e: unknown) => {
+      firstError ??= logId("aws_error_code", readErrorCode(e));
+      return "failed";
     },
   });
   const outcomes: Partial<Record<StepId, StepOutcome | "deferred">> = {};
@@ -178,8 +186,8 @@ export async function sweep(env: VerifierEnv, steps: Steps, now: () => number): 
     let outcome: StepOutcome;
     try {
       outcome = await steps[step.id](ctx);
-    } catch {
-      outcome = "failed";
+    } catch (e) {
+      outcome = tally.failed(e);
     }
     // A complete scan reporting tamper still permits gated reverts. An unread scan stops the entire sweep.
     const detected = step.id === "tamper" && outcome === "tampered";
@@ -189,14 +197,14 @@ export async function sweep(env: VerifierEnv, steps: Steps, now: () => number): 
   }
   const values = STEP_IDS.map((id) => outcomes[id]);
   const count = (o: StepOutcome | "deferred"): number => values.filter((v) => v === o).length;
-  const firstFailed = STEP_IDS.find((id) => outcomes[id] === "failed") ?? null;
   return Object.freeze({
     outcomes: Object.freeze(outcomes),
     ran: values.filter((v) => v === "ok" || v === "failed" || v === "unbuilt").length,
     deferred: count("deferred"),
     failed: count("failed"),
     unbuilt: count("unbuilt"),
-    first_failed: firstFailed,
+    first_failed: STEP_IDS.find((id) => outcomes[id] === "failed") ?? null,
+    first_error: firstError,
     aborted,
     healthy: values.every((v) => v === "ok"),
     ms: elapsed(),
@@ -223,11 +231,9 @@ export async function wake(deps: VerifierDeps): Promise<WakeResult> {
     return Object.freeze({ outcome: "refused", reason: env.reason });
   }
   const report = await sweep(env.env, deps.steps, deps.now);
-  const { ran, deferred, failed, unbuilt, first_failed, aborted, healthy, ms } = report;
-  if (healthy) {
-    deps.log.info("defend.sweep.finished", { ran, deferred, failed, unbuilt, first_failed, aborted, healthy, ms });
-  } else {
-    deps.log.warn("defend.sweep.finished", { ran, deferred, failed, unbuilt, first_failed, aborted, healthy, ms });
-  }
+  const { ran, deferred, failed, unbuilt, first_failed, first_error, aborted, healthy, ms } = report;
+  const counts = { ran, deferred, failed, unbuilt, first_failed, aborted, healthy, ms };
+  if (healthy) deps.log.info("defend.sweep.finished", { ...counts });
+  else deps.log.warn("defend.sweep.finished", { ...counts, ...(first_error === null ? {} : { first_error }) });
   return report;
 }

@@ -11,7 +11,7 @@ export interface PwPage {
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   click(selector: string): Promise<void>;
   evaluate<T>(script: string): Promise<T>;
-  waitForFunction(fn: string): Promise<unknown>;
+  waitForFunction(fn: string, arg?: unknown, options?: { timeout?: number }): Promise<unknown>;
   waitForTimeout(ms: number): Promise<void>;
   route(
     url: string,

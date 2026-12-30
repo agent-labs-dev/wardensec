@@ -94,6 +94,7 @@ export function indexText(o: {
   issued?: number;
   releases: Rel[];
   revokes?: string[];
+  withdraws?: number[];
   minimum?: number;
   /** `rulepack <serial> <sha256> <issued>` lines, and the serials taken back while pending. */
   rulepacks?: string[];
@@ -110,6 +111,7 @@ export function indexText(o: {
       `expires ${iso(issued + 30 * DAY)}`,
       ...o.releases.map((r) => `release ${r.m.release} ${r.m.seq} ${r.sha} ${r.m.created} ${r.m.channel}`),
       ...(o.revokes ?? []).map((n) => `revoke ${n} cve`),
+      ...(o.withdraws ?? []).map((seq) => `withdraw ${seq}`),
       ...(o.rulepacks ?? []),
       ...(o.packWithdraws ?? []).map((n) => `rulepack-withdraw ${n}`),
       `minimum ${o.minimum ?? 1}`,

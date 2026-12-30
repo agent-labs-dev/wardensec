@@ -9,6 +9,7 @@ import {
   type DescribeInstancesCommandInput,
   DescribeKeyPairsCommand,
   DescribeLaunchTemplateVersionsCommand,
+  DescribeManagedPrefixListsCommand,
   DescribeNatGatewaysCommand,
   DescribeNetworkInterfacesCommand,
   type DescribeNetworkInterfacesCommandInput,
@@ -687,6 +688,75 @@ describe("eniPinRole", () => {
     expect(
       eniPinRole({ Description: "Interface for NAT Gateway", RequesterManaged: true }, listed, CP_ENI_ID),
     ).toBeNull();
+  });
+});
+
+describe("ec2 collector: the prefix lists a security group names", () => {
+  const LISTS = "ec2:DescribeManagedPrefixLists";
+  const V4 = "com.amazonaws.global.cloudfront.origin-facing";
+  const V6 = "com.amazonaws.global.ipv6.cloudfront.origin-facing";
+  const naming = (GroupId: string, ...ids: string[]) =>
+    securityGroup({
+      GroupId,
+      IpPermissions: [
+        { IpProtocol: "tcp", FromPort: 443, ToPort: 443, PrefixListIds: ids.map((id) => ({ PrefixListId: id })) },
+      ],
+    });
+  const groupsOf = (pages: readonly RawPage[]) =>
+    pages
+      .filter((p) => p.source.api === "ec2:DescribeSecurityGroups")
+      .flatMap((p) => (p.body as { SecurityGroups: Record<string, unknown>[] }).SecurityGroups);
+  const collect = async () => {
+    const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
+    const { receipt } = await collectEc2(ctx, deps, sink);
+    return { receipt, pages, groups: groupsOf(pages) };
+  };
+
+  it("asks which are CloudFront's only when a group names one", async () => {
+    happyMocks();
+    const { receipt } = await collect();
+    expect(receipt.status).toBe("OK");
+    expect(ec2.commandCalls(DescribeManagedPrefixListsCommand)).toHaveLength(0);
+  });
+
+  it("marks AWS's own CloudFront lists by name and owner, each with its family, and no other list", async () => {
+    happyMocks();
+    ec2.on(DescribeSecurityGroupsCommand).resolves({
+      SecurityGroups: [
+        naming("sg-0aaaaaaaaaaaaaaa1", "pl-v6", "pl-v4", "pl-office"),
+        naming("sg-0aaaaaaaaaaaaaaa2", "pl-fake", "pl-s3"),
+      ],
+    });
+    ec2.on(DescribeManagedPrefixListsCommand).resolves({
+      PrefixLists: [
+        { PrefixListId: "pl-v4", PrefixListName: V4, OwnerId: "AWS" },
+        { PrefixListId: "pl-v6", PrefixListName: V6, OwnerId: "AWS" },
+        // The name without the owner, and an AWS list of another service.
+        { PrefixListId: "pl-fake", PrefixListName: V4, OwnerId: "123456789012" },
+        { PrefixListId: "pl-s3", PrefixListName: "com.amazonaws.us-east-1.s3", OwnerId: "AWS" },
+      ],
+    });
+    const { receipt, groups } = await collect();
+    expect(receipt.status).toBe("OK");
+    expect(ec2.commandCalls(DescribeManagedPrefixListsCommand)).toHaveLength(1);
+    expect(groups.map((g) => g.CloudFrontPrefixLists)).toEqual([
+      [
+        { PrefixListId: "pl-v4", AddressFamily: "IPv4" },
+        { PrefixListId: "pl-v6", AddressFamily: "IPv6" },
+      ],
+      undefined,
+    ]);
+  });
+
+  it("keeps the groups and says the lists were not read when AWS refuses", async () => {
+    happyMocks();
+    ec2.on(DescribeSecurityGroupsCommand).resolves({ SecurityGroups: [naming("sg-0aaaaaaaaaaaaaaa1", "pl-v4")] });
+    ec2.on(DescribeManagedPrefixListsCommand).rejects(accessDenied("UnauthorizedOperation"));
+    const { receipt, groups } = await collect();
+    expect(receipt.status).toBe("OK");
+    expect(receipt.errors.map((e) => e.api)).toContain(LISTS);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).not.toHaveProperty("CloudFrontPrefixLists");
   });
 });
 

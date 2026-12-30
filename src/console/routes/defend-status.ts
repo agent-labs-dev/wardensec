@@ -1,4 +1,5 @@
 import type { FoldState } from "../../authority/kernel/fold.js";
+import { wholeSecondNow } from "../../authority/time.js";
 import { orderReviewedAt, ordersInForce } from "../../verifier/authority.js";
 import { rehearsing } from "../../verifier/standing/night-watch.js";
 import { deploymentLine, type ObservedDefend } from "../defend-deployment.js";
@@ -14,7 +15,7 @@ import { dateTimeWords } from "../words/when.js";
 
 /** The verifier's own reading of the standing orders in force now, and how many of them are still in rehearsal. */
 export function signedOrdersNow(state: FoldState, now: number): { in_force: number; rehearsing: number } {
-  const orders = ordersInForce(state, { early: now, late: now });
+  const orders = ordersInForce(state, wholeSecondNow(now));
   return {
     in_force: orders.length,
     rehearsing: orders.filter((o) => rehearsing(o.order, o.effective_at, orderReviewedAt(o), now)).length,

@@ -1,9 +1,8 @@
 # R-custom-rules — a rule you or a pack wrote did not run as written
 
-These codes are about the rules written in WDC1: the customer rules an approver signed on the Rules page (`CR-` ids) and
-the rules of the adopted vendor pack (`P-` ids). None of them touches Warden's own code rules, which always run
-first, with their own budget, and never wait for these. Each finding names the rule id and version; open the rule on
-the Rules page to see it.
+These codes are about rules you signed on the Rules page (`CR-` ids) and rules in the vendor pack you adopted (`P-` ids).
+Warden's built-in rules are not affected; they run first, with their own budget. Each finding names the rule id and
+version. Open that rule on the Rules page.
 
 | Code | What it claims |
 |---|---|
@@ -14,13 +13,15 @@ the Rules page to see it.
 | `CUSTOM_RULE_STALE` | A newly adopted release changed a field the rule reads; the rule is unobserved until it is updated. |
 | `CUSTOM_RULE_CHANGED` | Under a newly adopted release, the rule's own test records give a different answer than when it was signed. |
 
-Every step below is read-only.
+Reading a rule changes nothing. Editing a rule or turning it off changes what Warden detects, and takes effect only after
+an approver signs it.
 
 ## `CUSTOM_RULE_BUDGET`
 
-**What it claims.** Over this run's records, the rule's cost estimate was above 200,000 node evaluations, or its group
-(customer rules, or the pack's rules) had spent its 5 million evaluations or its 2 seconds of CPU. The rule did not run
-and everything it watches is unobserved for this run, never clean.
+**What it claims.** The rule did not run, and what it watches is unobserved for this run, never clean. `reason` says why:
+`rule_visits` (the rule alone needs more than 200,000 checks), `group_visits` (your rules, or the pack's, together need
+more than 5 million), `group_cpu` (together they used 2 seconds of CPU) or `rule_count` (you have more than 100 rules
+on, so turn some off).
 
 **What to do.** On the Rules page, narrow the rule: fewer conditions, or a kind with fewer records. If many rules share
 the group's budget, turn off rules you can retire.

@@ -57,24 +57,41 @@ const REGION = /^[a-z]{2}(?:-[a-z0-9]+)+-\d{1,2}$/;
 export function exportRemedy(profile: string | null, stderr: Buffer, error: unknown): string {
   if (error instanceof Error && "code" in error && error.code === "ENOENT")
     return "Install AWS CLI v2 with configure export-credentials on PATH.";
-  const message = stderr.toString("utf8");
+  const selected = profile && PROFILE.test(profile) ? profile : null;
+  const flag = selected ? ` --profile ${selected}` : "";
+  const check = `aws sts get-caller-identity${flag}`;
+  if (error instanceof SessionError && error.code === "SOURCE_TIMEOUT")
+    return `The AWS CLI did not answer within 2 minutes. Run ${check} in a terminal to check the profile.`;
+  // A custom process can write arbitrary diagnostics after the CLI's prefix.
+  const message = stderr.toString("utf8").split(/(?<=custom-process:)/i, 1)[0] ?? "";
+  if (/\bmfa\b|mfa_serial|multi.factor authentication|eof when reading a line/i.test(message))
+    return `This AWS profile needs MFA. In a terminal, run ${check} and complete MFA. Retry with the cached role session or select a temporary session profile.`;
+  if (/custom-process|credential_process/i.test(message))
+    return `The credential_process helper for this AWS profile failed. Run ${check} in a terminal to see its message.`;
   if (/invalid choice|unknown (?:command|options)|invalid subcommand/i.test(message))
     return "Update AWS CLI v2 to a version with configure export-credentials.";
-  if (/\bmfa\b|mfa_serial|multi.factor authentication|eof when reading a line/i.test(message))
-    return `This AWS profile needs MFA. In a terminal, run aws sts get-caller-identity${profile ? ` --profile ${profile}` : ""} and complete MFA. Retry with the cached role session or select a temporary session profile.`;
-  if (/sso|identity center|token has expired and refresh failed/i.test(message))
-    return `Renew the AWS IAM Identity Center session with aws sso login${profile ? ` --profile ${profile}` : ""}, then try again.`;
-  if (/InvalidClientTokenId|ExpiredToken|SignatureDoesNotMatch|UnrecognizedClientException/i.test(message))
-    return "AWS rejected the credentials. Renew the selected profile and try again.";
+  if (/config profile \(.*\) could not be found/i.test(message))
+    return `${selected ? `AWS profile ${selected}` : "The selected AWS profile"} is missing from your AWS config. Run aws configure list-profiles.`;
   if (/AccessDenied|not authorized to perform.*sts:/i.test(message))
     return "AWS denied the sign-in. Check the selected profile and its permission to assume the role.";
+  if (
+    /SSO session (?:associated|has expired)|SSO Token|token has expired and refresh failed|aws sso login/i.test(message)
+  )
+    return `Renew the AWS IAM Identity Center session with aws sso login${flag}, then try again.`;
+  if (/\baws login\b/i.test(message)) return `Your AWS login session expired. Run aws login${flag}, then try again.`;
+  if (/InvalidClientTokenId|ExpiredToken|SignatureDoesNotMatch|UnrecognizedClientException/i.test(message))
+    return "AWS rejected the credentials. Renew the selected profile and try again.";
   if (/certificate verify failed|proxy connection|failed to connect to proxy|ssl validation failed/i.test(message))
     return "Check your HTTPS proxy and trusted certificate authorities for the AWS CLI, then try again.";
+  if (/could not connect to the endpoint|connect timeout|read timeout|endpoint connection error/i.test(message))
+    return `The AWS CLI could not reach AWS. Check your network, DNS and proxy settings, then run ${check}.`;
   if (error instanceof SessionError && error.code === "SOURCE_EXPIRED")
     return "The AWS session expired. Renew the selected profile and try again.";
+  if (error instanceof SessionError && error.code.startsWith("SOURCE_"))
+    return `The AWS CLI returned invalid credential data. Check the profile's credential_process output and run ${check} in a terminal.`;
   if (/unable to locate credentials|no credentials|could not be found|credentials unavailable/i.test(message))
     return "No AWS credentials were found. Sign in and select a configured AWS profile with --profile=<name>.";
-  return "Check your AWS CLI sign-in and try again. If your role requires MFA, complete sign-in in a terminal first and use a temporary session profile.";
+  return `Check your AWS CLI sign-in. Warden hides the AWS CLI's own error. Run ${check} in a terminal to see it.`;
 }
 const STATIC = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN"];
 

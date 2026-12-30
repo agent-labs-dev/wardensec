@@ -1,25 +1,45 @@
 import type { AuthorityKind } from "../../../authority/kernel/body.js";
-import type { Now } from "../../../authority/kernel/clock.js";
+import { lockSeconds, timing } from "../../../authority/kernel/classes.js";
 import { defendConfig, defendPending } from "../../../authority/kernel/defend-on.js";
-import type { FoldState } from "../../../authority/kernel/fold.js";
+import type { DecisionView, FoldState } from "../../../authority/kernel/fold.js";
 import { readDeployAssumers } from "../../../authority/kernel/genesiscarry.js";
-import { signedDeployAssumers } from "../../../authority/kernel/kinds/defend.js";
+import { type DefendConfig, signedDeployAssumers } from "../../../authority/kernel/kinds/defend.js";
+import { lockRowFor } from "../../../authority/kernel/kinds/index.js";
 import { NIGHT_WATCH_BOUNDS } from "../../../authority/kernel/kinds/order.js";
 import { entitlementsOf } from "../../../authority/kernel/licstate.js";
+import { quorumNeed } from "../../../authority/kernel/quorum.js";
+import { soloLockSeconds } from "../../../authority/kernel/solo.js";
+import { wholeSecondNow } from "../../../authority/time.js";
+import { omittedProtectionWords } from "../../../install/defend-plan-request.js";
 import { escHtml } from "../../../render/html-escape.js";
-import { ordersInForce, pauseStands } from "../../../verifier/authority.js";
+import {
+  admitsDefendDecision,
+  ordersInForce,
+  pauseStands,
+  verifierPauseEnds,
+  verifierPauseLock,
+} from "../../../verifier/authority.js";
 import { CAP_IDS, DEFAULT_LIMITS, DEFEND_HARD_LIMITS, effectiveLimits } from "../../../verifier/judge/limits.js";
 import { removalInForce } from "../../../verifier/removal.js";
 import { rehearsalEnd } from "../../../verifier/standing/night-watch.js";
 import { DEFEND_CLASSES, DEFEND_FORM_FIELD } from "../../authority/defend-forms.js";
+import { decisionCensus } from "../../authority/draft.js";
 import { authorityDraftForm } from "../../authority/draft-form.js";
 import { orderRegion } from "../../authority/managed-order-form.js";
 import { deploymentLine, type ObservedDefend } from "../../defend-deployment.js";
 import type { HistoryLine } from "../../model/creator-history.js";
 import { defendCanonicalState } from "../../model/verdict.js";
 import { OPERATOR_SESSION, terminalCommand } from "../../terminal-command.js";
+import { DEFEND_OFF_WORDS as OFF } from "../../words/defend-off.js";
 import { MANAGED_ORDER_WORDS as M, sharedOrderLimit } from "../../words/orders.js";
-import { CAP_WORDS, DEFEND_CONTROL_WORDS, DEFEND_WORDS, listWords } from "../../words/settings.js";
+import {
+  CAP_WORDS,
+  DEFEND_CONTROL_WORDS,
+  DEFEND_FORM_WORDS,
+  DEFEND_WORDS,
+  durationWords,
+  listWords,
+} from "../../words/settings.js";
 import { DEFEND_STATE_LABELS } from "../../words/verdict.js";
 import { defendSetupIntro } from "../defend.js";
 import { splitSentence } from "../why.js";
@@ -39,6 +59,8 @@ export interface DefendNow {
   /** The kinds of action it may take (in effect, or chosen at setup while starting); null when neither. */
   readonly classes: readonly string[] | null;
   readonly paused: boolean;
+  /** Each cause of `paused` that stands, in words, as the Defend page and this one both say it. */
+  readonly pause_lines: readonly string[];
   /** A change turning Defend on or off is waiting for approval or its waiting period. */
   readonly waiting: boolean;
   /**
@@ -78,23 +100,91 @@ export function defendNow(state: FoldState, nowMs: number): DefendNow {
   // A keeper's pause is read as the verifier honours it: the kernel's stand-down state, so a countermanded pause, an
   // uncosigned one past its hour and a solo author's withdrawal all end it, though the decision still reads "applied".
   const resumed = state.decisions.some((d) => d.kind === "defend.resume" && d.status === "applied");
-  const byKeeper = state.standdowns.some((s) => s.kind === "defend.pause") && pauseStands(state, at(nowMs));
-  const paused = byKeeper || (state.defend_paused_by_recovery && !resumed);
+  const byKeeper = state.standdowns.some((s) => s.kind === "defend.pause") && pauseStands(state, wholeSecondNow(nowMs));
+  const pause_lines = [
+    ...(on && byKeeper ? [DEFEND_WORDS.paused_signed] : []),
+    ...(on && state.defend_paused_by_recovery && !resumed ? [DEFEND_WORDS.paused] : []),
+  ];
   // The verifier's own test: while a signed removal is in force, Defend takes no new action (verifier/authority.ts).
   const until = removalInForce(state)?.until_ms;
   return {
     on,
     starting,
     classes,
-    paused: on && paused,
+    paused: pause_lines.length > 0,
+    pause_lines,
     waiting,
     ...(enable?.path === "enable" ? { enable_at: enable.apply_at_ms } : {}),
     ...(on && typeof until === "number" ? { removal_until: until } : {}),
   };
 }
 
-/** The console's one reading of the clock, as the kernel's early/late pair. */
-const at = (ms: number): Now => ({ early: ms, late: ms });
+/** The verifier's own pause, as its ledger records it. A time is null when the entries read do not reach it. */
+export interface VerifierPause {
+  readonly paused_ms: number | null;
+  /** The newest wrong write: only a resume signed after it counts. */
+  readonly wrong_ms: number | null;
+}
+
+/**
+ * What the pages say of the verifier's own pause, and whether to offer Resume: not while a signed one that counts is
+ * waiting. The dates are the verifier's own reading (verifier/authority.ts `verifierPauseEnds`).
+ */
+export function verifierPauseNow(
+  state: FoldState,
+  pause: VerifierPause,
+  nowMs: number,
+): { readonly lines: readonly string[]; readonly offer: boolean } {
+  const { paused_ms, wrong_ms } = pause;
+  // Signed by enough approvers: in effect, or in its waiting period.
+  const signed = (d: DecisionView) => admitsDefendDecision(d) || (d.cls === "defend" && d.status === "locked");
+  const ends = wrong_ms === null ? null : verifierPauseEnds(state, wrong_ms, signed);
+  if (ends !== null) {
+    const waits = ends > nowMs ? DEFEND_WORDS.resume_at(timeWords(ends)) : DEFEND_WORDS.resume_due;
+    return { lines: [DEFEND_WORDS.verifier_paused, waits], offer: false };
+  }
+  // A resume signed for this pause, which a wrong write found since then has voided.
+  const voided = (d: DecisionView) =>
+    d.kind === "defend.resume" &&
+    signed(d) &&
+    paused_ms !== null &&
+    wrong_ms !== null &&
+    d.lm > paused_ms &&
+    d.lm <= wrong_ms;
+  const again = state.decisions.some(voided) ? [DEFEND_WORDS.resume_again] : [];
+  return { lines: [DEFEND_WORDS.verifier_paused, ...again], offer: true };
+}
+
+/** The Resume form's reasons under the verifier's own pause: with one approver it waits longer than any other. */
+function verifierResumeReasons(state: FoldState): string {
+  const census = decisionCensus(state, "defend.resume", "defend");
+  const need = quorumNeed("defend.resume", "defend", census, state.quorums);
+  const lock = need.available ? verifierPauseLock(state, need.solo) : 0;
+  return lock > 0 ? W.resume_wait(durationWords(lock)) : W.resume_review;
+}
+
+/** Time beyond the wait itself: to sign, for the ledger to take the signature, and for its notice to be sent. */
+const OFF_MARGIN_S = 600;
+
+/** Defend's pause that stands now, in words, or null while Defend is not paused. */
+export function pauseWords(state: FoldState, nowMs: number): string | null {
+  return defendNow(state, nowMs).paused ? DEFEND_WORDS.paused : null;
+}
+
+/**
+ * Whether a pause that stands now still stands once a Turn off signed now has taken effect: its lock, the kernel's
+ * settle window and a margin. With more than one approver a pause one of them signed ends by itself within the hour,
+ * and Defend could then act just before the role that undoes it goes.
+ */
+export function pauseOutlastsOff(state: FoldState, nowMs: number): boolean {
+  const need = quorumNeed("defend.disable", "defend", decisionCensus(state, "defend.disable", "defend"), state.quorums);
+  const row = lockRowFor("defend.disable", "defend");
+  const lock =
+    need.available && need.solo
+      ? soloLockSeconds(row, state.policy["assurance.solo_locks"] ?? null)
+      : lockSeconds(row, false);
+  return defendNow(state, nowMs + (lock + timing("settle_s") + OFF_MARGIN_S) * 1000).paused;
+}
 
 const p = (text: string): string => `<p>${escHtml(text)}</p>`;
 const W = DEFEND_CONTROL_WORDS;
@@ -118,10 +208,18 @@ export interface HeldRow {
 export interface DefendControls {
   readonly homeRegion?: string | undefined;
   readonly retainedReview?: boolean;
+  /** While Defend is off: the configuration Turn on carries forward, "unread" when it could not be read. */
+  readonly standing?: DefendConfig | null | "unread";
+  /** The protected identities the published Turn on review leaves out of the session cutoff. */
+  readonly omitted?: readonly string[];
   readonly access: RowAccess;
   /** What Defend holds now, from the verifier's head; null when it could not be read. */
   readonly holds: readonly HeldRow[] | null;
   readonly contested?: string;
+  /** The verifier's own pause, from its ledger; null or absent when none stands or it could not be read. */
+  readonly verifierPause?: VerifierPause | null;
+  /** Some of the verifier's newest entries could not be read, so its pause or the pause's times may be missing. */
+  readonly pauseIncomplete?: boolean;
   /** The intent for one of the Defend act forms (Undo, Undo all) by its form id, issued for this person. */
   readonly intentFor?: (formId: string) => string;
   /**
@@ -156,19 +254,45 @@ function draftForm(
   return `<details class="setting-change" id="${id}"><summary class="button">${escHtml(label)}</summary>${authorityDraftForm(kind, `<input type="hidden" name="intent" value="${escHtml(intent)}"><input type="hidden" name="${DEFEND_FORM_FIELD}" value="1">${formLede(lede, reasons)}${inner}${why(id)}<button type="submit" class="primary">${escHtml(W.review)}</button>`, "policy-form")}</details>`;
 }
 
-function turnOnForm(state: FoldState, intent: string): string {
+function turnOnForm(
+  state: FoldState,
+  intent: string,
+  standing: DefendControls["standing"] = null,
+  omitted: readonly string[] = [],
+): string {
+  // Turn on would be refused: it starts from what was signed before Defend was turned off.
+  if (standing === "unread") return p(DEFEND_FORM_WORDS.prior_unread ?? "");
   // The kinds chosen last (genesis's choice or the last configuration) are ticked; identities otherwise.
-  const before = state.genesis_defend?.classes ?? ["identity"];
+  const before = standing?.classes ?? state.genesis_defend?.classes ?? ["identity"];
   const boxes = DEFEND_CLASSES.map((c) => {
     const id = `defend-class-${c}`;
     const on = (before as readonly string[]).includes(c) ? " checked" : "";
     return `<label for="${id}"><input type="checkbox" id="${id}" name="defend_class" value="${c}"${on}> ${escHtml(W.class_lines[c] ?? c)}</label>`;
   }).join("");
-  const signed = state.defend?.on ?? null;
+  const signed = state.defend?.on ?? standing;
   const carried = state.genesis?.defend?.settings.other.deploy_assumers;
   const list =
     signed !== null ? signedDeployAssumers(signed) : carried === undefined ? null : readDeployAssumers(carried);
-  return draftForm("defend.enable", "defend-on", intent, W.turn_on, W.turn_on_lede, `${boxes}${assumersField(list)}`);
+  const keep = stopProtecting(standing?.protected ?? [], W.protected_carried, "defend-carried");
+  const left = omitted.length === 0 ? "" : p(omittedProtectionWords(omitted));
+  return draftForm(
+    "defend.enable",
+    "defend-on",
+    intent,
+    W.turn_on,
+    W.turn_on_lede,
+    `${boxes}${keep}${left}${assumersField(list)}`,
+  );
+}
+
+/** The protected identities a form keeps, each with a box that ends its protection. */
+function stopProtecting(ids: readonly string[], heading: string, prefix: string): string {
+  if (ids.length === 0) return "";
+  const boxes = ids.map((x, i) => {
+    const fid = `${prefix}-${i}`;
+    return `<label for="${fid}"><input type="checkbox" id="${fid}" name="protect_remove" value="${escHtml(x)}"> ${escHtml(W.stop_protecting)} <code>${escHtml(x)}</code></label>`;
+  });
+  return `<p>${escHtml(heading)}</p>${boxes.join("")}`;
 }
 
 /** The deploy-assumer snapshot to sign, filled with the one in effect: only a signed snapshot protects. */
@@ -186,21 +310,41 @@ function limitsForm(state: FoldState, intent: string): string {
     const fid = `defend-cap-${id}`;
     return `<label for="${fid}">${escHtml(CAP_WORDS[id] ?? id)} (${escHtml(W.cap_default(DEFAULT_LIMITS[id]))})</label><input type="number" id="${fid}" name="cap_${id}" min="${c.min}" max="${c.ceiling}" step="1" value="${now[id]}">`;
   }).join("");
-  const protectedNow = cfg?.protected ?? [];
-  const remove =
-    protectedNow.length === 0
-      ? ""
-      : `<p>${escHtml(W.protected_now)}</p>${protectedNow
-          .map((x, i) => {
-            const fid = `defend-unprotect-${i}`;
-            return `<label for="${fid}"><input type="checkbox" id="${fid}" name="protect_remove" value="${escHtml(x)}"> ${escHtml(W.stop_protecting)} <code>${escHtml(x)}</code></label>`;
-          })
-          .join("")}`;
+  const remove = stopProtecting(cfg?.protected ?? [], W.protected_now, "defend-unprotect");
   const bg = (cfg?.breakglass ?? []).map((b) => `${b.arn} ${b.unique_id}`).join("\n");
   const enabled = cfg?.settings.block_sets === true;
   const blockSets = `<label for="defend-blocks">${escHtml(W.block_sets_label)}</label><select id="defend-blocks" name="block_sets"><option value="off"${enabled ? "" : " selected"}>Off</option><option value="on"${enabled ? " selected" : ""}>On</option></select><p>${escHtml(W.block_sets_help)}</p>`;
   const inner = `${blockSets}<fieldset><legend>${escHtml(W.caps_label)}</legend><p>${escHtml(sharedOrderLimit(DEFAULT_LIMITS.all_firings_per_hour))}</p>${caps}</fieldset><label for="defend-protect">${escHtml(W.protect_label)}</label><textarea id="defend-protect" name="protect_add" rows="3"></textarea>${remove}<label for="defend-breakglass">${escHtml(W.breakglass_label)}</label><textarea id="defend-breakglass" name="breakglass" rows="3">${escHtml(bg)}</textarea>${cfg === null ? "" : assumersField(signedDeployAssumers(cfg))}`;
   return draftForm("defend.settings", "defend-limits", intent, W.limits, W.limits_lede, inner);
+}
+
+/**
+ * Turn off, offered only once Defend is paused and holds nothing: the draft route refuses it before then
+ * (authority/defend-off.ts). Until then this is the way there, each step a link to the control already on the page. A
+ * pause that would end too soon is signed again from here, because a paused Defend shows Resume in place of Pause now.
+ */
+/** Turn off needs a pause approvers signed that outlasts it, so under the verifier's own pause it asks for one. */
+function turnOff(now: DefendNow, holds: readonly HeldRow[] | null, intent: string, outlasts: boolean): string {
+  if (now.paused && holds?.length === 0)
+    return outlasts
+      ? draftForm("defend.disable", "defend-off", intent, W.turn_off, OFF.ready)
+      : draftForm("defend.pause", "defend-off", intent, OFF.pause_again, OFF.pause_again_lede);
+  const link = (id: string, label: string) => `<a href="#${id}">${escHtml(label)}</a>`;
+  const undo =
+    holds === null
+      ? escHtml(OFF.step_unread)
+      : holds.length === 0
+        ? escHtml(OFF.step_clear)
+        : holds.every((h) => h.undo !== undefined)
+          ? escHtml(OFF.step_undoing)
+          : link("defend-undo-all-note", OFF.step_undo);
+  const steps = [
+    now.paused ? escHtml(OFF.step_paused) : link("defend-pause-note", OFF.step_pause),
+    undo,
+    escHtml(OFF.step_off),
+  ];
+  const label = holds?.length === 0 ? W.turn_off : OFF.walk;
+  return `<details class="setting-change" id="defend-off"><summary class="button">${escHtml(label)}</summary>${p(OFF.walk_lede)}<ol>${steps.map((s) => `<li>${s}</li>`).join("")}</ol></details>`;
 }
 
 function holdingNow(holds: readonly HeldRow[] | null, controls: DefendControls | null): string {
@@ -282,7 +426,7 @@ function standingOrders(
   history: readonly HistoryLine[] = [],
   homeRegion?: string,
 ): string {
-  const live = ordersInForce(state, at(nowMs));
+  const live = ordersInForce(state, wholeSecondNow(nowMs));
   const rows = live
     .map((o) => {
       // A managed order watches at any hour.
@@ -356,7 +500,19 @@ export function defendSection(
     `<p>${escHtml(DEFEND_WORDS.not_yet)}</p><p>${terminalCommand(["defend", "on"], OPERATOR_SESSION)}</p>`;
   const usable = deployment === null ? now.on : deployment.kind === "active";
   const canonical = defendCanonicalState({ licensed, deployment, defendOn: now.on });
-  lines.push(`<p data-defend-canonical-state="${canonical}"><b>${escHtml(DEFEND_STATE_LABELS[canonical])}</b></p>`);
+  const own = usable && controls?.verifierPause ? verifierPauseNow(state, controls.verifierPause, nowMs) : null;
+  const paused = usable && (now.paused || own !== null);
+  const pauseUnknown = usable && !paused && controls?.pauseIncomplete === true;
+  const label = paused
+    ? DEFEND_WORDS.paused_label
+    : pauseUnknown
+      ? DEFEND_WORDS.pause_unread_label
+      : DEFEND_STATE_LABELS[canonical];
+  lines.push(`<p data-defend-canonical-state="${canonical}"><b>${escHtml(label)}</b></p>`);
+  // A pause is the first thing said: what Defend may do waits behind it.
+  if (own !== null) lines.push(`<div data-defend-paused>${own.lines.map(p).join("")}</div>`);
+  if (usable) lines.push(...now.pause_lines.map(p));
+  if (usable && controls?.pauseIncomplete) lines.push(p(DEFEND_WORDS.pause_unread));
   if (deployment !== null) {
     // Keep the canonical state word alongside a failed deployment read so Settings › Defend never collapses to an error alone.
     if (deployment.kind === "read_failed") {
@@ -365,7 +521,7 @@ export function defendSection(
     lines.push(deploymentLine(deployment));
   } else if (now.starting) {
     lines.push(activation());
-  } else {
+  } else if (!paused && !pauseUnknown) {
     lines.push(p(now.on ? DEFEND_WORDS.on : licensed ? DEFEND_WORDS.off : DEFEND_WORDS.locked));
   }
   // Which path is waiting, and when it takes effect.
@@ -386,7 +542,6 @@ export function defendSection(
     );
   }
   if (now.removal_until !== undefined) lines.push(p(DEFEND_WORDS.removal(timeWords(now.removal_until))));
-  if (usable && now.paused) lines.push(p(DEFEND_WORDS.paused));
   if (now.waiting) {
     lines.push(`<p>${escHtml(DEFEND_WORDS.waiting)} <a href="/pending">${escHtml(DEFEND_WORDS.waiting_link)}</a></p>`);
   }
@@ -406,16 +561,15 @@ export function defendSection(
           now.enable_at === undefined &&
           (deployment === null || deployment.kind === "absent")))
     )
-      forms.push(turnOnForm(state, intent));
+      forms.push(turnOnForm(state, intent, controls?.standing, controls?.omitted));
     if (usable) {
-      forms.push(
-        now.paused
-          ? draftForm("defend.resume", "defend-resume", intent, W.resume, W.resume_lede)
-          : draftForm("defend.pause", "defend-pause", intent, W.pause, W.pause_lede),
-      );
+      const reasons = own === null ? "" : verifierResumeReasons(state);
+      if (!paused) forms.push(draftForm("defend.pause", "defend-pause", intent, W.pause, W.pause_lede));
+      else if (now.paused || own?.offer)
+        forms.push(draftForm("defend.resume", "defend-resume", intent, W.resume, W.resume_lede, "", reasons));
       forms.push(limitsForm(state, intent));
-      forms.push(draftForm("defend.disable", "defend-off", intent, W.turn_off, W.turn_off_lede));
-    }
+      forms.push(turnOff({ ...now, paused }, controls?.holds ?? null, intent, pauseOutlastsOff(state, nowMs)));
+    } else if (deployment?.listTooLong === true && now.on) forms.push(limitsForm(state, intent));
   }
   // Without a Defend licence nothing new is held, so a Watch-only install says nothing about holding. A hold that is
   // still live outlives the licence (it ends when an approver undoes it), so the list and its Undo stay while one is.

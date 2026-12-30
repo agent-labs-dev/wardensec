@@ -100,6 +100,12 @@ export interface ReadRecord {
   readonly findingId?: string;
 }
 
+/** The one finding a suppression closes, when the record names it. */
+function suppressedFinding(target: unknown): { readonly findingId?: string } {
+  const id = (target as { readonly finding_id?: unknown } | null | undefined)?.finding_id;
+  return typeof id === "string" ? { findingId: id.startsWith("f/") ? id : `f/${id}` } : {};
+}
+
 // The record the signer posted, read as the notary will read it, for the intent's form id and the label. Null when
 // it is no record at all: the intent check then refuses it, and nothing reaches the notary.
 export function readRecord(record: string): ReadRecord | null {
@@ -131,6 +137,7 @@ export function readRecord(record: string): ReadRecord | null {
     ...(kind === "baseline.accept" && Array.isArray(body.body.cites) && typeof body.body.cites[0] === "string"
       ? { findingId: body.body.cites[0] }
       : {}),
+    ...(kind === "suppress" ? suppressedFinding(body.body.target) : {}),
     policyKey: kind === "policy.change" ? policyKeyOf(env.record.body_c14n) : null,
   };
 }

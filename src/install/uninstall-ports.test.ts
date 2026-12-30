@@ -36,7 +36,9 @@ const SOURCE = [
   "tag-states.ts",
   "../setup/uninstall/edge-firewall.ts",
   "../setup/uninstall/edge-load-balancer.ts",
+  "../setup/uninstall/member-stacksets.ts",
   "../setup/uninstall/node-traffic.ts",
+  "../setup/uninstall/organization-guards.ts",
   "../setup/uninstall/private-dns.ts",
   "../setup/uninstall/pod-identity.ts",
   "../setup/pod-identity.ts",
@@ -389,6 +391,8 @@ describe("the uninstall's deletes and the deploy window", () => {
       admin: {
         async call(service, action, input, _output, options) {
           await Promise.resolve();
+          // The estate has a member account, so its policies are read first. This session may not read them.
+          if (service !== "cloudformation") throw new AwsCallError(service, action, "AccessDeniedException", 403);
           reads.push([action, input.StackName, options?.region]);
           if (reads.length === 1)
             throw new AwsCallError(service, action, "ValidationError", 400, "Stack does not exist");

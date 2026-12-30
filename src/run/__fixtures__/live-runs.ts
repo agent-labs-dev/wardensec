@@ -100,6 +100,8 @@ export interface LiveRunOptions {
   readonly tick?: TriggerCall;
   /** The account and organization configuration rendered for this scanner. */
   readonly watchConfig?: { readonly accounts: unknown; readonly org: unknown };
+  /** The hostnames of the install's console and signing page: the scan checks a signed request against the second. */
+  readonly hosts?: { readonly hostname: string; readonly signing_hostname: string };
   /** A logger to read the run's lines back from; absent, a silent one. */
   readonly log?: ReturnType<typeof createObsLogger>;
   /** Stage dependencies over the estate's own, such as a signed ledger as the authority source. */
@@ -115,6 +117,7 @@ export async function liveRun(estate: Estate, index: number, o: LiveRunOptions =
     ...(o.embers === undefined ? {} : { embers: o.embers.fixture }),
     config: [
       o.watchConfig === undefined ? ESTATE_CONFIG_YAML : toYaml({ ...parseYaml(ESTATE_CONFIG_YAML), ...o.watchConfig }),
+      ...(o.hosts === undefined ? [] : [toYaml({ console: { ...o.hosts } })]),
       ...(o.profile === "log" ? ["scan:\n  profile: log\n"] : []),
       ...(o.instance === undefined ? [] : [`instance_id: ${o.instance}\n`]),
     ].join(""),

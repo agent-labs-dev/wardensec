@@ -1,5 +1,6 @@
 import { CREDENTIAL_DETECTOR_IDS } from "../fieldpolicy/detectors.js";
 import { markerReason, withholdingReason } from "../fieldpolicy/finding-value.js";
+import { aboutDecoy, DECOY, EMBER_TARGET_FIELD } from "../model/decoy-words.js";
 import { GUARD_DUTY_FINDING_TYPE, guardDutyTypeName } from "../model/guardduty.js";
 import type { Coverage, DetectorId, EventRecord, EvidenceRecord, Finding, JsonValue } from "../model/index.js";
 import { type Eid, RunId, sha256Hex, Tid } from "../model/primitives.js";
@@ -212,6 +213,9 @@ export function projectSessions(
 }
 
 export function projectBoardCitations(finding: Pick<Finding, "evidence">): { ref: string; fields: string[] }[] {
+  // A row lists no call here but one: the call on a decoy, by which every page knows that its caller may be named.
+  const onDecoy = finding.evidence.find((cite) => cite.fields.includes(EMBER_TARGET_FIELD));
+  if (onDecoy !== undefined) return [{ ref: onDecoy.ref, fields: [EMBER_TARGET_FIELD] }];
   const refs = evidenceRefs(finding);
   return refs.map((ref) => ({
     ref,
@@ -419,11 +423,64 @@ export function changedCitedRefs(
   return changed;
 }
 
+/** Whether a call was made with a decoy (`caller`) or on one (`target`). */
+export const touchesDecoy = (e: Pick<EventRecord, "ember">, via: "caller" | "target"): boolean =>
+  e.ember?.some((touch) => touch.via === via) === true;
+
+type Cites = { readonly fields: readonly string[] };
+interface AboutThings {
+  readonly rule_id: string;
+  readonly cited?: readonly Cites[] | undefined;
+  readonly evidence?: readonly (string | Cites)[];
+}
+
+/** Whether a finding about a decoy says itself that its caller is someone else. An older release did not say. */
+export const saysDecoyWasTarget = (f: Pick<AboutThings, "cited" | "evidence">): boolean =>
+  (f.cited ?? f.evidence ?? []).some((c) => typeof c !== "string" && c.fields.includes(EMBER_TARGET_FIELD));
+
+/** A stored finding whose saved calls prove its caller, marked as this release marks its own. */
+export function decoyWasTarget<T extends { readonly evidence: readonly string[] }>(f: T) {
+  const [ref] = f.evidence;
+  return ref === undefined ? f : { ...f, cited: [{ ref, fields: [EMBER_TARGET_FIELD] }] };
+}
+
+/**
+ * The things of a finding that a reader may see. One about a decoy names its caller, and only where it says that the
+ * caller is someone else: one call can be made with a decoy and on another, and an older release named it for both.
+ */
+export function nameable<T extends { readonly type: string }>(f: AboutThings, things: readonly T[]): readonly T[] {
+  if (!aboutDecoy(f)) return things;
+  return saysDecoyWasTarget(f) ? things.filter(({ type }) => type.startsWith("principal:")) : [];
+}
+
+/**
+ * Whether the saved calls of a finding about a decoy prove that its caller had none: every call it was made from is
+ * there as it was cited, and each was made on a decoy and with none, whatever other findings say of the same call.
+ */
+export function callerHadNoDecoy(
+  finding: Pick<Finding, "evidence" | "facts" | "last_seen">,
+  events: ReadonlyMap<string, EventRecord>,
+): boolean {
+  const { evidence, facts } = finding;
+  if (evidence.length === 0 || (typeof facts.events === "number" && facts.events > evidence.length)) return false;
+  return evidence.every(({ ref }) => {
+    const event = events.get(ref);
+    return (
+      event !== undefined &&
+      verifiedTrailEvent(finding, event) &&
+      touchesDecoy(event, "target") &&
+      !touchesDecoy(event, "caller")
+    );
+  });
+}
+
 function trailRecords(finding: EvidenceBasis, events: readonly EventRecord[], run: string | null): CitedRecord[] {
   const byId = new Map(events.map((event) => [event.tid, event]));
   return trailEvidenceRefs(finding).flatMap((ref) => {
     const event = byId.get(ref as Tid);
     if (event === undefined || !verifiedTrailEvent(finding, event)) return [];
+    const decoy = aboutDecoy(finding) && touchesDecoy(event, "target");
+    const resources = decoy ? [] : event.resources;
     return [
       {
         ref,
@@ -436,7 +493,8 @@ function trailRecords(finding: EvidenceBasis, events: readonly EventRecord[], ru
         values: [
           { field: "Source", value: safeEvidenceText(event.event_source) },
           { field: "Result", value: event.error_code === undefined ? "Succeeded" : safeEvidenceText(event.error_code) },
-          ...event.resources.slice(0, VALUES_MAX - 2).map((r) => ({
+          ...(decoy ? [{ field: "Resource", value: DECOY }] : []),
+          ...resources.slice(0, VALUES_MAX - 2).map((r) => ({
             field: "Resource",
             value: safeEvidenceText(`${r.type} ${r.handle}`),
           })),

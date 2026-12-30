@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { AwsError } from "../awslite/http.js";
 import type { ObsLine } from "../obs/line.js";
 import { VERIFIER_ENV, type VerifierEnv } from "./inputs.js";
 import {
   BUILT_STEPS,
+  chainSteps,
   EFFECT_CUTOFF_MS,
   STEP_IDS,
   type Step,
@@ -225,5 +227,34 @@ describe("a wake", () => {
     await wake({ env: () => ENV, steps: stepsWith({}), now: () => 0, log: ok.log });
     expect(ok.lines[0]?.level).toBe("info");
     expect(VERIFIER_ENV.every((n) => n in ENV)).toBe(true);
+  });
+
+  it("names AWS's code for the first error a step threw, and nothing else of it", async () => {
+    const secret = "arn:aws:s3:::acme-bucket token=hunter2";
+    const denied = new AwsError("s3", "ListObjectVersions", "denied", 403, "AccessDenied", secret);
+    const line = async (over: Partial<Record<StepId, Step>>) => {
+      const { log, lines } = recorder();
+      const report = await wake({ env: () => ENV, steps: stepsWith(over), now: () => 0, log });
+      expect(JSON.stringify([lines, report])).not.toMatch(/acme|arn:|hunter2/);
+      return lines;
+    };
+    expect(
+      await line({
+        fold: () => Promise.reject(denied),
+        health: () => Promise.reject(new AwsError("kms", "Sign", "throttled", 400, "ThrottlingException", null)),
+      }),
+    ).toMatchObject([{ level: "warn", fields: { failed: 2, first_failed: "fold", first_error: "AccessDenied" } }]);
+    // A part of a chained step throws the same way.
+    expect(
+      await line({
+        act_requests: chainSteps(
+          () => Promise.resolve("ok"),
+          () => Promise.reject(denied),
+        ),
+      }),
+    ).toMatchObject([{ fields: { first_failed: "act_requests", first_error: "AccessDenied" } }]);
+    expect(await line({ fold: () => Promise.reject(new Error(secret)) })).toMatchObject([
+      { fields: { first_failed: "fold", first_error: "other" } },
+    ]);
   });
 });

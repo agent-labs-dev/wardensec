@@ -59,8 +59,20 @@ export function supportsEksDefend(release: LocalRelease): boolean {
 export const DEFEND_STACKS_CONFIRMED =
   "CloudFormation confirmed the Defend deployment. Check Defend in the console for the verifier self-check.\n";
 
+/** What `warden defend on` says when the gate cannot confirm the deployment and no held window explains it. */
+export const DEFEND_UNCONFIRMED =
+  "Warden could not confirm the Defend deployment yet. Run `warden setup window-status` for the deploy window and its lease end, then run `warden defend on` again.";
+
+const DEPLOY_WINDOW_PENDING =
+  "Warden is still closing the previous deployment step. Run `warden setup window-status` to check the window, then run `warden defend on` after it closes.";
+
+function windowPending(text: string): boolean {
+  return /\bGATE_DEPLOY_(WINDOW_BUSY|NOT_SETTLED)\b/.test(text);
+}
+
 /** A deployment problem with the one remedy that fits it. */
-export const withRemedy = (problem: string): string => `${problem} ${defendDeployRemedy(problem)} Watch can continue.`;
+export const withRemedy = (problem: string): string =>
+  windowPending(problem) ? DEPLOY_WINDOW_PENDING : `${problem} ${defendDeployRemedy(problem)} Watch can continue.`;
 
 export const defendEnrollmentNext = (release: string, region: string) =>
   `Follow “Enroll or remove Defend in a member account” in the operations guide. Replace HUB_PROFILE and MEMBER_PROFILE with the administrator profiles, then run:\n  bash "\${XDG_DATA_HOME:-$HOME/.local/share}/warden/releases/${release}/enroll-member-defend.sh" enroll HUB_PROFILE MEMBER_PROFILE ${region}\nThen run warden defend on again.`;
@@ -69,7 +81,13 @@ export const DEFEND_ARCHIVES_NEXT =
 
 /** Every refusal of the Defend plan, each with its code and remedy; null when there were none. */
 export const planRefusals = (refusals: readonly { readonly code: string; readonly detail: string }[]): string | null =>
-  refusals.map(({ code, detail }) => `${code}: ${detail}. ${defendDeployRemedy(detail)}`).join("\n") || null;
+  refusals
+    .map(({ code, detail }) =>
+      windowPending(code) || windowPending(detail)
+        ? DEPLOY_WINDOW_PENDING
+        : `${code}: ${detail.trim().replace(/[.!?]*$/, ".")} ${defendDeployRemedy(detail)}`,
+    )
+    .join("\n") || null;
 
 type Stage = NonNullable<ReturnType<typeof readDefendDeployment>>;
 type Review = NonNullable<ReturnType<typeof readDeploymentReview>>;

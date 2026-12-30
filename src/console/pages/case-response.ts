@@ -15,6 +15,7 @@ import {
   type LiveSnapshot,
   type PlanView,
   PREVIEW_CHECK_WORDS,
+  quotedHtml,
   sentenceHtml,
 } from "../model/cases.js";
 import { testRunPreviewLine } from "../plan/words.js";
@@ -120,13 +121,13 @@ export function reviewActionHtml(
   p: Pick<PlanView, "plan_id" | "plan">,
   nowMs: number,
   field = "",
-  options: { primary?: boolean; recovery?: boolean; fullPlan?: boolean } = {},
+  options: { primary?: boolean; decision?: string; fullPlan?: boolean } = {},
 ): string {
   const left = timeLeftWords((Date.parse(p.plan.expires_at) - nowMs) / 1000);
-  const recovery = options.recovery === true ? `<p class="case-recovery">${escHtml(SW.case_recovery)}</p>` : "";
+  const decision = options.decision === undefined ? "" : `<p class="case-decision">${quotedHtml(options.decision)}</p>`;
   const fullPlan =
     options.fullPlan === false ? "" : `<a href="${escHtml(planReadPath(p.plan_id))}">${escHtml(SW.review)}</a>`;
-  return `<div class="plan-review"${field}><a class="button${options.primary === false ? "" : " primary"}" href="${escHtml(planSignPath(p.plan_id))}">${escHtml(SW.review_and_sign)}</a>${recovery}${fullPlan}<p class="plan-review-note"><time data-countdown="${escHtml(p.plan.expires_at)}">${escHtml(left)}</time> ${escHtml(SW.to_sign)}</p></div>`;
+  return `<div class="plan-review"${field}><a class="button${options.primary === false ? "" : " primary"}" href="${escHtml(planSignPath(p.plan_id))}">${escHtml(SW.review_and_sign)}</a>${decision}${fullPlan}<p class="plan-review-note"><time data-countdown="${escHtml(p.plan.expires_at)}">${escHtml(left)}</time> ${escHtml(SW.to_sign)}</p></div>`;
 }
 
 function signAction(p: PlanView, nowMs: number, o: ResponseOptions): string {

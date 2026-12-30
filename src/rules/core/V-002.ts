@@ -407,11 +407,29 @@ export const DIRECTED_TITLES: Readonly<Partial<Record<CheckId, { readonly on?: s
     open: "EKS control-plane logging change not read in full",
   },
   ev_detector: { on: "GuardDuty protection switched on", open: "GuardDuty detector change not read in full" },
+  ev_ipset: {
+    on: "GuardDuty trusted list made inactive",
+    open: "GuardDuty trusted list change not read in full",
+  },
 };
 
-function directedTitle(check: CheckId, direction: CutDirection | undefined): string {
+// An entity set trusts domain names as well as addresses; an IP set addresses alone.
+export const ENTITY_SET_TITLE = "GuardDuty trusted entity set created or changed";
+const ENTITY_SET_EVENTS: ReadonlySet<string> = new Set(["CreateTrustedEntitySet", "UpdateTrustedEntitySet"]);
+const BUCKET_ACCESS_TITLE = "Trail bucket access settings changed";
+const BUCKET_ACCESS_EVENTS: ReadonlySet<string> = new Set([
+  "PutBucketAcl",
+  "PutBucketPublicAccessBlock",
+  "DeleteBucketPublicAccessBlock",
+]);
+// Who may reach a bucket is read under the exposure family, for every bucket: this rule judges the trail's alone.
+const BUCKET_EXPOSURE_EVENTS = ["PutBucketPolicy", ...BUCKET_ACCESS_EVENTS];
+
+function directedTitle(check: CheckId, direction: CutDirection | undefined, event: string): string {
   const t = DIRECTED_TITLES[check];
-  if (t === undefined || direction === undefined || direction === "cut") return CHECKS[check].title;
+  if (check === "ev_bucket" && BUCKET_ACCESS_EVENTS.has(event)) return BUCKET_ACCESS_TITLE;
+  if (t === undefined || direction === undefined || direction === "cut")
+    return ENTITY_SET_EVENTS.has(event) ? ENTITY_SET_TITLE : CHECKS[check].title;
   return direction === "unresolved" ? t.open : (t.on ?? t.open);
 }
 
@@ -422,6 +440,7 @@ const DataResource = z.looseObject({ Type: z.string().optional(), Values_h: z.ar
 const BasicSelector = z.looseObject({
   ReadWriteType: z.enum(["ReadOnly", "WriteOnly", "All"]).optional(),
   IncludeManagementEvents: Bool,
+  ExcludeManagementEventSources: z.array(z.string()).optional(),
   DataResources: z.array(DataResource).optional(),
 });
 const SelectorValues = z.array(z.string()).optional();
@@ -570,6 +589,10 @@ function atHome(t: Trail): boolean {
 // The account that read the record owns the trail. Unspelled: as before the owner was read, this account's.
 function ownedHere(t: Trail): boolean {
   return t.m.trail_owner_account === undefined || t.m.trail_owner_account === t.record.source.account;
+}
+
+function ownerOf(t: Trail): string {
+  return t.m.trail_owner_account ?? t.record.source.account;
 }
 
 // A trail's lag is judged in its home Region: whether any copy read there answered its status.
@@ -811,6 +834,9 @@ function conditionKeys(
         ...(f.facts.by_deployer === true && (f.facts.direction === "not_cut" || f.facts.direction === "unresolved")
           ? [`d:${f.facts.direction}`]
           : []),
+        // Nor does a deployment identity's refused call stand for one that went through: the refused row is the marked
+        // one, so a call that succeeded keeps the identity it always had.
+        ...(f.facts.by_deployer === true && f.facts.succeeded === false ? ["o:refused"] : []),
       ];
     case "record":
       return [check, f.eid ?? ""];
@@ -1004,30 +1030,61 @@ function orgTrailFindings(rule: Rule, ctx: RuleCtx, view: View): Finding[] {
 
 // ---- per-trail posture ----
 
+type Side = "read" | "write";
+const SIDES: readonly Side[] = ["read", "write"];
+
+// The management calls one advanced selector records whole: both sides, or the one its readOnly field names. Any other
+// field narrows it.
+function advancedSides(s: z.infer<typeof AdvancedSelector>): readonly Side[] {
+  const fields = s.FieldSelectors ?? [];
+  const exact = (f: z.infer<typeof FieldSelector>): boolean =>
+    !excludes(f) && !f.StartsWith?.length && !f.EndsWith?.length;
+  if (!fields.some((f) => f.Field === "eventCategory")) return [];
+  let sides = SIDES;
+  for (const f of fields) {
+    if (!exact(f)) return [];
+    if (f.Field === "eventCategory" && f.Equals?.includes("Management")) continue;
+    if (f.Field !== "readOnly") return [];
+    sides = sides.filter((side) => f.Equals?.includes(String(side === "read")));
+  }
+  return sides;
+}
+
+function basicSides(s: z.infer<typeof BasicSelector>): readonly Side[] {
+  if (s.IncludeManagementEvents !== true || s.ExcludeManagementEventSources?.length) return [];
+  if (s.ReadWriteType === "All") return SIDES;
+  return s.ReadWriteType === "ReadOnly" ? ["read"] : s.ReadWriteType === "WriteOnly" ? ["write"] : [];
+}
+
+// The management calls a trail records with no source left out, over all its selectors; null when they were not read.
+function managementSides(m: TrailMaterial): ReadonlySet<Side> | null {
+  const advanced = m.AdvancedEventSelectors ?? [];
+  if (advanced.length > 0) return new Set(advanced.flatMap(advancedSides));
+  return m.EventSelectors === undefined ? null : new Set(m.EventSelectors.flatMap(basicSides));
+}
+
+// Whether `other` records wherever `g` does: it logs in every Region, and for the organization, or for the one account
+// `g` belongs to. An organization trail covers an account that lists it.
+function recordsBeside(other: TrailGroup, g: TrailGroup): boolean {
+  const t = other.subject;
+  if (other === g || !t.logging || !t.multi) return false;
+  const { org } = g.subject;
+  const account = ownerOf(g.subject);
+  if (org) return t.org && ownerOf(t) === account;
+  return t.org ? other.copies.some((c) => c.record.source.account === account) : ownerOf(t) === account;
+}
+
 type ManagementCoverage = "full" | "partial" | "unobserved";
 
-function managementCoverage(m: TrailMaterial): ManagementCoverage {
-  const advanced = m.AdvancedEventSelectors ?? [];
-  if (advanced.length > 0) {
-    const full = advanced.some((s) => {
-      const fields = s.FieldSelectors ?? [];
-      return (
-        fields.length > 0 &&
-        fields.every(
-          (f) =>
-            f.Field === "eventCategory" &&
-            f.Equals?.includes("Management") &&
-            !excludes(f) &&
-            !f.StartsWith?.length &&
-            !f.EndsWith?.length,
-        )
-      );
-    });
-    return full ? "full" : "partial";
+// What the trail and those beside it record together: a second trail kept for data events is no gap.
+function managementCoverage(g: TrailGroup, groups: readonly TrailGroup[]): ManagementCoverage {
+  const own = managementSides(g.subject.m);
+  if (own === null) return "unobserved";
+  const recorded = new Set(own);
+  for (const other of groups) {
+    if (recordsBeside(other, g)) for (const side of managementSides(other.subject.m) ?? []) recorded.add(side);
   }
-  const basic = m.EventSelectors;
-  if (basic === undefined) return "unobserved";
-  return basic.some((s) => s.IncludeManagementEvents === true && s.ReadWriteType === "All") ? "full" : "partial";
+  return SIDES.every((side) => recorded.has(side)) ? "full" : "partial";
 }
 
 interface Delivery {
@@ -1088,7 +1145,7 @@ function trailFindings(rule: Rule, ctx: RuleCtx, view: View): Finding[] {
         }),
       );
     }
-    const management = managementCoverage(t.m);
+    const management = managementCoverage(g, view.groups);
     if (management === "unobserved") {
       out.push(
         stateFinding(rule, ctx, {
@@ -1268,37 +1325,118 @@ function cwlogsFindings(
 
 type DataCoverage = "yes" | "no" | "undecidable";
 
-function dataEventCoverage(m: TrailMaterial, bucket: string, hash: KeyedHash | undefined): DataCoverage {
-  const matches = (value: string) => {
+// The object calls on one bucket an advanced selector records whole: both sides, or the one its readOnly field names. A
+// field this does not understand (eventName, eventSource, a user identity) narrows the selector, so it covers neither.
+function advancedDataSides(s: z.infer<typeof AdvancedSelector>, names: (arn: string) => boolean): readonly Side[] {
+  const fields = s.FieldSelectors ?? [];
+  if (!["eventCategory", "resources.type"].every((name) => fields.some((f) => f.Field === name))) return [];
+  let sides = SIDES;
+  for (const f of fields) {
+    if (excludes(f) || f.EndsWith?.length) return [];
+    if (f.Field === "resources.ARN") {
+      // A prefix takes in the bucket's objects. An exact value is one ARN, and an object's is never the bucket's.
+      if (f.Equals?.length || !f.StartsWith?.some(names)) return [];
+      continue;
+    }
+    if (f.StartsWith?.length) return [];
+    if (f.Field === "eventCategory" && f.Equals?.includes("Data")) continue;
+    if (f.Field === "resources.type" && f.Equals?.includes("AWS::S3::Object")) continue;
+    if (f.Field !== "readOnly") return [];
+    sides = sides.filter((side) => f.Equals?.includes(String(side === "read")));
+  }
+  return sides;
+}
+
+// Basic selector values are keyed-hashed by the kind spec: which buckets they name cannot be read here, only which side
+// of the object calls they could record.
+function basicDataSides(s: z.infer<typeof BasicSelector>): readonly Side[] {
+  if (!s.DataResources?.some((d) => d.Type === "AWS::S3::Object" && (d.Values_h ?? []).length > 0)) return [];
+  return s.ReadWriteType === "ReadOnly" ? ["read"] : s.ReadWriteType === "WriteOnly" ? ["write"] : SIDES;
+}
+
+type Directory = Pick<View, "orgAccounts" | "orgsOk">;
+
+interface Place {
+  readonly account: string;
+  readonly region: string;
+}
+
+// Whether a trail records the calls of one account in one Region: every Region or its home one, and its owner's account
+// or, for an organization trail, each account of the organization. Null when the organization's accounts were not all
+// read, this one is not among those that were, and no copy of the trail was seen in it.
+function recordsAt(g: TrailGroup, at: Place, { orgAccounts, orgsOk }: Directory): boolean | null {
+  const t = g.subject;
+  if (!t.multi && (t.m.HomeRegion ?? t.record.source.region) !== at.region) return false;
+  const owner = ownerOf(t);
+  if (owner === at.account) return true;
+  if (!t.org) return false;
+  if (g.copies.some((c) => c.record.source.account === at.account)) return true;
+  if (orgAccounts === null) return null;
+  if (orgAccounts.has(owner) && orgAccounts.has(at.account)) return true;
+  return orgsOk ? false : null;
+}
+
+// Where the bucket's calls are recorded: its own account and Region, or every one the run plans where either is not
+// known.
+function bucketPlaces(ctx: RuleCtx, bucket: EvidenceRecord | undefined): Place[] {
+  const location = RegionSchema.safeParse(bucket?.material.Location);
+  const account = bucket?.source.account;
+  if (account !== undefined && location.success) return [{ account, region: location.data }];
+  return Object.entries(ctx.coverage.regions_by_account)
+    .filter(([a]) => account === undefined || a === account)
+    .flatMap(([a, regions]) => regions.map((region) => ({ account: a, region })));
+}
+
+// Whether the logging trails that record this place together record the bucket's object reads and its object writes. One
+// side alone is not coverage: a trail of writes says nothing of what was read out.
+function coverageAt(
+  trails: readonly TrailGroup[],
+  at: Place,
+  directory: Directory,
+  names: (value: string) => boolean,
+): DataCoverage {
+  const read = new Set<Side>();
+  const possible = new Set<Side>();
+  for (const g of trails) {
+    const records = recordsAt(g, at, directory);
+    if (records === false) continue;
+    const { m } = g.subject;
+    const sure = records === true ? read : possible;
+    for (const s of m.AdvancedEventSelectors ?? []) for (const side of advancedDataSides(s, names)) sure.add(side);
+    for (const s of m.EventSelectors ?? []) for (const side of basicDataSides(s)) possible.add(side);
+  }
+  if (SIDES.every((side) => read.has(side))) return "yes";
+  return SIDES.every((side) => read.has(side) || possible.has(side)) ? "undecidable" : "no";
+}
+
+function dataEventCoverage(
+  trails: readonly TrailGroup[],
+  places: readonly Place[],
+  directory: Directory,
+  bucket: string,
+  hash: KeyedHash | undefined,
+): DataCoverage {
+  const names = (value: string): boolean => {
     if (hash !== undefined && value === `bucket:${hash}`) return true;
     // Earlier records kept literal ARNs.
     return /^arn:[a-z0-9-]+:s3:::([^/]+)\/?$/.exec(value)?.[1] === bucket;
   };
-  for (const s of m.AdvancedEventSelectors ?? []) {
-    const fields = s.FieldSelectors ?? [];
-    const eq = (field: string): string[] => fields.filter((f) => f.Field === field).flatMap((f) => f.Equals ?? []);
-    if (!eq("eventCategory").includes("Data") || !eq("resources.type").includes("AWS::S3::Object")) continue;
-    if (fields.some(excludes)) continue;
-    const arns = fields.filter((f) => f.Field === "resources.ARN");
-    if (arns.every((f) => !f.EndsWith?.length && [...(f.Equals ?? []), ...(f.StartsWith ?? [])].some(matches)))
-      return "yes";
-  }
-  // Basic selector values are keyed-hashed by the kind spec: which buckets they name cannot be read here.
-  const basic = (m.EventSelectors ?? []).some((s) =>
-    (s.DataResources ?? []).some((d) => d.Type === "AWS::S3::Object" && (d.Values_h ?? []).length > 0),
-  );
-  return basic ? "undecidable" : "no";
+  const each = new Set(places.map((at) => coverageAt(trails, at, directory, names)));
+  return each.size === 1 ? ([...each][0] as DataCoverage) : "undecidable";
 }
 
 function dataEventFindings(rule: Rule, ctx: RuleCtx, view: View): Finding[] {
   const buckets = ctx.policy.policy.assets.sensitive_buckets;
-  const logging = subjects(view).filter((t) => t.logging);
+  const trails = view.groups.filter((g) => g.subject.logging);
+  const logging = trails.map((g) => g.subject);
   if (buckets.length === 0 || logging.length === 0) return [];
   const out: Finding[] = [];
   const fields: FieldPath[] = ["material.EventSelectors", "material.AdvancedEventSelectors"];
   buckets.forEach((bucket, i) => {
-    const coverage = logging.map((t) => dataEventCoverage(t.m, bucket, ctx.policy.sensitive_buckets_h[i]));
-    if (coverage.includes("yes")) return;
+    const hash = ctx.policy.sensitive_buckets_h[i];
+    const places = bucketPlaces(ctx, hash === undefined ? undefined : view.bucketsByH.get(hash));
+    const coverage = dataEventCoverage(trails, places, view, bucket, hash);
+    if (coverage === "yes") return;
     const first = logging[0] as Trail;
     const facts: Facts = {
       bucket_digest: sha256Hex(bucket).slice(0, 32),
@@ -1313,14 +1451,21 @@ function dataEventFindings(rule: Rule, ctx: RuleCtx, view: View): Finding[] {
       resources: [],
       extra: logging.slice(1).map((t) => cite(t.record, fields)),
     };
-    if (coverage.includes("undecidable")) {
+    if (coverage === "undecidable") {
       out.push(
         stateFinding(rule, ctx, {
           check: "trail_data_events_unobserved",
           ...common,
           facts,
-          unobserved: "cloudtrail-posture",
-          note: "basic event-selector values are keyed-hashed; advanced selectors decide",
+          ...(places.length === 1
+            ? {
+                unobserved: "cloudtrail-posture",
+                note: "the buckets a basic selector names, or the accounts of an organization trail, could not be read",
+              }
+            : {
+                unobserved: "s3",
+                note: "the account or Region of the bucket was not read, and trails differ between them",
+              }),
         }),
       );
     } else {
@@ -1975,14 +2120,44 @@ function classifyKms(e: EventRecord, ctx: RuleCtx, view: View): Classified | nul
   };
 }
 
-// The event carries keyed(bucket ARN); the s3 slice keeps the same hash as the bucket's Arn_h.
+const BUCKET_EVENTS: ReadonlySet<string> = new Set([
+  "PutBucketLifecycle",
+  "PutBucketLifecycleConfiguration",
+  "DeleteBucketPolicy",
+  ...BUCKET_EXPOSURE_EVENTS,
+]);
+
+const BLOCK_WRITES: ReadonlySet<string> = new Set(["PutBucketPublicAccessBlock", "DeleteBucketPublicAccessBlock"]);
+
+// The call does not say which way it set the block. A read made since that shows all four settings on does, for the last
+// write before it: an earlier one may have opened the bucket until a later one closed it. A refused call set nothing.
+function blockLeftOn(e: EventRecord, bucket: EvidenceRecord, ctx: RuleCtx, view: View): boolean {
+  const read = Date.parse(bucket.observed_at);
+  const at = Date.parse(e.time);
+  if (e.event_name !== "PutBucketPublicAccessBlock" || e.error_code !== undefined || read <= at) return false;
+  const rewritten = ctx.events.some(
+    (l) =>
+      l.tid !== e.tid &&
+      l.error_code === undefined &&
+      BLOCK_WRITES.has(l.event_name) &&
+      Date.parse(l.time) >= at &&
+      Date.parse(l.time) < read &&
+      resolveResource(l, view.bucketsByArnH) === bucket,
+  );
+  if (rewritten) return false;
+  const pab = BucketMaterial.safeParse(bucket.material).data?.PublicAccessBlockConfiguration;
+  return (
+    pab?.BlockPublicAcls === true &&
+    pab.IgnorePublicAcls === true &&
+    pab.BlockPublicPolicy === true &&
+    pab.RestrictPublicBuckets === true
+  );
+}
+
+// The event carries keyed(bucket ARN); the s3 slice keeps the same hash as the bucket's Arn_h. It carries keyed(bucket
+// name) too, the hash a trail names its bucket by: that places a bucket no read listed.
 function classifyS3(e: EventRecord, ctx: RuleCtx, view: View): Classified | null {
-  if (
-    e.event_name !== "PutBucketLifecycle" &&
-    e.event_name !== "PutBucketLifecycleConfiguration" &&
-    e.event_name !== "DeleteBucketPolicy"
-  )
-    return null;
+  if (!BUCKET_EVENTS.has(e.event_name)) return null;
   const facts: Facts = {};
   const rules = requestNumber(e, "lifecycle.rules");
   if (rules !== undefined) facts.lifecycle_rules = rules;
@@ -1990,8 +2165,15 @@ function classifyS3(e: EventRecord, ctx: RuleCtx, view: View): Classified | null
   if (days !== undefined) facts.expiration_days = days;
   const bucket = resolveResource(e, view.bucketsByArnH);
   if (bucket !== undefined) {
-    if (!view.trailBucketHashes.has(bucket.resource.stable_id_h)) return null;
+    if (!view.trailBucketHashes.has(bucket.resource.stable_id_h) || blockLeftOn(e, bucket, ctx, view)) return null;
     return { check: "ev_bucket", floor: "high", target: "trail_bucket", record: bucket, facts };
+  }
+  const name = KeyedHashSchema.safeParse(e.request.bucketName_h);
+  if (name.success) {
+    if (view.trailBucketHashes.has(name.data))
+      return { check: "ev_bucket", floor: "high", target: "trail_bucket", facts };
+    const trails = ctx.coverage.receiptsFor("cloudtrail-posture");
+    if (trails.length > 0 && trails.every((r) => r.status === "OK")) return null;
   }
   const s3 = ctx.coverage.receiptsFor("s3");
   if (s3.length > 0 && s3.every((r) => r.status === "OK")) return null;
@@ -2026,9 +2208,13 @@ const GD_EVENT_CHECK: Readonly<Record<string, CheckId>> = {
   UpdateFilter: "ev_filter",
   CreateIPSet: "ev_ipset",
   UpdateIPSet: "ev_ipset",
+  CreateTrustedEntitySet: "ev_ipset",
+  UpdateTrustedEntitySet: "ev_ipset",
   DeleteThreatIntelSet: "ev_threatintel",
   DeletePublishingDestination: "ev_destination",
   DisassociateFromAdministratorAccount: "ev_disassociate",
+  // The same call under its older name, which GuardDuty still accepts.
+  DisassociateFromMasterAccount: "ev_disassociate",
   ArchiveFindings: "ev_archive",
 };
 
@@ -2053,7 +2239,7 @@ function classifyGuardDuty(e: EventRecord, view: View): Classified | null {
   if (activate !== undefined) facts.activate = activate;
   const findingIds = requestNumber(e, "findingIds.count");
   if (findingIds !== undefined) facts.finding_ids = findingIds;
-  const direction = check === "ev_detector" ? requestDirection(e) : undefined;
+  const direction = DIRECTED_TITLES[check] === undefined ? undefined : requestDirection(e);
   return {
     check,
     floor,
@@ -2083,7 +2269,8 @@ function classify(e: EventRecord, ctx: RuleCtx, view: View): Classified | null {
 
 const REFUSED_TRAIL_STOP = "CloudTrail refused an attempt to stop logging or delete a trail";
 
-const TAMPER_EVENTS: ReadonlySet<string> = new Set(EVENT_FAMILIES.tamper);
+const WATCHED_EVENTS = [...EVENT_FAMILIES.tamper, ...BUCKET_EXPOSURE_EVENTS];
+const TAMPER_EVENTS: ReadonlySet<string> = new Set(WATCHED_EVENTS);
 
 interface EventGroup {
   first: Classified;
@@ -2172,7 +2359,7 @@ function tamperFindings(rule: Rule, ctx: RuleCtx, view: View): Finding[] {
       }),
       mode: "log",
       title: succeeded
-        ? directedTitle(c.check, c.direction)
+        ? directedTitle(c.check, c.direction, first.event_name)
         : c.check === "ev_trail_stop"
           ? REFUSED_TRAIL_STOP
           : requestTitles[RULE_ID],
@@ -2194,12 +2381,14 @@ function tamperFindings(rule: Rule, ctx: RuleCtx, view: View): Finding[] {
   return out;
 }
 
-// Hourly checks resolve calls against the last full read within its age limit.
+// Hourly checks resolve calls against the last full read within its age limit, and against the trails this check read: one
+// made or repointed since then names a bucket the full read did not know as a trail's.
 function tamperView(ctx: RuleCtx, own: View): View {
   const held = ctx.held;
   if (held === undefined || held.status !== "read") return own;
   if (held.age_hours === null || held.age_hours > HELD_MAX_AGE_HOURS) return own;
-  return buildView({ ...ctx, snapshot: held.snapshot, coverage: held.coverage });
+  const last = buildView({ ...ctx, snapshot: held.snapshot, coverage: held.coverage });
+  return { ...last, trailBucketHashes: new Set([...last.trailBucketHashes, ...own.trailBucketHashes]) };
 }
 
 // ---- rule ----
@@ -2224,6 +2413,7 @@ const NEEDS: RuleNeed[] = [
   "ev:tamper",
 ];
 const STATE_NEEDS: RuleNeed[] = NEEDS.filter((n) => !n.startsWith("ev:"));
+const BUCKET_EXPOSURE_NEEDS = BUCKET_EXPOSURE_EVENTS.map((name): RuleNeed => `ev:exposure/${name}`);
 const STATE_KINDS: EvidenceKind[] = ["cloudtrail.trail", "s3.bucket", "kms.key", "eks.cluster", "guardduty.detector"];
 
 // Per-check needs: each check names the kinds it reads, so a kind unread in one account holds only the checks that read
@@ -2254,7 +2444,7 @@ export const CHECK_DECLS: readonly CheckDecl[] = (Object.keys(CHECKS) as CheckId
       id,
       mode: "log",
       needs: ["ev:tamper"],
-      optional: STATE_NEEDS,
+      optional: id.startsWith("ev_bucket") ? [...STATE_NEEDS, ...BUCKET_EXPOSURE_NEEDS] : STATE_NEEDS,
       snapshot_needs: { kinds: STATE_KINDS, max_age_hours: HELD_MAX_AGE_HOURS, optional: true },
     };
   }
@@ -2273,6 +2463,8 @@ export const V002: Rule = {
       requestTitles[RULE_ID],
       CWLOGS_ABSENT_TITLE,
       CONFIG_ABSENT_TITLE,
+      ENTITY_SET_TITLE,
+      BUCKET_ACCESS_TITLE,
       ...Object.values(BUCKET_UNOBSERVED_TITLES),
       ...Object.values(ELSEWHERE_TITLES),
       ...Object.values(DIRECTED_TITLES).flatMap((t) => [...(t.on === undefined ? [] : [t.on]), t.open]),
@@ -2286,7 +2478,7 @@ export const V002: Rule = {
   needs: NEEDS,
   checkFact: "check",
   checks: CHECK_DECLS,
-  eventWatch: [...EVENT_FAMILIES.tamper],
+  eventWatch: WATCHED_EVENTS,
   // I1 re-checks the two absence claims against every need and these controls; the rule only makes a claim
   // absence_based when that check would pass (absenceBlocker), else the claim leaves in its UNOBSERVED form.
   controls: ["C6", "C9"],

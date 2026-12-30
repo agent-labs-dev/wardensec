@@ -2,7 +2,7 @@ import { type ClientRequest, Agent as HttpAgent, request as httpRequest, type In
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, type Socket, connect as tcpConnect } from "node:net";
 import { PassThrough, Readable } from "node:stream";
-import { connect as tlsConnect } from "node:tls";
+import { type TLSSocket, connect as tlsConnect } from "node:tls";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { HttpsProxyAgent, type HttpsProxyAgentOptions } from "https-proxy-agent";
 import { EGRESS_REFUSAL_HEADER, type EgressRefusal, egressRefusalOf } from "../egress/refusals.js";
@@ -10,7 +10,16 @@ import { EGRESS_REFUSAL_HEADER, type EgressRefusal, egressRefusalOf } from "../e
 // Every HTTP request the scanner makes goes through this module: SDK clients receive the routing handler, the sink and
 // k8s callers use `request`.
 
-import { defaultPort, getEnv, type ProxyEnv, proxyForUrl, shouldProxy } from "../awslite/proxy.js";
+import {
+  checkProxyScheme,
+  defaultPort,
+  getEnv,
+  type ProxyEnv,
+  parseProxyUrl,
+  proxyAuthorization,
+  proxyForUrl,
+  shouldProxy,
+} from "../awslite/proxy.js";
 
 export { defaultPort, noProxyList, type ProxyEnv, proxyForUrl, shouldProxy } from "../awslite/proxy.js";
 
@@ -18,7 +27,8 @@ export interface AgentOptions {
   keepAlive?: boolean;
   maxSockets?: number;
   maxProxySockets?: number;
-  // Bound on the proxy CONNECT round trip (TCP connect + the proxy's reply); the handler's connection timeout.
+  // Bound on opening a tunnel (TCP connect, the proxy's reply and the target's TLS handshake); the handler's connection
+  // timeout.
   connectTimeoutMs?: number;
 }
 
@@ -107,14 +117,16 @@ export class TunnelAgent extends HttpsProxyAgent<string> {
     private readonly connectTimeoutMs: number,
     opts?: HttpsProxyAgentOptions<string>,
   ) {
-    super(proxy, opts);
+    super(parseProxyUrl(proxy), opts);
   }
 
-  override connect(req: ClientRequest, opts: ConnectOpts): Promise<Socket> {
+  override async connect(req: ClientRequest, opts: ConnectOpts): Promise<Socket> {
+    // Refused here and not at construction: a proxy no request uses stops nothing.
+    checkProxyScheme(this.proxy);
     const host = opts.host ?? "";
     const target = `${isIP(host) === 6 ? `[${host}]` : host}:${opts.port}`;
     const signal = TUNNEL_SIGNALS.get((opts as { headers?: object }).headers ?? {});
-    return new Promise<Socket>((resolve, reject) => {
+    return await new Promise<Socket>((resolve, reject) => {
       const socket =
         this.proxy.protocol === "https:"
           ? tlsConnect({
@@ -127,10 +139,14 @@ export class TunnelAgent extends HttpsProxyAgent<string> {
       let settled = false;
       const tunnelFailed = (what: string, cause?: Error): ProxyTunnelError =>
         new ProxyTunnelError("TunnelFailed", `CONNECT ${target}: ${what}`, undefined, cause && { cause });
+      let handshake: TLSSocket | undefined;
       const finish = (): void => {
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener?.("abort", onAbort);
+        release();
+      };
+      const release = (): void => {
         socket.removeListener("error", onError);
         socket.removeListener("end", onEnd);
         socket.removeListener("readable", read);
@@ -138,11 +154,15 @@ export class TunnelAgent extends HttpsProxyAgent<string> {
       const fail = (e: Error): void => {
         if (settled) return;
         finish();
+        handshake?.destroy();
         socket.destroy();
         reject(e);
       };
       const timer = setTimeout(
-        () => fail(tunnelFailed(`no reply within ${this.connectTimeoutMs} ms`)),
+        () =>
+          fail(
+            tunnelFailed(`no ${handshake === undefined ? "reply" : "TLS session"} within ${this.connectTimeoutMs} ms`),
+          ),
         this.connectTimeoutMs,
       );
       const onAbort = (): void => fail(abortError());
@@ -182,12 +202,13 @@ export class TunnelAgent extends HttpsProxyAgent<string> {
           );
           return;
         }
-        finish();
+        release();
         const rest = buffered.subarray(end + 4);
         if (rest.length > 0) socket.unshift(rest);
         // Data may only flow once the HTTP client has attached its listeners to the socket it is handed.
         req.once("socket", (s) => setImmediate(() => s.resume()));
         if (!opts.secureEndpoint) {
+          finish();
           resolve(socket);
           return;
         }
@@ -201,7 +222,15 @@ export class TunnelAgent extends HttpsProxyAgent<string> {
           path?: string;
           servername?: string;
         };
-        resolve(tlsConnect({ ...tls, socket, servername: tls.servername ?? servernameFor(host) }));
+        const secure = tlsConnect({ ...tls, socket, servername: tls.servername ?? servernameFor(host) });
+        handshake = secure;
+        secure.once("error", fail);
+        secure.once("secureConnect", () => {
+          if (settled) return;
+          finish();
+          secure.removeListener("error", fail);
+          resolve(secure);
+        });
       };
       if (signal?.aborted) {
         fail(abortError());
@@ -217,10 +246,8 @@ export class TunnelAgent extends HttpsProxyAgent<string> {
 
   private connectPayload(target: string): string {
     const headers = typeof this.proxyHeaders === "function" ? this.proxyHeaders() : { ...this.proxyHeaders };
-    if (this.proxy.username !== "" || this.proxy.password !== "") {
-      const auth = `${decodeURIComponent(this.proxy.username)}:${decodeURIComponent(this.proxy.password)}`;
-      headers["Proxy-Authorization"] = `Basic ${Buffer.from(auth).toString("base64")}`;
-    }
+    const authorization = proxyAuthorization(this.proxy);
+    if (authorization !== null) headers["Proxy-Authorization"] = authorization;
     headers.Host = target;
     headers["Proxy-Connection"] ??= this.keepAlive ? "Keep-Alive" : "close";
     let payload = `CONNECT ${target} HTTP/1.1\r\n`;
@@ -260,9 +287,21 @@ function raceAbort<T>(p: Promise<T>, signal: AbortLike | undefined): Promise<T> 
   });
 }
 
+/** A body cut off past `maxBytes`. The object's ETag, when the headers named one, outlives the body. */
+export class ResponseTooLarge extends Error {
+  override readonly name = "ResponseTooLarge";
+  constructor(
+    readonly maxBytes: number,
+    readonly etag: string | undefined,
+  ) {
+    super(`response body exceeds ${maxBytes} bytes`);
+  }
+}
+
 interface BodyBounds {
   timeoutMs: number;
   maxBytes: number;
+  etag: string | undefined;
   signal?: AbortLike;
 }
 
@@ -284,6 +323,8 @@ function collectBounded(body: Readable, bounds: BodyBounds): Promise<Buffer> {
     const fail = (e: Error): void => {
       if (settled) return;
       done();
+      // The caller has this error. The stream repeats it, and a repeat nobody hears would end the process.
+      body.on("error", () => undefined);
       body.destroy(e);
       reject(e);
     };
@@ -295,7 +336,7 @@ function collectBounded(body: Readable, bounds: BodyBounds): Promise<Buffer> {
     const onData = (chunk: Buffer): void => {
       size += chunk.length;
       if (size > bounds.maxBytes) {
-        fail(Object.assign(new Error(`response body exceeds ${bounds.maxBytes} bytes`), { name: "ResponseTooLarge" }));
+        fail(new ResponseTooLarge(bounds.maxBytes, bounds.etag));
         return;
       }
       chunks.push(chunk);
@@ -342,6 +383,13 @@ export interface ResponseBounds {
   maxResponseBytes?: number;
 }
 
+/** One request's options. The SDK hands a command's send options to the handler as they are. */
+export type HandleOptions = HandleArgs[1] & {
+  // The most a successful answer may hold, within the handler's own bound. An error keeps that bound, so a small limit
+  // never hides what the service said.
+  maxResponseBytes?: number;
+};
+
 // One SDK request handler for every client; picks the direct or the proxied Node handler per request host.
 export class RoutingHttpHandler {
   readonly metadata = { handlerProtocol: "http/1.1" };
@@ -357,7 +405,7 @@ export class RoutingHttpHandler {
 
   async handle(
     request: HandleArgs[0],
-    options?: HandleArgs[1],
+    options?: HandleOptions,
   ): Promise<Awaited<ReturnType<NodeHttpHandler["handle"]>>> {
     const port = request.port ?? defaultPort(request.protocol);
     const viaProxy = this.proxied !== null && shouldProxy(request.hostname, port, this.env);
@@ -366,11 +414,15 @@ export class RoutingHttpHandler {
     if (viaProxy && signal !== undefined) TUNNEL_SIGNALS.set(request.headers, signal);
     const inner = viaProxy && this.proxied !== null ? this.proxied : this.direct;
     const result = await raceAbort(inner.handle(request, options), signal);
+    const { statusCode, headers } = result.response;
     const body: unknown = result.response.body;
     if (body instanceof Readable) {
+      const most = this.bounds.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+      const succeeded = statusCode >= 200 && statusCode < 300;
       const collected = await collectBounded(body, {
         timeoutMs: options?.requestTimeout ?? this.bounds.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
-        maxBytes: this.bounds.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+        maxBytes: succeeded ? Math.min(options?.maxResponseBytes ?? most, most) : most,
+        etag: headers?.etag,
         signal,
       });
       // Bounded, then handed back as a stream: the SDK's deserializers require a Readable and S3's throws on a Buffer
@@ -467,6 +519,8 @@ export interface RequestOptions {
   timeoutMs?: number;
   // Bodies above this are rejected without being buffered further (sink and k8s payloads are bounded by design).
   maxBytes?: number;
+  // Told of the body's bytes as they arrive, those of an answer that is refused or breaks off included.
+  onData?: (bytes: number) => void;
   signal?: AbortSignal;
   agents?: HttpAgents;
   servername?: string;
@@ -564,6 +618,7 @@ export function request(
       let size = 0;
       res.on("data", (chunk: Buffer) => {
         size += chunk.length;
+        options.onData?.(chunk.length);
         if (size > maxBytes) {
           clearTimeout(timer);
           res.destroy();

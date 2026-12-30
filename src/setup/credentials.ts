@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { CredentialSnapshot, SdkLoader } from "../install/aws-call.js";
+import { GLOBAL_REGION } from "../model/primitives.js";
+import { shortCommand } from "../release/command.js";
+import { ALWAYS_ENABLED_REGIONS, homeRegionStanding } from "./account-regions.js";
+import { setupAws } from "./aws.js";
 import { TRUST_ROOT_ENV } from "./launcher-trust.js";
 import { ssoLoginCommand } from "./session.js";
 
@@ -114,6 +118,8 @@ export function installerSession(source: SetupSession, expiresAt: Date, snapshot
 
 export type CredentialFailureReason =
   | "no-region"
+  | "region-unlisted"
+  | "region-not-enabled"
   | "no-session"
   | "sso-expired"
   | "needs-terminal"
@@ -212,6 +218,44 @@ async function resolveOnce(loader: SdkLoader, env: ResolveDeps["env"]) {
   };
 }
 
+/**
+ * Why the account cannot use the chosen Region, or null. Said before any call is sent to that Region, where a name
+ * that does not exist and a Region that is not enabled both fail like a bad session. An unread answer refuses nothing.
+ */
+async function homeRegionFailure(
+  region: string,
+  credentials: CredentialSnapshot,
+  loader: SdkLoader | undefined,
+): Promise<CredentialFailure | null> {
+  if (ALWAYS_ENABLED_REGIONS.includes(region)) return null;
+  const aws = setupAws({ region: GLOBAL_REGION, credentials, ...(loader === undefined ? {} : { loader }) });
+  switch (await homeRegionStanding(aws, region)) {
+    case "unlisted":
+      return {
+        reason: "region-unlisted",
+        message: [
+          `AWS lists no Region named ${region}. Check the spelling, then repeat the command with the right --region or`,
+          "AWS_REGION. If the name is in your saved answers, correct it there first. Replace <region> with your own Region,",
+          "for example eu-west-1:",
+          `  ${shortCommand("setup", "answers", ["--set", "region=<region>"])}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      };
+    case "not-enabled":
+      return {
+        reason: "region-not-enabled",
+        message: [
+          `${region} is an AWS Region, but this account has not enabled it. Enable it, wait until AWS shows it as`,
+          "enabled, then repeat the command:",
+          `  aws account enable-region --region-name ${region}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      };
+    default:
+      return null;
+  }
+}
+
 export async function resolveSetupCredentials(deps: ResolveDeps): Promise<CredentialOutcome> {
   const region = regionFrom(deps.env, deps.region);
   const profile = deps.env.AWS_PROFILE || deps.env.AWS_DEFAULT_PROFILE || null;
@@ -259,6 +303,8 @@ export async function resolveSetupCredentials(deps: ResolveDeps): Promise<Creden
       region,
       ...(own.auth === "unknown" ? {} : { auth: own.auth }),
     };
+    const failure = await homeRegionFailure(region, own.snapshot, deps.loader);
+    if (failure !== null) return { ok: false, failure };
     snapshots.set(session, own.snapshot);
     return { ok: true, session };
   } catch (e) {

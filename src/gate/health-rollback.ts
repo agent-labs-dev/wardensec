@@ -48,6 +48,12 @@ export function adoptionPager(
   };
 }
 
+/** A release's standing now. `unread` says a read failed, which proves nothing about the release and is tried again. */
+export type Deliverable =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly unread: true }
+  | { readonly ok: false; readonly unread: false; readonly why: string };
+
 export interface AdoptionStepDeps extends AdoptDeps {
   /** A release's floor facts, verified by the gate itself (consent.ts `releaseFacts`); null when it cannot load it. */
   readonly facts: (release_sha256: Hex64) => FloorFacts | null;
@@ -68,6 +74,8 @@ export interface AdoptionStepDeps extends AdoptDeps {
   }>;
   /** The gate counts and vouches for this adopted release (rollback.ts `bindingAdoption`). */
   readonly vouched: (release_sha256: Hex64) => boolean;
+  /** Whether the newest index still allows this release: only such a one is ever put back. */
+  readonly deliverable: (release_sha256: Hex64) => Deliverable;
   /** The verified index's `minimum`. */
   readonly indexMinimum: () => number;
   /** Health of this release as the gate reads it now. Null keeps the union in place. */
@@ -514,6 +522,30 @@ async function stepBinding(
     return { adoption: j, plans, record: measured(mismatch("release format", "present", "absent")) };
   if (prev === null || prevFacts === null || failing === null || j.previous_proven !== true) {
     return hold("GATE_ADOPT_UNHEALTHY", "no previous adopted release the install service can load", gateDecision);
+  }
+  const standing = deps.deliverable(prev);
+  if (!standing.ok && standing.unread) {
+    // Say so once, then try again on each bell: a failed read must not settle that the release cannot come back.
+    const told =
+      j.missing_read === "release history" ||
+      (await deps
+        .tellOwner(
+          "GATE_ADOPT_UNHEALTHY",
+          `${version(failing, j.release_sha256)} failed workload health and is not rolled back yet: ${version(prevFacts, prev)}, which ran before, or the release index could not be read. The install service tries again on its next check`,
+        )
+        .catch(() => false));
+    return {
+      adoption: told ? { ...j, missing_read: "release history" } : j,
+      plans,
+      record: measured(unread("release history")),
+    };
+  }
+  if (!standing.ok) {
+    return hold(
+      "GATE_ADOPT_UNHEALTHY",
+      `${version(prevFacts, prev)}, which ran before, cannot be put back (${standing.why}); approve a newer release`,
+      gateDecision,
+    );
   }
   const judged = judgeRollback({
     target: prevFacts,

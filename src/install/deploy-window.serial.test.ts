@@ -4,6 +4,7 @@ import { z } from "zod";
 import { gateWindowMaintenance } from "../gate/window-maintenance.js";
 import { reserveSerialBaseUpdate } from "../setup/bootstrap/serial-base-update.js";
 import { recoverInstallerWindow } from "../setup/recover-window.js";
+import { CREDS } from "../testing/__fixtures__/awslite-fake.js";
 import { WindowWorld } from "./__fixtures__/deploy-window.js";
 import { realSdkLoader, stubRequestHandler } from "./__fixtures__/real-sdk.js";
 import { AwsCallError, runtimeAwsCaller } from "./aws-call.js";
@@ -32,6 +33,8 @@ import {
 import { serialDigest, verifiedSerialWindowAuthority } from "./serial-window-authority.js";
 import {
   dispatchCloudFormation,
+  freshRoleAdmission,
+  heldDispatchCheck,
   iamReservation,
   serialStackRequest,
   serialStackRequestBytes,
@@ -53,6 +56,8 @@ const B = { region: REGION, stack: "wardensec-address", token: "operation-two" }
 const BUCKET = "wardensec-release-111122223333-abcd2345";
 const request = (ref: OperationRef) =>
   serialStackRequestBytes(ref.region, "ExecuteChangeSet", { StackName: ref.stack, ClientRequestToken: ref.token });
+
+const amzDate = (at: number) => new Date(at).toISOString().replace(/[:-]|\.\d{3}/g, "");
 
 async function fixture() {
   const world = new WindowWorld();
@@ -96,7 +101,7 @@ async function fixture() {
     await check?.();
     beforeTransport?.(action, target);
     const at = world.nowMs + signOffset;
-    await check?.signed?.(new Date(at).toISOString().replace(/[:-]|\.\d{3}/g, ""));
+    await check?.signed?.(amzDate(at));
     const pending = (await journal.read())?.state.pending;
     signed.push({ action, id: pending?.id ?? null, at: Math.floor(at / 1000) * 1000 });
     afterSign?.(action, target);
@@ -121,12 +126,14 @@ async function fixture() {
       evidence?: () => Promise<void>;
       sealClose?: SerialWindowAuthority["sealClose"];
       settlesInProcess?: boolean;
+      recoverExpired?: SerialWindowAuthority["recoverExpired"];
     } = {},
   ) => {
     const authority = {
       head: from,
       execution,
       ...(extra.sealClose ? { sealClose: extra.sealClose, settlesInProcess: extra.settlesInProcess } : {}),
+      ...(extra.recoverExpired ? { recoverExpired: extra.recoverExpired } : {}),
       verify: async (binding) => {
         if (binding.run !== head.state.run || binding.role !== head.state.role || binding.owner !== execution)
           throw new Error("verified binding changed");
@@ -637,7 +644,221 @@ describe("serial deployment journal", () => {
     );
     expect(out.state).toBe("retained");
     expect(send).not.toHaveBeenCalled();
+    // The request never left this process, so its claim does not read as one that may be in flight.
+    expect((await f.journal.read())?.state.claims[0]?.state).toBe("granted");
+  });
+
+  it.each([
+    "the caller's own check",
+    "the held budget",
+    "the role admission",
+    "a sleep past the lease",
+    "a ten minute sleep within the lease",
+    "a request without a signature date",
+    "the transport",
+    "the transport, after a short sleep",
+  ] as const)(
+    "leaves a claim that may be in flight only when the request reached the wire, stopped by %s",
+    async (stop) => {
+      const f = await fixture();
+      const h = await held(f.makePort());
+      const wire = vi.fn();
+      const refuse = () => {
+        throw new Error("stopped here");
+      };
+      type Send = (args: unknown) => Promise<unknown>;
+      // The SDK's own order: every middleware the caller added, then the transport.
+      class ExecuteChangeSetCommand {
+        readonly added: ((next: Send) => Send)[] = [];
+        readonly middlewareStack = { add: (step: (next: Send) => Send) => void this.added.push(step) };
+      }
+      class CloudFormationClient {
+        send({ added }: ExecuteChangeSetCommand) {
+          const transport: Send = () => {
+            wire();
+            return Promise.reject(new Error("the answer was lost"));
+          };
+          return added.reduceRight(
+            (next, step) => step(next),
+            transport,
+          )({
+            request: {
+              headers: stop === "a request without a signature date" ? {} : { "x-amz-date": amzDate(f.world.nowMs) },
+            },
+          });
+        }
+      }
+      const aws = runtimeAwsCaller({
+        region: REGION,
+        loader: () => Promise.resolve({ CloudFormationClient, ExecuteChangeSetCommand }),
+        credentials: CREDS,
+        allow: [["cloudformation", "ExecuteChangeSet"]],
+      });
+      // The time of day moves on. The journal's own clock stood still, as it does while a laptop's lid is closed.
+      const asleep = async (minutes: number) => {
+        f.world.nowMs += minutes * 60_000;
+        await Promise.resolve();
+      };
+      const send = () =>
+        aws.call(
+          "cloudformation",
+          "ExecuteChangeSet",
+          { StackName: A.stack, ClientRequestToken: A.token },
+          z.unknown(),
+          stop === "the caller's own check" ? { beforeSend: refuse } : {},
+        );
+      const stopped = {
+        "the caller's own check": send,
+        "the held budget": () => heldDispatchCheck.run(refuse, send),
+        "the role admission": () => freshRoleAdmission.run(() => Promise.reject(new Error("stopped here")), send),
+        "a sleep past the lease": () => freshRoleAdmission.run(() => asleep(21), send),
+        "a ten minute sleep within the lease": () => freshRoleAdmission.run(() => asleep(10), send),
+        "a request without a signature date": send,
+        "the transport": send,
+        "the transport, after a short sleep": () => freshRoleAdmission.run(() => asleep(4), send),
+      }[stop];
+      const out = await h.operate(
+        A,
+        async () => void (await stopped()),
+        () => Promise.resolve({ value: 1, settled: true }),
+        f.raw.sleep,
+        undefined,
+        request(A),
+      );
+      const sent = stop.startsWith("the transport");
+      expect(out.state, JSON.stringify(out)).toBe("retained");
+      if (stop === "a sleep past the lease")
+        expect(out).toMatchObject({
+          error: { message: expect.stringContaining("its lease ended before the CloudFormation request was sent") },
+          started: false,
+        });
+      if (stop === "a ten minute sleep within the lease" || stop === "a request without a signature date")
+        expect(out).toMatchObject({
+          error: { message: expect.stringContaining("was not signed and sent in time") },
+          started: false,
+        });
+      expect(wire, JSON.stringify(out)).toHaveBeenCalledTimes(sent ? 1 : 0);
+      expect((await f.journal.read())?.state.claims[0]?.state).toBe(sent ? "submitting" : "granted");
+    },
+  );
+
+  it("never takes back a claim that was already submitted when the next attempt is refused", async () => {
+    const f = await fixture();
+    const h = await held(f.makePort());
+    const send = vi.fn(() => Promise.reject(new Error("the answer was lost")));
+    const attempt = () => serialStackRequest.run(request(A), () => dispatchCloudFormation(send, () => false));
+    const start = async () => {
+      await attempt().catch(() => undefined);
+      expect((await f.journal.read())?.state.claims[0]?.state).toBe("submitting");
+      // The fuse stops reading back, so the second attempt ends before anything leaves.
+      f.world.fuseDocument(fuseDocumentText(FUSE_TEMPLATE_DEADLINE_S));
+      await attempt();
+    };
+    const out = await h.operate(
+      A,
+      start,
+      () => Promise.resolve({ value: 1, settled: true }),
+      f.raw.sleep,
+      undefined,
+      request(A),
+    );
+    expect(out.state).toBe("retained");
+    expect(send).toHaveBeenCalledOnce();
     expect((await f.journal.read())?.state.claims[0]?.state).toBe("submitting");
+  });
+
+  it("judges the sweep's leases by a server time read after its slow role checks", async () => {
+    const f = await fixture();
+    await held(f.makePort());
+    // Six seconds of checks, past the five a server time may be old.
+    const slow = async () => {
+      f.world.nowMs += 6_000;
+      await Promise.resolve();
+    };
+    const page = vi.fn(() => Promise.resolve());
+    const ring = gateWindowMaintenance(f.raw, f.legacy, () => 60_000, undefined, page, f.journal, slow);
+    await expect(ring.sweepRing()).resolves.not.toThrow();
+    expect(page).not.toHaveBeenCalled();
+    expect(f.world.attached.has(f.grant)).toBe(true);
+  });
+
+  it("recovers an abandoned window when its own authority reads take six seconds", async () => {
+    const f = await fixture();
+    await held(f.makePort());
+    f.world.nowMs += 26 * 60_000;
+    const released = await recoverSerialWindow(f.raw, f.journal, {
+      execution: randomUUID(),
+      verify: async () => {
+        f.world.nowMs += 6_000;
+        await Promise.resolve();
+      },
+      terminal: () => Promise.resolve(),
+      receipt: () => Promise.resolve("b".repeat(64)),
+    });
+    expect(released.state).toMatchObject({ phase: "released", lease: null });
+    expect([...f.world.attached]).toEqual([f.fuse]);
+  });
+
+  it("recovers an expired window on its own when listing the role's tags takes six seconds", async () => {
+    const f = await fixture();
+    await held(f.makePort());
+    f.world.nowMs += 26 * 60_000;
+    const execution = randomUUID();
+    let lists = 0;
+    const slow: WindowPort = {
+      ...f.raw,
+      roleTags: () => {
+        if (++lists === 1) f.world.nowMs += 6_000;
+        return f.raw.roleTags();
+      },
+    };
+    const recoverExpired = vi.fn(() =>
+      recoverSerialWindow(f.raw, f.journal, {
+        execution: randomUUID(),
+        verify: () => Promise.resolve(),
+        terminal: () => Promise.resolve(),
+        receipt: () => Promise.resolve("b".repeat(64)),
+      }),
+    );
+    const left = await f.journal.read();
+    if (!left) throw new Error("missing journal");
+    const port = f.makePort(left, slow, execution, undefined, { recoverExpired });
+    await port.serialWindow?.now();
+    expect(recoverExpired).toHaveBeenCalledOnce();
+    expect((await f.journal.read())?.state).toMatchObject({ phase: "released", lease: null, owner: execution });
+    expect([...f.world.attached]).toEqual([f.fuse]);
+  });
+
+  it("holds an accepted request unknown when the window cannot record it, and never sends it again", async () => {
+    const f = await fixture();
+    const h = await held(
+      f.makePort(undefined, undefined, undefined, undefined, {
+        sealClose: () => Promise.resolve(),
+        settlesInProcess: true,
+      }),
+    );
+    // The lease ends while CloudFormation is answering.
+    const send = vi.fn(() => {
+      f.world.nowMs = h.lease.expires * 1000;
+      return Promise.resolve();
+    });
+    const wait = vi.fn(() => Promise.resolve({ value: 1, settled: true }));
+    const out = await h.operate(
+      A,
+      () => serialStackRequest.run(request(A), () => dispatchCloudFormation(send, () => true)),
+      wait,
+      f.raw.sleep,
+      undefined,
+      request(A),
+    );
+    expect(out).toMatchObject({ state: "retained", started: true, ambiguous: true });
+    expect("error" in out && out.error).toMatchObject({
+      code: "CFN_OUTCOME_UNKNOWN",
+      target: A.stack,
+      cause: { message: expect.stringContaining("no longer has live authority") as string },
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(wait).not.toHaveBeenCalled();
   });
 
   it("dispatches the same approved request after reopen and rejects a changed request", async () => {

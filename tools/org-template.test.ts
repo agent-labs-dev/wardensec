@@ -27,6 +27,7 @@ import {
   WINDOW_SIDS,
 } from "./policy-docs.js";
 import { renderJson } from "./render-placeholders.js";
+import { renderStack } from "./stack-render.js";
 
 // The organisation step's policies (offered only when an organisation exists, a single account is first-class without
 // it). Each case renders a document the way the org template does and asks the organisation evaluator what
@@ -947,18 +948,16 @@ describe("the organization template (D-O2)", () => {
       ManagedExecution: { Active: true },
       Capabilities: ["CAPABILITY_NAMED_IAM"],
       // the IAM region first, where a member's forward role is made, then the hub's region.
+      // One account that fails must not stop the rest; its instance is listed by the FailedMemberStacks output.
       OperationPreferences: {
-        FailureToleranceCount: 0,
+        FailureTolerancePercentage: 100,
         MaxConcurrentPercentage: 25,
         RegionConcurrencyType: "SEQUENTIAL",
-        RegionOrder: {
-          "Fn::If": ["OneRegion", [{ Ref: "GlobalRegion" }], [{ Ref: "GlobalRegion" }, { Ref: "HubRegion" }]],
-        },
       },
     });
     // This test's subject changed: the accounts are the gate's derived targets (every account scope.accounts has ever
     // included; src/gate/derived/accounts.test.ts renders each case), the hub never among them.
-    expect(set.StackInstancesGroup).toEqual({
+    expect(set.StackInstancesGroup).toMatchObject({
       "Fn::If": [
         "MemberNone",
         { Ref: "AWS::NoValue" },
@@ -991,24 +990,115 @@ describe("the organization template (D-O2)", () => {
               },
               AccountFilterType: { "Fn::If": ["MemberOnly", "INTERSECTION", "DIFFERENCE"] },
             },
-            Regions: {
-              "Fn::If": ["OneRegion", [{ Ref: "GlobalRegion" }], [{ Ref: "GlobalRegion" }, { Ref: "HubRegion" }]],
-            },
           },
         ],
       ],
     });
     const group = ((set.StackInstancesGroup as { "Fn::If": CfnValue[] })["Fn::If"][2] as CfnObject[])[0];
-    // The IAM region and the hub's region; one region when they are the same.
-    const regions = (one: boolean) =>
-      normalise(group?.Regions as CfnValue, {
+    // The IAM region, the hub's region (one region when they are the same), then every other watched region, in the
+    // order the operation runs them.
+    const order = (set.OperationPreferences as CfnObject).RegionOrder as CfnValue;
+    expect(order).toEqual(group?.Regions);
+    const regions = (one: boolean, others: string[]) =>
+      normalise(order, {
         ...ORG_TEMPLATE_MAP,
-        conditions: { OneRegion: one },
+        refs: { ...ORG_TEMPLATE_MAP.refs, MemberRegions: others },
+        conditions: { OneRegion: one, MemberRegionsNone: others[0] === "none" },
       });
-    expect(regions(false)).toEqual(["<GLOBAL_REGION>", "<REGION>"]);
-    expect(regions(true)).toEqual(["<GLOBAL_REGION>"]);
+    expect(regions(false, ["none"])).toEqual(["<GLOBAL_REGION>", "<REGION>"]);
+    expect(regions(true, ["none"])).toEqual(["<GLOBAL_REGION>"]);
+    expect(regions(false, ["ap-southeast-2", "eu-west-1"])).toEqual([
+      "<GLOBAL_REGION>",
+      "<REGION>",
+      "ap-southeast-2",
+      "eu-west-1",
+    ]);
+    expect(regions(true, ["eu-west-1"])).toEqual(["<GLOBAL_REGION>", "eu-west-1"]);
     const params = (template.Parameters ?? {}) as Record<string, { AllowedValues?: string[]; Default?: string }>;
     expect(params.CallAs?.AllowedValues).toEqual(["SELF", "DELEGATED_ADMIN"]);
+  });
+
+  it("makes the administrator name the member regions, and keeps the stack's own resource policy by default", () => {
+    const params = (template.Parameters ?? {}) as Record<
+      string,
+      { AllowedPattern?: string; AllowedValues?: string[]; Default?: string }
+    >;
+    // A default for the regions would leave some silently without live detection. The policy question defaults to the
+    // answer that keeps a policy this stack made; a new stack fails if the organization already has one.
+    expect(params.MemberRegions).toBeDefined();
+    expect(params.MemberRegions?.Default).toBeUndefined();
+    expect(params.ExistingResourcePolicy?.Default).toBe("no");
+    expect(params.ExistingResourcePolicy?.AllowedValues).toEqual(["no", "yes"]);
+    const pattern = new RegExp(params.MemberRegions?.AllowedPattern as string);
+    for (const ok of ["none", "eu-west-1", "ap-southeast-2", "us-gov-west-1"]) expect(ok).toMatch(pattern);
+    for (const bad of ["", " eu-west-1", "eu-west", "all", "*"]) expect(bad).not.toMatch(pattern);
+  });
+
+  it("lists the member stacks that failed, which the tolerance would otherwise hide", () => {
+    const outputs = template.Outputs as Record<string, { Value: CfnValue }>;
+    const map = { ...ORG_TEMPLATE_MAP, refs: { ...ORG_TEMPLATE_MAP.refs, CallAs: "SELF" } };
+    expect(normalise(outputs.FailedMemberStacks?.Value as CfnValue, map)).toMatch(
+      /^aws cloudformation list-stack-instances --region \S+ --call-as \S+ --stack-set-name wardensec-member --filters Name=DETAILED_STATUS,Values=FAILED$/,
+    );
+  });
+
+  it("creates the resource policy only where none exists, and otherwise outputs the same statements to merge", () => {
+    const resources = template.Resources as Record<string, { Condition?: string }>;
+    const outputs = template.Outputs as Record<string, { Condition?: string; Value: CfnValue }>;
+    expect(resources.Delegation?.Condition).toBe("CreateResourcePolicy");
+    expect(outputs.ResourcePolicyStatements?.Condition).toBe("MergeResourcePolicy");
+    const made = normalise(props("Delegation").Content as CfnValue, ORG_TEMPLATE_MAP) as { Statement: unknown[] };
+    const merged = normalise(outputs.ResourcePolicyStatements?.Value as CfnValue, ORG_TEMPLATE_MAP) as string;
+    expect(JSON.parse(merged)).toEqual(made.Statement);
+  });
+
+  it("keeps the resource policy when an update leaves the policy question at its default", () => {
+    const answered = {
+      HubAccountId: "111122223333",
+      HubRegion: "eu-west-1",
+      GlobalRegion: "us-east-1",
+      MemberRegions: ["none"],
+    };
+    const { resources, outputs } = renderStack(template, answered, {});
+    expect(resources.Delegation).toMatchObject({ Type: "AWS::Organizations::ResourcePolicy" });
+    expect(outputs.ResourcePolicyStatements).toBeUndefined();
+    const merged = renderStack(template, { ...answered, ExistingResourcePolicy: "yes" }, {});
+    expect(merged.resources.Delegation).toBeUndefined();
+    expect(merged.outputs.ResourcePolicyStatements).toBeDefined();
+  });
+
+  it("lets an administrator finish a removal once the hub account's two policies are lifted", () => {
+    const targets = (id: string, attached: boolean) =>
+      normalise(
+        { TargetIds: props(id).TargetIds as CfnValue },
+        { ...ORG_TEMPLATE_MAP, conditions: { ...ORG_TEMPLATE_MAP.conditions, HubGuardsAttached: attached } },
+      );
+    for (const id of ["GuardHubPolicy", "InstallGuardPolicy"]) {
+      expect(targets(id, true), id).toEqual({ TargetIds: ["<HUB_ACCT>"] });
+      expect(targets(id, false), id).toEqual({});
+    }
+    // The member accounts' copy never moves with it.
+    expect(targets("GuardMemberPolicy", false)).toEqual({ TargetIds: ["<TARGET_OU_IDS>"] });
+    const params = (template.Parameters ?? {}) as Record<string, { Default?: string }>;
+    expect(params.HubGuards?.Default).toBe("attached");
+    // Both are needed: while attached, each one denies the administrator a step of the removal.
+    const denied = (doc: unknown, action: string, resource: string) =>
+      scpDeniedBy(renderJson(doc, ORG_VALUES, { strict: true }), {
+        principal: ADMIN,
+        action,
+        resource,
+        context: { "aws:CurrentTime": "2026-10-30T12:00:00Z" },
+      });
+    for (const name of ["wardensec-base", "wardensec-release", "wardensec-boundaries", "wardensec-gate"])
+      expect(
+        denied(
+          loadOrgJson("install"),
+          "cloudformation:DeleteStack",
+          `arn:aws:cloudformation:us-east-1:${ACCT}:stack/${name}/0f1e2d3c`,
+        ),
+        name,
+      ).not.toEqual([]);
+    expect(denied(guardCopy("hub"), "iam:DeleteRole", role("Wardensec-Scanner"))).not.toEqual([]);
   });
 
   it("passes every member parameter that has no default, and no parameter the member template lacks", () => {

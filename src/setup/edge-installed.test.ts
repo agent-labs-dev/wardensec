@@ -13,6 +13,7 @@ import { EDGE_LOG_BUCKET, uninstallEstate } from "../install/__fixtures__/uninst
 import { closeCredentialDigest } from "../install/window-close-authority.js";
 import { sha256Hex } from "../model/primitives.js";
 import { FIXTURE_ROOT_1 } from "../release/__fixtures__/root-1.js";
+import { releaseCommand } from "../release/command.js";
 import {
   checkOfflineWarrant,
   placeDraftSubmission,
@@ -72,7 +73,8 @@ function command(ecs: boolean, options: Parameters<typeof uninstallEstate>[0] = 
   };
 }
 
-async function checkEndpointSwitch(before: "yes" | "no", to: "yes" | "no", approvals: "one" | "two") {
+/** An install with a signed console switch. `plan` is what `warden edge stop` and `warden edge start` run. */
+async function endpoint(before: "yes" | "no", approvals: "one" | "two" = "one") {
   const w = new HeadWorld();
   w.genesis({
     license: false,
@@ -134,13 +136,17 @@ async function checkEndpointSwitch(before: "yes" | "no", to: "yes" | "no", appro
     SignerSignedKey: `code/${"a".repeat(64)}`,
     SignerCodeVersion: "pinned-test-version",
   });
-  const plan = () =>
+  const console = { release: w.rel.sha as string | null };
+  const canonOf = (name: string) => verified.text.canon.find((row) => row.name === name)?.sha256 ?? null;
+  /** What the live endpoint stack and this machine hold. A case changes what it is about. */
+  const held = { template: canonOf("wardensec-edge.yaml"), verified };
+  const plan = (to: "yes" | "no", duringUpgrade?: boolean) =>
     signedEdgeSwitch(
       {
         account,
         region,
         now: new Date(w.L.t),
-        release: { verified, read: (name) => w.rel.contents.get(name) ?? null },
+        release: { verified: held.verified, read: (name) => w.rel.contents.get(name) ?? null },
         live: () =>
           Promise.resolve({
             StackId: `arn:aws:cloudformation:${region}:${account}:stack/wardensec-edge/01234567`,
@@ -156,11 +162,29 @@ async function checkEndpointSwitch(before: "yes" | "no", to: "yes" | "no", appro
             snapshot: { input: input(), now: w.L.now(), aws_answers: 0 },
           }),
         reconcile: () => Promise.resolve(false),
+        liveTemplate: () =>
+          held.template === null ? Promise.reject(new Error("access denied")) : Promise.resolve(held.template),
+        consoleRelease: () =>
+          console.release === null ? Promise.reject(new Error("access denied")) : Promise.resolve(console.release),
       },
       to,
+      duringUpgrade,
     );
-  const draft = await plan();
+  return { w, second, input, plan, console, held, values, release: verified };
+}
+
+type Endpoint = Awaited<ReturnType<typeof endpoint>>;
+
+/** The last line of a draft: how the signed file is sent, and the command that reads the result. */
+const submitLine = (to: "yes" | "no", again: string) =>
+  `Run \`warden authority submit ${to === "no" ? "--closing " : ""}<signed-file>\`, then run \`${again}\` again.`;
+
+async function checkEndpointSwitch(before: "yes" | "no", to: "yes" | "no", approvals: "one" | "two") {
+  const { w, second, input, plan } = await endpoint(before, approvals);
+  const draft = await plan(to);
   expect(draft.ok, draft.lines.join("\n")).toBe(true);
+  const again = to === "no" ? "warden edge stop" : "warden edge start";
+  expect(draft.lines.at(-1)).toBe(submitLine(to, again));
   const href = draft.lines.find((line) => line.includes("/warrant#"));
   if (!href) throw new Error("missing terminal switch warrant");
   const record = await checkOfflineWarrant("install.params", href, w.L.t, w.k, "console.wd.example.test");
@@ -170,8 +194,9 @@ async function checkEndpointSwitch(before: "yes" | "no", to: "yes" | "no", appro
   registerOfflineDraftWalk(record, accepted);
   expect(record.body.changes).toMatchObject([{ name: "EdgeEnabled", shown: to }]);
   if (second !== null) {
-    const approval = await plan();
+    const approval = await plan(to);
     expect(approval.ok, approval.lines.join("\n")).toBe(true);
+    expect(approval.lines.at(-1)).toBe(submitLine(to, again));
     const link = approval.lines.find((line) => line.includes("/warrant#"));
     if (!link) throw new Error("missing second approver's warrant");
     const signed = await checkOfflineWarrant("approve", link, w.L.t, second, "console.wd.example.test");
@@ -189,7 +214,135 @@ it.each([
   ["yes", "no", "one"],
   ["no", "yes", "one"],
   ["yes", "no", "two"],
+  ["no", "yes", "two"],
 ] as const)("signs and folds an endpoint switch from %s to %s at the %s-approver threshold", checkEndpointSwitch);
+
+describe("a console switch while an upgrade is not finished", () => {
+  const links = (outcome: { lines: readonly string[] }) => outcome.lines.filter((line) => line.includes("/warrant#"));
+  const consoles = [
+    { what: "runs the earlier release", release: "e".repeat(64) },
+    { what: "could not be read", release: null },
+  ];
+
+  it.each(consoles)("drafts nothing when the console $what", async ({ release }) => {
+    for (const [before, to] of [
+      ["yes", "no"],
+      ["no", "yes"],
+    ] as const) {
+      const e = await endpoint(before);
+      e.console.release = release;
+      const outcome = await e.plan(to);
+      expect(outcome).toMatchObject({ ok: false, code: "EDGE_REFUSED" });
+      expect(links(outcome)).toEqual([]);
+      expect(outcome.lines.join("\n")).toContain("can sign nothing");
+      expect(outcome.lines.join("\n")).toContain("Nothing was drafted.");
+      expect(outcome.lines.join("\n").includes("--during-upgrade")).toBe(to === "no");
+    }
+  });
+
+  it.each(consoles)("closes only with --during-upgrade, consequence first, when the console $what", async (c) => {
+    const e = await endpoint("yes");
+    e.console.release = c.release;
+    const outcome = await e.plan("no", true);
+    expect(outcome.ok, outcome.lines.join("\n")).toBe(true);
+    expect(outcome.lines[0]).toContain("can sign nothing");
+    expect(links(outcome)).toHaveLength(1);
+    expect(outcome.lines.at(-1)).toBe(submitLine("no", "warden edge stop --during-upgrade"));
+  });
+
+  it("never opens the console, not even with the flag", async () => {
+    const e = await endpoint("no");
+    e.console.release = "e".repeat(64);
+    const outcome = await e.plan("yes", true);
+    expect(outcome).toMatchObject({ ok: false, code: "EDGE_REFUSED" });
+    expect(links(outcome)).toEqual([]);
+  });
+
+  it("gives the second approver no link either", async () => {
+    const e = await endpoint("yes", "two");
+    const href = links(await e.plan("no"))[0];
+    if (href === undefined) throw new Error("missing the first approver's link");
+    const record = await checkOfflineWarrant("install.params", href, e.w.L.t, e.w.k, "console.wd.example.test");
+    placeDraftSubmission(e.w.L, record);
+    e.console.release = "e".repeat(64);
+    const refused = await e.plan("no");
+    expect(refused).toMatchObject({ ok: false, code: "EDGE_REFUSED" });
+    expect(links(refused)).toEqual([]);
+    expect(links(await e.plan("no", true))).toHaveLength(1);
+  });
+
+  // The install service applies a switch only on the template and the code of the release that the switch names. A link
+  // that cannot be applied would cost the console its signing and leave it open.
+  it.each([
+    ["is still on the earlier release", (e: Endpoint) => void Object.assign(e.values, { Release: "v0.9.0" })],
+    ["holds another template", (e: Endpoint) => void Object.assign(e.held, { template: "9".repeat(64) })],
+    ["has a template that cannot be read", (e: Endpoint) => void Object.assign(e.held, { template: null })],
+  ])("gives no link and names the way on when the endpoint %s", async (_what, change) => {
+    const e = await endpoint("yes");
+    e.console.release = "e".repeat(64);
+    change(e);
+    const outcome = await e.plan("no", true);
+    expect(outcome).toMatchObject({ ok: false, code: "EDGE_REFUSED" });
+    expect(links(outcome)).toEqual([]);
+    const text = outcome.lines.join("\n");
+    expect(text).toContain("Nothing was drafted.");
+    expect(text).toContain(`Run \`${releaseCommand("upgrade", undefined, [], e.release.text.release)}\` again`);
+    expect(text).toContain("Then run `warden edge stop --during-upgrade` again.");
+    // The way that needs no signature.
+    expect(text).toContain("adds a priority 4 rule for the exact host");
+    expect(text).toContain(String(e.values.ConsoleHostname));
+    // Opening stays refused, with the flag and without it.
+    for (const flag of [false, true]) expect(links(await e.plan("yes", flag))).toEqual([]);
+  });
+
+  it("gives the second approver no link when the endpoint went back to the earlier release", async () => {
+    const e = await endpoint("yes", "two");
+    e.console.release = "e".repeat(64);
+    const href = links(await e.plan("no", true))[0];
+    if (href === undefined) throw new Error("missing the first approver's link");
+    const record = await checkOfflineWarrant("install.params", href, e.w.L.t, e.w.k, "console.wd.example.test");
+    placeDraftSubmission(e.w.L, record);
+    e.values.Release = "v0.9.0";
+    const refused = await e.plan("no", true);
+    expect(refused).toMatchObject({ ok: false, code: "EDGE_REFUSED" });
+    expect(links(refused)).toEqual([]);
+  });
+
+  it("names how to run with the approved release when this machine still has the earlier one installed", async () => {
+    const e = await endpoint("yes");
+    e.console.release = "e".repeat(64);
+    e.held.verified = {
+      ...e.release,
+      release_sha256: "e".repeat(64),
+      text: { ...e.release.text, release: "v0.9.0" },
+    };
+    const approved = `v${fold(e.input(), e.w.L.now()).trust.adopted?.version.replace(/^v/, "")}`;
+    const closing = await e.plan("no", true);
+    expect(closing).toMatchObject({ ok: false, code: "EDGE_REFUSED" });
+    expect(closing.lines.join("\n")).toBe(
+      `This command ran with v0.9.0, and ${approved} is approved. To close the console, run \`warden refresh\`, which records the approved release on this machine, then \`warden edge stop --during-upgrade\` again. Nothing was drafted.`,
+    );
+    const stop = await e.plan("no");
+    expect(stop.lines.join("\n")).toContain(
+      `Run \`${releaseCommand("upgrade", undefined, [], approved)}\` to finish that move first.`,
+    );
+    expect(stop.lines.join("\n")).toContain("then `warden edge stop --during-upgrade`");
+    const other = await endpoint("no");
+    other.held.verified = e.held.verified;
+    const start = await other.plan("yes", true);
+    expect(start.lines.join("\n")).toContain(
+      `Run \`${releaseCommand("upgrade", undefined, [], approved)}\` to finish that move first.`,
+    );
+    expect(start.lines.join("\n")).not.toContain("--during-upgrade");
+    for (const outcome of [closing, stop, start]) expect(links(outcome)).toEqual([]);
+  });
+
+  it("says nothing about an upgrade when the console runs the approved release", async () => {
+    const outcome = await (await endpoint("yes")).plan("no", true);
+    expect(outcome.lines.join("\n")).not.toMatch(/upgrade/);
+    expect(links(outcome)).toHaveLength(1);
+  });
+});
 
 it("shows the whole footprint and the setup certificate read scope when the gate excludes the listed sibling", async () => {
   const e = command(false);

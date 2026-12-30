@@ -155,6 +155,7 @@ export interface Chain {
   readonly t_plan_s: number | null;
   readonly t_refused_s: number | null;
   readonly actor_stopped: boolean;
+  /** True only when every damage act the pack declares was executed; false also means the pack declares none. */
   readonly damage_reverted: boolean;
 }
 

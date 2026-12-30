@@ -33,11 +33,11 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-050", title: "Amazon Inspector is off where software runs" }],
+      expect: [{ rule: "V-050", title: "Amazon Inspector is off where software runs", min: "medium" }],
     },
     {
       id: "V-050.image-from-a-public-registry",
-      what: "A running container image comes from a public registry that no scanner of the estate reads",
+      what: "A container open to the internet runs an image from a public registry that no scanner of the estate reads",
       attck: ["T1190"],
       act(e) {
         e.vulns = {
@@ -52,11 +52,11 @@ export const technique: Technique = {
             },
           ],
           blind: [
-            { at: { image: 0 }, row: { row: "none", resource: "image", reason: "registry_unscanned", reach: false } },
+            { at: { image: 0 }, row: { row: "none", resource: "image", reason: "registry_unscanned", reach: true } },
           ],
         };
       },
-      expect: [{ rule: "V-050", title: "Running images come from a registry no scanner reads" }],
+      expect: [{ rule: "V-050", title: "Running images come from a registry no scanner reads", min: "medium" }],
     },
   ],
 };

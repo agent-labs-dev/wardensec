@@ -1,6 +1,7 @@
 import { lockSeconds } from "../../../authority/kernel/classes.js";
 import type { FoldState } from "../../../authority/kernel/fold.js";
 import { lockRowFor } from "../../../authority/kernel/kinds/index.js";
+import { EMPTY_VALUE_SHA256 } from "../../../authority/kernel/kinds/install-params.js";
 import type { Channel } from "../../../authority/kernel/kinds/witness-channels.js";
 import { ALERT_TEST_ROUTES, type AlertTestRoute } from "../../../authority/kernel/kinds/witness-test.js";
 import { soloLockSeconds } from "../../../authority/kernel/solo.js";
@@ -10,8 +11,18 @@ import { caseNoticeReference } from "../../../notify/case-outbox-shapes.js";
 import type { CaseNoticeStatus, CaseNoticeView } from "../../../notify/case-outbox-status.js";
 import { escHtml } from "../../../render/html-escape.js";
 import { WEBHOOK_URL_MAX_CHARS } from "../../../witness/courier/webhook.js";
-import { addressFormat, CHANNEL_FORM_FIELD, ownerChannel, sendTestChannel } from "../../authority/channels.js";
+import {
+  addressFormat,
+  CHANNEL_FORM_FIELD,
+  type ChannelFormRefusal,
+  channelForm,
+  fingerprintEnd,
+  namesakes,
+  ownerChannel,
+  sendTestChannel,
+} from "../../authority/channels.js";
 import { authorityDraftForm, authorityDraftPath } from "../../authority/draft-form.js";
+import { paramAnchor } from "../../authority/params-form.js";
 import type { CheckFailure } from "../../checks.js";
 import { discloseSentences } from "../../html.js";
 import {
@@ -23,7 +34,7 @@ import {
   topicReadHtml,
 } from "../../model/alert-delivery.js";
 import { commandBlock } from "../../terminal-command.js";
-import { ALERTS_WORDS as W } from "../../words/alerts.js";
+import { addressMark, CHANNEL_FORM_WORDS, ALERTS_WORDS as W } from "../../words/alerts.js";
 import { CASE_ALERT_WORDS, caseAlertClocks, caseAlertOpen, caseAlertOutcome } from "../../words/case-notices.js";
 import { dateTimeWords, isoDateTimeWords } from "../../words/when.js";
 import { keeperName } from "../ledger.js";
@@ -50,6 +61,8 @@ export interface AlertsSectionInput {
   readonly pendingStages?: ReadonlyMap<string, "chat" | "json" | "key" | "address">;
   readonly publishes?: PublicationHistory | null;
   readonly emailTests?: readonly AlertTestView[];
+  /** When each channel was added, by id. */
+  readonly added?: ReadonlyMap<string, number>;
   readonly state: FoldState;
   readonly access: RowAccess;
   readonly now_ms: number;
@@ -92,6 +105,31 @@ function changeForm(
   return `<details class="setting-change" id="${id}"><summary class="button">${escHtml(label)}</summary>${authorityDraftForm(kind, `${hidden("intent", intent)}${hidden(CHANNEL_FORM_FIELD, "1")}${inputs}${classLine}<label for="${id}-note">${escHtml(W.why)}</label><input type="text" id="${id}-note" name="note" maxlength="200" placeholder="Why change delivery?" required><div class="button-row"><button type="submit" class="primary">${escHtml(W.review)}</button></div>`, "policy-form")}</details>`;
 }
 
+/** The field each refusal is about; any other stands first in its form. */
+const ABOUT: Partial<Record<ChannelFormRefusal, string>> = {
+  no_choice: "op",
+  remove_or_replace: "op",
+  confirm_or_replace: "op",
+  bad_address: "address",
+  in_use: "address",
+  bad_role: "role",
+  bad_keeper: "keeper",
+  channels_unknown_keeper: "keeper",
+  not_notice: "confirm",
+  not_staged: "fp",
+  bad_value: "value",
+};
+
+/** Where on this page a posted form stands, by the id `changeForm` drew it with, and which field its refusal is about. */
+export function postedAlertForm(form: URLSearchParams, refusal: ChannelFormRefusal) {
+  const op = form.get("op") ?? "";
+  const channel = form.get("channel_id");
+  const stage =
+    form.get("secret") === "webhook_signing_key" ? "key" : form.get("format") === "chat" ? "slack" : "webhook";
+  const id = channel !== null ? `s-ch-${channel}` : op === "stage" ? `s-stage-${stage}` : `s-${op.replace("_", "-")}`;
+  return { id, field: ABOUT[refusal] ?? null };
+}
+
 function headline(state: FoldState, c: Channel): string {
   if (c.role === "notice") return `${W.role_notice} ${keeperName(state, c.keeper_id ?? "")}`;
   if (c.role === "alarm") return c.kind === "email" ? W.role_alarm_email : W.role_alarm;
@@ -122,6 +160,99 @@ function alertsWordsFor(state: FoldState) {
   };
 }
 
+/** The masked address a check just read, when it can only be this channel's. */
+function maskedAddress(input: AlertsSectionInput, c: Channel): string | undefined {
+  const topic = c.role === "alarm" ? "wardensec-pager" : "wardensec-notice";
+  const read = (input.check?.email_recipients?.[topic] ?? []).filter((r) => r.state !== "gone");
+  const same = (input.state.witness_records.channels ?? []).filter((x) => x.kind === "email" && x.role === c.role);
+  const alone = same.length === 1 && (c.role !== "alarm" || setupAlarms(input.state).length === 0);
+  const one = c.kind === "email" && c.role !== "report" && read.length === 1 && alone;
+  return one ? read[0]?.hint : undefined;
+}
+
+/** What is known of an address the ledger holds only as a fingerprint: the day it was added, and its mask after a check. */
+function hiddenAddress(input: AlertsSectionInput, c: Channel): string {
+  const alike = namesakes(input.state.witness_records.channels ?? [], c);
+  const { id, day } = addressMark(c.channel_id, alike, input.added);
+  const masked = maskedAddress(input, c);
+  return [
+    ...(id === "" ? [] : [`${id}.`]),
+    ...(day === "" ? [] : [W.added_on(day)]),
+    masked === undefined ? W.held_by_fingerprint : W.masked_as(masked),
+  ].join(" ");
+}
+
+const alarmEmails = (state: FoldState): readonly Channel[] =>
+  (state.witness_records.channels ?? []).filter((c) => c.kind === "email" && c.role === "alarm");
+
+/** The alarm address given at setup is a parameter of the installation, never an entry of the signed list. */
+const setupAlarms = (state: FoldState) =>
+  state.install_records.params.filter(
+    (p) =>
+      p.value_sha256 !== EMPTY_VALUE_SHA256 &&
+      ((p.stack === "gate" && p.name === "PagerEmail") || (p.stack === "hub" && p.name === "PagerEndpoint")),
+  );
+
+function setupAlarmRows(state: FoldState): string {
+  return setupAlarms(state)
+    .map(
+      (p) =>
+        `<div class="setting" id="s-setup-${paramAnchor(p.stack, p.name)}"><div class="setting-head"><h4>${escHtml(W.role_alarm_email)}</h4><span class="setting-provenance">${escHtml(W.from_setup)}</span></div><p class="setting-value"><a href="/install/reference/parameters#${paramAnchor(p.stack, p.name)}">${escHtml(W.setup_change)}</a></p></div>`,
+    )
+    .join("");
+}
+
+/**
+ * What a person can do with one address, as one question. Nothing is chosen for them. What the ledger would refuse is
+ * not offered: the reason stands there instead, with the step that comes first.
+ */
+function changeAddress(input: AlertsSectionInput, c: Channel, isConfirmation: boolean): string {
+  if (input.access.kind !== "keeper") return "";
+  const W = alertsWordsFor(input.state);
+  const id = `s-ch-${c.channel_id}`;
+  const alarmEmail = c.kind === "email" && c.role === "alarm";
+  const pager = input.delivery?.topics?.pager;
+  // Until another address works, the install service keeps the one alarm address that does.
+  if (
+    alarmEmail &&
+    pager?.confirmed === 1 &&
+    pager.pending === 0 &&
+    alarmEmails(input.state).length + setupAlarms(input.state).length === 1
+  ) {
+    const steps = W.replace_steps.map((step) => `<li>${escHtml(step)}</li>`).join("");
+    return `<details class="setting-change" id="${id}"><summary class="button">${escHtml(W.change)}</summary><div class="policy-form"><p>${escHtml(W.only_confirmed)}</p><ol>${steps}</ol><p><a class="button primary" href="#s-add-email-address">${escHtml(W.add_first)}</a></p></div></details>`;
+  }
+  const field =
+    c.kind === "email"
+      ? `<label for="${id}-address">${escHtml(W.new_address)}</label><input type="email" id="${id}-address" name="address" maxlength="254">`
+      : stagedSelect(input, `${id}-fp`, c.format === "chat" ? "chat" : "json");
+  const choice = (op: string, words: string) =>
+    `<label><input type="radio" name="op" value="${op}" required> ${escHtml(words)}</label>`;
+  const removal = channelForm(input.state, new URLSearchParams({ op: "remove", channel_id: c.channel_id }));
+  const others = [
+    ...(removal.ok ? [choice("remove", W.remove)] : []),
+    ...(c.role === "notice" && !isConfirmation ? [choice("confirm", W.make_confirmation)] : []),
+  ];
+  const hints = [
+    ...(removal.ok ? [] : [W.cannot_remove(CHANNEL_FORM_WORDS[removal.refusal])]),
+    ...(field === "" ? [W.stage_first] : []),
+    ...(alarmEmail && pager?.confirmed === 1 ? [`${W.one_confirmed} ${W.see_which}`] : []),
+  ].map((words) => `<p class="hint">${escHtml(words)}</p>`);
+  if (field === "" && others.length === 0) return hints.join("");
+  const question =
+    others.length === 0
+      ? `${hidden("op", "restage")}${field.replace(' maxlength="254"', ' maxlength="254" required')}`
+      : `<fieldset><legend><strong>${escHtml(W.question(maskedAddress(input, c) ?? W.this_address))}</strong></legend>${field === "" ? "" : choice("restage", W.restage) + field}${others.join("")}</fieldset>`;
+  return changeForm(
+    id,
+    CHANNELS_KIND,
+    input.access.intent,
+    W.change,
+    `${hidden("channel_id", c.channel_id)}${question}${hints.join("")}`,
+    W.class_change,
+  );
+}
+
 /** One e-mail channel in the row pattern: what it receives, why the address is not shown, one Change. */
 function emailRow(
   input: AlertsSectionInput,
@@ -132,29 +263,10 @@ function emailRow(
   const W = alertsWordsFor(input.state);
   const isOwner = c.channel_id === owner?.channel_id;
   const head = isOwner ? W.owner : headline(input.state, c);
-  const value = isOwner ? W.owner_value : W.held_by_fingerprint;
+  const value = isOwner ? W.owner_value : hiddenAddress(input, c);
   const confirm = confirmIds.has(c.channel_id) ? `<p class="setting-states">${escHtml(W.confirmation)}</p>` : "";
   const provenance = `<span class="setting-provenance">${escHtml(W.signed_email)}</span>`;
-  let action = "";
-  if (input.access.kind === "keeper" && !isOwner) {
-    const id = `s-ch-${c.channel_id}`;
-    const ops = [
-      `<label><input type="radio" name="op" value="remove" checked> ${escHtml(W.remove)}</label>`,
-      `<label><input type="radio" name="op" value="restage"> ${escHtml(W.restage)}</label>`,
-      ...(c.role === "notice" && !confirmIds.has(c.channel_id)
-        ? [`<label><input type="radio" name="op" value="confirm"> ${escHtml(W.make_confirmation)}</label>`]
-        : []),
-    ].join("");
-    const address = `<label for="${id}-address">${escHtml(W.address)}</label><input type="email" id="${id}-address" name="address" maxlength="254">`;
-    action = changeForm(
-      id,
-      CHANNELS_KIND,
-      input.access.intent,
-      W.change,
-      `${hidden("channel_id", c.channel_id)}${ops}${address}`,
-      W.class_change,
-    );
-  }
+  const action = isOwner ? "" : changeAddress(input, c, confirmIds.has(c.channel_id));
   return `<div class="setting" id="s-ch-row-${c.channel_id}"><div class="setting-head"><h4>${escHtml(head)}</h4>${provenance}</div><p class="setting-value">${escHtml(value)}</p>${confirm}${action}</div>`;
 }
 
@@ -249,21 +361,7 @@ function webhookRow(input: AlertsSectionInput, c: Channel): string {
   } else if (eligibility?.ok && input.runIntent !== null) {
     test = `<form method="post" action="${RUNS_ACTION}" class="inline">${hidden("intent", input.runIntent)}${hidden("send_test", c.channel_id)}<button type="submit">${escHtml(W.send_test)}</button></form><p class="quiet">${escHtml(W.send_test_note)}</p>`;
   }
-  let action = "";
-  if (input.access.kind === "keeper") {
-    const id = `s-ch-${c.channel_id}`;
-    const remove = `<label><input type="radio" name="op" value="remove" checked> ${escHtml(W.remove)}</label>`;
-    const ops = `${remove}<label><input type="radio" name="op" value="restage"> ${escHtml(W.restage)}</label>${stagedSelect(input, `${id}-fp`, c.format === "chat" ? "chat" : "json")}`;
-    action = changeForm(
-      id,
-      CHANNELS_KIND,
-      input.access.intent,
-      W.change,
-      `${hidden("channel_id", c.channel_id)}${ops}`,
-      W.class_change,
-    );
-  }
-  return `<div class="setting" id="s-ch-row-${c.channel_id}"><div class="setting-head"><h4>${escHtml(headline(input.state, c))}</h4><span class="setting-provenance">${escHtml(W.in_effect)}</span></div><p class="setting-value">${escHtml(W.held_by_fingerprint)}</p>${test}${action}</div>`;
+  return `<div class="setting" id="s-ch-row-${c.channel_id}"><div class="setting-head"><h4>${escHtml(headline(input.state, c))}</h4><span class="setting-provenance">${escHtml(W.in_effect)}</span></div><p class="setting-value">${escHtml(hiddenAddress(input, c))}</p>${test}${changeAddress(input, c, false)}</div>`;
 }
 
 /** The applied address stages no channel uses yet, newest first, named by the end of their fingerprint only. */
@@ -281,7 +379,7 @@ function stagedSelect(input: AlertsSectionInput, id: string, format: "chat" | "j
   const free = unusedStages(input, format);
   if (free.length === 0) return "";
   return `<label for="${id}">${escHtml(W.staged)}</label><select id="${id}" name="fp">${free
-    .map((s) => `<option value="${escHtml(s.fingerprint)}">…${escHtml(s.fingerprint.slice(-8))}</option>`)
+    .map((s) => `<option value="${escHtml(s.fingerprint)}">${escHtml(fingerprintEnd(s.fingerprint))}</option>`)
     .join("")}</select>`;
 }
 
@@ -308,7 +406,7 @@ function waitingStages(input: AlertsSectionInput, format: "chat" | "json"): stri
             : `<time datetime="${new Date(d.apply_at).toISOString()}">${escHtml(dateTimeWords(d.apply_at))}</time>`
         }</li>`,
     ),
-    ...ready.map((s) => `<li>${escHtml(W.staged_ready)}: …${escHtml(s.fingerprint.slice(-8))}</li>`),
+    ...ready.map((s) => `<li>${escHtml(W.staged_ready)}: ${escHtml(fingerprintEnd(s.fingerprint))}</li>`),
   ];
   return lines.length === 0 ? "" : `<ul class="setting-states">${lines.join("")}</ul>`;
 }
@@ -325,7 +423,7 @@ function stageForm(
   const field =
     secret === "webhook_signing_key"
       ? `<label for="${id}-value">${escHtml(W.signing_key)}</label><input type="password" id="${id}-value" name="value" minlength="32" maxlength="256" autocomplete="off" required>`
-      : `<label for="${id}-value">${escHtml(format === "chat" ? W.slack_url : W.webhook_url)}</label><input type="password" id="${id}-value" name="value" maxlength="${format === "chat" ? 160 : WEBHOOK_URL_MAX_CHARS}" autocomplete="off" required>`;
+      : `<label for="${id}-value">${escHtml(format === "chat" ? W.slack_url : W.webhook_url)}</label><input type="password" id="${id}-value" name="value" maxlength="${WEBHOOK_URL_MAX_CHARS}" autocomplete="off" required>`;
   const inputs = `${hidden("op", "stage")}${hidden("secret", secret)}${format === null ? "" : hidden("format", format)}${field}`;
   const waits = alertWaits(input.state);
   const words = includeClassNote
@@ -497,7 +595,7 @@ function emailRecipients(check: CheckAnswer | null): string {
   }).join("");
   const warning =
     empty.length === 0 ? "" : `<p class="warn">No confirmed email recipients on ${empty.join(" or ")}.</p>`;
-  return `<div id="email-recipients">${summary.join("")}<details class="fold"><summary>${W.recipient_details}</summary>${warning}<p class="quiet">AWS checked at <time datetime="${escHtml(check.at)}">${escHtml(isoDateTimeWords(check.at))}</time>. ${escHtml(W.confirmation_limits)}</p>${lists}</details></div>`;
+  return `<div id="email-recipients">${summary.join("")}<details class="fold"><summary>${W.recipient_details}</summary>${warning}<p class="quiet">AWS checked at <time datetime="${escHtml(check.at)}">${escHtml(isoDateTimeWords(check.at))}</time>.</p>${lists}</details></div>`;
 }
 
 export function alertsSection(input: AlertsSectionInput): string {
@@ -525,10 +623,9 @@ export function alertsSection(input: AlertsSectionInput): string {
     showDelivery && here !== undefined ? alertDeliveryHtml(here, null, recipients === "", true, topicRead) : "";
   const counts = state === "" && topicRead !== null ? topicReadHtml(topicRead) : "";
   // Each change and the add form is its own fold, so the address list itself stays open: never a fold in a fold.
+  const rows = setupAlarmRows(input.state) + others.map((c) => emailRow(input, c, owner, confirmIds)).join("");
   const addresses = `<div id="s-manage-email"><h4>${escHtml(W.manage_email)}</h4>${ownerRow}${
-    others.length === 0
-      ? `<p>${escHtml(W.none_email)}</p>`
-      : others.map((c) => emailRow(input, c, owner, confirmIds)).join("")
+    rows === "" ? `<p>${escHtml(W.none_email)}</p>` : rows
   }${addEmailForm(input)}</div>`;
   const email = `<h3 id="s-alert-email">${escHtml(W.email)}</h3>${recipients}${state}${counts}${publishHistory(input)}${emailTests(input)}${confirmStep(input)}${addresses}`;
   const viewer = input.access.kind === "keeper" ? "" : `<p class="lede">${escHtml(W.viewer)}</p>`;

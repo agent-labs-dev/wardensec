@@ -162,8 +162,10 @@ export const CONTRACT = {
     "install_gate.fold_failed",
     // a GATE_FOLD_DEGRADED over a fold that answered: its closed cause and the commitment sha256 prints.
     "install_gate.fold_degraded",
-    // the egress proxy (src/egress/proxy.ts, src/cli/egress.ts): one line per refusal, its closed code and the host
-    // as Untrusted; one line when it listens, the count of allowlisted hosts.
+    // Applier functions (src/applier/entry.ts, src/applier/log.ts).
+    "applier.answered",
+    "applier.failed",
+    // Egress proxy (src/egress/proxy.ts, src/cli/egress.ts): minute rollups for tunnels/refusals, plus startup line.
     "egress.allowed",
     "egress.refused",
     "egress.listening",

@@ -2,11 +2,11 @@ import type { FoldState } from "../../../authority/kernel/fold.js";
 import { admissionParameter } from "../../../install/cidr-patterns.js";
 import { admissionWords } from "../../../install/console-admission.js";
 import { escHtml } from "../../../render/html-escape.js";
-import { paramRows } from "../../authority/params-form.js";
+import { paramRows, settingsHold } from "../../authority/params-form.js";
 import { takeDisplayReadFailure } from "../../display-reads.js";
 import { captureRead, readConsoleAdmission, readFailedBadge, readProvenanceText } from "../../model/read-model.js";
 import type { RequestContext } from "../../types.js";
-import { ADMISSION_WORDS, paramLabel } from "../../words/params.js";
+import { ADMISSION_WORDS, PARAMS_FORM_WORDS, paramLabel } from "../../words/params.js";
 import { changeWords, parameterChangeForm } from "../params.js";
 import type { RowAccess } from "./row.js";
 
@@ -24,6 +24,9 @@ export async function admissionSettings(ctx: RequestContext, state: FoldState, a
     .map((line) => `<p>${escHtml(line)}</p>`)
     .join("");
   if (access.kind !== "keeper" || state.degraded !== null) return `${begin}${summary}${source}</section>`;
+  const hold = settingsHold(ctx.deps.authority, state);
+  if (hold !== null)
+    return `${begin}${summary}${source}<p class="warn" data-params-held>${escHtml(PARAMS_FORM_WORDS[hold])}</p></section>`;
   const release = state.trust.adopted?.release_sha256;
   const load = ctx.deps.authority?.paramsManifest;
   const manifest = await captureRead(

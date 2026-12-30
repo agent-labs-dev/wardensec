@@ -1,23 +1,28 @@
 import { createHash } from "node:crypto";
 import { installedInvestigationLanes } from "../../authority/scanner-ai.js";
 import { errorInfo } from "../../obs/errors.js";
-import { sweepDashboardInput } from "../../render/dashboard.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
 import { ordersInForce } from "../../verifier/authority.js";
+import { beforeFirstSignature } from "../before-signature.js";
+import { namedCases, readCallersOn, readCallersOnAll } from "../decoy-callers.js";
 import { defendStateOf } from "../defend-deployment.js";
 import { readFold } from "../display-reads.js";
-import { type LiveSnapshot, type LiveSource, readSnapshot } from "../model/cases.js";
+import { sweptWholeBoard } from "../finding-record.js";
+import { type LiveSnapshot, type LiveSource, readStoredSnapshot, sentenceText } from "../model/cases.js";
 import {
   inertJson,
   isLiveSnapshotStale,
+  type LiveJson,
   type LiveLaneJson,
+  type LiveVerdictJson,
   notRunningJson,
   projectLive,
   unreadJson,
 } from "../model/live.js";
 import { buildConsoleFacts, captureRead, type ReadResult, readAbsent, readOk } from "../model/read-model.js";
 import type { HourlyRead } from "../model/scan-counts.js";
-import { readOperatingState } from "../model/verdict-read.js";
+import type { ConsoleVerdict } from "../model/verdict.js";
+import { readNeeds, readOperatingState, unknownState } from "../model/verdict-read.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
 import { nextFullScanAt } from "./read.js";
 
@@ -57,7 +62,10 @@ function projectedValidatorTag(
     last_event_age_s: null,
     defend: { ...projected.defend, read_at: defendReadAt },
     install_window: { ...projected.install_window, read_at: null },
-    ...(projected.verdict === undefined ? {} : { verdict: { ...projected.verdict, as_of: explicitAsOf } }),
+    // The summary tells one red state from another, and it holds no age. The line can hold one.
+    ...(projected.verdict === undefined
+      ? {}
+      : { verdict: { ...projected.verdict, as_of: explicitAsOf, lead: null, rest: null } }),
     ...(projected.hourly_failure === undefined || projected.hourly_failure === null
       ? {}
       : { hourly_failure: { ...projected.hourly_failure, read_at: null } }),
@@ -88,11 +96,13 @@ async function liveHourlyResult(ctx: RequestContext, after?: string): Promise<Re
   const newest = raw.value.history?.runs.at(-1);
   if (newest === undefined) return readAbsent("store.hourly", ctx.now);
   const held = raw.value.board;
-  const board = held === null || held === "unreadable" ? null : sweepDashboardInput(held);
+  if (held !== "unreadable") await readCallersOn(ctx.deps, held, true);
+  const board = held === null || held === "unreadable" ? null : sweptWholeBoard(held);
   const prior =
     after === undefined || typeof store.earlierChangeBoards !== "function"
       ? null
       : await captureRead("store.earlierChangeBoards", ctx.now, () => store.earlierChangeBoards(after, raw.value));
+  if (prior?.kind === "ok") await readCallersOnAll(ctx.deps, prior.value.boards);
   return readOk(
     "store.hourly",
     {
@@ -103,7 +113,7 @@ async function liveHourlyResult(ctx: RequestContext, after?: string): Promise<Re
       ...(prior === null
         ? {}
         : prior.kind === "ok"
-          ? { earlier: prior.value.boards.map(sweepDashboardInput), incomplete: prior.value.incomplete }
+          ? { earlier: prior.value.boards.map(sweptWholeBoard), incomplete: prior.value.incomplete }
           : prior.kind === "failed"
             ? { incomplete: true }
             : {}),
@@ -112,22 +122,49 @@ async function liveHourlyResult(ctx: RequestContext, after?: string): Promise<Re
   );
 }
 
+const verdictJson = (v: ConsoleVerdict, needs: { readonly count: number } | null): LiveVerdictJson => ({
+  kind: v.kind,
+  label: v.label,
+  summary: v.summary,
+  as_of: v.asOfIso,
+  state: v.state,
+  lead: v.line.lead,
+  rest: sentenceText(v.line.rest),
+  act: v.primaryAction,
+  ...(needs === null ? {} : { needs_you: needs.count }),
+});
+
+/** An answer without a record. Whoever stops the agent must not also stop the alarm, so the state is read all the same. */
+async function withoutRecord(ctx: RequestContext, answer: Extract<LiveJson, { reason: string }>) {
+  const [verdict, needs] = await Promise.all([
+    readOperatingState(ctx, {}, ordersInForce).then(
+      (operating) => operating.verdict,
+      (e: unknown) => unknownState(ctx, e),
+    ),
+    readNeeds(ctx).catch(() => null),
+  ]);
+  return liveJson(200, inertJson({ ...answer, verdict: verdictJson(verdict, needs) }));
+}
+
 const live: Route = {
   method: "GET",
   pattern: /^\/live\.json$/,
   template: "/live.json",
   role: "viewer",
   async handle(ctx) {
+    // Nobody has proved to be the owner yet, so this answer is built empty: no case, plan, need or state, which all can
+    // name a resource. It has no ETag, or the first poll after the signature could keep it.
+    if (await beforeFirstSignature(ctx.deps)) return liveJson(200, inertJson(notRunningJson(ctx.now)));
     const source = ctx.deps.live;
-    if (source === undefined) return liveJson(200, inertJson(notRunningJson(ctx.now)));
+    if (source === undefined) return withoutRecord(ctx, notRunningJson(ctx.now));
     let version: string;
     try {
       version = await source.version();
     } catch (e) {
       ctx.deps.log.warn("console.read.failed", { read: "live_version", error: errorInfo(e) });
-      return liveJson(200, inertJson(unreadJson(ctx.now)));
+      return withoutRecord(ctx, unreadJson(ctx.now));
     }
-    if (!VERSION_SAFE.test(version)) return liveJson(200, inertJson(unreadJson(ctx.now)));
+    if (!VERSION_SAFE.test(version)) return withoutRecord(ctx, unreadJson(ctx.now));
     const previous = lastRead.get(source);
     const sent = ctx.req.headers["if-none-match"];
     let snapshot: LiveSnapshot;
@@ -136,24 +173,24 @@ const live: Route = {
       snapshot = previous.snapshot;
       drawn = previous.version;
     } else {
-      let read: ReturnType<typeof readSnapshot>;
+      let read: ReturnType<typeof readStoredSnapshot>;
       let objectVersion: string | null | undefined;
       try {
         const item = source.versionedSnapshot ? await source.versionedSnapshot() : undefined;
         const raw = item === undefined ? await source.snapshot() : (item?.snapshot ?? null);
         objectVersion = item?.version;
         // no snapshot written yet is the not-running answer, never unread and never an empty quiet.
-        if (raw === null) return liveJson(200, inertJson(notRunningJson(ctx.now)));
-        read = readSnapshot(raw);
+        if (raw === null) return withoutRecord(ctx, notRunningJson(ctx.now));
+        read = readStoredSnapshot(raw);
       } catch (e) {
         ctx.deps.log.warn("console.read.failed", { read: "live_snapshot", error: errorInfo(e) });
-        return liveJson(200, inertJson(unreadJson(ctx.now)));
+        return withoutRecord(ctx, unreadJson(ctx.now));
       }
       if (!read.ok) {
         ctx.deps.log.warn("console.read.failed", { read: "live_snapshot_refused" });
-        return liveJson(200, inertJson(unreadJson(ctx.now)));
+        return withoutRecord(ctx, unreadJson(ctx.now));
       }
-      snapshot = read.value;
+      snapshot = await namedCases(ctx.deps, read.value);
       // The ETag names the snapshot that was actually drawn, which may be newer than the version read above.
       drawn = objectVersion === undefined ? snapshot.version : (objectVersion ?? undefined);
       if (drawn && VERSION_SAFE.test(drawn)) {
@@ -167,16 +204,38 @@ const live: Route = {
     }
     const [nextMs, operating, fold] = await Promise.all([
       nextFullScanAt(ctx).catch(() => null),
-      readOperatingState(ctx, { notWatching: snapshot.now.state === "not_watching" }, ordersInForce),
+      readOperatingState(ctx, { notWatching: snapshot.now.state === "not_watching" }, ordersInForce).catch(
+        (e: unknown) => unknownState(ctx, e),
+      ),
       ctx.deps.config.installedScanner ? readFold(ctx) : null,
     ]);
-    const { verdict: computedVerdict, checks, installWindow, deployment, lane, audit, laneStalledAlarm } = operating;
+    const rulesOnly = !!ctx.deps.config.installedScanner && !installedInvestigationLanes(fold);
+    // The record was read, so its attacks still reach the page. Nothing says that the reader is current.
+    if (!("checks" in operating)) {
+      const nextIso = nextMs === null ? null : new Date(nextMs).toISOString();
+      const unread: LiveLaneJson = { state: "unread", last_cycle_at: null, incomplete: true };
+      const status = { lane: unread, verdict: verdictJson(operating, null) };
+      return liveJson(
+        200,
+        inertJson(projectLive(snapshot, ctx.now.getTime(), rulesOnly, nextIso, [], undefined, status)),
+      );
+    }
+    const {
+      verdict: computedVerdict,
+      coverageReads,
+      checks,
+      installWindow,
+      deployment,
+      lane,
+      audit,
+      laneStalledAlarm,
+    } = operating;
     const { board } = checks;
     const boardResult: ReadResult<DashboardInput> = board.failed
       ? { kind: "failed", source: "store.dashboard", readAt: ctx.now.toISOString(), cause: board.cause }
       : board.board === null
         ? readAbsent("store.dashboard", ctx.now)
-        : readOk("store.dashboard", sweepDashboardInput(board.board), ctx.now);
+        : readOk("store.dashboard", sweptWholeBoard(board.board), ctx.now);
     const laneHealth = operating.laneResult ?? readAbsent("laneHealth", ctx.now);
     const hourlyResult = await liveHourlyResult(
       ctx,
@@ -189,9 +248,17 @@ const live: Route = {
         live: readOk("live.snapshot", snapshot, ctx.now),
         laneHealth,
         laneStalled: laneStalledAlarm,
+        completenessReads: coverageReads,
       },
       ctx.now,
     );
+    // The menu's number is an extra: the answer about an attack never fails with it.
+    const needs = await readNeeds(ctx, {
+      board: board.board,
+      deployment,
+      hourly: hourlyResult.kind === "ok" ? hourlyResult.value : null,
+      live: snapshot,
+    }).catch(() => null);
     const { state: laneState, lastCycleAt, incomplete: laneIncomplete } = lane;
     const forwarding = {
       receiving_regions: audit.regionalSummary.receiving.length,
@@ -207,20 +274,12 @@ const live: Route = {
     const explicitAsOf = lastCycleAt ?? boardOk?.run?.finished ?? defendReadAt ?? null;
     const nextIso = nextMs === null ? null : new Date(nextMs).toISOString();
     const laneJson: LiveLaneJson = { state: laneState, last_cycle_at: lastCycleAt, incomplete: laneIncomplete };
-    const rulesOnly = !!ctx.deps.config.installedScanner && !installedInvestigationLanes(fold);
     const projected = projectLive(snapshot, nowMs, rulesOnly, nextIso, [], facts, {
       lane: laneJson,
       forwarding,
       defend,
       installWindow,
-      verdict: {
-        kind: computedVerdict.kind,
-        label: computedVerdict.label,
-        summary:
-          computedVerdict.gaps.find((g) => g.key === "alarm" || g.key === "store_read")?.impact ??
-          computedVerdict.summary,
-        as_of: computedVerdict.asOfIso,
-      },
+      verdict: verdictJson(computedVerdict, needs),
     });
     const etag =
       drawn && VERSION_SAFE.test(drawn)

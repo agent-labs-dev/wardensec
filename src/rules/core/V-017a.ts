@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { baselinePrincipal, roleHistory } from "../../diff/aggregates.js";
 import type {
   AccountId,
   AttckId,
@@ -114,7 +115,7 @@ export const CHECKS: Readonly<Record<Code, CheckSpec>> = {
       "three or more principals active from one network outside the environment's own, each with several calls and an even share of them",
     sources: ["aws SP-04", "aws ID-19"],
     title: "Several principals working as one fleet from one network",
-    floor: "high",
+    floor: "low",
     ceiling: "critical",
     attck: ["T1078.004", "T1550.001"],
     mode: "log",
@@ -428,6 +429,8 @@ const BURST_WINDOW_MS = 15 * 60_000;
 const FLEET_PRINCIPALS = 3;
 const FLEET_EVENTS_EACH = 3;
 const FLEET_EVENNESS = 0.5;
+const OFFICE_NOTE =
+  "an office or VPN range is this account's own once network.org_egress_cidrs names it; until then its callers are judged as a fleet";
 
 // Error codes that say "you may not", by service spelling; anything else is a fault, not a refusal.
 const DENIAL = /denied|unauthorized|forbidden/i;
@@ -543,6 +546,8 @@ interface Baseline {
   days: number;
   // principal_h -> the networks it was seen from on those days.
   nets: Map<KeyedHash, Set<KeyedHash>>;
+  // `principal_h|net_h` -> on how many of those days it was seen from it.
+  netDays: Map<string, number>;
   // net_h -> how many distinct principals were seen from it on those days.
   principalsOnNet: Map<KeyedHash, number>;
   // Principals any prior day counted at all.
@@ -552,6 +557,7 @@ interface Baseline {
 function baselineOf(aggregates: BehavioralAggregates | null, now: string): Baseline {
   const today = now.slice(0, 10);
   const nets = new Map<KeyedHash, Set<KeyedHash>>();
+  const netDays = new Map<string, number>();
   const seenOnNet = new Map<KeyedHash, Set<KeyedHash>>();
   const known = new Set<KeyedHash>();
   let days = 0;
@@ -567,6 +573,7 @@ function baselineOf(aggregates: BehavioralAggregates | null, now: string): Basel
       const p = k.slice(0, bar);
       const net = k.slice(bar + 1);
       known.add(p);
+      netDays.set(k, (netDays.get(k) ?? 0) + 1);
       const set = nets.get(p) ?? new Set<KeyedHash>();
       set.add(net);
       nets.set(p, set);
@@ -577,7 +584,7 @@ function baselineOf(aggregates: BehavioralAggregates | null, now: string): Basel
   }
   const principalsOnNet = new Map<KeyedHash, number>();
   for (const [net, who] of seenOnNet) principalsOnNet.set(net, who.size);
-  return { days, nets, principalsOnNet, known };
+  return { days, nets, netDays, principalsOnNet, known };
 }
 
 // ---- checks ----
@@ -627,18 +634,23 @@ function loginProbes(rule: Rule, ctx: RuleCtx): Finding[] {
   });
 }
 
-// A principal the baseline knows, active from a /24 or /48 the baseline never saw it on.
-function newNetworks(rule: Rule, ctx: RuleCtx): Finding[] {
+// The network history of an event's own account and Region.
+function baselinesOf(ctx: RuleCtx): (e: EventRecord) => Baseline {
   const baselines = new Map<string, Baseline>();
-  const baseFor = (e: EventRecord) => {
+  return (e) => {
     const key = historyKey(RULE_ID, e.account, e.region);
     let b = baselines.get(key);
     if (!b) {
-      b = baselineOf(regionalHistory(ctx, RULE_ID, e.account, e.region), ctx.clock.now);
+      b = baselineOf(roleHistory(regionalHistory(ctx, RULE_ID, e.account, e.region), ctx.events), ctx.clock.now);
       baselines.set(key, b);
     }
     return b;
   };
+}
+
+// A principal the baseline knows, active from a /24 or /48 the baseline never saw it on.
+function newNetworks(rule: Rule, ctx: RuleCtx): Finding[] {
+  const baseFor = baselinesOf(ctx);
   const candidates = ctx.events.filter(
     (e) =>
       OUTSIDE.has(e.src.ip_class) &&
@@ -646,13 +658,14 @@ function newNetworks(rule: Rule, ctx: RuleCtx): Finding[] {
       e.invoked_by === undefined &&
       !e.principal.ec2_role_delivery &&
       NETWORK_PRINCIPALS.has(e.principal.type) &&
-      baseFor(e).known.has(e.principal.arn_h) &&
-      !(baseFor(e).nets.get(e.principal.arn_h)?.has(e.src.net_h) ?? false),
+      baseFor(e).known.has(baselinePrincipal(e)) &&
+      !(baseFor(e).nets.get(baselinePrincipal(e))?.has(e.src.net_h) ?? false),
   );
-  const rolledUp = groupBy(candidates, (e) => `${e.account}|${e.principal.arn_h}|${e.src.net_h}`);
+  const rolledUp = groupBy(candidates, (e) => `${e.account}|${baselinePrincipal(e)}|${e.src.net_h}`);
   const findings: Finding[] = [];
   const assess = (events: EventRecord[]) => {
     const first = events[0] as EventRecord;
+    const principal = baselinePrincipal(first);
     const regional = [...new Map(events.map((e) => [e.region, e])).values()];
     const baselines = regional.map(baseFor);
     const days = baselines.reduce((n, b) => Math.min(n, b.days), Infinity);
@@ -666,10 +679,7 @@ function newNetworks(rule: Rule, ctx: RuleCtx): Finding[] {
     const judged = events.filter((e) => e.event_name !== "GetSessionToken");
     const mfa = judged.length > 0 && judged.every((e) => e.principal.mfa);
     const others = baselines.reduce((n, b) => Math.min(n, b.principalsOnNet.get(net) ?? 0), Infinity);
-    const networksKnown = baselines.reduce(
-      (n, b) => Math.min(n, b.nets.get(first.principal.arn_h)?.size ?? 0),
-      Infinity,
-    );
+    const networksKnown = baselines.reduce((n, b) => Math.min(n, b.nets.get(principal)?.size ?? 0), Infinity);
     let rank = sevRank("low");
     if (writes > 0) rank += 1;
     if (first.principal.type === "Root" || (first.principal.type === "IAMUser" && !mfa)) rank += 1;
@@ -683,12 +693,12 @@ function newNetworks(rule: Rule, ctx: RuleCtx): Finding[] {
       conditionKeys: [
         REGIONAL_NETWORK_CHECK,
         first.account,
-        first.principal.arn_h,
+        principal,
         net,
         ...(regional.length === 1 ? [first.region] : []),
       ],
       facts: {
-        principal_h: first.principal.arn_h,
+        principal_h: principal,
         net_h: net,
         principal_type: first.principal.type,
         writes,
@@ -864,8 +874,13 @@ function knownBadCallers(rule: Rule, ctx: RuleCtx): Finding[] {
 
 // Several principals working from one network outside the estate's own, each doing about the same amount: one work
 // queue split across stolen credentials (a fleet of identities at exactly the same call count each), which no
-// single-principal check can see.
+// single-principal check can see. Colleagues in one office look the same from the trail, so a fleet that only read, from
+// an address nobody lists, by callers all known to be in the organization, comes down one step for each thing the record
+// proves: every caller signed in through Identity Center or with MFA, and every caller worked from this network on a
+// week of earlier days. One earlier day proves nothing: it may be this fleet's own first. Neither step removes the row,
+// for stolen sessions carry the first.
 function networkFleets(rule: Rule, ctx: RuleCtx): Finding[] {
+  const baseFor = baselinesOf(ctx);
   const candidates = ctx.events.filter(
     (e) =>
       OUTSIDE.has(e.src.ip_class) &&
@@ -890,6 +905,14 @@ function networkFleets(rule: Rule, ctx: RuleCtx): Finding[] {
     const uaClasses = new Set(events.map((e) => e.ua_class)).size;
     let rank = sevRank("high");
     if (identityWrites > 0 || counts.length >= 5) rank += 1;
+    const onlyRead = events.every(
+      (e) => e.principal.in_org && e.read_only && e.request.readOnlyUnknown !== true && !hostile(e.src.ip_class),
+    );
+    const people = onlyRead && events.every((e) => e.principal.sso === true || e.principal.mfa);
+    const settled =
+      onlyRead && events.every((e) => (baseFor(e).netDays.get(`${baselinePrincipal(e)}|${net}`) ?? 0) >= WARM_DAYS);
+    if (people) rank -= 1;
+    if (settled) rank -= 1;
     out.push(
       emit(rule, ctx, {
         code: "SHARED_NETWORK_FLEET",
@@ -907,7 +930,8 @@ function networkFleets(rule: Rule, ctx: RuleCtx): Finding[] {
           identity_writes: identityWrites,
           ip_class: first.src.ip_class,
         },
-        floor: clamp(rank, "high", "critical"),
+        floor: clamp(rank, "low", "critical"),
+        ...(people || settled ? { coverage_note: OFFICE_NOTE } : {}),
       }),
     );
   }

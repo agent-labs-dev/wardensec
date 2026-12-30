@@ -1,5 +1,5 @@
 import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createObsLogger } from "../log.js";
 import type { LoadedConfig } from "../model/config.js";
 import { ConfigInvalidError } from "../model/errors.js";
@@ -262,6 +262,7 @@ describe("warden run: the due list of the one CronJob", () => {
     const signals = captureSignals();
     const clock = new VirtualClock(T0);
     const seen: unknown[] = [];
+    const undrained = vi.fn();
 
     const command = makeRunCommand({
       clock,
@@ -282,14 +283,129 @@ describe("warden run: the due list of the one CronJob", () => {
         config: main as unknown as LoadedConfig,
         log: createObsLogger({ level: "silent" }),
         env: FULL_AND_LOG,
+        undrained,
       }),
     );
 
     expect(seen).toEqual([main]);
+    expect(undrained).toHaveBeenCalledTimes(1);
     expect(clock.now() - T0).toBe(1_500);
     expect(outcome).toEqual({ kind: "run", outcome: { state: "FAILED", self_drift: false } });
     expect(process.listenerCount("SIGTERM")).toBe(signals.baselineTerm);
     expect(process.listenerCount("SIGINT")).toBe(signals.baselineInt);
+  });
+
+  it("stops on the signal its caller gives it, as on SIGTERM", async () => {
+    const clock = new VirtualClock(T0);
+    const stop = new AbortController();
+    let aborted = false;
+    const undrained = vi.fn();
+    const command = makeRunCommand({
+      clock,
+      stages: () => ({ stages: testStages(), baseline: idleBaseline }),
+      loadLog: () => logCfg as unknown as LoadedConfig,
+      lifecycle: async (o) => {
+        void clock.sleep(1_000).then(() => stop.abort());
+        await clock.sleep(20 * 60_000, o.signal).catch(() => undefined);
+        aborted = o.signal?.aborted === true;
+        return result({ state: "COMPLETE" });
+      },
+    });
+    const outcome = await clock.drive(
+      command({
+        command: { name: "run" },
+        config: main as unknown as LoadedConfig,
+        log: createObsLogger({ level: "silent" }),
+        env: FULL_AND_LOG,
+        signal: stop.signal,
+        undrained,
+      }),
+    );
+    expect(aborted).toBe(true);
+    expect(undrained).not.toHaveBeenCalled();
+    expect(clock.now() - T0).toBeLessThan(60_000);
+    expect(outcome).toEqual({ kind: "run", outcome: expect.objectContaining({ state: "FAILED" }) });
+  });
+
+  /** A run on ECS (it can say `undrained`), stopped at one second. */
+  async function stopped(deps: Partial<RunCommandDeps>, clock: VirtualClock) {
+    const stop = new AbortController();
+    const undrained = vi.fn();
+    void clock.sleep(1_000).then(() => stop.abort());
+    const command = makeRunCommand({
+      clock,
+      stages: () => ({ stages: testStages(), baseline: idleBaseline }),
+      cadenceStore: null,
+      lifecycle: () => Promise.resolve(result()),
+      ...deps,
+    });
+    const outcome = await clock.drive(
+      command({
+        command: { name: "run" },
+        config: main as unknown as LoadedConfig,
+        log: createObsLogger({ level: "silent" }),
+        env: {},
+        signal: stop.signal,
+        undrained,
+      }),
+    );
+    return { outcome, undrained, took: clock.now() - T0 };
+  }
+  const never = () => new Promise<never>(() => undefined);
+
+  it.each([
+    ["ends", 8_000, 0],
+    ["never ends", 1_000 + RUN_SHUTDOWN_GRACE_MS, 1],
+  ])("on ECS waits for the work of a step it cut off, which %s", async (how, took, calls) => {
+    const clock = new VirtualClock(T0);
+    const r = await stopped(
+      {
+        lifecycle: async (o) => {
+          o.onWork?.(how === "ends" ? clock.sleep(8_000) : never());
+          await clock.sleep(60_000, o.signal).catch(() => undefined);
+          return result();
+        },
+      },
+      clock,
+    );
+    expect(r.took).toBe(took);
+    expect(r.undrained).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each([
+    ["ends", 8_000, 0],
+    ["never ends", 1_000 + RUN_SHUTDOWN_GRACE_MS, 1],
+  ])("on ECS waits for the work of a tick it cut off, which %s", async (how, took, calls) => {
+    const clock = new VirtualClock(T0);
+    const work = {
+      outcome: "ok" as const,
+      reasons: [],
+      lane: null,
+      refresh: null,
+      records: null,
+      rules: null,
+      receipt: null,
+      signals: [],
+    };
+    const r = await stopped({ tick: () => (how === "ends" ? clock.sleep(8_000).then(() => work) : never()) }, clock);
+    expect(r.took).toBe(took);
+    expect(r.undrained).toHaveBeenCalledTimes(calls);
+  });
+
+  it("on ECS keeps the answer of a run that finished with a step still under way, and says so", async () => {
+    const clock = new VirtualClock(T0);
+    const r = await stopped(
+      {
+        lifecycle: (o) => {
+          o.onWork?.(never());
+          return Promise.resolve(result());
+        },
+      },
+      clock,
+    );
+    expect(r.took).toBe(0);
+    expect(r.undrained).toHaveBeenCalledTimes(1);
+    expect(r.outcome).toEqual({ kind: "run", outcome: expect.objectContaining({ state: "COMPLETE" }) });
   });
 
   it("cancels a 46 s stalled initial cadence store read on SIGTERM at 1 s within the command grace and starts no items", async () => {

@@ -147,7 +147,7 @@ describe("the shipped chart", () => {
     const ns = r.objects.find((o) => o.kind === "Namespace") as { metadata: { labels: Record<string, string> } };
     expect(ns.metadata.labels["pod-security.kubernetes.io/enforce"]).toBe("restricted");
     expect(ns.metadata.labels["wardensec.ai/delivery"]).toBe("setup");
-    expect(r.notes).toContain("Warden 0.1.0 in namespace wardensec.");
+    expect(r.notes).toContain("Warden 0.1.1 in namespace wardensec.");
   });
 
   it("names every ConfigMap by the digest of its data and mounts only names that exist", () => {

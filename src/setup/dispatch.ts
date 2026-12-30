@@ -59,8 +59,8 @@ import {
 import {
   type DefendArchivePin,
   type DefendPlanRequest,
-  defendEvidenceUnavailable,
   fenceWriterEnvironmentIssue,
+  omittedProtectionWords,
   readDefendPlanRequest,
 } from "../install/defend-plan-request.js";
 import { WindowDiagnostic, windowDeployRoleName } from "../install/deploy-window.js";
@@ -71,12 +71,7 @@ import {
   withSetupWindowSession,
 } from "../install/deploy-window-caller.js";
 import { type DeploymentIntent, deploymentTemplateLocation } from "../install/deployment-intent.js";
-import {
-  buildDeploymentReview,
-  deploymentReviewKey,
-  deploymentReviewPrefix,
-  readDeploymentReview,
-} from "../install/deployment-review.js";
+import { deploymentReviewKey, deploymentReviewPrefix, readDeploymentReview } from "../install/deployment-review.js";
 import { startingStateSha256 } from "../install/deployment-state.js";
 import { PUBLIC_RESOLVERS, publicDns } from "../install/dns.js";
 import type { EcsReadiness } from "../install/ecs-ready.js";
@@ -90,6 +85,7 @@ import { approvedMemberScope } from "../install/member-deployment-scope.js";
 import { REGIONAL_AUDIT_CAUSES } from "../install/regional-audit.js";
 import { WALK_STACK_PROOFS } from "../install/setup-walk-proof.js";
 import type { SigningEvidence } from "../install/signing-evidence.js";
+import { VENDOR_CONTACT } from "../install/vendor-contact.js";
 import { closeCredentialDigest } from "../install/window-close-authority.js";
 import { serialAdmissionVersion } from "../install/window-journal-caller.js";
 import { bootLicense, checkSetupLicenseText, licenseAccountLine, readLicenseFile } from "../license/boot.js";
@@ -106,7 +102,7 @@ import { ulid } from "../model/ulid.js";
 import { refuseDebugVariables } from "../obs/env-guard.js";
 import { chartArchiveName, chartFilesOf } from "../release/blob.js";
 import { builtInRootBytes } from "../release/builtin-root.js";
-import { canonicalJson, type Json, parseTemplateStrict } from "../release/canon.js";
+import { canonicalJson, canonTemplate, type Json, parseTemplateStrict } from "../release/canon.js";
 import { latestBaseUpdateCommand, quoteCommandArgument, releaseCommand, shortCommand } from "../release/command.js";
 import { installImageRepositoryUri, usesInstallImage } from "../release/image-source.js";
 import { BUILT_IN_ROOT_SHA256 } from "../release/root-pin.js";
@@ -138,6 +134,7 @@ import {
   issueBootstrapStackOps,
   listStackSummaries,
   nodeAccessClient,
+  offerProtectedIndex,
   type Published,
   publishDeploymentRelease,
   readA02Values,
@@ -233,7 +230,12 @@ import {
   regionAwsOpts,
   runStandaloneActWithAlerts,
 } from "./alert-readback.js";
-import { type AlertRouteCache, alertRoutesReadback, type SetupAlertAnswers } from "./alert-routes.js";
+import {
+  type AlertRouteCache,
+  alertRoutesReadback,
+  type SetupAlertAnswers,
+  upgradeAddressStop,
+} from "./alert-routes.js";
 import { alpha2Stop, installUnread } from "./alpha2.js";
 import {
   ANSWER_QUESTIONS,
@@ -248,12 +250,14 @@ import {
   CONFIRMED_KEYS,
   DISCOVERED_KEYS,
   eksOnlyRefusal,
+  eksTypedAnswersRefused,
   expertChoices,
   flagFor,
   HOSTING_ANSWERS_VERSION,
   joinSetAnswers,
   needsExpert,
   nodeGroupOf,
+  normalizeAnswer,
   ownerEmailOf,
   readAnswers,
   setAnswer,
@@ -282,7 +286,7 @@ import {
 } from "./audit-regions.js";
 import { isScopedInstaller, type SetupAws, setupAws } from "./aws.js";
 import { awsFailureLines } from "./aws-failure-words.js";
-import { closingScreenLines, finalCard, renderCard } from "./card.js";
+import { closingScreenLines, finalCard, PAIRING_FALLBACK, renderCard } from "./card.js";
 import type { BoundCatalogue } from "./catalogue.js";
 import { bindReleaseTemplates, defaultCataloguePath, loadCatalogue } from "./catalogue.js";
 import { changeRowEvidence } from "./change-row-evidence.js";
@@ -363,6 +367,7 @@ import { CONFIRM_ALERTS, defendOnDoneLines, defendReadback, stagedDefendScope, w
 import {
   DEFEND_ARCHIVES_NEXT,
   DEFEND_STACKS_CONFIRMED,
+  DEFEND_UNCONFIRMED,
   defendEnrollmentNext,
   planRefusals,
   stagedApprovalLines,
@@ -372,8 +377,10 @@ import {
 import { deferredNoticeJournal } from "./deferred-words.js";
 import { DEPLOYMENT_LICENCE_FILE, redeemDeployment } from "./deployment.js";
 import {
+  closedRegions,
   discoverRegionalDeployments,
   includeMemberIntents,
+  inUpgradeOrder,
   readEcsEndpointGroupId,
   readPushStagedArn,
   readUpgradeStartingState,
@@ -532,6 +539,7 @@ import {
 import { watcherZoneInventory } from "./global-watcher-zones.js";
 import {
   administratorPlanLines,
+  approvalAdvice,
   approvalQuestion,
   buildWholePlan,
   CLOSE,
@@ -814,8 +822,8 @@ import {
   headroom,
   refreshCommand,
 } from "./session.js";
-import { actStepBudget, planSession } from "./session-budget.js";
-import { GO_RENEW_EXIT, principalOf, setupCheckpoint } from "./session-renew.js";
+import { APPROVED_ROUND_TRIP, actStepBudget, classifySource, earlyRenewalMs, planSession } from "./session-budget.js";
+import { freshAwsSession, GO_RENEW_EXIT, OWN_SESSION_MFA_HINT, principalOf, setupCheckpoint } from "./session-renew.js";
 import {
   type CodeWindow,
   drawnCommitment,
@@ -861,6 +869,7 @@ import { previewThroughGate, type UpdateView } from "./update-declaration.js";
 import {
   type MoveIo,
   moveRefusalLines,
+  offerDeploymentIndex,
   type ProtectedUpgrade,
   runMove,
   type UpgradeStatus,
@@ -868,7 +877,7 @@ import {
   upgradeWaitLines,
   verifySignedDeployment,
 } from "./upgrade.js";
-import { aliasStopLine, statusHold } from "./upgrade-holds.js";
+import { aliasStopLine, applierUnsettled, applierUpdateFirst, statusHold } from "./upgrade-holds.js";
 import {
   confirmGateRollout,
   formatAliasObserveStop,
@@ -884,18 +893,27 @@ import {
   repairableStack,
   waitForUpgradeStack,
 } from "./upgrade-observe.js";
-import { ecsApplierMigrationNeeded, readReviewPresent, reviewLine } from "./upgrade-protected-reads.js";
+import {
+  type AdoptedReleases,
+  applierBehind,
+  applierBehindNow,
+  ecsApplierMigrationNeeded,
+  readReviewPresent,
+  reviewLine,
+} from "./upgrade-protected-reads.js";
 import { recoverBootstrapWindow } from "./window-closure.js";
 import {
   clearStaleWindow,
   judgeWindow,
   RECOVER_WINDOW_ACTIONS,
+  serialWindowForDiagnostic,
   WINDOW_STATUS_ACTIONS,
   windowCommandDoor,
 } from "./window-status.js";
 
 export { aliasStopLine, baseUpdateFirst } from "./upgrade-holds.js";
 
+import { lastChangePutBack, readUnseenRollbacks } from "./put-back.js";
 import { type ActResult, type Survey, surveyActs, type VerifyVerdict } from "./verify.js";
 import {
   type ActLine,
@@ -929,6 +947,7 @@ import {
   stackOperation,
   type WalkStackProof,
 } from "./walk-proof.js";
+import { stuckRollbackLines } from "./watch.js";
 import { ORG_UPGRADE_REFUSAL, resumeScopeRefusal, UPGRADE_SCOPE_UNREAD, upgradeScope } from "./watch-scope.js";
 
 export type { RefreshGate, SetupDeps, UpgradeGate } from "./dispatch-surface.js";
@@ -975,6 +994,8 @@ interface Ground {
   observeReadOnly: (reader: ReadOnlyAws) => ReadOnlyAws;
   observeCaller: (reader: AwsCaller) => AwsCaller;
   sourceDenialReported?: boolean;
+  /** Failed reads that no step waits for. Setup lists them, and they never stop a run. */
+  extraReads?: readonly DeniedSourceRead[];
   approvedPreflight?: PreflightScreen;
   approvedAccess?: EksAccess | null;
   preparedAddress?: { bucket: string; key: string; version: string };
@@ -2357,7 +2378,9 @@ async function applyInitialStack(
   const waiting =
     act.id !== ACT.frontDoor && outcome.state === "executed_unverified" && outcome.verdict.verdict === "pending";
   if (outcome.state !== "done" && outcome.state !== "already" && !waiting) {
-    if ((outcome.state === "failed" && outcome.awsLines === undefined) || outcome.state === "rolled_back") {
+    if (outcome.state === "rolled_back" && outcome.status.startsWith("UPDATE_ROLLBACK_")) {
+      deps.stderr(`Then resume the approved plan: ${goHint(deps, undefined, approval)}\n`);
+    } else if ((outcome.state === "failed" && outcome.awsLines === undefined) || outcome.state === "rolled_back") {
       const reason = outcome.state === "failed" ? outcome.reason : (outcome.cause?.reason ?? null);
       deps.stderr(`${failedInitialStackLines(stack.name, reason, goHint(deps, undefined, approval)).join("\n")}\n`);
     }
@@ -2409,7 +2432,7 @@ function progressHook({ progress }: Pick<SetupDeps, "progress">, aws: SetupAws) 
   return trackStackOperation(progress, async (id) => (await readBootstrapStack(aws, id))?.status || undefined);
 }
 
-function addressScope({ aws, account, arn, session, journalDir }: Ground, deps: SetupDeps) {
+function addressScope({ aws, account, arn, session, journalDir, journal }: Ground, deps: SetupDeps) {
   const installId = keptInstallId(journalDir, deps.files) ?? deps.approvedReaderInstallId;
   const dns = dnsChangeJournal(journalDir);
   return {
@@ -2420,6 +2443,7 @@ function addressScope({ aws, account, arn, session, journalDir }: Ground, deps: 
     scopedInstaller: isScopedInstaller(arn),
     recordDnsCut: dns.recordCut,
     readDnsCut: dns.readCut,
+    putBack: (stackId: string) => lastChangePutBack(journal.lines(), stackId),
   };
 }
 
@@ -2434,6 +2458,7 @@ function verificationRows(
   return setupRowRunner({
     aliasAws: g.aws,
     auditRegionOptOut: g.answers.auditRegionOptOut,
+    putBack: (stackId) => lastChangePutBack(g.journal.lines(), stackId),
     waitForAlias,
     beforeDnsPoll: deps.heldSession && ((ms) => deps.heldSession?.park(ms) ?? Promise.resolve()),
     region: g.session.region,
@@ -3431,6 +3456,35 @@ async function addDefendAccess(deps: SetupDeps, g: Ground, sha: string | undefin
   return ExitCode.OK;
 }
 
+/** Read the verified serial lease when the plan cannot confirm deployment. This reader cannot open or close it. */
+async function defendWindowLease(
+  deps: SetupDeps,
+  g: Ground,
+  admin: NonNullable<ReturnType<typeof credentialsFor>>,
+  install: string,
+): Promise<number | null> {
+  try {
+    const aws = runtimeAwsCaller({
+      ...regionAwsOpts(g.session.region, admin, deps),
+      allow: WINDOW_STATUS_ACTIONS,
+    });
+    const base = await readStack(aws, STACK_NAMES.base, g.session.region, { conclusive: true });
+    if (!base || base.parameters.InstallId !== install) return null;
+    const { raw, journal } = await windowCommandDoor({
+      aws,
+      account: g.account,
+      partition: partitionOf(g.arn),
+      region: g.session.region,
+      base,
+    });
+    const serial = await serialWindowForDiagnostic(raw, journal);
+    const state = serial?.head.state;
+    return state?.lease && !["admitted", "released", "frozen"].includes(state.phase) ? state.lease.until : null;
+  } catch {
+    return null;
+  }
+}
+
 async function runStagedDefendOn(deps: SetupDeps, g: Ground, full: boolean): Promise<number> {
   const gate = deps.gateInvoke?.({
     region: g.session.region,
@@ -3579,7 +3633,16 @@ async function runStagedDefendOn(deps: SetupDeps, g: Ground, full: boolean): Pro
   }
   const wanted = response.data.plan;
   if (wanted.state === "inconclusive") {
-    deps.stderr(`${defendEvidenceUnavailable}\n`);
+    const until = await defendWindowLease(deps, g, admin, install);
+    deps.stderr(
+      until === null
+        ? `${DEFEND_UNCONFIRMED}\n`
+        : [
+            `The deploy window is still held. Its lease ${until <= (deps.now?.() ?? Date.now()) ? "ended" : "ends"} at ${new Date(until).toISOString()}.`,
+            "Run `warden setup window-status` to check what is holding the window.",
+            "If the window is still held after its lease ends and the deployment has finished, run `warden setup recover --window`, then `warden defend on`.",
+          ].join("\n") + "\n",
+    );
     return ExitCode.PARTIAL;
   }
   if (wanted.state === "complete") {
@@ -3589,7 +3652,7 @@ async function runStagedDefendOn(deps: SetupDeps, g: Ground, full: boolean): Pro
   }
   if (wanted.state === "expired") {
     deps.stderr(
-      "The Defend deployment approval expired. You can keep Watch running without Defend. To start over, `warden uninstall` removes the entire Warden installation, including Watch. Then reinstall Warden and sign a new Defend deployment plan.\n",
+      `The Defend approval expired before Warden could verify activation. Watch can continue. Run \`warden defend on\` and sign the fresh plan if one is offered. If the approval still shows as expired, contact ${VENDOR_CONTACT.support} to review the deployment.\n`,
     );
     return ExitCode.CONFIG_INVALID;
   }
@@ -3614,6 +3677,8 @@ async function runStagedDefendOn(deps: SetupDeps, g: Ground, full: boolean): Pro
     deps.stdout(
       "The activation expired before anything was sent. Nothing changed. Sign the fresh plan for this installation.\n",
     );
+  if (wanted.omitted_protections?.length)
+    deps.stdout(`${printable(omittedProtectionWords(wanted.omitted_protections), 4096)}\n`);
   const decoded = JSON.parse(wanted.fields) as Record<string, import("../authority/kernel/strictjson.js").Json>;
   const stage = readDefendDeployment(decoded.defend_deployment);
   const scope = stagedDefendScope(decoded, installPrices(g.catalogue));
@@ -4181,7 +4246,8 @@ function requiredSetupReads(g: Ground): readonly DeniedSourceRead[] {
   const createsCluster = g.hosting === "eks" && g.catalogue.acts.some((act) => act.id === ACT.cluster);
   return g
     .sourceReads()
-    .map((read) => (createsCluster && read.check === "eks:DescribeCluster" ? { ...read, required: true } : read));
+    .map((read) => (createsCluster && read.check === "eks:DescribeCluster" ? { ...read, required: true } : read))
+    .map((read) => (g.extraReads?.includes(read) ? { ...read, required: false } : read));
 }
 
 // One read per reader: P0 and the A00 card share it.
@@ -4265,6 +4331,7 @@ function preflightScreenOf(
         transport: deps.awsTransport,
       }),
       ...(g.answers.nodeRoleArn ? { nodeRoleArn: g.answers.nodeRoleArn } : {}),
+      ...(typed?.NodeSubnetIds === undefined ? {} : { nodeSubnetIds: typed.NodeSubnetIds }),
       ...(installId ? { installId, installImage: release !== undefined && usesInstallImage(release) } : {}),
       ...kubeOf(g, deps),
       env: deps.env,
@@ -7125,7 +7192,7 @@ async function askSetupAnswers(
     const askField = async (key: "zone" | "firstOperatorEmail", question: string) => {
       for (let attempt = 0; attempt < 3; attempt++) {
         const raw = (attempt === 0 ? draft[key] : undefined) ?? (await prompt.ask(question));
-        const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+        const value = typeof raw === "string" ? normalizeAnswer(key, raw) : "";
         if (AnswersV2.shape[key].safeParse(value).success) {
           if (key !== "zone" || (!/^(console|sign)\./.test(value) && value.split(".").length > 2)) return value;
           const confirm = await prompt.ask(
@@ -8312,13 +8379,15 @@ async function goPlanOf(
     return { ok: false as const, lines: [`A02 cannot be planned: ${operatorRoles.unread}. Nothing was written.`] };
   }
   const typicalMs = setupTimes(g.catalogue, g.hosting);
-  const estimateMinutes = installEstimateMinutes(g.hosting, typicalMs);
+  const estimateMinutes = installEstimateMinutes(g.hosting, typicalMs, APPROVED_ROUND_TRIP);
   // One MFA issuance must carry the largest single step whole: a fresh EKS A10 step can need more than the
   // estimate-based window (48 min against 52.4 min), so the fresh window covers that step, capped at one hour.
   const stepNeeds = g.catalogue.acts.map((act) => {
     const step = actStepBudget(
       { id: act.id, ...(act.stack === undefined ? {} : { deploy_window: true }) },
       typicalMs.get(act.id) ?? act.disclosure.typicalMs,
+      false,
+      APPROVED_ROUND_TRIP,
     );
     return step.workMs + step.closeMs;
   });
@@ -8986,7 +9055,13 @@ async function goPlanOf(
       approvedInstallId === undefined
         ? estimateMinutes
         : Math.ceil(
-            estimateRunDuration({ ...plan, acts: projected }, g.hosting, plan.watch_scope, typicalMs).totalMs / 60_000,
+            estimateRunDuration(
+              { ...plan, acts: projected },
+              g.hosting,
+              plan.watch_scope,
+              typicalMs,
+              APPROVED_ROUND_TRIP,
+            ).totalMs / 60_000,
           ),
     preflight: preflightFacts,
     ...(approvedInstallId === undefined ? {} : { install_id: approvedInstallId }),
@@ -9582,11 +9657,16 @@ async function approveAndRunGo(
     sourceLifeMs !== null &&
     sourceLifeMs < estimate * 60_000
   ) {
+    const fresh = freshAwsSession(
+      classifySource({ arn: g.arn, expiresAtMs: g.session.expiresAt?.getTime() ?? null, nowMs: nowMs() }),
+      g.session.expiresAt?.getTime() ?? null,
+      parsed.sourceProfile ?? g.session.profile,
+    );
     deps.stderr(
       formatSetupRefusal(
         "SETUP_SESSION_TOO_SHORT",
         "PREFLIGHT",
-        `The source session expires at ${g.session.expiresAt?.toISOString()}. Setup needs at least ${estimate} minutes left on the current AWS session to start. Renew the source session and run ${setupHint(deps, "go", parsed)}.`,
+        `The source session expires at ${g.session.expiresAt?.toISOString()}. Setup needs at least ${estimate} minutes left on the current AWS session to start. ${fresh} Then run ${setupHint(deps, "go", parsed)}.`,
         { newline: true },
       ),
     );
@@ -10093,6 +10173,21 @@ async function approveAndRunGo(
       }
     }
   }
+  // A rollback that ended after the last run is recorded before the plan and its steps read the stacks. When this read
+  // fails, for example because somebody replaced the stack, nothing is recorded. Each step reads its own stack again,
+  // and names the reason when it stops.
+  if (given !== undefined) {
+    const known = g.sourceReads().map(({ check, target }) => `${check} ${target}`);
+    const stuck = await readUnseenRollbacks(g.aws, g.journal, new Date(nowMs()));
+    g.extraReads = g.sourceReads().filter(({ check, target }) => !known.includes(`${check} ${target}`));
+    if (stuck.length > 0) {
+      for (const { stackId, region } of stuck)
+        deps.stderr(
+          `${[`${stackId} is UPDATE_ROLLBACK_FAILED: CloudFormation could not put setup's last change back.`, ...stuckRollbackLines(stackId, region)].join("\n")}\n`,
+        );
+      return ExitCode.FAILED;
+    }
+  }
   const planReads = new Set(g.sourceReads());
   const made = await goPlanOf(
     deps,
@@ -10355,6 +10450,7 @@ async function approveAndRunGo(
         short,
         terminal,
         approvalEnd: nowMs() + APPROVAL_LIFETIME_MS,
+        advice: approvalAdvice(screen.rows),
         diagnostics: [...diagnostics, ...forecast],
       },
     );
@@ -11091,6 +11187,7 @@ async function executeGo(
   const checkpoint = setupCheckpoint({
     launched: stage !== null,
     mfaDeadline: deadline,
+    mfaWindowSeconds: windowSeconds,
     sourceExpiry,
     expires,
     closure,
@@ -11100,6 +11197,32 @@ async function executeGo(
     now: nowMs,
     stop: (lines) => port.fail(lines),
   });
+  const receivedMs = (expires ?? Infinity) - nowMs();
+  const renewEarly = (neededMs: number): number | null => {
+    const wanted = earlyRenewalMs({
+      neededMs,
+      receivedMs,
+      leftMs: (expires ?? Infinity) - nowMs(),
+      sourceLeftMs: deadline === null && sourceExpiry !== null ? sourceExpiry - nowMs() : null,
+    });
+    return wanted !== null && checkpoint.covered(wanted) ? GO_RESUME_EXIT : null;
+  };
+  const renewSource = async (neededMs: number) => {
+    const result = await checkpoint.renew(neededMs);
+    if (result === GO_RENEW_EXIT && deadline === null) {
+      const principal = g.journal
+        .lines()
+        .filter((line) => wholeApproval(line) && line.plan_sha256 === sha)
+        .at(-1)?.actor;
+      if (principal) {
+        const mode = classifySource({ arn: principal, expiresAtMs: sourceExpiry, nowMs: nowMs() });
+        screenPrint([
+          `If automatic session renewal stops, follow these steps. ${freshAwsSession(mode, sourceExpiry, parsed.sourceProfile ?? g.session.profile)}`,
+        ]);
+      }
+    }
+    return result;
+  };
   let lastDnsHandoff: DnsHandoffState | null = null;
   // One read-only template warm, shared by the address read and the next-step prefetch: a HeadObject whose
   // pinned version bootstrapTemplate then reuses instead of reading again. It submits nothing, so stack
@@ -11603,7 +11726,7 @@ async function executeGo(
         // walk's preflight. Use the same reconciled checkpoint on that path.
         // A timed-out interactive wait still prints its same-plan resume.
         if (neededMs > 0 || awsExpired) {
-          const renewed = await checkpoint.renew(neededMs);
+          const renewed = await renewSource(neededMs);
           if (typeof renewed === "number") {
             if (renewed !== GO_RENEW_EXIT && renewed !== GO_RESUME_EXIT)
               return stop(goFailureIssue(stopDiagnostics, resume, goLine(undefined, parsed), renewed, scrub));
@@ -11617,7 +11740,7 @@ async function executeGo(
           : endedWhile();
       return stop(sessionStop(cause));
     },
-    ...(boundSession === "installer" ? { renew: checkpoint.renew } : {}),
+    ...(boundSession === "installer" ? { renew: renewSource, renewEarly } : {}),
     approvalRefusal: () => (nowMs() >= approvalEnd ? approvalStop() : null),
     remainingMs: () => {
       if (awsExpired) return 0;
@@ -11978,7 +12101,9 @@ async function finishPairedSignature(
         sleep: deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
       });
       if (result === "refused") {
-        deps.stderr("The registration did not match the terms issued by this terminal. Nothing was approved.\n");
+        deps.stderr(
+          `The registration did not match the terms issued by this terminal. Nothing was approved.\n${PAIRING_FALLBACK}\n`,
+        );
         return ExitCode.FAILED;
       }
       if (result === "occupied" || result === "unread") {
@@ -12004,7 +12129,7 @@ async function finishPairedSignature(
   } catch {
     // Browser recovery remains available even if the ephemeral handoff is interrupted.
   }
-  deps.stdout("Pairing ended. Use the setup words to finish from the console.\n");
+  deps.stdout(`Pairing ended. ${PAIRING_FALLBACK}\n`);
   return ExitCode.OK;
 }
 
@@ -12458,13 +12583,16 @@ function imageRelease(deps: SetupDeps, account: string, region: string): string 
 async function edgeSetupCommand(
   deps: SetupDeps,
   verb: EdgeVerb | undefined,
+  duringUpgrade: boolean,
   dir: string,
   aws: SetupAws,
   session: SetupSession,
   identity: { Account: string; Arn: string },
 ): Promise<number> {
   if (verb === undefined) {
-    deps.stderr("warden edge: the forms are `edge stop`, `edge start`, `edge remove` and `edge remove --address`.\n");
+    deps.stderr(
+      "warden edge: the forms are `edge stop`, `edge stop --during-upgrade`, `edge start`, `edge remove` and `edge remove --address`.\n",
+    );
     return ExitCode.USAGE;
   }
   const loader = deps.loader === undefined ? {} : { loader: deps.loader };
@@ -12479,6 +12607,7 @@ async function edgeSetupCommand(
   ) {
     const account = identity.Account;
     const reads = setupA17Reads({ aws, readOnly, account, region, partition });
+    const gate = () => deps.refreshGate?.({ region, account })?.port;
     const result = await signedEdgeSwitch(
       {
         account,
@@ -12489,13 +12618,32 @@ async function edgeSetupCommand(
         ledger: reads.snapshot,
         reconcile: async () =>
           (
-            await deps
-              .refreshGate?.({ region, account })
-              ?.port.reconcile?.()
+            await gate()
+              ?.reconcile?.()
               .catch(() => null)
           )?.ok === true,
+        // The ECS stack names its release. For the console in a cluster the install service reads the workload.
+        async consoleRelease() {
+          const runtime = await describeOneStack(aws, STACK_NAMES.runtime, true);
+          if (runtime !== null)
+            return /^(?:CREATE|UPDATE|UPDATE_ROLLBACK)_COMPLETE$/.test(runtime.StackStatus ?? "")
+              ? (runtime.Parameters?.find((row) => row.ParameterKey === "ReleaseSha256")?.ParameterValue ?? null)
+              : null;
+          const answer = await gate()?.runtimeStatus?.();
+          return answer?.running?.find((row) => row.component === "console")?.release.release_sha256 ?? null;
+        },
+        async liveTemplate(stackId) {
+          const { TemplateBody } = await aws.call(
+            "cloudformation",
+            "GetTemplate",
+            { StackName: stackId, TemplateStage: "Original" },
+            z.object({ TemplateBody: z.string() }),
+          );
+          return sha256Hex(canonTemplate(Buffer.from(TemplateBody)));
+        },
       },
       verb === "stop" ? "no" : "yes",
+      duringUpgrade,
     );
     (result.ok ? deps.stdout : deps.stderr)(`${result.lines.join("\n")}\n`);
     return result.ok ? ExitCode.OK : ExitCode.FAILED;
@@ -12600,6 +12748,97 @@ function refuseRetiredSetup(deps: SetupDeps, parsed: Parsed): boolean {
   return true;
 }
 
+/** The hosting a command runs on: its own flag, then the saved choice, then the planning default. Or why it is refused. */
+function chosenHosting(
+  deps: SetupDeps,
+  parsed: Parsed,
+  held: ReturnType<typeof heldHosting>,
+): { readonly hosting: HostingKind | undefined } | { readonly refusal: string } {
+  const planning = PLANNING_COMMANDS.has(parsed.command);
+  const chosen = Hosting.optional().safeParse(
+    parsed.hosting ?? held.hosting ?? (planning && parsed.command !== "code" ? DEFAULT_HOSTING : undefined),
+  );
+  if (!chosen.success) return { refusal: "Hosting must be eks or ecs. Nothing was changed." };
+  const hosting = chosen.data;
+  if (parsed.hosting !== undefined && held.hosting !== undefined && parsed.hosting !== held.hosting)
+    return {
+      refusal:
+        "Changing hosting on an existing answer file is a migration, which this build cannot perform. Start a fresh local plan in a separate Warden data directory. Nothing was changed.",
+    };
+  if (
+    planning &&
+    hosting === "eks" &&
+    (parsed.hosting === "eks" || deps.launcherTrust !== undefined) &&
+    !releaseOffersEks(deps.releaseDir?.()?.release)
+  )
+    return {
+      refusal: `This release does not offer EKS hosting. Run ${setupHint(deps, undefined, parsed)} to start a Fargate install.`,
+    };
+  // A journal an ECS walk opened is its own; one found when ECS is first chosen is another install's.
+  const io = deps.files ?? nodeJournalIo();
+  const dir = journalDirOf(parsed, deps.env);
+  if (
+    hosting === "ecs" &&
+    held.hosting === undefined &&
+    !installedCommand(parsed) &&
+    ["installer-release", JOURNAL_NDJSON].some((file) => io.exists(join(dir, file)))
+  )
+    return {
+      refusal:
+        "This data directory contains an existing installer session or setup journal. ECS requires a fresh local plan. Nothing was changed.",
+    };
+  return { hosting };
+}
+
+function edgeParameterRefusal(
+  parsed: Parsed,
+  hosting: HostingKind | undefined,
+  raw: Readonly<Record<string, unknown>> | undefined,
+): string | null {
+  return edgeOverrideRefusal(
+    parsed.parameters,
+    hosting === "ecs" ? "ecs" : "eks",
+    typeof raw?.zone === "string" ? raw.zone : undefined,
+  );
+}
+
+/**
+ * Whether `setup answers` refuses this command on the hosting it runs on, before a session or a lookup. A question still
+ * unanswered is not a refusal here, except where an EKS --set has no complete answer file to edit.
+ */
+function answersRefused(deps: SetupDeps, parsed: Parsed): boolean {
+  const dir = journalDirOf(parsed, deps.env);
+  const held = heldHosting(dir, deps.files, replacementZone(parsed));
+  if (held.invalid) return true;
+  const chosen = chosenHosting(deps, parsed, held);
+  if ("refusal" in chosen || edgeParameterRefusal(parsed, chosen.hosting, held.raw) !== null) return true;
+  if (!answersTyped(parsed)) return false;
+  if (chosen.hosting !== "ecs") {
+    if (eksTypedAnswersRefused(parsed.answers, parsed.set, parsed.expert)) return true;
+    // Without an answer flag, --set only edits a complete saved answer file.
+    return (
+      Object.values(parsed.answers).every((v) => v === undefined) &&
+      !readAnswers(dir, deps.files ?? nodeJournalIo(), undefined, replacementZone(parsed)).ok
+    );
+  }
+  const draft = parseEcsAnswersDraft(held.raw, parsed.answers, parsed.set, parsed.expert);
+  const kept = draft.ok ? draft.data : draft.incomplete;
+  if (kept === undefined) return true;
+  const scope = WatchScope.safeParse(kept.watchScope);
+  return scope.success && scopeHostingRefusal("ecs", scope.data) !== null;
+}
+
+function answersTyped(parsed: Parsed): boolean {
+  return Object.values(parsed.answers).some((v) => v !== undefined) || parsed.set.length > 0;
+}
+
+/** Records the release named with --to, unless setup refuses the answers typed beside it. */
+function recordChosenRelease(deps: SetupDeps, parsed: Parsed): void {
+  if (parsed.to === undefined || !PLANNING_COMMANDS.has(parsed.command)) return;
+  if (parsed.command === "answers" && answersRefused(deps, parsed)) return;
+  recordPlanningRelease(deps, deps.files ?? nodeJournalIo(), journalDirOf(parsed, deps.env));
+}
+
 /** The released CLI admits network-writing commands before opening a session or a release bundle. */
 export function releaseSetupCommand(argv: readonly string[], deps: SetupDeps): Promise<number> {
   const parsed = parseArgs(argv);
@@ -12614,8 +12853,7 @@ export function releaseSetupCommand(argv: readonly string[], deps: SetupDeps): P
     }
   }
   if (!("error" in parsed) && refuseRetiredSetup(deps, parsed)) return Promise.resolve(ExitCode.CONFIG_INVALID);
-  if (!("error" in parsed) && parsed.to !== undefined && PLANNING_COMMANDS.has(parsed.command))
-    recordPlanningRelease(deps, deps.files ?? nodeJournalIo(), journalDirOf(parsed, deps.env));
+  if (!("error" in parsed)) recordChosenRelease(deps, parsed);
   if (!("error" in parsed) && (PLACEMENT_COMMANDS.has(parsed.command) || installedCommand(parsed))) {
     const dir = journalDirOf(parsed, deps.env);
     const saved = heldHosting(dir, deps.files);
@@ -12819,44 +13057,15 @@ function hostingBoundary(
     ecsAnswersFirst(releaseOf(deps, parsed), Region.safeParse(parsed.region).data, parsed.sourceProfile);
   let shown = held.raw;
   let wrote = false;
-  const planning = PLANNING_COMMANDS.has(parsed.command);
-  const chosen =
-    parsed.hosting ?? held.hosting ?? (planning && parsed.command !== "code" ? DEFAULT_HOSTING : undefined);
-  if (chosen !== undefined && !Hosting.safeParse(chosen).success) {
-    deps.stderr("Hosting must be eks or ecs. Nothing was changed.\n");
+  const choice = chosenHosting(deps, parsed, held);
+  if ("refusal" in choice) {
+    deps.stderr(`${choice.refusal}\n`);
     return ExitCode.CONFIG_INVALID;
   }
-  if (parsed.hosting !== undefined && held.hosting !== undefined && parsed.hosting !== held.hosting) {
-    deps.stderr(
-      "Changing hosting on an existing answer file is a migration, which this build cannot perform. Start a fresh local plan in a separate Warden data directory. Nothing was changed.\n",
-    );
-    return ExitCode.CONFIG_INVALID;
-  }
-  if (
-    planning &&
-    chosen === "eks" &&
-    (parsed.hosting === "eks" || deps.launcherTrust !== undefined) &&
-    !releaseOffersEks(deps.releaseDir?.()?.release)
-  ) {
-    deps.stderr(
-      `This release does not offer EKS hosting. Run ${setupHint(deps, undefined, parsed)} to start a Fargate install.\n`,
-    );
-    return ExitCode.CONFIG_INVALID;
-  }
+  const chosen = choice.hosting;
   if (held.raw === undefined && installedCommand(parsed)) {
     if (chosen !== undefined) parsed.hosting = chosen;
     return null;
-  }
-  // A journal an ECS walk opened is its own; one found when ECS is first chosen is another install's.
-  if (
-    chosen === "ecs" &&
-    held.hosting === undefined &&
-    ["installer-release", JOURNAL_NDJSON].some((file) => io.exists(join(dir, file)))
-  ) {
-    deps.stderr(
-      "This data directory contains an existing installer session or setup journal. ECS requires a fresh local plan. Nothing was changed.\n",
-    );
-    return ExitCode.CONFIG_INVALID;
   }
   if (
     parsed.command === "walk" ||
@@ -12864,11 +13073,7 @@ function hostingBoundary(
     parsed.act?.toUpperCase() === ACT.frontDoor ||
     parsed.command === "answers"
   ) {
-    const issue = edgeOverrideRefusal(
-      parsed.parameters,
-      chosen === "ecs" ? "ecs" : "eks",
-      typeof held.raw?.zone === "string" ? held.raw.zone : undefined,
-    );
+    const issue = edgeParameterRefusal(parsed, chosen, held.raw);
     if (issue !== null) {
       deps.stderr(`${issue}\n`);
       return ExitCode.CONFIG_INVALID;
@@ -12895,10 +13100,7 @@ function hostingBoundary(
     parsed.region = region;
     return null;
   }
-  if (
-    parsed.command === "answers" &&
-    (Object.values(parsed.answers).some((v) => v !== undefined) || parsed.set.length > 0)
-  ) {
+  if (parsed.command === "answers" && answersTyped(parsed)) {
     const validated = parseEcsAnswersDraft(held.raw, parsed.answers, parsed.set, parsed.expert);
     if (!validated.ok) {
       if (validated.lines.some((line) => line.startsWith("Missing ")))
@@ -13253,8 +13455,7 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
     }
   }
   if (refuseRetiredSetup(deps, parsed)) return ExitCode.CONFIG_INVALID;
-  if (parsed.to !== undefined && PLANNING_COMMANDS.has(parsed.command))
-    recordPlanningRelease(deps, deps.files ?? nodeJournalIo(), journalDirOf(parsed, deps.env));
+  recordChosenRelease(deps, parsed);
   parsed.hintRelease = () => releaseOf(deps, parsed);
   parsed.shortCommands = deps.launcherTrust?.kind === "verified";
   const profile = sourceProfileOf(deps);
@@ -13564,7 +13765,11 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
   }
   if (parsed.recoverWindow && parsed.command === "recover") {
     try {
-      const admin = runtimeAwsCaller({ ...sdk, allow: RECOVER_WINDOW_ACTIONS });
+      const admin = runtimeAwsCaller({
+        ...sdk,
+        // The change set shows whether a request recorded before the process stopped was ever executed.
+        allow: [...RECOVER_WINDOW_ACTIONS, ["cloudformation", "DescribeChangeSet"]],
+      });
       const base = await readStack(admin, STACK_NAMES.base, session.region, { conclusive: true });
       const install = base?.parameters.InstallId;
       if (!base || !install || !/^[a-z2-7]{8}$/.test(install))
@@ -14022,7 +14227,8 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
 
   if (parsed.command === "base-update") return baseUpdateSetupCommand(deps, aws, parsed, session, identity);
 
-  if (parsed.command === "edge") return edgeSetupCommand(deps, parsed.edge, dir, aws, session, identity);
+  if (parsed.command === "edge")
+    return edgeSetupCommand(deps, parsed.edge, parsed.edgeDuringUpgrade === true, dir, aws, session, identity);
 
   // `setup reader`: the entry's config on this machine from base and hub outputs; writes nothing to AWS.
   if (parsed.command === "reader") {
@@ -14057,6 +14263,9 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
       ...(deps.loader ? { loader: deps.loader } : {}),
       ...(deps.awsTransport ? { transport: deps.awsTransport } : {}),
     });
+  const ownSessionMfaHint = () => {
+    if (session.auth === "iam-access-key" && isIamUser(identity.Arn)) deps.stderr(`${OWN_SESSION_MFA_HINT}\n`);
+  };
   // From setup's own reads; writes nothing to AWS.
   if (parsed.command === "handoff") {
     const r = await handoffEntry({
@@ -14070,6 +14279,7 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
       writeBytes: deps.writeBytes ?? ((path, bytes) => writeFileSync(path, bytes, { mode: 0o600 })),
     });
     (r.ok ? deps.stdout : deps.stderr)(`${r.lines.join("\n")}\n`);
+    if (!r.ok) ownSessionMfaHint();
     return r.ok ? ExitCode.OK : ExitCode.FAILED;
   }
 
@@ -14183,6 +14393,7 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
       parsed.resetUsed === true,
     );
     (outcome.ok ? deps.stdout : deps.stderr)(`${outcome.lines.join("\n")}\n`);
+    if (!outcome.ok) ownSessionMfaHint();
     return outcome.ok ? ExitCode.OK : ExitCode.FAILED;
   }
 
@@ -14254,6 +14465,7 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
             releaseOf(deps, parsed),
           ),
           stdout: deps.stdout,
+          stderr: deps.stderr,
           ...(deps.stdoutIsTTY === true ? { columns: setupColumns(deps) } : {}),
           ...(deps.loader === undefined ? {} : { loader: deps.loader }),
           ...(deps.awsTransport === undefined ? {} : { transport: deps.awsTransport }),
@@ -14281,12 +14493,14 @@ async function setupDispatchSteps(argv: readonly string[], deps: SetupDeps): Pro
     }
     const d = parsed.defend;
     if (d?.verb === "undo" && d.print && d.act12 !== undefined) {
-      return setupDefendUndo({
+      const exit = await setupDefendUndo({
         records: () => records("undo"),
         act12: d.act12,
         stdout: deps.stdout,
         stderr: deps.stderr,
       });
+      if (exit !== ExitCode.OK) ownSessionMfaHint();
+      return exit;
     }
     if (d?.verb === "confirm" && d.token !== undefined) {
       const confirmGate = deps.refreshGate?.({ region: session.region, account: identity.Account }) ?? null;
@@ -14748,18 +14962,33 @@ export async function moveInstallImageGate(
     const held = statusHold(status, at.installId, version, io.out, statusRead.ok ? undefined : statusRead);
     if (held !== null) return held;
     showWaits(status);
-    if (liveHosting === "ecs" && protectedRelease.migrateApplier && !(await protectedRelease.migrateApplier(planOnly)))
-      return stop(
-        planOnly
-          ? "Could not verify wardensec-applier for the upgrade plan."
-          : "Could not complete the ECS applier migration in the approved administrator session.",
-      );
+    // Once approvers have signed, only a new review asks again (verifySignedDeployment): a stop here would leave the
+    // upgrade half done.
+    const signed = status?.adopted?.release_sha256 === release.release_sha256;
+    const addressStop = signed ? null : ((await protectedRelease.addressStop?.()) ?? null);
+    if (addressStop !== null) {
+      if (!planOnly) return stop(addressStop);
+      io.out([addressStop]);
+    }
+    if ((liveHosting === "ecs" || liveHosting === "eks") && protectedRelease.migrateApplier) {
+      const releases = [...(status?.adoptions ?? []), ...(status?.adopted ? [status.adopted] : [])];
+      const hashes = releases.map(({ release_sha256 }) => release_sha256);
+      const ready = await protectedRelease.migrateApplier(planOnly, signed, liveHosting, hashes);
+      if (typeof ready === "string") return stop(ready);
+      if (!ready)
+        return stop(
+          planOnly || liveHosting === "eks"
+            ? "Could not verify wardensec-applier for the upgrade plan."
+            : "Could not complete the ECS applier migration in the approved administrator session.",
+        );
+    }
     const billing = await upgradeBillingScope(aws, account, dir.release);
     if ("unread" in billing) return stop(`Setup could not determine the hub billing scope: ${billing.unread}`);
     management = billing.value;
-    if (status?.adopted?.release_sha256 === release.release_sha256)
+    if (signed)
       return verifySignedDeployment({
         held: protectedRelease,
+        offerReleaseIndex: () => offerFreshIndex(aws, dir, at.bucket, account),
         management,
         gate,
         io,
@@ -14849,7 +15078,13 @@ export async function moveInstallImageGate(
         `A03 could not stock verified deployment artifacts with the approved administrator session: ${stocked.cause}.`,
       );
   }
+  // The import above stocks the index. A release stocked earlier may name one that has expired since.
+  const offerIndex = () =>
+    stocked.status === "done" && !planOnly ? offerFreshIndex(aws, dir, at.bucket, account) : Promise.resolve(null);
   if (protectedRelease !== undefined) {
+    // Publishing offers the index to the deployment store. A review staged earlier is not published again.
+    const issue = (await offerIndex()) ?? (present && !planOnly ? await offerDeploymentIndex(protectedRelease) : null);
+    if (issue !== null) return stop(issue);
     io.out([reviewLine(planOnly), io.consoleLink(gate.target)]);
     return ExitCode.OK;
   }
@@ -14885,10 +15120,8 @@ export async function moveInstallImageGate(
           "If a newer version hides the approved one, keep the running release serving and contact support.",
       ),
     );
-  if (stocked.status === "done" && !planOnly) {
-    const issue = await offerFreshIndex(aws, dir, at.bucket, account);
-    if (issue !== null) return stop(issue);
-  }
+  const issue = await offerIndex();
+  if (issue !== null) return stop(issue);
   const statusRead = await observeGateStatus(() => gate.port.status(), io, upgradeCmd);
   const status = statusRead.ok ? statusRead.value : (statusRead.value ?? null);
   const held = statusHold(status, at.installId, version, io.out, statusRead.ok ? undefined : statusRead);
@@ -15293,7 +15526,7 @@ async function publishUpgradeReview(
   const { account, region, installId } = custody;
   const release = dir.release.verified;
   let signing: Readonly<Record<string, SigningEvidence>> | null = null;
-  const published = await publishDeploymentRelease(custody, release, dir.release.read, dir.bytes, async () => {
+  const signCode = async (): Promise<Published> => {
     const signed = await signUpgradeArchives(
       deps,
       custody,
@@ -15305,13 +15538,18 @@ async function publishUpgradeReview(
     if ("cause" in signed) return stop(signed.cause);
     signing = signed.evidence;
     return { ok: true };
-  });
+  };
+  const trust = releaseTrustOfDeps(deps);
+  const published = await publishDeploymentRelease(custody, release, dir.release.read, dir.bytes, signCode, trust);
   if (!published.ok) return published;
   if (signing === null) return stop("the release's archives were not signed");
   const bucket = `wardensec-templates-${account}-${region}-${installId}`;
   const enabled = await enabledRegionsReader(custody.aws)();
   if (!enabled.ok) return stop("the account's enabled Regions are unread");
-  const regional = await discoverRegionalDeployments(custody.aws, account, region, enabled.regions);
+  const closed: string[] = [];
+  const regional = await discoverRegionalDeployments(custody.aws, account, region, enabled.regions, (name) =>
+    closed.push(name),
+  );
   const observed: HeldDeployment[] = [];
   const members = await readMemberDeploymentInventory(custody);
   const fence = (signing as Readonly<Record<string, SigningEvidence>>)["wardensec-fence-writer.zip"];
@@ -15378,7 +15616,11 @@ async function publishUpgradeReview(
     },
   });
   if (stackReview === null) return stop("the stacks' deployment review could not be built");
-  const review = buildDeploymentReview(includeMemberIntents(stackReview, memberIntents, repair));
+  const hubBefore = observed.find(({ target }) => target.name === STACK_NAMES.hub)?.before;
+  const shut = closedRegions(closed, hubBefore?.stack_id ? hubBefore.parameters : null);
+  if (shut !== null && "stop" in shut) return stop(shut.stop);
+  if (shut !== null) io.out([shut.note]);
+  const review = inUpgradeOrder(includeMemberIntents(stackReview, memberIntents, repair));
   if (review === null) return stop("the deployment review could not be built from its intents");
   await putAt(
     { aws, account, bucket: at.bucket },
@@ -15591,7 +15833,32 @@ async function moveCommand(
           recordInstallerRelease(deps, journalDirOf(parsed, deps.env), image.release.verified.text.release, "upgrade"),
         protectedRelease
           ? {
-              async migrateApplier(planOnly) {
+              async migrateApplier(planOnly, adopted, hosting, hashes) {
+                const trust = releaseTrustOfDeps(deps);
+                const known: AdoptedReleases = {
+                  hashes,
+                  async read(sha) {
+                    if (trust === null) return null;
+                    const stock = stockedReader({ aws, owner: account }, enrolled.bucket);
+                    const held = await verifyStocked(stock, sha, trust.builtInRoot, trust.allowTestRoots === true);
+                    return held.ok ? held.release : null;
+                  },
+                };
+                // Before the signature, stop: nothing waits on a step that cannot finish. After it, a notice is
+                // enough: a plan that the old applier could not use stays open for the renewed one.
+                const holdWith = (line: string): boolean | string => {
+                  if (!planOnly && !adopted) return line;
+                  io.out([line]);
+                  return true;
+                };
+                const updateFirst = (behind: boolean) =>
+                  behind ? holdWith(applierUpdateFirst(release.text.release)) : true;
+                const settleFirst = (stack: Described) => holdWith(applierUnsettled(stack, release.text.release));
+                if (hosting === "eks") {
+                  const behind = await applierBehindNow(reads, release, known, io.out);
+                  if (behind === null) return adopted;
+                  return typeof behind === "boolean" ? updateFirst(behind) : settleFirst(behind.unsettled);
+                }
                 const port = planOnly ? null : custody?.applierUpdate?.();
                 if (!planOnly && !port) {
                   if (custody === null)
@@ -15599,8 +15866,13 @@ async function moveCommand(
                   return false;
                 }
                 if (port && port.release.verified.release_sha256 !== release.release_sha256) return false;
-                const needed = await ecsApplierMigrationNeeded(port?.aws ?? reads, io.out);
-                if (needed !== true) return needed !== null;
+                let live: Described | undefined;
+                const needed = await ecsApplierMigrationNeeded(port?.aws ?? reads, io.out, (stack) => {
+                  live = stack;
+                });
+                if (needed !== null && typeof needed !== "boolean") return settleFirst(needed.unsettled);
+                if (needed === null || live === undefined) return false;
+                if (!needed) return updateFirst(await applierBehind(live, release, known));
                 if (!port) {
                   io.out(["Update wardensec-applier for ECS before the release deployment."]);
                   return true;
@@ -15609,6 +15881,8 @@ async function moveCommand(
                   io.approve([], change.planSha256.slice(0, 8)),
                 );
               },
+              addressStop: (signed) =>
+                upgradeAddressStop(aws, { partition: "aws", region, account }, release.text.release, io.out, signed),
               signedRole: () =>
                 signedAccountRole(
                   aws,
@@ -15638,6 +15912,7 @@ async function moveCommand(
               publish: publishWithCause(custody, (held, repair) =>
                 publishUpgradeReview(deps, aws, held, enrolled, image, io, repair),
               ),
+              offerIndex: publishWithCause(custody, (held) => offerProtectedIndex(held, release, image.bytes)),
             }
           : undefined,
       );

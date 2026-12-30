@@ -78,14 +78,14 @@ import {
   whileOpen,
 } from "../selfcheck/defend-reads.js";
 import type { SelfCheckReceipt } from "../selfcheck/receipt.js";
-import { StateStore } from "../state/s3.js";
 import { type ActFact, defendActFacts } from "../verifier/act-facts.js";
 import type { StoreOptions } from "../verifier/store.js";
 import { transportFor } from "./collect.js";
-import { type Composition, compositionOf } from "./composition.js";
+import { assertCollecting, type Composition, compositionOf } from "./composition.js";
 import { type DefendTrailSource, defendTrailHours, lookupDefendKeys, readDefendLane } from "./defend-trail.js";
 import type { Stage, StepContext } from "./lifecycle.js";
 import { scanReadPass } from "./scan-read.js";
+import { runStateStore } from "./state-store.js";
 import type { StageDeps } from "./steps/common.js";
 
 // Defend's proof every run, the self-check step's Defend half.
@@ -847,6 +847,7 @@ export function defendChecksAfter(inner: Stage, deps: StageDeps): Stage {
     const plan = a.plan;
     if (plan === undefined || !ctx.run.config.config.aws.enabled) return outcome;
     const c = compositionOf(a);
+    assertCollecting(c);
     if (c.authority === null) {
       ctx.log.warn("selfcheck.defend.unread", { reason: "no_authority" });
       return outcome;
@@ -915,12 +916,7 @@ export function defendChecksAfter(inner: Stage, deps: StageDeps): Stage {
               },
         a17Path: async () => {
           if (hubScope === null) throw new Error("no hub session");
-          const store = new StateStore({
-            s3: ctx.clients.client("s3", hubScope),
-            bucket: config.state.bucket,
-            instance_id: config.instance_id,
-            log: ctx.log,
-          });
+          const store = runStateStore(ctx, ctx.clients.client("s3", hubScope));
           return await scanReadPass("defend_checks", () =>
             store.getJson(A17PathRecord, stateKeys.a17Path(config.instance_id)),
           );
@@ -928,16 +924,7 @@ export function defendChecksAfter(inner: Stage, deps: StageDeps): Stage {
         timelines:
           hubScope === null
             ? null
-            : () =>
-                readTimelineTexts(
-                  new StateStore({
-                    s3: ctx.clients.client("s3", hubScope),
-                    bucket: config.state.bucket,
-                    instance_id: config.instance_id,
-                    log: ctx.log,
-                  }),
-                  config.instance_id,
-                ),
+            : () => readTimelineTexts(runStateStore(ctx, ctx.clients.client("s3", hubScope)), config.instance_id),
         signal: stop.signal,
         profile: config.scan.profile,
         confirmTopic:
@@ -969,6 +956,7 @@ export function defendChecksAfter(inner: Stage, deps: StageDeps): Stage {
                 }),
         },
       });
+      assertCollecting(c);
       c.defend = result;
       c.signals.push(...result.signals);
       ctx.log.info("selfcheck.defend", {
@@ -977,6 +965,7 @@ export function defendChecksAfter(inner: Stage, deps: StageDeps): Stage {
         incomplete: result.receipts.filter((r) => r.status !== "complete").length,
       });
     } catch (e) {
+      assertCollecting(c);
       // No result: analyse.ts holds every Defend code this profile covers as unobserved (defendUnobserved).
       ctx.log.warn("selfcheck.defend.failed", { error: errorInfo(e) });
       if (on) c.defendSkipped = { read: "ledger", reason: "ReadFailed" };

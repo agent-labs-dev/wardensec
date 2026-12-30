@@ -79,6 +79,7 @@ describe("Wardensec-Installer DNS after A02", () => {
       { Id: "ZROOT", Name: "example.com." },
       ...(options.admin && external ? [] : [{ Id: id, Name: `${name}.` }]),
       ...(options.conflicting ? [{ Id: "ZKEPT", Name: `${zone}.` }] : []),
+      { Id: "ZPRIVATE", Name: "example.com.", Config: { PrivateZone: true } },
     ];
     const recordReads: unknown[] = [];
     const aws = fakeRoute53({
@@ -172,6 +173,8 @@ describe("Wardensec-Installer DNS after A02", () => {
       });
       const screen = preflightScreen(preflight);
       expect(screen.rows.find(({ id }) => id === "PARENT_ZONE")?.status).toBe(reused ? "ok" : "posture");
+      // The approval binds one public zone. A private zone that hides the names is still named.
+      expect(screen.rows.find(({ id }) => id === "PRIVATE_ZONE_SHADOW")?.sentence).toContain("(ZPRIVATE)");
       expect(approvalPreflight(screen).PARENT_ZONE).toBe(approvalPreflight(preflightScreen(approved)).PARENT_ZONE);
       expect(recorded).toHaveLength(1);
       expect(await readParentZone(aws, zone, scope)).toBe(reused);

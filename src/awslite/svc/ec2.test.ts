@@ -263,6 +263,21 @@ describe("DescribeVpcEndpoints", () => {
     expect(theirs.VpcEndpoints[0]?.RouteTableIds).toEqual(["rtb-0123456789abcdef0", "rtb-0fedcba9876543210"]);
   });
 
+  it("reads every endpoint when another endpoint carries a policy at AWS's 20,480-character quota", async () => {
+    const long = `{"Id":"${"x".repeat(20_480 - 9)}"}`;
+    expect(long).toHaveLength(20_480);
+    const escaped = long.replaceAll('"', "&quot;");
+    const theirs = GATEWAY.replace("vpce-0c1b2c3d4e5f60718", "vpce-0fedcba9876543210")
+      .replace("<policyDocument>{}", `<policyDocument>${escaped}`)
+      .replace(/^<vpcEndpointSet>|<\/vpcEndpointSet>$/g, "");
+    const { client } = fake("DescribeVpcEndpoints", GATEWAY.replace("</vpcEndpointSet>", `${theirs}</vpcEndpointSet>`));
+    const both = ["vpce-0c1b2c3d4e5f60718", "vpce-0fedcba9876543210"];
+    for (const asked of [{ vpcId: VPC }, both]) {
+      const { items } = await client.describeVpcEndpoints(asked, null);
+      expect(items.map((e) => e.vpcEndpointId)).toEqual(both);
+    }
+  });
+
   it("is malformed when it answers about another VPC's endpoint or a route table outside its shape", async () => {
     const other = fake("DescribeVpcEndpoints", GATEWAY.replace(`<vpcId>${VPC}`, "<vpcId>vpc-0fffffffffffffff0"));
     expect(await rejection(other.client.describeVpcEndpoints({ vpcId: VPC }, null))).toMatchObject({

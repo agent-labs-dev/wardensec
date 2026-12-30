@@ -5,6 +5,7 @@ import { WindowWorld } from "../../src/install/__fixtures__/deploy-window.js";
 import { edgeTemplate } from "../../src/install/__fixtures__/edge-protection.js";
 import { expectUninstallWrites, type UninstallWrite } from "../../src/install/__fixtures__/uninstall-writes.js";
 import { hostingPolicyArns } from "../../src/install/deploy-window.js";
+import { INITIAL_EMBERS_DESCRIPTION } from "../../src/install/embers.js";
 import {
   bootstrapEstate,
   ESTATE_ACCOUNT,
@@ -23,7 +24,7 @@ import { runA02 } from "../../src/setup/bootstrap/index.js";
 import { EDGE_CERTIFICATE_UUID } from "../../src/setup/uninstall/__fixtures__/edge-rollback-failed.js";
 import { batchRecorder } from "../../src/setup/uninstall/local-approval.js";
 import { type StoppedDeps, stoppedUninstall } from "../../src/setup/uninstall/stopped.js";
-import { CREDS } from "../../src/testing/__fixtures__/awslite-fake.js";
+import { CREDS, jsonAnswer } from "../../src/testing/__fixtures__/awslite-fake.js";
 
 // `warden uninstall` of an install that stopped between A02 and genesis, over the bootstrap tree's fake estate: A02
 // ran, the release store holds images (its repositories refuse every principal but Wardensec-Deploy and are not
@@ -114,6 +115,8 @@ export const run = (
     onLine?: (line: string) => void;
     sleep?: (ms: number) => Promise<void>;
     transport?: StoppedDeps["transport"];
+    /** What DescribeSecret answers for the decoy registry on each read. Defaults to the empty value the hub writes. */
+    decoyRegistry?: () => Readonly<Record<string, unknown>> | "denied" | "missing";
     region?: string;
     globalAws?: StoppedDeps["aws"];
     regionalAws?: StoppedDeps["regionalAws"];
@@ -165,14 +168,24 @@ export const run = (
         journal.recordDelegationWithdrawn?.(typed, zone, clock - 3 * 86_400_000, 172_800);
   }
   e.home(o.region ?? REGION);
+  const signed = o.transport ?? o.world?.transport;
+  const transport: NonNullable<StoppedDeps["transport"]> = (req) => {
+    if (req.headers["x-amz-target"] !== "secretsmanager.DescribeSecret")
+      return signed?.(req) ?? Promise.reject(new Error("no signed service answers here"));
+    const answer = o.decoyRegistry?.() ?? {
+      Description: INITIAL_EMBERS_DESCRIPTION,
+      VersionIdsToStages: { seed: ["AWSCURRENT"] },
+    };
+    const code = { denied: "AccessDeniedException", missing: "ResourceNotFoundException" };
+    return Promise.resolve(typeof answer === "string" ? jsonAnswer({ __type: code[answer] }, 400) : jsonAnswer(answer));
+  };
   const done = stoppedUninstall({
     stoppedBaseline: o.stoppedBaseline,
     ...(o.serialSession === undefined ? {} : { serialSession: o.serialSession }),
     ...(o.recoveringSession ? { recoveringSession: o.recoveringSession } : {}),
     aws: o.aws ?? o.world?.aws ?? e.aws,
     credentials: async () => CREDS,
-    ...(o.world === undefined ? {} : { transport: o.world.transport }),
-    ...(o.transport ? { transport: o.transport } : {}),
+    transport,
     names: { dir: JOURNAL, files: names },
     now: () => clock,
     window: (o.window ?? ((w) => w))(world.port()),

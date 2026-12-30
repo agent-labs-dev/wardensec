@@ -108,10 +108,13 @@ const block = (read: Read) => {
 };
 const ownership = (value: string) => ({ OwnershipControls: { Rules: [{ ObjectOwnership: value }] } });
 
-export function sdkReplies(r: Reads) {
+// `others` are listed beside the trail bucket and answer every read as it does.
+export function sdkReplies(r: Reads, others: readonly string[] = []) {
   const s3 = new AwsStub(S3Client.prototype, S3Client.prototype.send as never);
   const control = new AwsStub(S3ControlClient.prototype, S3ControlClient.prototype.send as never);
-  s3.on(ListBucketsCommand).resolves({ Buckets: [{ Name: TRAIL_BUCKET, BucketRegion: HOME_REGION }] });
+  s3.on(ListBucketsCommand).resolves({
+    Buckets: [TRAIL_BUCKET, ...others].map((Name) => ({ Name, BucketRegion: HOME_REGION })),
+  });
   s3.on(GetBucketLocationCommand).callsFake(() =>
     reply(r.location, "", {}, { LocationConstraint: "eu-west-1" }, { LocationConstraint: 42 }),
   );
@@ -305,7 +308,7 @@ for (const location of values.filter((v) => v !== "good")) {
   independentCases.push(row({ location, policy: "bad", ownership: "bad" }, "unread", "unread"));
 }
 
-export async function scan(reads: Reads, estate = makeOfflineEstate(), index = 1) {
+export async function scan(reads: Reads, estate = makeOfflineEstate(), index = 1, others: readonly string[] = []) {
   const store = new StateStore({
     s3: estate.bucket.client,
     bucket: BUCKET,
@@ -324,7 +327,7 @@ export async function scan(reads: Reads, estate = makeOfflineEstate(), index = 1
       }),
     }),
     around: (stages) => {
-      sdkReplies(reads);
+      sdkReplies(reads, others);
       return stages;
     },
   });

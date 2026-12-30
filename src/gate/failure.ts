@@ -1,6 +1,8 @@
 import { AwsError } from "../awslite/http.js";
-import { closedMember } from "../obs/fields.js";
-import type { obsLine } from "../obs/line.js";
+import { STACK_NAMES } from "../install/contract.js";
+import type { WindowRefusal } from "../install/deploy-window.js";
+import { closedMember, logId } from "../obs/fields.js";
+import { type ObsLine, obsLine } from "../obs/line.js";
 import { GATE_OPS } from "./api.js";
 import type { GateFunction } from "./functions.js";
 
@@ -115,28 +117,40 @@ export interface FoldFailure {
   readonly variable: (typeof CONFIG_VARIABLES)[number] | "other" | null;
 }
 
-function classOf(e: unknown): string {
-  if (typeof e !== "object" || e === null) return "";
-  const ctor = (e as { constructor?: { name?: unknown } }).constructor;
-  const own = typeof ctor?.name === "string" ? ctor.name : "";
-  const named = (e as { name?: unknown }).name;
-  return own === "Error" && typeof named === "string" ? named : own;
+/** What `get` reads off a caught value, or undefined when the value throws as it is read. */
+function readOff<T>(get: () => T): T | undefined {
+  try {
+    return get();
+  } catch {
+    return undefined;
+  }
 }
 
-/** The closed facts of an error caught at `stage`. */
+function classOf(e: unknown): string {
+  if (typeof e !== "object" || e === null) return "";
+  const ctor = readOff(() => (e as { constructor?: { name?: unknown } }).constructor?.name);
+  const own = typeof ctor === "string" ? ctor : "";
+  const named = own === "Error" ? readOff(() => (e as { name?: unknown }).name) : undefined;
+  return typeof named === "string" ? named : own;
+}
+
+/** The closed facts of an error caught at `stage`. It never throws: a fact that cannot be read is "other" or null. */
 export function foldFailure(stage: FoldStage, e: unknown): FoldFailure {
   const error_class = closedMember(ERROR_CLASSES, classOf(e));
-  const aws = e instanceof AwsError ? e : null;
-  const message = e instanceof Error ? e.message : "";
+  const aws = readOff(() => e instanceof AwsError) ? (e as AwsError) : null;
+  const message = readOff(() => (e instanceof Error ? String(e.message) : "")) ?? "";
+  const service = readOff(() => aws?.service);
+  const code = readOff(() => aws?.code);
+  const status = readOff(() => aws?.status);
   const variable = CONFIG_CLASSES.has(error_class)
     ? closedMember(CONFIG_VARIABLES, /^([A-Z][A-Z0-9_]{1,39}) is /.exec(message)?.[1])
     : null;
   return {
     stage,
     error_class,
-    aws_service: aws === null ? null : closedMember(AWS_SERVICES, aws.service),
-    aws_code: aws === null ? null : closedMember(AWS_CODES, aws.code),
-    http_status: aws !== null && Number.isInteger(aws.status) ? aws.status : null,
+    aws_service: aws === null ? null : closedMember(AWS_SERVICES, service),
+    aws_code: aws === null ? null : closedMember(AWS_CODES, code),
+    http_status: typeof status === "number" && Number.isInteger(status) ? status : null,
     variable: variable === "other" ? null : variable,
   };
 }
@@ -169,4 +183,72 @@ export function logFoldFailure(
     http_status: f.http_status,
     variable: f.variable,
   });
+}
+
+const applierLog = obsLine({ component: "gate" });
+
+/** The deploy window did not open for the applier. Its caller sees only "refused"; the line names the closed code. */
+export function logApplierWindowRefused(code: WindowRefusal["code"], log: Pick<ObsLine, "warn"> = applierLog): void {
+  log.warn("install_gate.refused", { fn: "applier", code });
+}
+
+/** The applier's codes for a rollback that it did not continue. */
+export const APPLIER_ROLLBACK_REPLIES = [
+  "APPLIER_THROTTLED",
+  "APPLIER_ROLLBACK_UNPROVEN",
+  "APPLIER_ATTEMPT_UNSETTLED",
+  "APPLIER_BUSY",
+  "APPLIER_CFN_OUTCOME_UNKNOWN",
+  "APPLIER_HOSTING_UNREAD",
+  "APPLIER_REQUEST_INVALID",
+] as const;
+
+/** Why a rollback was not continued, by a fixed code. The stack waits for a later request. */
+export class RollbackNotContinued extends Error {
+  constructor(
+    readonly code:
+      | (typeof APPLIER_ROLLBACK_REPLIES)[number]
+      /** The call failed, or the applier did. */
+      | "APPLIER_UNAVAILABLE"
+      | "APPLIER_REPLY_UNREAD"
+      /** The request could not be recorded, so it was not sent. */
+      | "GATE_ATTEMPT_UNRECORDED",
+  ) {
+    super(`the rollback was not continued: ${code}`);
+  }
+}
+
+/**
+ * An unfinished rollback was not continued. `at` is null when no stack was read yet. A stack outside the fixed names
+ * holds estate text: "other".
+ */
+export function logRollbackNotContinued(
+  at: { readonly stack: string; readonly region: string } | null,
+  e: unknown,
+  log: Pick<ObsLine, "warn"> = applierLog,
+): void {
+  log.warn("install_gate.refused", {
+    fn: "head",
+    op: "continue-rollback",
+    ...(at === null
+      ? {}
+      : { stack: closedMember(Object.values(STACK_NAMES), at.stack), region: logId("region", at.region) }),
+    ...(e instanceof RollbackNotContinued ? { code: e.code } : foldFailure("operation", e)),
+  });
+}
+
+/** The approved sign-in settings were not read, so the edge stack waits. The line holds the closed facts. */
+export function logSignInUnread(op: "deploy" | "reconcile", e: unknown, log: Pick<ObsLine, "warn"> = applierLog): void {
+  log.warn("install_gate.refused", {
+    fn: "head",
+    op,
+    stack: STACK_NAMES.edge,
+    code: "GATE_PARAM_NOT_READ",
+    ...foldFailure("operation", e),
+  });
+}
+
+/** The applier's catch-all. Its caller sees one code for every unread answer; the line holds the closed facts. */
+export function logApplierFailure(e: unknown, log: Pick<ObsLine, "error"> = applierLog): void {
+  log.error("install_gate.refused", { fn: "applier", ...foldFailure("operation", e) });
 }

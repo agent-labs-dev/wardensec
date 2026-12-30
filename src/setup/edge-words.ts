@@ -6,6 +6,10 @@ export const EDGE_CONSOLE_CLOSED =
 export const signerAdministratorSteps = (host: string): string =>
   `To close signing too, the account administrator signs in to AWS, follows the Alb resource in the wardensec-edge CloudFormation stack to its HTTPS listener, and adds a priority 19 rule for the exact host ${host} returning a fixed HTTP 503. To reopen signing, the administrator deletes that rule.`;
 
+/** The way to close the console without a signed switch. The endpoint's own rules use priorities 1 to 3 and from 10. */
+export const consoleAdministratorSteps = (host: string | undefined): string =>
+  `To close the console at once, the account administrator signs in to AWS, follows the Alb resource in the wardensec-edge CloudFormation stack to its HTTPS listener, and adds a priority 4 rule for the exact host ${host ?? "of the console"} returning a fixed HTTP 503. The administrator deletes that rule after the signed switch is applied.`;
+
 export const EDGE_RECORDS_UNREAD =
   "The install inventory or the AWS resources it names could not be read. For a permission refusal, use a hub administrator session, run `warden footprint --uninstall-plan`, then retry removal.";
 export const EDGE_ADDRESS_UNREAD =

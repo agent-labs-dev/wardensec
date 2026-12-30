@@ -275,6 +275,30 @@ describe("the statement producer", () => {
     expect(JSON.stringify(st)).not.toMatch(new RegExp(`${ACCT}|o-exampleorg1|00000000-0000-4000`));
   });
 
+  it("signs damage as reverted only where the pack declares a damage act and it ran", async () => {
+    const reverted = async (rec = record()) => {
+      const p = await produceStatement(input({ record: rec }), ports());
+      return new Map(p.openings.chains.map((c) => [c.chain.id, c.chain.damage_reverted]));
+    };
+    const ran = await reverted();
+    expect(ran.get("s-07")).toBe(true);
+    // The pack says what stays, an edited trust and a key grant. Neither chain has an act that takes it back.
+    for (const id of ["S-08", "S-17"]) {
+      expect(pack.scenarios.find((s) => s.id === id)?.contain, id).toMatchObject({
+        damage_acts: [],
+        damage_note: expect.any(String),
+      });
+      expect(ran.get(id.toLowerCase()), id).toBe(false);
+    }
+    // Nothing is claimed for a chain with no containment in the pack either.
+    const bare = pack.scenarios.filter((s) => s.contain === undefined && ran.has(s.id.toLowerCase()));
+    expect(bare.length).toBeGreaterThan(0);
+    for (const s of bare) expect(ran.get(s.id.toLowerCase()), s.id).toBe(false);
+    const failed = record();
+    for (const l of failed.ledger) if (l.action_id === "aws.iam.user.quarantine") l.outcome = "unknown";
+    expect((await reverted(failed)).get("s-07")).toBe(false);
+  });
+
   it("keeps one environment salt across runs and chains a later run to the earlier one", async () => {
     const shared = ports();
     const one = await produceStatement(input(), shared);

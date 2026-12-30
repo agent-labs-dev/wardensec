@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { strandedCertificateLines, strandedCertificates } from "../footprint/stranded-certificate.js";
+import { strandedCertificates } from "../footprint/stranded-certificate.js";
 import { FACT_PARAMETERS } from "../gate/api.js";
 import { inRegion, isAccessDenied, isNotFound } from "../install/aws.js";
 import { AwsCallError, type AwsCaller, failedWith } from "../install/aws-call.js";
@@ -11,18 +11,19 @@ import {
   RenewalRefused,
   renewIfDue,
   WindowDiagnostic,
+  WindowJournalHold,
   type WindowPort,
   type WindowRefusal,
   windowDeployRoleName,
 } from "../install/deploy-window.js";
 import {
+  closeBudgetMs,
   type HeldFinish,
   type HeldWindow,
   inCreateWindow,
   inOperationWindow,
   openHeldWindow,
-  SETUP_PROPOSAL_ESTIMATE_MS,
-  WINDOW_CLOSE_BUDGET_MS,
+  proposalBudgetMs,
 } from "../install/deploy-window-caller.js";
 import { withWindowDispatch } from "../install/window-dispatch.js";
 import { type Sha256Hex, sha256Hex } from "../model/primitives.js";
@@ -40,7 +41,12 @@ import {
   renderChanges,
   unrepresentedChange,
 } from "./changeset.js";
-import { createPreparedChangeSet, dropPreparedChangeSet, readPreparedExecution } from "./execute-recovery.js";
+import {
+  createPreparedChangeSet,
+  dropPreparedChangeSet,
+  executeRefused,
+  readPreparedExecution,
+} from "./execute-recovery.js";
 import {
   allRefusals,
   type GateClient,
@@ -51,10 +57,10 @@ import {
   safeStackFailureReason,
 } from "./gate-client.js";
 import { type ActOutcomeKind, type Journal, type JournalEvent, journalOutcome } from "./journal.js";
+import { NEEDS_DELETING, outcomeLines } from "./outcome-lines.js";
 import {
   changeSetNameFor,
   clientTokenFor,
-  divergenceLines,
   gateReview,
   HELD_PLAN,
   journalParameters,
@@ -75,7 +81,7 @@ import {
   type UpdateView,
   updateActOf,
 } from "./update-declaration.js";
-import { type ActRunner, rederiveFromEstate, type VerifyVerdict, verifyAct, verifySentence } from "./verify.js";
+import { type ActRunner, rederiveFromEstate, type VerifyVerdict, verifyAct } from "./verify.js";
 import {
   DescribeStacksOut,
   eventLine,
@@ -84,6 +90,7 @@ import {
   inProgress,
   newStackEvents,
   type StackEvent,
+  stuckRollbackLines,
   survivingResources,
   watchStack,
 } from "./watch.js";
@@ -126,6 +133,14 @@ const TemplateSummaryOut = z.object({
 
 // ExecuteChangeSet answers with nothing worth reading; the door still needs a schema to parse against.
 
+/**
+ * A prepared execute. `stop` keeps it from being sent. It answers true only once the journal says it was not sent, so
+ * false means it may have reached AWS or the journal could not be written.
+ */
+export interface PreparedRequest {
+  stop(): boolean;
+}
+
 export interface ExecuteDeps {
   aws: AwsCaller;
   /** The approved setup session may read a protected template for the plan. */
@@ -144,6 +159,8 @@ export interface ExecuteDeps {
   // Warden's prediction; the change set is AWS's answer; those are two different pieces of information and the
   // second one arrives after the first was approved.
   confirmExecute?: (change: { act: Act; changeSetId: string; rows: readonly ChangeRow[] }) => Promise<boolean>;
+  // Called once an execute is recorded as prepared, before its deploy window opens.
+  onPrepared?: (request: PreparedRequest) => void;
   // Called once AWS has accepted ExecuteChangeSet: from then on the stack operation runs whether or not this process does.
   onExecuted?: (stackId: string) => void;
 }
@@ -212,9 +229,6 @@ function refuse(...lines: string[]): PrepareResult {
   return { ok: false, lines };
 }
 
-// A stack in one of these cannot be updated and cannot take another create: CloudFormation requires it to be deleted
-// first.
-const NEEDS_DELETING: ReadonlySet<string> = new Set(["ROLLBACK_COMPLETE", "CREATE_FAILED", "DELETE_FAILED"]);
 // The statuses of a stack an update can be planned for without the install service first mending it.
 const UPDATABLE: ReadonlySet<string> = new Set([
   "CREATE_COMPLETE",
@@ -425,6 +439,13 @@ async function readForPlan(deps: ExecuteDeps, input: PrepareInput): Promise<Prep
       const cause = firstFailure(events);
       return refuse(...failedInitialStackLines(stack.name, cause?.reason || existing.reason));
     }
+    // Only the install service continues a stuck rollback itself.
+    if (existing.status === "UPDATE_ROLLBACK_FAILED" && input.failedCreate !== "gate") {
+      return refuse(
+        `${stack.name} is ${existing.status}: its last update failed and CloudFormation could not put the stack back.`,
+        ...stuckRollbackLines(existing.id, stack.region),
+      );
+    }
     const recovering = input.failedCreate === "gate" && RECOVERABLE.has(existing.status);
     if (NEEDS_DELETING.has(existing.status) && !recovering) {
       return refuse(
@@ -441,7 +462,11 @@ async function readForPlan(deps: ExecuteDeps, input: PrepareInput): Promise<Prep
     }
   }
 
-  const attempt = input.attempt ?? 1;
+  // A change set runs once. After an update that AWS put back, the same approved change needs a new name and token.
+  const putBack = deps.journal
+    .lines()
+    .filter((l) => l.act_id === act.id && l.status === "rolled_back" && l.stack_id === existing?.id).length;
+  const attempt = input.attempt ?? 1 + putBack;
   const failed =
     existing !== null && input.failedCreate === "gate" && RECOVERABLE.has(existing.status)
       ? { stackId: existing.id, status: existing.status }
@@ -824,7 +849,7 @@ async function run(deps: ExecuteActDeps, prepared: Prepared, options: ExecuteOpt
   // The workstation applies: said on every act, because nothing independent re-checks it.
   deps.out(deps.stackOps.residual);
   // Only the mode in the approved plan permits holding across the change-list comparison.
-  const budgetMs = act.disclosure.typicalMs + WINDOW_CLOSE_BUDGET_MS;
+  const budgetMs = act.disclosure.typicalMs + closeBudgetMs();
   const approvedHold =
     prepared.plan.deploy_window === HELD_PLAN &&
     planSha256(prepared.plan) === prepared.planSha256 &&
@@ -841,7 +866,7 @@ async function run(deps: ExecuteActDeps, prepared: Prepared, options: ExecuteOpt
   let held: HeldWindow | null = null;
   if (shared) {
     const workMs = deps.heldWorkMs ?? act.disclosure.typicalMs;
-    const opened = await shared.acquire(deps.stackOps.window, workMs + SETUP_PROPOSAL_ESTIMATE_MS);
+    const opened = await shared.acquire(deps.stackOps.window, workMs + proposalBudgetMs());
     if (!opened.ok) return finish(deps, act, windowRefused(act, opened, deps.stackOps.window));
     held = opened.value;
   } else if (approvedHold && deps.now().getTime() + budgetMs < (deps.sessionEndMs ?? 0) && budgetMs <= HELD_CAP_MS) {
@@ -952,6 +977,8 @@ async function runInWindows(
   const stack = act.stack;
   if (stack === undefined) return { state: "failed", stackId: null, reason: "no stack to act on" };
   const createPhase = async (pollSleep: (ms: number) => Promise<void>) => {
+    // Opening the window takes a while. A stop asked for meanwhile ends here, before AWS holds anything new.
+    deps.heldSession?.checkRunning();
     const created = await createPreparedChangeSet(deps, prepared, pollSleep, () =>
       deps.stackOps.createChangeSet(
         {
@@ -1142,13 +1169,64 @@ async function runInWindows(
     client_token: clientToken,
   };
   deps.journal.append({ ...executionReceipt, status: "ExecuteChangeSet prepared" }, since);
+  // Whether an execute may have reached AWS, and whether the request itself was handed to the AWS client.
   let dispatchStarted = false;
-  const closeUnsentExecution = () => {
-    if (!dispatchStarted) deps.journal.append({ ...executionReceipt, status: "ExecuteChangeSet not sent" }, deps.now());
+  let handedOver = false;
+  // `stopped` keeps every later send in. `unsentClosed` is true only once the journal holds the line that says so.
+  let stopped = false;
+  let unsentClosed = false;
+  /** Says in the journal that nothing was sent, once. `refused`: the window itself stopped the send. */
+  const closeUnsentExecution = (refused = false) => {
+    if (unsentClosed || handedOver || (dispatchStarted && !refused)) return;
+    stopped = true;
+    deps.journal.append({ ...executionReceipt, status: "ExecuteChangeSet not sent" }, deps.now());
+    unsentClosed = true;
   };
-  const startExecute = () => {
+  /** Nothing may leave after a stop, whether or not the journal took its line. */
+  const checkOpen = () => {
+    if (stopped) throw new WindowJournalHold("Setup was interrupted. No further steps will start.");
+  };
+  const onSend = (clockOffsetMs: number) => {
+    checkOpen();
+    // The later of this clock and the time the request is signed with: the next run waits from here.
+    const sentAt = new Date(deps.now().getTime() + Math.max(0, clockOffsetMs));
+    deps.journal.append({ ...executionReceipt, status: "ExecuteChangeSet sending" }, sentAt);
+    handedOver = true;
+  };
+  deps.onPrepared?.({
+    stop() {
+      try {
+        closeUnsentExecution();
+      } catch {
+        // The journal did not take the line, so this answers false. The send stays stopped, and a repeat tries again.
+      }
+      return unsentClosed;
+    },
+  });
+  // Whatever ends this step before the send (Ctrl-C, a session that got too short, a refused window) says so in the
+  // journal. Without that line the next run waits for an execute that never left.
+  const beforeSend = async <T>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } catch (error) {
+      closeUnsentExecution();
+      throw error;
+    }
+  };
+  const startExecute = async () => {
+    checkOpen();
+    const first = !dispatchStarted;
     dispatchStarted = true;
-    return deps.stackOps.executeChangeSet({ changeSetId, stackId, clientToken, region: stack.region });
+    try {
+      await deps.stackOps.executeChangeSet({ changeSetId, stackId, clientToken, region: stack.region, onSend });
+    } catch (error) {
+      // AWS refused the only send, so nothing runs. A refused repeat says nothing about the send before it.
+      if (first && executeRefused(error)) {
+        dispatchStarted = false;
+        handedOver = false;
+      }
+      throw error;
+    }
   };
   const watchExecuted = async (sleep: (ms: number) => Promise<void>) => {
     deps.onExecuted?.(stackId);
@@ -1200,11 +1278,11 @@ async function runInWindows(
     !deps.heldSession &&
     nowMs < (held.lease.expires - 300) * 1000 &&
     (overran ||
-      nowMs + act.disclosure.typicalMs + WINDOW_CLOSE_BUDGET_MS >=
+      nowMs + act.disclosure.typicalMs + closeBudgetMs() >=
         Math.min(held.lease.openedMs + 60 * 60_000, nowMs + (deps.sessionEndMs ?? 0) - deps.now().getTime()))
   ) {
     if (overran) noteOverrun();
-    const result = await finishHeld();
+    const result = await beforeSend(finishHeld());
     if (result?.state !== "released") {
       closeUnsentExecution();
       return finish(deps, act, {
@@ -1218,14 +1296,10 @@ async function runInWindows(
   if (held === null) {
     let operated: Awaited<ReturnType<typeof inOperationWindow<Awaited<ReturnType<typeof watchStack>>>>>;
     try {
-      operated = await inOperationWindow(
-        deps.stackOps.window,
-        executeRef,
-        startExecute,
-        watchExecuted,
-        deps.sleep,
-        true,
-        { executeStackId: exactExecuteStack },
+      operated = await beforeSend(
+        inOperationWindow(deps.stackOps.window, executeRef, startExecute, watchExecuted, deps.sleep, true, {
+          executeStackId: exactExecuteStack,
+        }),
       );
     } catch (error) {
       // A verification hold refused before the call was sent; anything else that is not a definite refusal may
@@ -1251,19 +1325,14 @@ async function runInWindows(
     watched = operated.value;
   } else {
     const workMs = deps.heldWorkMs ?? act.disclosure.typicalMs;
-    const out = deps.heldSession
-      ? await deps.heldSession.operate(
-          deps.stackOps.window,
-          workMs,
-          executeRef,
-          startExecute,
-          watchExecuted,
-          deps.sleep,
-        )
-      : await held.operate(executeRef, startExecute, watchExecuted, deps.sleep, exactExecuteStack);
+    const out = await beforeSend(
+      deps.heldSession
+        ? deps.heldSession.operate(deps.stackOps.window, workMs, executeRef, startExecute, watchExecuted, deps.sleep)
+        : held.operate(executeRef, startExecute, watchExecuted, deps.sleep, exactExecuteStack),
+    );
+    if (out.state !== "settled") closeUnsentExecution(out.state === "retained" && !out.started);
     if (out.state === "retained") {
-      if (!out.started) {
-        closeUnsentExecution();
+      if (!out.started && !handedOver) {
         // The marker's renewal, or the window's own check of the request before it was sent, refused, so nothing
         // was executed: the change set goes, and the window stays held for the left-window recovery on resume.
         const dropped = await dropChangeSet(deps, at);
@@ -1294,18 +1363,18 @@ async function runInWindows(
         stackId,
         lastStatus: null,
         ...unknownAwsFacts(act, out.error),
-        reason: out.ambiguous
-          ? formatSetupRefusal(
-              "CFN_OUTCOME_UNKNOWN",
-              "APPROVED",
-              "the execute call's answer was lost, so the stack operation may be running; the deploy window stays held under its lease and marker and was not closed over it",
-            )
-          : "the stack operation was started and may still be running; the deploy window stays held under its lease and marker and was not closed over it",
+        reason:
+          out.ambiguous || !out.started
+            ? formatSetupRefusal(
+                "CFN_OUTCOME_UNKNOWN",
+                "APPROVED",
+                "the execute call's answer was lost, so the stack operation may be running; the deploy window stays held under its lease and marker and was not closed over it",
+              )
+            : "the stack operation was started and may still be running; the deploy window stays held under its lease and marker and was not closed over it",
       });
     }
     if (out.state === "failed" && out.value === undefined) {
       if (!out.started) {
-        closeUnsentExecution();
         // The execute was never sent: the change set goes, the window closes in full, and the lines say exactly
         // that — the window did open, so the split path's refusal text would be false here.
         const dropped = await dropChangeSet(deps, at);
@@ -1541,144 +1610,6 @@ function finish(deps: ExecuteActDeps, act: Act, outcome: ActOutcome, verdict?: V
       : deps.out;
   for (const line of lines) out(line);
   return outcome;
-}
-
-// table, in sentences.
-export function outcomeLines(act: Act, outcome: ActOutcome): string[] {
-  const region = act.stack?.region ?? "";
-  switch (outcome.state) {
-    case "done":
-      return [
-        `${act.id} is done and ${act.verifiedBy} agrees, read from the environment rather than from AWS's answer.`,
-      ];
-    case "already":
-      return [`${act.id} was already as you asked. Nothing was executed; ${act.verifiedBy} verified the environment.`];
-    case "already_unverified":
-      return [
-        `${act.id} is NOT verified. CloudFormation reported no change, so nothing was executed — and ${act.verifiedBy}`,
-        "did not then read an environment that says this step is done. Those are two separate readings and only one of them",
-        "happened.",
-        verifySentence(act, outcome.verdict),
-        "Nothing was executed, nothing is undone and nothing is retried. Run this again once the reason above is",
-        "settled: it re-reads the environment.",
-      ];
-    case "not_executed":
-      return [
-        `${act.id} was NOT executed. CloudFormation's own change list was read and you stopped there, which is the`,
-        "whole reason it is shown.",
-        `${outcome.dropped} Nothing in your account was created or modified by this step.`,
-      ];
-    case "not_declared":
-      return [
-        `${act.id} STOPPED: CloudFormation reported ${outcome.gate.findings.length} change(s) this step did not declare.`,
-        `Nothing was executed. ${outcome.dropped}`,
-      ];
-    case "change_list_refused":
-      return [
-        `${act.id} stopped. ${outcome.reason} Nothing was executed.`,
-        outcome.dropped,
-        "Run `warden setup plan` to review what remains. Share the resource name and run log with support.",
-      ];
-    case "changes_unread":
-      return [
-        `${act.id} STOPPED: CloudFormation's change list runs past ${outcome.pages} pages and Warden did not read all`,
-        "of it. A change list read in part cannot gate the words on the step summary, so nothing was executed.",
-        `Change set ${outcome.changeSetId} exists and has executed nothing. Read it in the CloudFormation console.`,
-      ];
-    case "replanned":
-      return [
-        `${act.id} STOPPED: the plan changed between the step summary you read and this call, so your approval does not cover`,
-        "what was about to run. Nothing was executed.",
-        `approved      ${outcome.approved}`,
-        `about to run  ${outcome.about}`,
-        "Read the step again and approve the plan in front of you.",
-      ];
-    case "sdk_missing":
-      return [
-        `${act.id} could not start: ${outcome.service}:${outcome.action} needs an AWS SDK package this image does not`,
-        `carry — ${outcome.detail}.`,
-        "This is an image problem, not a problem with your AWS setup. Nothing has been created, modified or deleted",
-        "and there is nothing to clean up. Use an image whose setup tree carries the package named above.",
-      ];
-    case "rolled_back": {
-      const cause = outcome.cause;
-      const rollbackFailed = outcome.status.endsWith("ROLLBACK_FAILED");
-      return [
-        rollbackFailed
-          ? `${act.id} failed. CloudFormation rollback did not finish (${outcome.status}).`
-          : `${act.id} failed. CloudFormation reports ${outcome.status}.`,
-        cause === null
-          ? "AWS reported no failing resource, which is unusual — read the stack's events yourself."
-          : `The cause, first by time: ${cause.logicalId} (${cause.resourceType}) ${cause.status} — ${cause.reason}. Every other failure in that list is a consequence of this one.`,
-        ...(outcome.survivors.length === 0
-          ? [
-              rollbackFailed
-                ? "The events list no surviving resources."
-                : "CloudFormation reports nothing left standing from this attempt.",
-            ]
-          : [`Still standing from this attempt: ${outcome.survivors.join(", ")}.`]),
-        ...strandedCertificateLines(outcome.stranded ?? []),
-        ...(act.disclosure.retains.length === 0
-          ? []
-          : [
-              `Kept even by a delete: ${act.disclosure.retains.map((r) => (r.name === "" ? r.logicalId : r.name)).join(", ")}.`,
-            ]),
-        ...(rollbackFailed
-          ? [`Open Events for ${outcome.stackId} in CloudFormation to see why rollback failed.`]
-          : [
-              "This stack name cannot be reused. Deleting it is yours to run, not Warden's:",
-              `  aws cloudformation delete-stack --stack-name ${outcome.stackId} --region ${region}`,
-            ]),
-      ];
-    }
-    case "unknown":
-      if (outcome.reason.startsWith("BOOTSTRAP_PROPOSAL_APPROVAL_MISMATCH:")) return [outcome.reason];
-      if (outcome.reason.startsWith("CFN_OUTCOME_UNKNOWN:"))
-        return [
-          ...(outcome.awsFacts ?? []),
-          formatSetupRefusal("CFN_OUTCOME_UNKNOWN", "APPROVED", "The outcome is unknown. Nothing is lost."),
-        ];
-      return [
-        ...(outcome.awsFacts ?? []),
-        `${act.id} is UNKNOWN, which is not the same as failed.`,
-        outcome.reason === "credential_expired_while_watching"
-          ? "Your AWS session expired while watching. CloudFormation is still building: that work continues without you — losing your session did not stop it."
-          : outcome.reason,
-        `The stack is ${outcome.stackId ?? "not known here"}; last status ${outcome.lastStatus ?? "not seen"}.`,
-        "Refresh your session and run the same command again: it reads the environment and picks up where the environment is.",
-      ];
-    case "executed_unverified":
-      return [
-        `${act.id} ran and is NOT yet verified. CloudFormation completed the stack operation and what AWS reports it`,
-        `executed is what you approved — and ${act.verifiedBy} has not read an environment that says this step is done.`,
-        verifySentence(act, outcome.verdict),
-        "The next setup run checks readiness again.",
-      ];
-    case "verify_failed":
-      return [
-        `${act.id} VERIFY FAILED — the dangerous one. AWS said the stack operation succeeded and the environment says the step is not done.`,
-        verifySentence(act, outcome.verdict),
-        "Warden will not retry this. Read both, decide which is wrong, and act yourself.",
-      ];
-    case "diverged":
-      return [
-        `${act.id} DIVERGED: what you approved is not what AWS reports it executed. The install stops here.`,
-        ...divergenceLines(outcome.rederivation),
-      ];
-    case "denied":
-      return outcome.awsLines
-        ? [...outcome.awsLines]
-        : [
-            `${act.id} DENIED: your session may not ${outcome.service}:${outcome.action}. AWS said ${outcome.code}.`,
-            "The environment may be partly changed. Nothing is retried and nothing is undone; the next run re-reads it.",
-          ];
-    case "window_refused":
-      return [...outcome.lines];
-    case "failed":
-      return outcome.awsLines
-        ? [...outcome.awsLines]
-        : [`${act.id} failed: ${outcome.reason}. Nothing is retried and nothing is undone.`];
-  }
 }
 
 /** A window refusal as the act's outcome, its next action the act run again. */

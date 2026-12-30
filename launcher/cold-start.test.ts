@@ -392,7 +392,7 @@ printf '%s\\n' "$DOCKER_HOST" >>"$WD_ENGINE/probes"
     it("opens upgrade help with its purpose before the index requirement", () => {
       const r = run(fresh(), shell, ["help", "upgrade"]);
       expect(r.status, r.stderr).toBe(0);
-      expect(r.stdout).toMatch(
+      expect(r.stdout.replace(/\s+/g, " ")).toMatch(
         /^Move to a newer release \(this-account installs only\)\. The bundle or website must supply an index at least as new as the stored one\./,
       );
     });
@@ -402,7 +402,7 @@ printf '%s\\n' "$DOCKER_HOST" >>"$WD_ENGINE/probes"
       for (const verb of ["upgrade", "rollback"]) {
         const help = run(w, shell, ["help", verb]);
         expect(help.status, help.stderr).toBe(0);
-        expect(help.stdout).toContain(
+        expect(help.stdout.replace(/\s+/g, " ")).toContain(
           "--license only checks the file. Add the license in the console under Settings › License",
         );
       }
@@ -415,7 +415,7 @@ printf '%s\\n' "$DOCKER_HOST" >>"$WD_ENGINE/probes"
       const w = fresh();
       const topic = run(w, shell, ["setup", "recover", "--help"]).stdout;
       expect(topic).not.toMatch(/^ {2}warden setup recover$/m);
-      const parent = run(w, shell, ["help", "setup"]).stdout;
+      const parent = run(w, shell, ["help", "setup", "--all"]).stdout;
       for (const form of ["recover --window", "recover --clear-stale-window", "window-status"]) {
         expect(topic).toContain(`warden setup ${form}`);
         expect(parent).toContain(`warden setup ${form}`);

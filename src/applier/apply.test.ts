@@ -10,6 +10,7 @@ import { confirmedPagerRoutes, pagerRemoval } from "../install/pager-removal.js"
 import { canonicalJson, parseTemplateStrict } from "../release/canon.js";
 import type { VerifiedRelease } from "../release/verify.js";
 import { Ledger } from "../testing/authority-ledger.js";
+import { UNREAD_RETURNS } from "./__fixtures__/returns.js";
 import { type ApplierPorts, applySignedDeployment } from "./apply.js";
 import { bootstrapCloseIntent } from "./bootstrap-close.js";
 import { deploymentClaim, legacyClaimBlocks } from "./claim.js";
@@ -98,7 +99,7 @@ it.each(["unprotect", "detach", "unverified", "wrong template", "other parameter
       },
     };
     const { ports, applied } = fixture(proposed);
-    const checked = await ports.verifiedRelease(proposed.release_sha256);
+    const checked = await ports.verifiedRelease(proposed.release_sha256, "change");
     if (!checked || "state" in checked) throw new Error("missing verified release");
     const prior = {
       ...checked,
@@ -731,6 +732,183 @@ describe("the applier's signed path", () => {
     expect(cfn.getTemplate).toHaveBeenCalledOnce();
     expect(cfn.describeStacks).toHaveBeenCalledTimes(2);
   });
+  it.each(["", "V2"])(
+    "reads an untagged A02 wardensec-gate stack by InstallId and ReleaseBucket (%s) and refuses mismatches",
+    async (suffix) => {
+      const legacy = `arn:aws:iam::${intent.account}:role/Wardensec-Deploy`;
+      const roleArn = legacy + suffix;
+      const releaseBucket = `wardensec-release-${intent.account}-${intent.install_id}`;
+      const base = {
+        stackName: "wardensec-base",
+        stackId: `arn:aws:cloudformation:${intent.region}:${intent.account}:stack/wardensec-base/base-id`,
+        stackStatus: "CREATE_COMPLETE",
+        roleArn: null,
+        outputs: [{ key: "DeployRoleArn", value: `${legacy}V2` }],
+        parameters: [
+          { key: "DeployJournalVersion", value: "v1" },
+          { key: "InstallId", value: intent.install_id },
+        ],
+        tags: [],
+      };
+      const gate: {
+        stackName?: string;
+        stackId: string;
+        stackStatus: string;
+        parameters: { key: string; value: string }[];
+        tags: { key: string; value: string }[];
+        roleArn: string;
+      } = {
+        stackName: "wardensec-gate",
+        stackId: `arn:aws:cloudformation:${intent.region}:${intent.account}:stack/wardensec-gate/stack-id`,
+        stackStatus: "UPDATE_COMPLETE",
+        parameters: [
+          { key: "InstallId", value: intent.install_id },
+          { key: "ReleaseBucket", value: releaseBucket },
+        ],
+        tags: [],
+        roleArn,
+      };
+      const makeCfn = (stack: typeof gate, withDeployment = true) =>
+        ({
+          ...(withDeployment ? { deployment: { installId: intent.install_id, roleArn } } : {}),
+          describeStacks: vi.fn(async (name: string) => ({
+            items: [name === "wardensec-base" ? base : stack],
+            next: null,
+          })),
+          getTemplate: vi.fn().mockResolvedValue({ templateBody: body.toString() }),
+        }) as unknown as Parameters<typeof readStartingState>[0] & {
+          getTemplate: ReturnType<typeof vi.fn>;
+        };
+
+      // Untagged A02 gate passes both with cfn.deployment and via wardensec-base lookup, and with unrelated tags.
+      const direct = makeCfn(gate, true);
+      expect(await readStartingState(direct, intent, intent.install_id, true)).toMatchObject({
+        stack_id: gate.stackId,
+        parameters: { InstallId: intent.install_id, ReleaseBucket: releaseBucket },
+      });
+      const viaBase = makeCfn({ ...gate, tags: [{ key: "env", value: "prod" }] }, false);
+      expect(await readStartingState(viaBase, intent, intent.install_id, true)).toMatchObject({
+        stack_id: gate.stackId,
+      });
+
+      // Missing/wrong InstallId or ReleaseBucket, wrong/duplicate install tag, or wrong role are refused before getTemplate.
+      const refused: (typeof gate)[] = [
+        { ...gate, parameters: [{ key: "InstallId", value: intent.install_id }] },
+        { ...gate, parameters: [{ key: "ReleaseBucket", value: releaseBucket }] },
+        {
+          ...gate,
+          parameters: [
+            { key: "InstallId", value: "zzzzzzzz" },
+            { key: "ReleaseBucket", value: releaseBucket },
+          ],
+        },
+        {
+          ...gate,
+          parameters: [
+            { key: "InstallId", value: intent.install_id },
+            { key: "ReleaseBucket", value: `wardensec-release-${intent.account}-zzzzzzzz` },
+          ],
+        },
+        { ...gate, tags: [{ key: "wardensec:install", value: "zzzzzzzz" }] },
+        {
+          ...gate,
+          tags: [
+            { key: "wardensec:install", value: intent.install_id },
+            { key: "wardensec:install", value: intent.install_id },
+          ],
+        },
+        {
+          ...gate,
+          parameters: [{ key: "InstallId", value: "zzzzzzzz" }],
+          tags: [{ key: "wardensec:install", value: intent.install_id }],
+        },
+        {
+          ...gate,
+          parameters: [{ key: "ReleaseBucket", value: `wardensec-release-${intent.account}-zzzzzzzz` }],
+          tags: [{ key: "wardensec:install", value: intent.install_id }],
+        },
+        { ...gate, stackName: "wardensec-hub" },
+        { ...gate, stackName: "" },
+        { ...gate, stackName: undefined },
+        {
+          ...gate,
+          stackName: "wardensec-hub",
+          tags: [{ key: "wardensec:install", value: intent.install_id }],
+        },
+        { ...gate, roleArn: legacy + (suffix ? "" : "V2") },
+      ];
+      for (const bad of refused) {
+        const cfn = makeCfn(bad, true);
+        expect(await readStartingState(cfn, intent, intent.install_id, true)).toBeNull();
+        expect(cfn.getTemplate).not.toHaveBeenCalled();
+      }
+
+      // Non-gate stacks still require the single wardensec:install tag even with matching parameters.
+      const hubIntent = { ...intent, target: { kind: "stack" as const, name: "wardensec-hub" } };
+      const hub = {
+        ...gate,
+        stackName: "wardensec-hub",
+        stackId: `arn:aws:cloudformation:${intent.region}:${intent.account}:stack/wardensec-hub/stack-id`,
+      };
+      const hubCfn = makeCfn(hub, true);
+      expect(await readStartingState(hubCfn, hubIntent, intent.install_id, true)).toBeNull();
+      expect(hubCfn.getTemplate).not.toHaveBeenCalled();
+    },
+  );
+  it("settles and reads outcomes of an untagged A02 wardensec-gate deployment", async () => {
+    const stackId = `arn:aws:cloudformation:${intent.region}:${intent.account}:stack/wardensec-gate/stack-id`;
+    const token = "wardensec-0123456789abcdef";
+    const gateBody = Buffer.from(
+      'Parameters: {InstallId: {Type: String}, ReleaseBucket: {Type: String}, GateBootstrap: {Type: String, Default: "no"}}\nResources: {}\n',
+    );
+    const params = {
+      InstallId: intent.install_id,
+      ReleaseBucket: `wardensec-release-${intent.account}-${intent.install_id}`,
+      GateBootstrap: "no",
+    };
+    const gateIntent: DeploymentIntent = { ...intent, template_sha256: digest(gateBody), parameters: params };
+    const { ports, applied } = fixture(gateIntent);
+    const canonHash = digest(Buffer.from(canonicalJson(parseTemplateStrict(gateBody))));
+    const after = startingStateSha256({ stack_id: stackId, template_sha256: canonHash, parameters: params });
+    const receipt = deploymentAttempt(stackId, token, after);
+    const stack = {
+      stackName: "wardensec-gate",
+      stackId,
+      roleArn: `arn:aws:iam::${intent.account}:role/Wardensec-Deploy`,
+      tags: [],
+      stackStatus: "UPDATE_COMPLETE",
+      parameters: Object.entries(params).map(([key, value]) => ({ key, value })),
+    };
+    const event = {
+      stackId,
+      resourceType: "AWS::CloudFormation::Stack",
+      resourceStatus: "UPDATE_COMPLETE",
+      clientRequestToken: token,
+    };
+    const cfn = {
+      describeStacks: vi.fn().mockResolvedValue({ items: [stack], next: null }),
+      getTemplate: vi.fn().mockResolvedValue({ templateBody: gateBody.toString() }),
+      describeStackEvents: vi.fn().mockResolvedValue({ items: [event], next: null }),
+    };
+    const work: ApplierPorts = {
+      ...ports,
+      verifiedRelease: vi.fn().mockResolvedValue({
+        release_sha256: gateIntent.release_sha256,
+        text: { files: [{ name: "wardensec-gate.yaml", sha256: digest(gateBody), bytes: gateBody.length }] },
+      } as VerifiedRelease),
+      template: vi.fn().mockResolvedValue({ bytes: gateBody, version: "template-version" }),
+      readSettled: (candidate) => settledDeployment(cfn, candidate, receipt, canonHash),
+    };
+    await expect(applySignedDeployment(work, canon(gateIntent), approval)).resolves.toEqual({
+      ok: false,
+      code: "APPLIER_ALREADY_APPLIED",
+    });
+    expect(applied).not.toHaveBeenCalled();
+    const noChange = outcomeBytes(approval, gateIntent, 1, stackId, null, canonHash, "no-change");
+    await expect(
+      readOutcome(cfn as unknown as Parameters<typeof readOutcome>[0], approval, gateIntent, noChange),
+    ).resolves.toBe("already-current");
+  });
   it("commits a vacant stack to its exact deployment target", async () => {
     const getTemplate = vi.fn();
     const cfn = { getTemplate, describeStacks: vi.fn().mockResolvedValue({ items: [], next: null }) };
@@ -878,7 +1056,7 @@ describe("the applier's signed path", () => {
   it("refuses an unsigned operation or any caller-supplied ledger evidence", async () => {
     const { ports } = fixture();
     const readLedger = vi.fn().mockRejectedValue(new Error("ledger unread"));
-    const work = { ...ports, readLedger };
+    const work = { ...ports, readLedger, returns: UNREAD_RETURNS };
     const request = { op: "apply", intent: canon(intent), approval_sha256: approval, intent_hashes: [approval] };
     for (const invalid of [
       { ...request, op: "update-stack" },
@@ -897,7 +1075,11 @@ describe("the applier's signed path", () => {
     const ledger = new Ledger();
     await expect(
       applyDeploymentRequest(
-        { ...ports, readLedger: async () => ({ input: ledger.input(), now: ledger.now() }) },
+        {
+          ...ports,
+          readLedger: async () => ({ input: ledger.input(), now: ledger.now() }),
+          returns: UNREAD_RETURNS,
+        },
         {
           op: "apply",
           intent: canon(intent),
@@ -989,7 +1171,7 @@ describe("the applier's signed path", () => {
     const hash = digest(bytes);
     const signed = { ...intent, template_sha256: hash, parameters: { LogsKeyArn: "" } };
     const { ports, applied } = fixture(signed);
-    const release = await ports.verifiedRelease(signed.release_sha256);
+    const release = await ports.verifiedRelease(signed.release_sha256, "change");
     if (!release || !("text" in release)) throw new Error("missing verification fixture");
     const verified = {
       ...release,

@@ -123,7 +123,7 @@ describe("a run's estate counts", () => {
           board: boardFor(runId, [...scan.bundle]),
         }),
       ).toContain(
-        `board: ${consoleCounts.open} open of ${consoleCounts.rows} estate findings (${critical} critical, ${high} high)`,
+        `Findings   ${consoleCounts.open} open of ${consoleCounts.rows} (${critical} critical, ${high} high)`,
       );
       const now = Date.parse(board.run.finished);
       const book = new DeliveryRound(freshBook(now - 25 * 3_600_000, null), now);

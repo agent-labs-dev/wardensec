@@ -5,7 +5,15 @@ import * as calls from "../install/aws-call.js";
 import { SdkError, sdkLoader } from "./__fixtures__/sdk.js";
 import { recordingAws } from "./__fixtures__/verified.js";
 import { CREDENTIALS_PKG, resolveSetupCredentials } from "./credentials.js";
-import { earlierRetainedLines, priceEarlierResource, readEarlierRetained } from "./earlier-retained.js";
+import {
+  type EarlierRetainedResource,
+  earlierCounts,
+  earlierRetainedBrief,
+  earlierRetainedCounts,
+  earlierRetainedLines,
+  priceEarlierResource,
+  readEarlierRetained,
+} from "./earlier-retained.js";
 import type { WholePlan } from "./go-plan.js";
 import { readGoPlanFacts } from "./go-plan-reads.js";
 
@@ -318,6 +326,51 @@ it.each([
     for (const call of sdk.calls) expect(call.input).toMatchObject({ Bucket: bucket, ExpectedBucketOwner: ACCOUNT });
   }
   if (mode === "denied") expect(text).not.toContain("2036-01");
+});
+
+describe("resources that stand and resources nobody could check", () => {
+  const read = (standing: number, unchecked: number) => ({
+    region: REGION,
+    items: Array.from({ length: standing + unchecked }, (_, i): EarlierRetainedResource => {
+      const arn = `arn:aws:kms:${REGION}:${ACCOUNT}:key/${i}`;
+      const priced = priceEarlierResource(arn, REGION);
+      return i < standing
+        ? { arn, ...priced }
+        : {
+            arn,
+            ...priced,
+            usd_month: null,
+            priceLine: "cost not known: its state could not be read",
+            stateUnread: true,
+          };
+    }),
+  });
+
+  it.each([
+    [0, 6, "6 could not be checked, so their state and cost are not known", "6 could not be checked"],
+    [
+      2,
+      4,
+      "2 still stand, about $2.00 a month plus usage; 4 could not be checked, so their state and cost are not known",
+      "2 still stand, about $2.00 a month plus usage; 4 could not be checked",
+    ],
+    [
+      1,
+      1,
+      "1 still stands, about $1.00 a month plus usage; 1 could not be checked, so its state and cost are not known",
+      "1 still stands, about $1.00 a month plus usage; 1 could not be checked",
+    ],
+    [6, 0, "6 still stand, about $6.00 a month plus usage", "6 still stand, about $6.00 a month plus usage"],
+  ])("counts %i standing and %i unchecked apart", (standing, unchecked, brief, counts) => {
+    const items = read(standing, unchecked);
+    expect(earlierRetainedBrief(items)).toEqual([
+      `Earlier installation resources: ${brief}. Names, prices and locks are in the full plan.`,
+    ]);
+    expect(earlierRetainedCounts(items)).toEqual([`Earlier installs: ${counts} (see the full plan).`]);
+    const found = earlierCounts(items);
+    expect([found.standing.length, found.unchecked.length]).toEqual([standing, unchecked]);
+    if (standing === 0) expect(earlierRetainedBrief(items).join(" ")).not.toMatch(/still stand/);
+  });
 });
 
 it("rejects a truncated page even if a listing helper returns it intact", async () => {

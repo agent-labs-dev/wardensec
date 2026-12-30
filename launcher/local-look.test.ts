@@ -1,45 +1,63 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+// biome-ignore lint/style/noRestrictedImports: test only, Ctrl-C needs the launcher in a process group of its own
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { recordCleanup } from "../src/setup/cleanup-receipt.js";
 import { nodeNamesIo } from "../src/setup/names-io.js";
-import { ago, DAY, HOST_ARCH, imageIds, ROOT1, run, SHELLS, sha } from "./fixture.js";
+import { ago, DAY, env, HOST_ARCH, imageIds, launcherText, ROOT1, run, SHELLS, sha, trialPins } from "./fixture.js";
 import { setupWorld } from "./setup-world.js";
 
-const release = { name: "v1.0.0", seq: 2, date: ago(10 * DAY), channel: "stable" } as const;
+const host = "console.log(JSON.stringify(process.argv.slice(2)))\n";
+const viewer = "// viewer\n";
+const release = {
+  name: "v1.0.0",
+  seq: 2,
+  date: ago(10 * DAY),
+  channel: "stable",
+  launcher: `#!/bin/sh\n${trialPins(viewer, host)}\n`,
+} as const;
 const scope = ["--region", "us-east-1", "--expect-account", "000000000001", "--expect-partition", "aws"];
+const PINS = /^set -eu; WD_TRIAL_HELPER_SHA256=[a-f0-9]{64} WD_TRIAL_HOST_SHA256=[a-f0-9]{64}$/m;
+const TERMINAL = "{ [ -t 0 ] && [ -t 1 ]; } || wd_die TERMINAL_REQUIRED";
 
 // The fixture release signs a tiny image. Stand in only for copying from
 // that image and the two helpers. Run the built launcher and its trust checks.
+function standInDocker(launcher: string): string {
+  const docker = 'env -i PATH="$PATH" "$wd_docker" --host "$wd_socket" "$@"';
+  expect(launcher).toContain(docker);
+  return launcher.replace(
+    docker,
+    [
+      'echo "$1" >>engine-steps',
+      "case $1 in",
+      "container) return 0 ;;",
+      'create) echo "' + "b".repeat(64) + '" ;;',
+      // Docker reports each copy on standard error, as the real engine does.
+      'cp) cp "${2##*/}" "$3" && echo "Successfully copied 2.05kB to $3" >&2 ;;',
+      'rm) echo "$*" >>removed ;;',
+      '*) docker "$@" ;;',
+      "esac",
+    ].join("\n"),
+  );
+}
+
 for (const shell of SHELLS) {
   it(`routes a verified first look and local readiness through the same image under ${shell.name}`, () => {
-    const w = setupWorld(release);
+    // The selected release is newer than this launcher: its own launcher signs other helpers, and is only read.
+    const newer = launcherText().replace(PINS, `${trialPins(viewer, host)}\n: >"$HOME/release-launcher-ran"`);
+    expect(newer).not.toBe(launcherText());
+    const w = setupWorld({ ...release, launcher: newer });
     writeFileSync(
       join(w.bin, "aws"),
       '#!/bin/sh\n[ "$*" = "configure export-credentials help" ] || exit 99\nprintf "%s | %s\\n" "$AWS_PROFILE" "$*" >>"$WD_AWS_LOG"\n',
     );
-    const host = "console.log(JSON.stringify(process.argv.slice(2)))\n";
-    const viewer = "// viewer\n";
     writeFileSync(join(w.dir, "trial-host.mjs"), host);
     writeFileSync(join(w.dir, "trial-viewer.mjs"), viewer);
-    const original = readFileSync(w.launcher, "utf8");
-    const launcher = original
-      .replace(/WD_TRIAL_HOST_SHA256=[a-f0-9]{64}/, `WD_TRIAL_HOST_SHA256=${sha(host)}`)
-      .replace(/WD_TRIAL_HELPER_SHA256=[a-f0-9]{64}/, `WD_TRIAL_HELPER_SHA256=${sha(viewer)}`)
-      .replace(
-        'env -i PATH="$PATH" "$wd_docker" --host "$wd_socket" "$@"',
-        [
-          "case $1 in",
-          "container) return 0 ;;",
-          'create) echo "' + "b".repeat(64) + '" ;;',
-          // Docker reports each copy on standard error, as the real engine does.
-          'cp) cp "${2##*/}" "$3" && echo "Successfully copied 2.05kB to $3" >&2 ;;',
-          'rm) echo "$*" >>removed ;;',
-          '*) docker "$@" ;;',
-          "esac",
-        ].join("\n"),
-      );
-    expect(launcher).not.toContain('env -i PATH="$PATH" "$wd_docker"');
+    const launcher = standInDocker(readFileSync(w.launcher, "utf8"));
+    expect(launcher).not.toContain(sha(host));
+    expect(launcher).not.toContain(sha(viewer));
     writeFileSync(w.launcher, launcher);
     for (const args of [["try"], ["post-quantum", "--local"]]) {
       const unpinned = run(w, shell, args);
@@ -83,9 +101,8 @@ for (const shell of SHELLS) {
 
     // The account question, asked as at a terminal: the ID is taken as the AWS console shows it, and three wrong
     // entries stop the command before anything is read.
-    const terminal = "{ [ -t 0 ] && [ -t 1 ]; } || wd_die TERMINAL_REQUIRED";
-    expect(launcher).toContain(terminal);
-    writeFileSync(w.launcher, launcher.replace(terminal, "true || wd_die TERMINAL_REQUIRED"));
+    expect(launcher).toContain(TERMINAL);
+    writeFileSync(w.launcher, launcher.replace(TERMINAL, "true || wd_die TERMINAL_REQUIRED"));
     const question = "Enter the 12-digit ID of the AWS account to read in us-east-1 with profile team:";
     const typed = run(w, shell, ["--profile=team", "try", "--region", "us-east-1"], {
       input: "12345\n 0000-0000 0001\r\n",
@@ -101,13 +118,99 @@ for (const shell of SHELLS) {
     expect(wrong.stdout.split("with your default AWS sign-in:")).toHaveLength(4);
     expect(wrong.stderr).toContain("USAGE: An AWS account ID has 12 digits, such as 1234-5678-9012. Nothing was read.");
     expect(readFileSync(join(w.dir, "removed"), "utf8").trim().split("\n")).toHaveLength(3);
-    writeFileSync(w.launcher, launcher);
-
-    writeFileSync(join(w.dir, "trial-host.mjs"), "changed");
-    const changed = run(w, shell, ["try", ...scope]);
-    expect(changed.status).not.toBe(0);
-    expect(changed.stderr).toContain("FILE_HASH");
+    expect(existsSync(join(w.home, "release-launcher-ran"))).toBe(false);
   }, 120000);
+
+  it.each(["trial-host.mjs", "trial-viewer.mjs"])(
+    `refuses a copied %s that differs from the selected release's hash under ${shell.name}`,
+    (file) => {
+      const w = setupWorld(release);
+      writeFileSync(join(w.bin, "aws"), '#!/bin/sh\n[ "$*" = "configure export-credentials help" ]\n');
+      const copied = { "trial-host.mjs": host, "trial-viewer.mjs": viewer, [file]: `${host}// changed\n` };
+      for (const [name, body] of Object.entries(copied)) writeFileSync(join(w.dir, name), body);
+      // This launcher's own hashes match the changed copy, so only the release's can refuse it.
+      const own = trialPins(copied["trial-viewer.mjs"], copied["trial-host.mjs"]);
+      writeFileSync(w.launcher, standInDocker(readFileSync(w.launcher, "utf8")).replace(PINS, own));
+      const changed = run(w, shell, ["try", ...scope]);
+      expect(changed.status, changed.stdout + changed.stderr).toBe(1);
+      expect(changed.stderr).toContain(
+        "FILE_HASH: The local look helpers do not match the ones release v1.0.0 signed.",
+      );
+      expect(changed.stdout).not.toContain("--resolve-source");
+      expect(readFileSync(join(w.dir, "engine-steps"), "utf8")).toMatch(/^cp\ncp\nrm$/m);
+    },
+    120000,
+  );
+
+  // Ctrl-C reaches the whole foreground group: the launcher, any shell in between and the host. The host takes a
+  // moment to clean up, and only its status says whether that worked.
+  it.each([
+    [130, "a stopped look"],
+    [1, "a cleanup that failed"],
+  ])(
+    `ends with the host's own status %i after Ctrl-C (%s) under ${shell.name}`,
+    async (status) => {
+      const body = [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGINT", () => setTimeout(() => {',
+        '  writeFileSync("host-ended", process.env.DOCKER_HOST);',
+        `  process.exit(${status});`,
+        "}, 300));",
+        "setTimeout(() => process.exit(99), 30_000);",
+        'console.log("host ready");',
+      ].join("\n");
+      const w = setupWorld({ ...release, launcher: `#!/bin/sh\n${trialPins(viewer, body)}\n` });
+      writeFileSync(join(w.bin, "aws"), '#!/bin/sh\n[ "$*" = "configure export-credentials help" ]\n');
+      writeFileSync(join(w.dir, "trial-host.mjs"), body);
+      writeFileSync(join(w.dir, "trial-viewer.mjs"), viewer);
+      writeFileSync(w.launcher, standInDocker(readFileSync(w.launcher, "utf8")));
+      const [command = "", ...pre] = shell.argv;
+      const child = spawn(command, [...pre, w.launcher, "try", ...scope], { cwd: w.dir, env: env(w), detached: true });
+      let said = "";
+      const hear = (chunk: Buffer) => {
+        const before = said.includes("host ready");
+        said += chunk.toString();
+        if (!before && said.includes("host ready") && child.pid) process.kill(-child.pid, "SIGINT");
+      };
+      child.stdout.on("data", hear);
+      child.stderr.on("data", hear);
+      const [code, signal] = await once(child, "close");
+      expect({ code, signal }, said).toEqual({ code: status, signal: null });
+      expect(readFileSync(join(w.dir, "host-ended"), "utf8")).toMatch(/^unix:\/\//);
+      expect(existsSync(join(w.data, "lock"))).toBe(false);
+      expect(readdirSync(w.tmp)).toEqual([]);
+    },
+    120_000,
+  );
+
+  const line = trialPins(viewer, host);
+  it.each([
+    ["no hash line", "set -eu"],
+    ["two hash lines", `${line}\n${line}`],
+    ["two different hash lines", `${line}\n${trialPins(host, viewer)}`],
+    ["a short hash", line.slice(0, -1)],
+    ["a long hash", `${line}0`],
+    ["an uppercase hash", line.replace(sha(viewer), sha(viewer).toUpperCase())],
+    ["one hash", line.replace(/ WD_TRIAL_HOST_SHA256=.*/, "")],
+    ["text after the hashes", `${line}; true`],
+    ["text before the line", `: ${line}`],
+    ["a carriage return", `${line}\r`],
+  ])(
+    `refuses a release with %s before the account question under ${shell.name}`,
+    (_name, text) => {
+      const w = setupWorld({ ...release, launcher: `#!/bin/sh\n${text}\n` });
+      writeFileSync(join(w.bin, "aws"), '#!/bin/sh\n[ "$*" = "configure export-credentials help" ]\n');
+      const launcher = standInDocker(readFileSync(w.launcher, "utf8"));
+      expect(launcher).toContain(TERMINAL);
+      writeFileSync(w.launcher, launcher.replace(TERMINAL, "true || wd_die TERMINAL_REQUIRED"));
+      const result = run(w, shell, ["try", "--region", "us-east-1"], { input: "000000000001\n" });
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain("FILE_HASH: This release does not include signed local look helpers.");
+      expect(result.stdout).not.toContain("Enter the 12-digit ID");
+      expect(readFileSync(join(w.dir, "engine-steps"), "utf8")).not.toMatch(/^(container|create|cp)$/m);
+    },
+    120000,
+  );
 
   it.each([
     ["create", "INT"],
@@ -293,6 +396,7 @@ for (const shell of SHELLS) {
     for (const command of ["try", "post-quantum"]) {
       const text = run(w, shell, ["help", command]).stdout;
       for (const word of [
+        "does not scan this machine",
         "Linux",
         "Docker on PATH",
         "Node.js 22.21+",
@@ -311,9 +415,9 @@ for (const shell of SHELLS) {
       for (const line of text.split("\n")) expect(line.length, line).toBeLessThanOrEqual(80);
     }
     expect(run(w, shell, ["help"]).stdout).toMatch(
-      /Inspect once on Linux +warden try\nStart and save answers +warden setup\nPreview saved answers +warden setup plan/,
+      /^ {2}try +Check AWS load balancer and CloudFront TLS from Linux\n {2}setup +Start setup and save your answers\n {2}setup plan +Preview the saved answers$/m,
     );
-    expect(run(w, shell, ["help", "setup"]).stdout).toContain("--hosting eks --hint-cluster");
+    expect(run(w, shell, ["help", "setup", "--all"]).stdout).toContain("--hosting eks --hint-cluster");
   });
 
   it(`clears a kept look after an upgrade without running the old helper under ${shell.name}`, () => {
@@ -338,6 +442,38 @@ for (const shell of SHELLS) {
     const cleanup = run(w, shell, ["uninstall", "--cleanup"]);
     expect(cleanup.status, cleanup.stderr).toBe(0);
     expect(existsSync(dir)).toBe(false);
+  });
+
+  it(`checks Docker for a stopped look before clearing it under ${shell.name}`, () => {
+    const w = setupWorld(release);
+    const dir = join(w.data, "trial");
+    const id = "a".repeat(32);
+    const marker = join(dir, "session.active");
+    const log = join(w.dir, "trial-docker.log");
+    const socket = { env: { DOCKER_HOST: "unix:///var/run/docker.sock" } };
+    const docker = (body: string) =>
+      writeFileSync(join(w.bin, "docker"), `#!/bin/sh\necho "$DOCKER_CONFIG|$*" >>'${log}'\n${body}\n`, {
+        mode: 0o755,
+      });
+    mkdirSync(join(marker, id), { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "snapshot.json"), "kept", { mode: 0o600 });
+
+    docker("exit 1");
+    const refused = run(w, shell, ["try", "--clear"], socket);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("Check the Docker daemon");
+    expect(existsSync(join(marker, id))).toBe(true);
+    expect(existsSync(join(dir, "snapshot.json"))).toBe(true);
+
+    docker("exit 0");
+    const cleared = run(w, shell, ["try", "--clear"], socket);
+    expect(cleared.status, cleared.stderr).toBe(0);
+    expect(cleared.stdout).toContain("Removed the local snapshot.");
+    expect(readdirSync(dir)).toEqual([]);
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    expect(calls.some((call) => call.includes("container ls --all"))).toBe(true);
+    // Each call gets an empty config directory inside the look's own folder, never the person's Docker config.
+    for (const call of calls) expect(call.startsWith(`${dir}/docker-`), call).toBe(true);
   });
 
   it(`keeps live and linked snapshots during an upgrade under ${shell.name}`, () => {

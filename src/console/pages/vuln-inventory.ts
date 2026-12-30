@@ -103,7 +103,7 @@ export type WhereState =
 export function whereBody(state: WhereState, current: string | null): string {
   const W = WHERE_WORDS;
   const head = `<h1>${escHtml(W.title)}</h1><p class="lede">${escHtml(W.lede)}</p>`;
-  const back = `<p><a href="/vulnerabilities">${escHtml(VULN_PAGE_WORDS.title)}</a></p>`;
+  const back = `<p><a class="quiet-link" href="/vulnerabilities">${escHtml(VULN_PAGE_WORDS.title)}</a></p>`;
   if (
     state.kind === "pending" ||
     state.kind === "first_run" ||
@@ -201,7 +201,7 @@ async function searchRoute(ctx: RequestContext): Promise<ConsoleResponse> {
         instance: ctx.deps.config.config.instance_id,
         role: ctx.role,
         active: "vulns",
-        body: `<h1>${title}</h1>${body}<p><a href="/vulnerabilities">Vulnerabilities</a></p>`,
+        body: `<h1>${title}</h1>${body}<p><a class="quiet-link" href="/vulnerabilities">Vulnerabilities</a></p>`,
       }),
     );
   }

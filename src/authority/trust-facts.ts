@@ -4,17 +4,21 @@ import { EMPTY_SHA256, formsAgree, GUARD_FILES, type ManifestFacts } from "../re
 import { parseStock } from "../release/stock.js";
 import { readStockedFacts } from "../release/text.js";
 import { type EvidenceClass, type EvidenceGap, evidenceGap, retryEvidence } from "./evidence.js";
-import type { FoldTrust } from "./kernel/fold.js";
+import { readBody } from "./kernel/body.js";
+import { HISTORY_RELEASES } from "./kernel/data/history/index.js";
+import type { FoldInput, FoldTrust } from "./kernel/fold.js";
+import { readGenesis } from "./kernel/genesis.js";
 import { readParamsManifest } from "./kernel/kinds/install-params.js";
 import { isObject } from "./kernel/kinds/read.js";
 import { readDerived } from "./kernel/kinds/release-adopt.js";
 import { readPack } from "./kernel/packdelta.js";
 import { parseStrict } from "./kernel/strictjson.js";
 import { type GuardHashes, readGuards } from "./kernel/trust.js";
+import { walkObjects } from "./kernel/walk.js";
 
 // The release trust facts every folder hands the fold. Nothing is a default: a release.txt, params.json or derivation
-// that is absent, unreadable or does not hash is left out, and the fold says `params_unknown` or waits the 72 hours it
-// waits for a release it cannot compare.
+// that is absent, unreadable or does not hash is left out, and the fold says `params_unknown` or waits the
+// `root.long` lock (24 hours with one approver, 1 hour with two) of a release it cannot compare.
 
 /** The read half of the release bucket, as each folder reaches it with its own session. */
 export interface ReleaseObjects {
@@ -72,6 +76,49 @@ export interface TrustFacts {
 export type TrustFactsCache = Map<string, Uint8Array>;
 const CACHE_MAX = 4 * (MAX_DERIVED + 1) + 8;
 
+/** Release files an export carries, at most: every one `readTrustFacts` asks for, with room for more archived releases. */
+export const MAX_RECORDED = 128;
+/** The keys `readTrustFacts` asks for: by content address, a release's stock manifest, and the gate's derivation. */
+export const RELEASE_OBJECT_KEY =
+  /^(?:sha256\/[0-9a-f]{64}|stock\/[0-9a-f]{64}\.txt|gate\/derived\/[0-9a-f]{64}\.json)$/;
+
+/** `objects`, with every file it returned kept in `held`. */
+export function recordReleaseObjects(objects: ReleaseObjects): {
+  readonly objects: ReleaseObjects;
+  readonly held: ReadonlyMap<string, Uint8Array>;
+} {
+  const held = new Map<string, Uint8Array>();
+  const list = objects.list?.bind(objects);
+  return {
+    held,
+    objects: {
+      async get(key) {
+        const bytes = await objects.get(key);
+        if (bytes !== null && bytes.length <= MAX_OBJECT_BYTES && (held.has(key) || held.size < MAX_RECORDED))
+          held.set(key, bytes);
+        return bytes;
+      },
+      ...(list === undefined ? {} : { list }),
+    },
+  };
+}
+
+/** Recorded files as a release bucket. Nothing in them is trusted for being here: `readTrustFacts` checks each one. */
+export function replayReleaseObjects(held: ReadonlyMap<string, Uint8Array>): ReleaseObjects {
+  return {
+    get: (key) => Promise.resolve(held.get(key) ?? null),
+    list: (prefix) =>
+      Promise.resolve([...held.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key, lm: 0 }))),
+  };
+}
+
+/** Whether the running release's own `release.txt` names another kernel, or none. False when that file is not held whole. */
+export function recordedKernelDiffers(held: ReadonlyMap<string, Uint8Array>, running: RunningRelease): boolean {
+  const text = held.get(`sha256/${running.release_sha256}`);
+  const read = text === undefined ? null : readStockedFacts(text, running.release_sha256);
+  return read?.ok === true && read.facts.files.get("authority-kernel.js") !== running.kernel_sha256;
+}
+
 /** The trust a folder that holds no release bucket passes: its release, as it knows it, and nothing read. */
 export function baseTrust(running: RunningRelease | undefined): FoldTrust {
   return running === undefined ? { models: [] } : { models: [], release: { ...running } };
@@ -87,11 +134,57 @@ const UNKNOWN: TrustFactsReport = Object.freeze({
   unread: 0,
 });
 
-/** The trust facts for `running`, read through `objects`. Never throws. */
+/** Releases read beside the running one, at most. */
+const MAX_EARLIER = 256;
+
+/**
+ * The releases the signed records name: genesis's first, then each `release.adopt`'s. Read from the records and not
+ * from a fold: a fold without the releases' facts refuses the first setting it cannot judge and every record linked
+ * after it, later adoptions included.
+ */
+export function releasesNamed(ledger: Pick<FoldInput, "hub" | "mailbox" | "capped">): readonly string[] {
+  const named = new Set<string>();
+  for (const entry of walkObjects(ledger.hub, ledger.mailbox, ledger.capped).hub) {
+    if (entry.seq === 0) {
+      const genesis = readGenesis(entry.record.body_c14n);
+      if (genesis.ok) named.add(genesis.facts.release.release_sha256);
+      continue;
+    }
+    const body = readBody(entry.record.body_c14n);
+    if (!body.ok || body.header.kind !== "release.adopt") continue;
+    if (typeof body.body.release_sha256 === "string") named.add(body.body.release_sha256);
+  }
+  return [...named];
+}
+
+/**
+ * Whether any record in the hub is judged by release files. Without one an unread release bucket changes nothing, so a
+ * reader who may not read that bucket still has the whole ledger.
+ */
+export function needsReleaseFacts(ledger: Pick<FoldInput, "hub" | "mailbox" | "capped">): boolean {
+  return walkObjects(ledger.hub, ledger.mailbox, ledger.capped).hub.some((entry) => {
+    const read = readBody(entry.record.body_c14n);
+    if (!read.ok) return false;
+    const { kind } = read.header;
+    if (kind === "release.adopt" || kind === "install.params") return true;
+    const { change } = read.body;
+    return kind === "policy.change" && isObject(change) && change.key === "rules.vendor_pack";
+  });
+}
+
+/** The earlier releases this build's archive names: what a folder that has not read the ledger looks for. */
+const ARCHIVED_RELEASES: readonly string[] = Object.freeze(Object.keys(HISTORY_RELEASES));
+
+/**
+ * The trust facts for `running`, read through `objects`. Never throws. `earlier` names the releases the ledger's
+ * settings may have been signed on, the founding one included: a folder that has read the ledger passes
+ * `releasesNamed`. One that cannot be read is left out and is no gap here: the fold refuses the setting that needs it.
+ */
 export async function readTrustFacts(
   objects: ReleaseObjects | null,
   running: RunningRelease | undefined,
   cache?: TrustFactsCache,
+  earlier: readonly string[] = ARCHIVED_RELEASES,
 ): Promise<TrustFacts> {
   if (running === undefined || !HEX64.test(running.release_sha256) || !HEX64.test(running.kernel_sha256)) {
     return { trust: { models: [] }, report: UNKNOWN };
@@ -106,6 +199,7 @@ export async function readTrustFacts(
   const gaps: EvidenceGap[] = [];
   const gap = (kind: EvidenceClass, key: string) => gaps.push(evidenceGap(kind, key));
   const manifests = new Map<string, Uint8Array>();
+  const releaseParams = new Map<string, string>();
 
   // One immutable object: from the cache, or read, size-capped, and (for a content address) hashed.
   const fetch = async (
@@ -113,6 +207,7 @@ export async function readTrustFacts(
     hash: string | null,
     required = hash !== null,
     valid?: (body: Uint8Array) => boolean,
+    counted = true,
   ): Promise<Uint8Array | null | "unread"> => {
     const held = hash === null ? undefined : cache?.get(key);
     if (held !== undefined) return held;
@@ -134,7 +229,7 @@ export async function readTrustFacts(
         (result) => required && result === null,
       );
     } catch {
-      unread++;
+      if (counted) unread++;
       return "unread";
     }
     if (bytes === null) return null;
@@ -155,13 +250,17 @@ export async function readTrustFacts(
     }
   };
 
-  // params.json's hash from a release's release.txt, and the file itself into the manifests.
+  // params.json's hash from a release's release.txt, and the file itself into the manifests. An `earlier` release's
+  // misses are neither counted nor gaps.
   const paramsOf = async (
     release: string,
+    needed = true,
   ): Promise<{ txt: FactWord; params: FactWord; sha?: string; text?: Uint8Array }> => {
-    const text = await byHash(release);
+    const object = needed ? byHash : (hex: string) => fetch(`sha256/${hex}`, hex, false, undefined, false);
+    const miss = needed ? gap : () => undefined;
+    const text = await object(release);
     if (text === "unread" || text === null) {
-      gap("release text", `sha256/${release}`);
+      miss("release text", `sha256/${release}`);
       return text === null ? { txt: "absent", params: "absent" } : { txt: "unread", params: "unread" };
     }
     const parsed = readStockedFacts(text, release);
@@ -169,7 +268,7 @@ export async function readTrustFacts(
     // bodies.
     const packSha = parsed.ok ? parsed.facts.files.get(RULEPACK_FILE) : undefined;
     if (packSha !== undefined && HEX64.test(packSha)) {
-      const pack = await byHash(packSha);
+      const pack = await object(packSha);
       if (pack !== null && pack !== "unread") {
         manifests.set(packSha, pack);
         const serial = documentOf(pack)?.serial;
@@ -179,20 +278,21 @@ export async function readTrustFacts(
           serial < 1 ||
           !readPack({ serial, sha256: packSha }, pack)
         )
-          gap("rule pack", `sha256/${packSha}`);
-      } else gap("rule pack", `sha256/${packSha}`);
+          miss("rule pack", `sha256/${packSha}`);
+      } else miss("rule pack", `sha256/${packSha}`);
     }
     const sha = parsed.ok ? parsed.facts.files.get("params.json") : undefined;
     if (sha === undefined || !HEX64.test(sha)) {
-      unread++;
-      gap("release text", `sha256/${release}`);
+      if (needed) unread++;
+      miss("release text", `sha256/${release}`);
       return { txt: "unread", params: "unread" };
     }
-    const params = await byHash(sha);
-    if (params === null || params === "unread") gap("parameters", `sha256/${sha}`);
+    releaseParams.set(release, sha);
+    const params = await object(sha);
+    if (params === null || params === "unread") miss("parameters", `sha256/${sha}`);
     if (params === "unread") return { txt: "read", params: "unread", sha, text };
     if (params === null) return { txt: "read", params: "absent", sha, text };
-    if (!readParamsManifest(documentOf(params))) gap("parameters", `sha256/${sha}`);
+    if (!readParamsManifest(documentOf(params))) miss("parameters", `sha256/${sha}`);
     manifests.set(sha, params);
     return { txt: "read", params: "read", sha, text };
   };
@@ -253,6 +353,10 @@ export async function readTrustFacts(
     if (await derivedOf(r, true)) derived++;
     await paramsOf(r);
   }
+  const unseen = [...new Set(earlier)]
+    .filter((r) => HEX64.test(r) && r !== own && !releaseParams.has(r))
+    .slice(0, MAX_EARLIER);
+  await Promise.all(unseen.map((r) => paramsOf(r, false)));
 
   const release: NonNullable<FoldTrust["release"]> = {
     release_sha256: own,
@@ -261,7 +365,12 @@ export async function readTrustFacts(
     ...(guardHashes === undefined ? {} : { guards: guardHashes }),
   };
   return {
-    trust: { models: [], release, ...(manifests.size === 0 ? {} : { manifests }) },
+    trust: {
+      models: [],
+      release,
+      ...(manifests.size === 0 ? {} : { manifests }),
+      ...(releaseParams.size === 0 ? {} : { release_params: releaseParams }),
+    },
     report: {
       release: "known",
       release_txt: mine.txt,

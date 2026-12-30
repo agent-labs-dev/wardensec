@@ -1,12 +1,38 @@
 import { AwsCallError } from "../install/aws-call.js";
 import { guardedCloudFormationSend } from "../install/cfn-guarded-send.js";
-import { CloudFormationOutcomeUnknown, readCloudFormationOutcome } from "../install/cfn-reconciliation.js";
+import {
+  CloudFormationOutcomeUnknown,
+  cloudFormationPreEffectRefusal,
+  readCloudFormationOutcome,
+} from "../install/cfn-reconciliation.js";
 import { readWindowHold } from "../install/deploy-window.js";
+import { CLOSE_SIGNED_HORIZON_MS } from "../install/window-close.js";
+import { parseAwsDate } from "../time/trusted.js";
 import { ChangeSetOut } from "./changeset.js";
 import type { ExecuteActDeps, Prepared } from "./execute.js";
 import type { LocalStackOps } from "./gate-client.js";
 import { formatSetupRefusal, raiseSetupRefusal } from "./refusal.js";
 import { watchStack } from "./watch.js";
+
+/** Whether AWS itself refused this execute. A refusal of any other call says nothing about it. */
+export function executeRefused(error: unknown): boolean {
+  return (
+    error instanceof AwsCallError &&
+    error.service === "cloudformation" &&
+    error.action === "ExecuteChangeSet" &&
+    cloudFormationPreEffectRefusal(error)
+  );
+}
+
+function heldRequestLine(expired: number, awsNow: number | null): string {
+  if (!Number.isFinite(expired))
+    return "AWS has not started this step. An earlier request may still reach it, and the journal's time for that request cannot be read. Nothing was sent.";
+  const clock =
+    awsNow === null
+      ? "AWS's answer did not include its time, which setup needs to confirm that."
+      : `AWS's time is ${new Date(awsNow).toISOString()}.`;
+  return `AWS has not started this step. An earlier request may still reach it until ${new Date(expired).toISOString()}. ${clock} Run the same command after that.`;
+}
 
 /** Read the exact recorded stack operation before the act engine considers another dispatch. */
 export async function readPreparedExecution(deps: ExecuteActDeps, prepared: Prepared, budgetMs: number) {
@@ -14,9 +40,14 @@ export async function readPreparedExecution(deps: ExecuteActDeps, prepared: Prep
   const stack = act.stack;
   if (!stack) return null;
   const closed = new Map<string, number>();
+  // An execute AWS put back has ended. The next attempt sends a change set of its own.
+  const putBack = new Set<string | undefined>();
   const receipt = [...deps.journal.lines()].reverse().find((line) => {
-    if (line.act_id !== act.id || line.plan_sha256 !== prepared.planSha256 || line.event !== "stack_event")
-      return false;
+    if (line.act_id !== act.id) return false;
+    if (line.event === "failed" && line.status === "rolled_back") putBack.add(line.stack_id);
+    if (line.event !== "stack_event") return false;
+    if (line.status === "ExecuteChangeSet prepared" && putBack.delete(line.stack_id)) return false;
+    if (line.plan_sha256 !== prepared.planSha256) return false;
     const identity = JSON.stringify([line.stack_id, line.change_set_id, line.client_token]);
     const closings = closed.get(identity) ?? 0;
     if (line.status === "ExecuteChangeSet not sent") closed.set(identity, closings + 1);
@@ -44,14 +75,80 @@ export async function readPreparedExecution(deps: ExecuteActDeps, prepared: Prep
 
   const ref = { region: stack.region, stack: stack.name, exact: { stackId, owner: receipt.install_id } };
   const observed = () => deps.stackOps.window.stackOperation(ref);
-  await readCloudFormationOutcome({
-    operation: "ExecuteChangeSet",
-    target: stackId,
-    sleep: deps.sleep,
-    async read() {
-      return (await observed()) === token ? { accepted: undefined } : null;
-    },
-  });
+  // CloudFormation changes a change set's execution status when it accepts the execute. The change set is read before
+  // the stack's marker, because the first event of a new stack can carry the token its change set was created under.
+  let awsNow: number | null = null;
+  const stillOffered = async () => {
+    awsNow = null;
+    const held = await deps.aws.call(
+      "cloudformation",
+      "DescribeChangeSet",
+      { StackName: stackId, ChangeSetName: changeSetId },
+      ChangeSetOut,
+      {
+        responseDate: (date) => {
+          awsNow = parseAwsDate(date);
+        },
+      },
+    );
+    return held.ChangeSetId === changeSetId && held.StackId === stackId && held.ExecutionStatus === "AVAILABLE";
+  };
+  let offered = false;
+  try {
+    await readCloudFormationOutcome({
+      operation: "ExecuteChangeSet",
+      target: stackId,
+      sleep: deps.sleep,
+      async read() {
+        offered = false;
+        let unread: unknown;
+        offered = await stillOffered().catch((error: unknown) => {
+          unread = error;
+          return false;
+        });
+        if (offered) return { notPresent: true as const };
+        if ((await observed()) === token) return { accepted: undefined };
+        if (unread !== undefined) throw unread;
+        return null;
+      },
+    });
+  } catch (error) {
+    if (!offered || !(error instanceof CloudFormationOutcomeUnknown)) throw error;
+    // A request that was sent and not seen can still arrive while its signature is valid. Until then this stays unknown.
+    // It is signed when it is sent, which can be long after it was prepared.
+    const sent = deps.journal
+      .lines()
+      .filter(
+        (line) =>
+          line.status === "ExecuteChangeSet sending" &&
+          line.act_id === act.id &&
+          line.stack_id === stackId &&
+          line.change_set_id === changeSetId &&
+          line.client_token === token,
+      )
+      .map((line) => Date.parse(line.ts));
+    const expired = Math.max(Date.parse(receipt.ts), ...sent) + CLOSE_SIGNED_HORIZON_MS;
+    // This computer's clock can be wrong, or corrected between two runs. The wait is over only when AWS's own time says
+    // so too, and a time that cannot be read never ends it.
+    const nowMs = Math.min(deps.now().getTime(), awsNow ?? Number.NaN);
+    if (!Number.isFinite(nowMs) || !Number.isFinite(expired) || !(nowMs > expired)) {
+      deps.out(heldRequestLine(expired, awsNow));
+      throw error;
+    }
+    deps.journal.append(
+      {
+        act_id: act.id,
+        event: "stack_event",
+        plan_sha256: prepared.planSha256,
+        stack_id: stackId,
+        change_set_id: changeSetId,
+        client_token: token,
+        status: "ExecuteChangeSet not sent",
+      },
+      deps.now(),
+    );
+    return null;
+  }
   const watched = await watchStack(deps, {
     stack: stackId,
     since: new Date(receipt.ts),

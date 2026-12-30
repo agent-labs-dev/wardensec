@@ -13,7 +13,7 @@ import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import { ProjectionRejected } from "../llm/project.js";
 import { createObsLogger } from "../log.js";
-import { MINIMAL_CONFIG_YAML } from "../model/__fixtures__/samples.js";
+import { MINIMAL_CONFIG_YAML, receipt } from "../model/__fixtures__/samples.js";
 import { decodeHmacKey } from "../model/config.js";
 import { ConfigInvalidError, UsageError } from "../model/errors.js";
 import { RunId } from "../model/primitives.js";
@@ -144,6 +144,40 @@ describe("the fingerprint key for Untrusted log fields", () => {
     expect(note).toEqual({ h: untrustedDigest(key, "Throttled"), len: 9, class: "ascii" });
     // And not under any other key: the stand-in key would give another hash.
     expect(note?.h).not.toBe(untrustedDigest(randomBytes(32), "Throttled"));
+  });
+});
+
+describe("why a scan was not complete, in its own log", () => {
+  it("names the product's code on the step, and AWS's code and call for the scope it could not read", async () => {
+    const paths = estate();
+    const config = loadConfig({ paths, env: {}, needs: NEEDS_RUN });
+    const { log, records } = logger();
+    await runLifecycle({
+      config,
+      log,
+      env: ENV,
+      paths,
+      stages: okStages([], {
+        collect_aws: (_ctx, artifacts) => {
+          artifacts.receipts.push({
+            ...receipt(),
+            collector: "ec2",
+            region: "eu-west-1" as never,
+            status: "FAILED",
+            reason: "AccessDenied",
+            errors: [{ api: "ec2:DescribeInstances", code: "UnauthorizedOperation", count: 2 }],
+          });
+          return Promise.resolve({ state: "PARTIAL", note: "COLLECT_PARTIAL" });
+        },
+      }),
+      baseline: () => Promise.resolve({}),
+    });
+    const lines = records();
+    const summary = lines.find((r) => r.msg === "run.summary")?.summary as { steps: { name: string; note: unknown }[] };
+    expect(summary.steps.find((s) => s.name === "collect_aws")?.note).toBe("COLLECT_PARTIAL");
+    expect(lines.filter((r) => r.msg === "collect.api.failed")).toMatchObject([
+      { level: "warn", region: "eu-west-1", code: "UnauthorizedOperation", apis: ["ec2:DescribeInstances"], count: 2 },
+    ]);
   });
 });
 
@@ -908,9 +942,10 @@ describe("warden run: the tick's work and the cadence's state", () => {
   it("settles the tick's outstanding snapshot write before the command returns", async () => {
     const store = new StateStore({ s3: fakeBucket().client, bucket: BUCKET, instance_id: INSTANCE, log: silentLog });
     let saved = false;
-    vi.spyOn(store, "putBytesConditional").mockImplementation(async () => {
+    vi.spyOn(store, "putBytesOnce").mockImplementation(async () => {
       for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setImmediate(resolve));
       saved = true;
+      return "written";
     });
     await drive({
       cadenceStore: null,
@@ -946,6 +981,25 @@ describe("warden run: the tick's work and the cadence's state", () => {
     expect(logged(partial.lines)).toMatchObject({ outcome: "partial", reasons: ["lane_incomplete"] });
     const failed = await drive({ cadenceStore: null, tick: () => Promise.reject(new Error("x")) });
     expect(logged(failed.lines)).toMatchObject({ outcome: "failed" });
+  });
+
+  it("a tick that threw is a warning with its closed error, and one that worked stays info", async () => {
+    const logged = (lines: Record<string, unknown>[]) => lines.find((l) => l.msg === "cadence.tick");
+    const denied = Object.assign(new Error("arn:aws:s3:::acme-bucket token=hunter2"), {
+      name: "AccessDenied",
+      $fault: "client",
+      $metadata: { httpStatusCode: 403 },
+    });
+    const failed = await drive({ cadenceStore: null, tick: () => Promise.reject(denied) });
+    expect(logged(failed.lines)).toMatchObject({
+      level: "warn",
+      outcome: "failed",
+      error: { name: "AccessDenied", http_status: 403 },
+    });
+    expect(JSON.stringify(failed.lines)).not.toMatch(/acme|arn:|hunter2/);
+    const ok = await drive({ cadenceStore: null, tick: () => Promise.resolve(worked("ok")) });
+    expect(logged(ok.lines)).toMatchObject({ level: "info" });
+    expect(logged(ok.lines)).not.toHaveProperty("error");
   });
 
   it("an install that does not watch AWS owes the tick nothing", async () => {
@@ -1127,6 +1181,56 @@ describe("runLifecycle: shutdown cancellation", () => {
     }
   });
 
+  it.each([
+    ["ends", 12_000, 0],
+    ["never ends", 20_000, 1],
+  ])("on ECS waits for a stage that outlives its grace after the commit, which %s", async (how, took, calls) => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 8, 8, 6, 0, 0) });
+    try {
+      const paths = estate();
+      const config = loadConfig({ paths, env: {}, needs: NEEDS_RUN });
+      const ctl = new AbortController();
+      const undrained = vi.fn();
+      const stages = okStages([], {
+        persist_post: async (_ctx, a) => {
+          a.committed = true;
+          a.committed_state = "COMPLETE";
+          ctl.abort(new Error("SIGTERM"));
+          await new Promise<void>((resolve) => {
+            if (how === "ends") setTimeout(resolve, 12_000);
+          });
+          return {};
+        },
+      });
+      const command = makeRunCommand({
+        signal: ctl.signal,
+        shutdownGraceMs: 20_000,
+        cadenceStore: null,
+        tick: () => Promise.reject(new Error("no tick")),
+        stages: () => ({ stages, baseline: idleBaseline, env: ENV, paths, awsTime: null, graceMs: 5_000 }),
+      });
+      let ended = false;
+      const pending = command({
+        command: { name: "run" },
+        config,
+        log: createObsLogger({ level: "silent" }),
+        env: { ...ENV, WARDEN_LOG_SUSPENDED: "true" },
+        paths,
+        undrained,
+      }).finally(() => {
+        ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(took - 1);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(undrained).toHaveBeenCalledTimes(calls);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([true, false])(
     "settles the sidecar outcome before client shutdown (payload succeeds=%s)",
     async (success) => {
@@ -1134,10 +1238,11 @@ describe("runLifecycle: shutdown cancellation", () => {
       const config = loadConfig({ paths, env: {}, needs: NEEDS_RUN });
       const store = new StateStore({ s3: fakeBucket().client, bucket: BUCKET, instance_id: INSTANCE, log: silentLog });
       const order: string[] = [];
-      vi.spyOn(store, "putBytesConditional").mockImplementation(async (key) => {
+      vi.spyOn(store, "putBytesOnce").mockImplementation(async (key) => {
         await new Promise<void>((resolve) => setTimeout(resolve, 10));
         order.push(key);
         if (!success && key === "payload") throw new Error("write failed");
+        return "written";
       });
       const destroy = vi.spyOn(ClientFactory.prototype, "destroy").mockImplementation(() => {
         order.push("destroy");

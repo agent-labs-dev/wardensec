@@ -8,6 +8,7 @@ import {
   soleDispatchLease,
   WINDOW_SETTLE_MS,
   WINDOW_TAG_PREFIX,
+  WindowHeld,
   WindowJournalHold,
   type WindowPort,
   windowDeployRoleName,
@@ -25,7 +26,7 @@ import {
 } from "../install/deploy-window-caller.js";
 import { withWindowDispatch } from "../install/window-dispatch.js";
 import { SERIAL_IAM_WINDOW_MS } from "../install/window-journal.js";
-import { SETUP_PROPOSAL_ESTIMATE_MS, WINDOW_CLOSE_BUDGET_MS } from "./session-budget.js";
+import { closeBudgetMs, proposalBudgetMs } from "./session-budget.js";
 
 /** Owned by one approved walk. Only the live process can consume a park. */
 export class SetupHeldSession {
@@ -67,11 +68,11 @@ export class SetupHeldSession {
 
   private check(work: number) {
     this.checkRunning();
-    const needed = work + WINDOW_CLOSE_BUDGET_MS;
+    const needed = work + closeBudgetMs();
     if (this.failure) throw this.failure;
     if (this.retained) throw new WindowJournalHold("A possibly running operation retains the deploy window.");
     if (needed > HELD_CAP_MS || this.now() + needed >= this.deadline) throw new SetupWindowSessionEnded(needed, "");
-    requireSetupStackBudget(WINDOW_CLOSE_BUDGET_MS, work);
+    requireSetupStackBudget(closeBudgetMs(), work);
     return needed;
   }
 
@@ -115,7 +116,7 @@ export class SetupHeldSession {
   }
 
   async create<T>(port: WindowPort, make: () => Promise<T>, work: number): Promise<InWindow<T>> {
-    const opened = await this.acquire(port, work + SETUP_PROPOSAL_ESTIMATE_MS);
+    const opened = await this.acquire(port, work + proposalBudgetMs());
     if (!opened.ok) return opened;
     return { ok: true, value: await withWindowDispatch(port, opened.value.lease, make) };
   }
@@ -142,7 +143,8 @@ export class SetupHeldSession {
       throw new WindowJournalHold("The approved install and the exact deployment marker differ.");
     for (let attempt = 0; ; attempt++) {
       const opened = await this.acquire(port, work);
-      if (!opened.ok) throw new WindowJournalHold(opened.detail);
+      if (!opened.ok)
+        throw opened.holder ? new WindowHeld(opened.detail, opened.holder) : new WindowJournalHold(opened.detail);
       const guarded = async () => {
         if (!(await soleDispatchLease(port, opened.value.lease, ref)))
           throw new WindowJournalHold("The exact marked operation no longer owns the sole deploy lease.");
@@ -182,8 +184,8 @@ export class SetupHeldSession {
     const port = lease.journalPort;
     if (
       !port?.serialWindow ||
-      this.now() + work + WINDOW_CLOSE_BUDGET_MS > lease.openedMs + HELD_CAP_MS ||
-      this.now() + work + WINDOW_CLOSE_BUDGET_MS >= this.deadline ||
+      this.now() + work + closeBudgetMs() > lease.openedMs + HELD_CAP_MS ||
+      this.now() + work + closeBudgetMs() >= this.deadline ||
       (this.parked && this.now() + work + 2 * 60_000 >= lease.expires * 1000)
     )
       return this.finish();
@@ -220,7 +222,7 @@ export class SetupHeldSession {
       if (
         delay <= SERIAL_IAM_WINDOW_MS + 1000 &&
         at + 60_000 < held.lease.expires * 1000 &&
-        at + WINDOW_CLOSE_BUDGET_MS < this.deadline
+        at + closeBudgetMs() < this.deadline
       ) {
         try {
           announceWindowSettling(port, until);

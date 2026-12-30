@@ -102,12 +102,13 @@ import { timeWords } from "../pages/settings/row.js";
 import { LISTENER_POLICY_PATH, LISTENER_POLICY_REQUEST } from "../plan/listener-policy.js";
 import { consoleReaders } from "../readers.js";
 import type { RawResponse } from "../server.js";
+import { POD_REFUSED_WORDS } from "../words/case-response.js";
 import { ROLLING_WORDS } from "../words/contain.js";
 import { DEFEND_ACCESS_WORDS as AW } from "../words/defend-access.js";
 import { ACT_STATE_WORDS, ACT_TIMELINE_WORDS, CONTAIN_PANEL_WORDS, DEFEND_PAGE_WORDS } from "../words/defend-page.js";
 import { DEFEND_CHOSEN_WORDS } from "../words/defend-setup.js";
 import { ORDERS_CARD_WORDS } from "../words/proactive.js";
-import { WATCHING_WORDS } from "../words/settings.js";
+import { DEFEND_WORDS, WATCHING_WORDS } from "../words/settings.js";
 import { dateTimeWords } from "../words/when.js";
 import {
   actFormId,
@@ -134,6 +135,25 @@ vi.mock("../../authority/kernel/data/license-keys.json", async () =>
 // vector; the signer by a test that posts the reply the signing page posts.
 
 type Obj = { readonly [key: string]: Json };
+
+/** Each page that reads the standing orders and the pause, at `now`: its status and the state it shows. */
+async function shownAt(h: Harness, now: number) {
+  h.clock.now = new Date(now);
+  const out: Record<string, readonly [number, string | undefined]> = {};
+  for (const path of ["/settings", "/settings?tab=defend", "/defend", "/defend/orders", "/install/reference/version"]) {
+    const { status, body } = await h.get(ALICE, path);
+    out[path] = [status, /data-shell-state="([^"]+)"/.exec(body)?.[1]];
+  }
+  return out;
+}
+
+/** A clock reading is almost never a whole second. The pages answer as they do at the second it falls in. */
+async function sameWithinTheSecond(h: Harness, now: number) {
+  const whole = await shownAt(h, now);
+  expect(Object.values(whole).map(([status]) => status)).toEqual([200, 200, 200, 200, 200]);
+  expect(whole["/install/reference/version"]?.[1]).toMatch(/^(?!unknown$)\w+$/);
+  expect(await shownAt(h, now + 437)).toEqual(whole);
+}
 
 /** A drafted request's text, or null when the draft was refused. */
 const textOf = (d: ReturnType<typeof draftPlanRequest>): string | null => (d.ok ? d.text : null);
@@ -1301,8 +1321,9 @@ describe("GET /defend/p/:plan, the review", () => {
       return i;
     };
     const summary = at('<p class="review-summary">');
-    expect(at("Warden could not establish an independent way back")).toBeGreaterThan(summary);
-    expect(at("Warden could not establish an independent way back")).toBeLessThan(at("Sign with your passkey"));
+    expect(at('data-admin-row="not_confirmed"')).toBeGreaterThan(summary);
+    expect(at('data-admin-row="not_confirmed"')).toBeLessThan(at("Sign with your passkey"));
+    expect(body).not.toContain("independent way back");
     expect(summary).toBeLessThan(at("<h2>What will happen</h2>"));
     expect(body.slice(summary, body.indexOf("</p>", summary))).toContain("Who must sign:");
     expect(body.slice(summary, body.indexOf("</p>", summary))).toMatch(/in account \d{4} \d{4} \d{4}, for 1 hour/);
@@ -1347,6 +1368,25 @@ describe("GET /defend/p/:plan, the review", () => {
     expect(refused.body).toContain("Not planned");
     expect(refused.body).not.toContain("Sign with your passkey");
   });
+
+  it.each(Object.entries(POD_REFUSED_WORDS))(
+    "says why a pod's isolation is unproven, never that the pod may be gone: %s",
+    async (why, words) => {
+      const w = await world();
+      const id = planIdOf(await ask(w, "contain_role.0"));
+      const request_sha256 = sha256((await text(w.h, requestKey(id, w.h.clock.now))) ?? "");
+      await w.h.state.putBytesConditional(
+        key(w.h, `defend/plans/refused/${id}.json`),
+        Buffer.from(canon({ v: 1, plan_id: id, request_sha256, why, field: "target" }), "utf8"),
+        "application/json",
+        { ifNoneMatch: true },
+      );
+      const { body } = await w.h.get(ALICE, `/defend/p/${id}`);
+      expect(body).toContain(escapeHtml(words));
+      expect(body).toContain(`code: ${why}.`);
+      expect(body).not.toMatch(/still exists|recreated|Sign with your passkey/);
+    },
+  );
 
   it("shows a non-keeper the plan and no button", async () => {
     const w = await world();
@@ -2244,6 +2284,72 @@ describe("GET /defend, the status (3.20 'Routes'; observability fit 1.6 part 2)"
     expect((await p.h.get(ALICE, "/defend")).body).toContain(`data-tile-state="paused"`);
   });
 
+  /** The state of Defend in the index and in the search of Settings, which say what the section says. */
+  async function shortly(w: World) {
+    const index = (await w.h.get(ALICE, "/settings")).body;
+    const found = (await w.h.get(ALICE, "/settings?find=defend")).body;
+    const says = [
+      /<a href="\/settings\?tab=defend">Defend<\/a> <span>([^<]*)/.exec(index)?.[1],
+      /Defend › <a href="\/settings\?tab=defend">Defend<\/a>: ([^<]*)/.exec(found)?.[1],
+    ];
+    return { says, bodies: [index, found] };
+  }
+
+  it("shows the verifier's own pause and its Resume on Settings, and the way there on Defend", async () => {
+    const w = await world();
+    const t = w.h.clock.now.getTime();
+    const by = { by: "deviation" };
+    await put(w, ledgerKey(2), entry(2, "deviation", H("a"), t - 61_000));
+    await put(w, ledgerKey(3), entry(3, "paused", H("a"), t - 60_000, { pause: by }));
+    await put(w, "defend/head.json", head([], by));
+    const settings = await w.h.get(ALICE, "/settings?tab=defend");
+    expect(settings.status).toBe(200);
+    expect(settings.body).toContain(escapeHtml(DEFEND_WORDS.verifier_paused));
+    expect(settings.body).toContain('action="/authority/defend.resume/draft"');
+    const defend = (await w.h.get(ALICE, "/defend")).body;
+    expect(defend).toContain(escapeHtml(DEFEND_WORDS.verifier_paused));
+    expect(defend).toMatch(/<a [^>]*href="\/settings#s-defend"[^>]*>Resume in Settings<\/a>/);
+    expect((await shortly(w)).says).toEqual(["Paused", "Paused"]);
+    // The ledger is ahead of a head not rewritten yet: a pause it has ended is not shown.
+    await put(w, ledgerKey(4), entry(4, "resumed", H("a"), t - 1000));
+    expect((await shortly(w)).says).toEqual(["On", "On"]);
+    const after = (await w.h.get(ALICE, "/settings?tab=defend")).body;
+    expect(after).not.toContain(escapeHtml(DEFEND_WORDS.verifier_paused));
+    expect(after).toContain('action="/authority/defend.pause/draft"');
+  });
+
+  it.each([
+    ["fails to read", () => Promise.reject(new Error("throttled")), "unavailable"],
+    ["is not JSON", () => Promise.resolve(Buffer.from("{not json")), "unreadable"],
+    ["is JSON of another shape", () => Promise.resolve(Buffer.from("{}")), "unreadable"],
+  ])("never says On in Settings for a paused Defend whose head %s", async (_, broken, cause) => {
+    const w = await world();
+    const by = { by: "deviation" };
+    await put(w, ledgerKey(3), entry(3, "paused", H("a"), w.h.clock.now.getTime() - 60_000, { pause: by }));
+    await put(w, "defend/head.json", head([], by));
+    const warning = `data-read-source="defendHolds" data-read-cause="${cause}"`;
+    const before = await shortly(w);
+    expect(before.says).toEqual(["Paused", "Paused"]);
+    for (const body of before.bodies) expect(body).not.toContain('data-read-source="defendHolds"');
+    expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("<b>Paused</b>");
+    const { getBytes } = w.h.state;
+    const at = key(w.h, "defend/head.json");
+    w.h.state.getBytes = (k, ...rest) => (k === at ? broken() : getBytes.call(w.h.state, k, ...rest));
+    const after = await shortly(w);
+    expect(after.says).toEqual(["On, pause not known", "On, pause not known"]);
+    for (const body of after.bodies) expect(body).toContain(warning);
+    const section = (await w.h.get(ALICE, "/settings?tab=defend")).body;
+    expect(section).toContain("<b>On, pause not known</b>");
+    expect(section).not.toContain("Ready (standing orders off)");
+    expect(section).not.toContain(escapeHtml(DEFEND_WORDS.on));
+    expect(section).toContain(escapeHtml(DEFEND_WORDS.pause_unread));
+    expect(section).toContain(warning);
+    w.h.state.getBytes = getBytes;
+    const recovered = (await w.h.get(ALICE, "/settings?tab=defend")).body;
+    expect(recovered).toContain("<b>Paused</b>");
+    expect(recovered).not.toContain("On, pause not known");
+  });
+
   async function afterDeployment() {
     const w = await world();
     // The console fixture predates this ledger. Read heartbeats after the founding
@@ -2269,6 +2375,101 @@ describe("GET /defend, the status (3.20 'Routes'; observability fit 1.6 part 2)"
     });
     bad.h.bucket.lastModified.set(key(bad.h, HEARTBEAT_REL), t - 38_000);
     expect((await bad.h.get(ALICE, "/defend")).body).toContain(`data-tile-state="silent"`);
+  });
+
+  describe("under a pause, on both pages", () => {
+    const KEPT = { by: "deviation" };
+    const RESUME = 'action="/authority/defend.resume/draft"';
+    const says = (body: string, words: string) => body.includes(escapeHtml(words));
+    async function pages(w: World) {
+      const [defend, settings] = [await w.h.get(ALICE, "/defend"), await w.h.get(ALICE, "/settings?tab=defend")];
+      expect([defend.status, settings.status]).toEqual([200, 200]);
+      return [defend.body, settings.body] as const;
+    }
+    /** A verifier that checked in 38 s ago, then an approver's signed pause. */
+    async function signedPause() {
+      const w = await afterDeployment();
+      w.L.put("defend.pause", K1, { reason: "Hold." }, { key: w.a, link: "anchor" });
+      w.h.clock.now = new Date(w.L.t + 60_000);
+      const beat = key(w.h, HEARTBEAT_REL);
+      await w.h.state.putBytesConditional(beat, heartbeatBytes("1.0.0"), "application/json", { ifNoneMatch: true });
+      w.h.bucket.lastModified.set(beat, w.h.clock.now.getTime() - 38_000);
+      return w;
+    }
+
+    it("says an approver's signed pause alone, over a healthy check-in", async () => {
+      const w = await signedPause();
+      const both = await pages(w);
+      expect(both[0]).toContain('data-tile-state="paused"');
+      expect(both[1]).toContain(RESUME);
+      for (const body of both) {
+        expect(says(body, DEFEND_WORDS.paused_signed)).toBe(true);
+        expect(says(body, DEFEND_WORDS.verifier_paused)).toBe(false);
+        expect(says(body, DEFEND_WORDS.pause_unread)).toBe(false);
+      }
+    });
+
+    it("reads a signed pause at part of a second", async () => {
+      const w = await signedPause();
+      const id = await planned(w);
+      const at = w.h.clock.now.getTime();
+      await sameWithinTheSecond(w.h, at);
+      w.h.clock.now = new Date(at + 437);
+      for (const body of await pages(w)) expect(says(body, DEFEND_WORDS.paused_signed)).toBe(true);
+      const review = await w.h.get(ALICE, `/defend/p/${id}`);
+      expect(review.status).toBe(200);
+      expect(says(review.body, ACT_TIMELINE_WORDS.paused)).toBe(true);
+    });
+
+    it("says each cause when the verifier's own pause and a signed one overlap", async () => {
+      const w = await signedPause();
+      const t = w.h.clock.now.getTime();
+      await put(w, ledgerKey(3), entry(3, "paused", H("a"), t - 60_000, { pause: KEPT }));
+      await put(w, "defend/head.json", head([], KEPT));
+      for (const body of await pages(w))
+        expect([DEFEND_WORDS.verifier_paused, DEFEND_WORDS.paused_signed].map((x) => says(body, x))).toEqual([
+          true,
+          true,
+        ]);
+    });
+
+    /** Entries 0 to 3 end on a pause that followed a resume; `unread` fail to read. */
+    async function lagging(unread: readonly number[], later: readonly string[] = [], paused: Json = KEPT) {
+      const w = await world();
+      const t = w.h.clock.now.getTime();
+      for (const [i, kind] of ["paused", "resumed", "deviation", "paused", ...later].entries())
+        await put(
+          w,
+          ledgerKey(i),
+          entry(i, kind, H("a"), t - (20 - i) * 60_000, kind === "paused" ? { pause: KEPT } : {}),
+        );
+      await put(w, "defend/head.json", head([], paused));
+      const { getBytes } = w.h.state;
+      const keys = new Set(unread.map((n) => key(w.h, ledgerKey(n))));
+      w.h.state.getBytes = (k, ...rest) =>
+        keys.has(k) ? Promise.reject(new Error("throttled")) : getBytes.call(w.h.state, k, ...rest);
+      return pages(w);
+    }
+
+    it.each([
+      ["the pause itself is unread", [3], [], KEPT, true, true],
+      ["every entry is read", [], [], KEPT, true, false],
+      ["an older entry than the pause is unread", [1], [], KEPT, true, false],
+      ["a newer resume follows a lagging head", [], ["resumed"], KEPT, false, false],
+      ["a newer resume is read past the unread pause", [3], ["resumed"], KEPT, false, false],
+      ["an entry between the head and a newer resume is unread", [4], ["deviation", "resumed"], KEPT, true, true],
+      ["the entry past a head with no pause is unread", [4], ["paused"], null, false, true],
+    ] as [string, number[], string[], Json, boolean, boolean][])(
+      "keeps the head's pause unless a proven newer entry ends it: %s",
+      async (_, unread, later, paused, stands, incomplete) => {
+        const both = await lagging(unread, later, paused);
+        for (const body of both) {
+          expect(says(body, DEFEND_WORDS.verifier_paused)).toBe(stands);
+          expect(says(body, DEFEND_WORDS.pause_unread)).toBe(incomplete);
+        }
+        expect(both[1].includes(RESUME)).toBe(stands);
+      },
+    );
   });
 
   it("counts a signed response plan against the plans' own daily slots, not an approver's hand-started acts", async () => {
@@ -2863,7 +3064,7 @@ describe("GET /defend, the standing-orders card", () => {
       const activeSection = defend.split("<h2>In force</h2>")[1]?.split("</section>")[0];
       expect(activeSection).not.toContain(id);
       expect(defend).not.toContain("Ends by itself in");
-      expect((await w.h.get(ALICE, "/settings")).body).toContain("1 action awaits verification.");
+      expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("1 action awaits verification.");
       await check("applying", false);
       const base = firingCall(f, now);
       const call =
@@ -2879,18 +3080,18 @@ describe("GET /defend, the standing-orders card", () => {
         await put(w, ledgerKey(i + 1), entry(i + 1, kind, hash, start + 1000 + i * 1000, { call }));
       await writeHead(3);
       await check("in_force", true);
-      expect((await w.h.get(ALICE, "/settings")).body).toContain("Acted once.");
+      expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("Acted once.");
       const contested = hosting === "eks" ? "read_back_failed" : "held_contested";
       const evidence = contested === "read_back_failed" ? { ...call, outcome: "FenceMismatch" } : call;
       await put(w, ledgerKey(4), entry(4, contested, hash, start + 4000, { call: evidence }));
       await writeHead(4);
       await check("contested", false);
-      for (const path of ["/", "/defend", "/settings"]) {
+      for (const path of ["/", "/defend", "/settings?tab=defend"]) {
         const page = (await w.h.get(ALICE, path)).body;
         expect(page, path).toContain(ACT_STATE_WORDS.contested);
         expect(page, path).not.toContain(`action="/defend/a/${id}/undo"`);
       }
-      expect((await w.h.get(ALICE, "/settings")).body).toContain("Acted once.");
+      expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("Acted once.");
       const bulk = await w.h.post(ALICE, "/defend/undo-all", { note: "Undo verified holds" }, UNDO_ALL_FORM);
       expect(bulk.body).not.toContain("Review and sign the undo");
       await put(w, ledgerKey(5), entry(5, "revert_accepted", hash, start + 5000, { request_hash: H("a") }));
@@ -2905,10 +3106,10 @@ describe("GET /defend, the standing-orders card", () => {
       );
       await writeHead(6, true);
       await check("undone", false);
-      expect((await w.h.get(ALICE, "/settings")).body).toContain("Acted once.");
+      expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("Acted once.");
       await writeHead(7, true);
       await check("unread", false);
-      expect((await w.h.get(ALICE, "/settings")).body).toContain("Older entries were not counted.");
+      expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("Older entries were not counted.");
     },
   );
 
@@ -2945,7 +3146,7 @@ describe("GET /defend, the standing-orders card", () => {
     }
     await put(w, "defend/head.json", { ...head([live(person.hash, now + 3600000)]), seq: seq - 1 });
     w.h.clock.now = new Date(now + seq * 1000);
-    const settings = (await w.h.get(ALICE, "/settings")).body;
+    const settings = (await w.h.get(ALICE, "/settings?tab=defend")).body;
     expect(settings).toContain("1 action never started.");
     expect(settings).toContain("1 action failed before the effect was verified.");
     expect(settings).not.toContain("Acted ");
@@ -2965,7 +3166,7 @@ describe("GET /defend, the standing-orders card", () => {
       if (k.endsWith(ledgerKey(seq - 1))) return Promise.reject(new Error("AccessDenied"));
       return get(k, max);
     });
-    expect((await w.h.get(ALICE, "/settings")).body).toContain("Its activity could not be read.");
+    expect((await w.h.get(ALICE, "/settings?tab=defend")).body).toContain("Its activity could not be read.");
     const id = act12(fire(now, order as string, iso(now).slice(0, 10), 2).act.act_hash);
     expect((await w.h.get(ALICE, `/defend/a/${id}`)).status).toBe(503);
   });
@@ -2997,6 +3198,33 @@ describe("GET /defend, the standing-orders card", () => {
     expect(body).toContain(ORDERS_CARD_WORDS.none);
     expect(body).not.toContain(ORDERS_CARD_WORDS.in_force(1));
     expect(body).not.toContain(ORDERS_CARD_WORDS.in_force(2));
+  });
+
+  it("reads an ended order at part of a second, beside one still in force", async () => {
+    const w = await world({ solo: true });
+    const [ended, standing] = issue(w, { days: "30", name: "first-watch" }, { days: "30", name: "night-watch" });
+    const end = (order: string | undefined) =>
+      defendForm(
+        "defend.order_end",
+        new URLSearchParams([
+          [DEFEND_FORM_FIELD, "1"],
+          ["order", order ?? ""],
+        ]),
+        foldNow(w.L),
+        "Stand down.",
+        w.L.t + 437,
+      );
+    const first = end(ended);
+    if (!first.ok) throw new Error(first.refusal);
+    w.L.put("defend.order_end", K1, JSON.parse(first.fields) as Record<string, Json>, { key: w.a, link: "anchor" });
+    expect(end(ended)).toEqual({ ok: false, refusal: "no_order" });
+    expect(end(standing)).toMatchObject({ ok: true, kind: "defend.order_end" });
+    await sameWithinTheSecond(w.h, w.L.t);
+    w.h.clock.now = new Date(w.L.t + 437);
+    expect((await w.h.get(ALICE, "/defend")).body).toContain(ORDERS_CARD_WORDS.in_force(1));
+    const report = async (order: string | undefined) =>
+      (await w.h.get(ALICE, `/defend/orders/rehearsal/${order}`)).status;
+    expect([await report(standing), await report(ended)]).toEqual([200, 404]);
   });
 
   it("claims no order in force while Defend is off, whatever was signed", async () => {
@@ -3655,7 +3883,7 @@ describe("every page tells a single action in force and its undo waiting", () =>
       .exec(html)
       ?.slice(1, 3);
   const sub = (html: string) => /<span class="sub">([^<]*)<\/span><span class="l">Contained/.exec(html)?.[1] ?? "";
-  const activity = (html: string) => html.slice(html.indexOf('id="activity"'), html.indexOf('id="gaps"'));
+  const activity = (html: string) => html.slice(html.indexOf('id="activity"'), html.indexOf('id="case-details"'));
   const lin = (c: { actors: readonly { entry: string; role_in_case: string; state: string }[] }) =>
     c.actors.filter((a) => a.entry === "lineage" && a.role_in_case !== "infrastructure");
 
@@ -3745,7 +3973,7 @@ describe("every page tells a single action in force and its undo waiting", () =>
     // The instance's option still holds a step not contained: it is still offered, on its own.
     expect(finding).toContain('name="option" value="isolate_instance.1"');
     expect(finding).toContain("Or plan one action on its own below.");
-    const settings = (await w.h.get(ALICE, "/settings")).body;
+    const settings = (await w.h.get(ALICE, "/settings?tab=defend")).body;
     const holding = settings.slice(settings.indexOf("Holding now"));
     expect(holding).toContain("<code>role/ci-deployer</code>");
     expect(holding).toContain(`An undo is signed and takes effect at ${at}, once its hold of 30 minutes ends.`);
@@ -3763,7 +3991,7 @@ describe("every page tells a single action in force and its undo waiting", () =>
 
   it("Settings names the target and keeps its Undo while no undo is signed", async () => {
     const { w, hash } = await single();
-    const settings = (await w.h.get(ALICE, "/settings")).body;
+    const settings = (await w.h.get(ALICE, "/settings?tab=defend")).body;
     const holding = settings.slice(settings.indexOf("Holding now"));
     expect(holding).toContain("<code>role/ci-deployer</code>");
     expect(holding).not.toContain("An undo is signed");

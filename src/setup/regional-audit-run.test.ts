@@ -25,6 +25,7 @@ import {
   readCompletedAuditRegions,
   reconcileApprovedRegionalAudit,
   recordCompletedAuditRegion,
+  regionalAuditStop,
   regionalError,
 } from "./regional-audit-run.js";
 
@@ -83,6 +84,8 @@ function makeFakeAws(
     building?: (region: string) => boolean;
     describeError?: (region: string) => Error | null;
     executeError?: (region: string) => Error | null;
+    ends?: (region: string) => string | undefined;
+    changeSetFails?: (region: string) => boolean;
   },
 ) {
   const calls: { region: string; action: string }[] = [];
@@ -132,6 +135,8 @@ function makeFakeAws(
         return Promise.resolve(output.parse({ TemplateBody: state?.templateBody ?? TEMPLATE_BODY }));
       }
       if (action === "DescribeChangeSet") {
+        if (options?.changeSetFails?.(region))
+          return Promise.resolve(output.parse({ Status: "FAILED", StatusReason: "A hook refused AWS::Events::Rule" }));
         if (options?.building?.(region)) return Promise.resolve(output.parse({ Status: "CREATE_IN_PROGRESS" }));
         return Promise.resolve(
           output.parse({
@@ -162,8 +167,9 @@ function makeFakeAws(
         executeChangeSets.push(targetRegion);
         const err = options?.executeError?.(targetRegion);
         if (err) return Promise.reject(err);
-        stacks.set(targetRegion, ownedStack(targetRegion, "CREATE_COMPLETE"));
-        world.stack(targetRegion, stack, "CREATE_COMPLETE");
+        const status = options?.ends?.(targetRegion) ?? "CREATE_COMPLETE";
+        stacks.set(targetRegion, ownedStack(targetRegion, status));
+        world.stack(targetRegion, stack, status);
         return Promise.resolve();
       },
       deleteChangeSet() {
@@ -193,6 +199,10 @@ const REGIONS = [
   "us-west-1",
   "us-west-2",
 ];
+
+/** The order setup runs them in: the home Region's part of the world first. */
+const RUN_ORDER = [...REGIONS.slice(13), ...REGIONS.slice(0, 13)];
+const FIRST = RUN_ORDER[0] as string;
 
 function forwarding(fake: ReturnType<typeof makeFakeAws>) {
   return {
@@ -337,16 +347,14 @@ it("holds the writer through the regional execute wait", async () => {
         ...ops,
         async executeChangeSet(request) {
           await ops.executeChangeSet(request);
-          if (request.region === REGIONS[0])
-            stacks.set(request.region, ownedStack(request.region, "CREATE_IN_PROGRESS"));
+          if (request.region === FIRST) stacks.set(request.region, ownedStack(request.region, "CREATE_IN_PROGRESS"));
         },
       };
     },
     sleep: async () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       proposed.push(fake.createChangeSets.length);
-      const first = REGIONS[0] as string;
-      stacks.set(first, ownedStack(first, "CREATE_COMPLETE"));
+      stacks.set(FIRST, ownedStack(FIRST, "CREATE_COMPLETE"));
     },
   });
   expect(proposed).toEqual([1]);
@@ -380,9 +388,112 @@ it("reports an interrupted regional proposal as started when polling reaches the
   });
   expect(fake.createChangeSets).toHaveLength(1);
   expect(fake.executeChangeSets).toHaveLength(0);
-  expect(outcomes[0]).toMatchObject({ state: "failed", cause: "SESSION_EXPIRED" });
-  expect(outcomes.slice(1).every((row) => row.state === "not_started")).toBe(true);
+  expect(outcomes.find((row) => row.region === FIRST)).toMatchObject({ state: "failed", cause: "SESSION_EXPIRED" });
+  expect(outcomes.filter((row) => row.state === "not_started")).toHaveLength(15);
   expect(formatRegionalAuditLines(outcomes, "warden setup go").join(" ")).toContain("change set");
+});
+
+const HOLDER = {
+  opener: "admin",
+  plan: "1a2b3c4d".padEnd(64, "0"),
+  own: false,
+  untilMs: Date.parse("2026-12-24T09:40:59.400Z"),
+};
+const RESUME_LINE = "warden setup go --plan-sha 1a2b3c4d";
+
+it.each([
+  ["an earlier setup run", {}],
+  ["the install service", { opener: "gate" }],
+  ["a signed removal", { opener: "retire" }],
+  ["an earlier step", { opener: null }],
+  ["this setup's own earlier attempt", { own: true }],
+] as const)("names %s when it holds the deploy window, and blames no access", async (who, over) => {
+  const fake = makeFakeAws(new Map());
+  const heldSession = new SetupHeldSession(RELEASE, INSTALL_ID, Date.now, Date.now() + 3_600_000);
+  vi.spyOn(heldSession, "acquire").mockResolvedValue({
+    ok: false,
+    code: "GATE_DEPLOY_WINDOW_BUSY",
+    detail: "The previous deploy window is still held.",
+    holder: { ...HOLDER, ...over },
+  });
+  const issueOps: typeof fake.issueOps = async (...args) => {
+    const ops = await fake.issueOps(...args);
+    return ops && { ...ops, window: { ...ops.window, roleGeneration: "2" as const } };
+  };
+  const input = { ...forwarding(fake), heldSession, issueOps };
+  const rows = await reconcileApprovedRegionalAudit(input);
+  expect(rows.map(({ region }) => region)).toEqual(REGIONS);
+  expect(new Set(rows.map(({ state }) => state))).toEqual(new Set(["not_started"]));
+  expect(fake.createChangeSets).toEqual([]);
+  expect(formatRegionalAuditLines(rows, RESUME_LINE)).toEqual([
+    "Regional forwarding: 0 of 16 Regions covered, 0 failed, 16 not started.",
+    `Regional forwarding has not started in: ${REGIONS.join(", ")}`,
+    "Another Warden step still holds the deploy window. AWS did not refuse access to these Regions.",
+    `Holder: ${who} for plan 1a2b3c4d`,
+    "Hold ends: 2026-12-24T09:41:00Z",
+    "At or after that time, run:",
+    "  warden setup recover --window",
+    "Then resume:",
+    `  ${RESUME_LINE}`,
+  ]);
+  const stop = regionalAuditStop(input.intent, { fresh: "warden setup go", resume: RESUME_LINE });
+  expect(stop).toMatchObject({ code: "GATE_DEPLOY_WINDOW_BUSY", next: "warden setup recover --window" });
+  expect(stop?.detail?.join(" ")).toContain(
+    `At or after 2026-12-24T09:41:00Z, run the next command. Then resume: ${RESUME_LINE}`,
+  );
+  expect(JSON.stringify(stop)).not.toMatch(/access|permission|opt-out/i);
+});
+
+it("advises on access only when AWS refused a deploy-window call", async () => {
+  const advice = "Verify the account, Region and deployment role access";
+  for (const [refusal, shown] of [
+    [{ deniedBy: "identity-based policy" }, true],
+    [{ detail: "a deploy-window call on role/Wardensec-DeployV2 failed: AccessDenied" }, true],
+    [{ serviceFault: true as const }, false],
+    [{ code: "GATE_DEPLOY_WINDOW_BUSY" as const }, false],
+  ] as const) {
+    const fake = makeFakeAws(new Map());
+    const heldSession = new SetupHeldSession(RELEASE, INSTALL_ID, Date.now, Date.now() + 3_600_000);
+    vi.spyOn(heldSession, "acquire").mockResolvedValue({
+      ok: false,
+      code: "GATE_DEPLOY_WINDOW_REFUSED",
+      detail: "the window did not open",
+      ...refusal,
+    });
+    const issueOps: typeof fake.issueOps = async (...args) => {
+      const ops = await fake.issueOps(...args);
+      return ops && { ...ops, window: { ...ops.window, roleGeneration: "2" as const } };
+    };
+    const rows = await reconcileApprovedRegionalAudit({ ...forwarding(fake), heldSession, issueOps });
+    expect(formatRegionalAuditLines(rows, RESUME_LINE).join(" ").includes(advice), JSON.stringify(refusal)).toBe(shown);
+  }
+});
+
+it("covers us-east-1 first, then the home Region's neighbours, and reports in plan order", async () => {
+  const enabled = ["ap-south-1", "ca-central-1", "eu-central-1", "eu-north-1", "eu-west-1", "us-east-1", "us-west-2"];
+  const intent = regionalAuditIntent({
+    enabled,
+    optedOut: [],
+    home: "eu-central-1",
+    account: ACCOUNT,
+    partition: "aws",
+    templateSha256: "b".repeat(64),
+  });
+  const planned = enabled.filter((region) => region !== "eu-central-1");
+  const fake = makeFakeAws(new Map());
+  const asked: string[] = [];
+  const outcomes = await reconcileApprovedRegionalAudit({
+    ...forwarding(fake),
+    intent,
+    sleep: async () => undefined,
+    issueOps: (region, ...rest) => {
+      asked.push(region);
+      return fake.issueOps(region, ...rest);
+    },
+  });
+  expect(asked).toEqual(["us-east-1", "eu-north-1", "eu-west-1", "ap-south-1", "ca-central-1", "us-west-2"]);
+  expect(outcomes.map(({ region }) => region)).toEqual(planned);
+  expect(intent.regions.map(({ region }) => region)).toEqual(planned);
 });
 
 it("opens no window when all forwarding Regions were already completed", async () => {
@@ -463,16 +574,17 @@ it.each(["deadline", "retained"])(
     });
     expect(fake.executeChangeSets).toHaveLength(1);
     expect(fake.createChangeSets).toHaveLength(1);
-    expect(outcomes[0]?.state).toBe(mode === "retained" ? "failed" : "completed");
+    expect(outcomes.find((row) => row.region === FIRST)?.state).toBe(mode === "retained" ? "failed" : "completed");
     expect(outcomes.at(-1)?.state).toBe("already_healthy");
-    expect(outcomes.slice(1, -1)).toEqual(
-      REGIONS.slice(1, -1).map((region) => ({
+    expect(outcomes.filter((row) => row.region !== FIRST).slice(0, -1)).toEqual(
+      REGIONS.filter((region) => region !== FIRST && !completed.has(region)).map((region) => ({
         region,
         state: "not_started",
         cause: mode === "retained" ? "BOOTSTRAP_AUDIT_REFUSED" : "SESSION_EXPIRED",
       })),
     );
-    expect(fake.calls.some((c) => REGIONS.indexOf(c.region) >= 6)).toBe(false);
+    const admitted = RUN_ORDER.filter((region) => !completed.has(region)).slice(0, 6);
+    expect(fake.calls.filter((c) => !admitted.includes(c.region))).toEqual([]);
   },
 );
 
@@ -827,7 +939,7 @@ describe("independent regional forwarding resume and ownership verification", ()
     const stacks = new Map<string, StackState>();
     const fake = makeFakeAws(stacks, {
       describeError: (region) =>
-        region === "eu-central-1"
+        region === "us-west-2"
           ? new AwsCallError(
               "cloudformation",
               "DescribeStacks",
@@ -852,8 +964,8 @@ describe("independent regional forwarding resume and ownership verification", ()
       deadline: 60_000,
     });
 
-    // Regions after eu-central-1 were NEVER attempted.
-    for (const untouched of ["eu-west-1", "us-east-2", "us-west-1", "us-west-2"]) {
+    // Regions after us-west-2 in the run order were NEVER attempted.
+    for (const untouched of ["ap-northeast-1", "ap-south-1", "eu-central-1", "eu-west-1"]) {
       expect(fake.calls.filter((c) => c.region === untouched)).toHaveLength(0);
       expect(outcomes.find((o) => o.region === untouched)).toEqual({
         region: untouched,
@@ -871,10 +983,15 @@ describe("independent regional forwarding resume and ownership verification", ()
         .map((o) => o.region)
         .join(", ")}.`,
       "Renew the installer session for this account before resuming.",
-      "Next:",
-      "  warden setup go",
+      "Resume the approved plan: warden setup go",
     ]);
-    expect(lines.slice(-2)).toEqual(["Next:", "  warden setup go"]);
+    // The one stop screen keeps the Regions not started and the session words, and never offers to leave them out.
+    const stop = regionalAuditStop(intent, { fresh: "warden setup go", resume: "warden setup go --plan-sha ab" });
+    expect(stop).toMatchObject({ code: "GO_SESSION_ENDED", next: "warden setup go --plan-sha ab" });
+    expect(stop?.detail).toEqual([
+      "Not started: ap-northeast-1, ap-south-1, eu-central-1, eu-west-1, us-west-2.",
+      "Renew the installer session for this account before resuming.",
+    ]);
   });
 
   it("records REGION_READ_FAILED when DescribeStacks is denied or throttled without stopping other Regions", async () => {
@@ -913,10 +1030,11 @@ describe("independent regional forwarding resume and ownership verification", ()
       state: "failed",
       cause: REGIONAL_AUDIT_CAUSES.readFailed,
       lines: ["cloudformation:DescribeStacks AccessDenied"],
+      refusal: "unnamed",
     });
     expect(outcomes.find((o) => o.region === "ap-south-1")?.state).toBe("completed");
     expect(outcomes.find((o) => o.region === "us-west-2")?.state).toBe("completed");
-    expect(fake.createChangeSets).toEqual(["ap-south-1", "us-west-2"]);
+    expect(fake.createChangeSets).toEqual(["us-west-2", "ap-south-1"]);
   });
 
   it("executeRegionalAudit skips completed Regions in gate mode and records newly completed ones", async () => {
@@ -977,6 +1095,175 @@ describe("independent regional forwarding resume and ownership verification", ()
   });
 });
 
+describe("one Region that refuses", () => {
+  const FRESH = "warden setup go";
+  const RESUME = "warden setup go --plan-sha ab12";
+  const commands = { fresh: FRESH, resume: RESUME };
+  const REGIONS_HERE = ["ap-south-1", "eu-west-1", "us-west-2"];
+  const denial = (deniedBy: "service control policy" | null, noAllowIn: "identity-based policy" | null = null) =>
+    new AwsCallError(
+      "cloudformation",
+      "DescribeStacks",
+      "AccessDenied",
+      403,
+      undefined,
+      deniedBy,
+      noAllowIn === null ? null : { action: "cloudformation:DescribeStacks", noAllowIn },
+    );
+  const run = async (
+    errors: (region: string) => Error | null,
+    o: {
+      optedOut?: string[];
+      home?: string;
+      enabled?: string[];
+      ends?: (region: string) => string | undefined;
+      changeSetFails?: (region: string) => boolean;
+    } = {},
+  ) => {
+    const home = o.home ?? HOME;
+    const intent = regionalAuditIntent({
+      enabled: [home, ...(o.enabled ?? REGIONS_HERE), ...(o.optedOut ?? [])],
+      optedOut: o.optedOut ?? [],
+      home,
+      account: ACCOUNT,
+      partition: "aws",
+      templateSha256: "b".repeat(64),
+    });
+    const fake = makeFakeAws(new Map(), {
+      describeError: errors,
+      ...(o.ends ? { ends: o.ends } : {}),
+      ...(o.changeSetFails ? { changeSetFails: o.changeSetFails } : {}),
+    });
+    const waits: number[] = [];
+    const outcomes = await reconcileApprovedRegionalAudit({
+      ...forwarding(fake),
+      intent,
+      sleep: async (ms) => void waits.push(ms),
+      now: () => 1_000,
+      deadline: 60_000,
+    });
+    return { intent, outcomes, waits, fake, stop: regionalAuditStop(intent, commands) };
+  };
+
+  it("offers a new plan without the Regions a service control policy denies, keeping earlier exclusions", async () => {
+    const { outcomes, stop } = await run(
+      (region) => (region === "us-west-2" || region === "eu-west-1" ? denial("service control policy") : null),
+      { optedOut: ["sa-east-1"] },
+    );
+    expect(outcomes.filter((o) => o.state === "completed").map((o) => o.region)).toEqual(["ap-south-1"]);
+    expect(stop).toMatchObject({
+      code: "BOOTSTRAP_AUDIT_REFUSED",
+      cause: "Regional forwarding failed in eu-west-1, us-west-2.",
+      next: `warden setup answers --expert --audit-region-opt-out eu-west-1,sa-east-1,us-west-2 && ${FRESH}`,
+    });
+    const text = stop?.detail?.join("\n") ?? "";
+    expect(text).toContain("eu-west-1, us-west-2: cloudformation:DescribeStacks AccessDenied");
+    expect(text).toContain("service control policy");
+    expect(text).toContain(RESUME);
+    expect(text).toContain("the console still lists eu-west-1, us-west-2 as a gap");
+    expect(text).toContain("Warden keeps trying to forward from eu-west-1, us-west-2.");
+    // Only the stop screen prints a next command: the resume alone would loop here.
+    expect(formatRegionalAuditLines(outcomes, RESUME)).not.toContain("Next:");
+  });
+
+  it("names the missing permission of a plain IAM denial and never offers to drop the Region", async () => {
+    const { stop } = await run((region) => (region === "us-west-2" ? denial(null, "identity-based policy") : null));
+    expect(stop?.next).toBe(RESUME);
+    const text = stop?.detail?.join("\n") ?? "";
+    expect(text).toContain("cloudformation:DescribeStacks AccessDenied");
+    expect(text).toContain("missing a permission in us-west-2");
+    expect(JSON.stringify(stop)).not.toContain("--audit-region-opt-out");
+  });
+
+  it("names a rolled-back forwarding stack and the way past it, since a resume would fail the same way", async () => {
+    const { outcomes, stop } = await run(() => null, {
+      ends: (region) => (region === "us-west-2" ? "ROLLBACK_COMPLETE" : undefined),
+    });
+    expect(outcomes.find((o) => o.region === "us-west-2")).toMatchObject({ state: "failed", cause: "STACK_FAILED" });
+    expect(outcomes.filter((o) => o.state === "completed")).toHaveLength(2);
+    expect(stop?.next).toBe(RESUME);
+    const text = stop?.detail?.join("\n") ?? "";
+    expect(text).toContain("us-west-2: wardensec-member-audit-us-west-2 did not settle: ROLLBACK_COMPLETE");
+    expect(text).toContain("--audit-region-opt-out us-west-2 && warden setup go");
+    expect(text).toContain("does not try again in us-west-2 until the forwarding stack standing there is removed");
+    expect(text).not.toContain("keeps trying");
+  });
+
+  it("shows why a change set failed, and offers to leave the Region out", async () => {
+    const { stop } = await run(() => null, { changeSetFails: (region) => region === "us-west-2" });
+    expect(stop?.next).toBe(RESUME);
+    const text = stop?.detail?.join("\n") ?? "";
+    expect(text).toContain("change set status FAILED: A hook refused AWS::Events::Rule");
+    expect(text).toContain("--audit-region-opt-out us-west-2 && warden setup go");
+    expect(text).toContain("Warden keeps trying to forward from us-west-2.");
+  });
+
+  it("names the action AWS refused when it is not the one that was called", async () => {
+    const pass = new AwsCallError("cloudformation", "CreateChangeSet", "AccessDenied", 403, undefined, null, {
+      action: "iam:PassRole",
+      noAllowIn: "identity-based policy",
+    });
+    const { stop } = await run((region) => (region === "us-west-2" ? pass : null));
+    expect(stop?.detail?.join("\n")).toContain(
+      "us-west-2: cloudformation:CreateChangeSet AccessDenied (refused action: iam:PassRole)",
+    );
+  });
+
+  it("gives both ways on when AWS does not say whose denial it was", async () => {
+    const { stop } = await run((region) => (region === "us-west-2" ? denial(null) : null));
+    expect(stop?.next).toBe(RESUME);
+    expect(stop?.detail?.join("\n")).toContain(
+      "warden setup answers --expert --audit-region-opt-out us-west-2 && warden setup go",
+    );
+  });
+
+  it("reads a throttled Region again and goes on when it answers", async () => {
+    let tries = 0;
+    const throttled = new AwsCallError("cloudformation", "DescribeStacks", "ThrottlingException", 400);
+    const { outcomes, waits, stop } = await run((region) => (region === "us-west-2" && tries++ < 2 ? throttled : null));
+    expect(outcomes.every((o) => o.state === "completed")).toBe(true);
+    expect(waits.slice(0, 2)).toEqual([2_000, 8_000]);
+    expect(stop).toBeNull();
+  });
+
+  it("stops after the retries, resuming first and naming the way on without the Region", async () => {
+    let tries = 0;
+    const { stop, outcomes } = await run((region) => {
+      if (region !== "us-west-2") return null;
+      tries += 1;
+      return new AwsCallError("cloudformation", "DescribeStacks", "ServiceUnavailable", 503);
+    });
+    expect(tries).toBe(3);
+    expect(outcomes.find((o) => o.region === "us-west-2")?.refusal).toBe("transient");
+    expect(stop).toMatchObject({ code: "REGION_READ_FAILED", next: RESUME });
+    expect(stop?.detail?.join("\n")).toContain("--audit-region-opt-out us-west-2");
+  });
+
+  it("never offers to leave out the global Region, which the plan would refuse", async () => {
+    const { stop } = await run(() => denial("service control policy"), {
+      home: "eu-central-1",
+      enabled: ["us-east-1"],
+    });
+    expect(stop?.next).toBe(RESUME);
+    expect(JSON.stringify(stop)).not.toContain("--audit-region-opt-out");
+    expect(stop?.detail?.join("\n")).toContain("us-east-1 cannot be left out");
+  });
+
+  it("keeps the Region prefix, the pinned release and the plan's parameters in the command", async () => {
+    const { intent } = await run((region) => (region === "us-west-2" ? denial("service control policy") : null));
+    const head = "AWS_REGION=us-east-1 warden --root-sha256=ab";
+    expect(
+      regionalAuditStop(intent, { fresh: `${head} setup go --to v0.1.1 --parameter A=b`, resume: RESUME })?.next,
+    ).toBe(
+      `${head} setup answers --to v0.1.1 --expert --audit-region-opt-out us-west-2 && ${head} setup go --to v0.1.1 --parameter A=b`,
+    );
+  });
+
+  it("has nothing to say about a plan that ran nothing", () => {
+    expect(regionalAuditStop(undefined, commands)).toBeNull();
+  });
+});
+
 it("groups regional forwarding failures that share a cause", () => {
   const outcomes = Array.from({ length: 30 }, (_, index) => ({
     region: `test-region-${index}`,
@@ -1008,15 +1295,21 @@ it("reports one summary for sixteen Regions including those never attempted", ()
   ]);
 });
 
-it("names the deployment prerequisite when no Region could start", () => {
+it("names role access only for a Region AWS refused", () => {
   const reason = regionalError(new TypeError("stage failed\n" + "x ".repeat(240)));
   expect(reason).toMatch(/^TypeError: stage failed/);
   expect(reason.length).toBeLessThanOrEqual(240);
-  const lines = formatRegionalAuditLines(
-    [{ region: "us-west-2", state: "not_started", cause: "BOOTSTRAP_SCOPE_UNREAD" }],
-    "resume",
-  );
-  expect(lines.join(" ")).toMatch(
-    /BOOTSTRAP_SCOPE_UNREAD.*Regions not started: us-west-2.*deployment role access.*Next:.*resume/,
+  const waiting = { region: "us-west-2", state: "not_started", cause: "BOOTSTRAP_SCOPE_UNREAD" } as const;
+  const lines = formatRegionalAuditLines([waiting], "resume").join(" ");
+  expect(lines).toMatch(/BOOTSTRAP_SCOPE_UNREAD.*Regions not started: us-west-2.*resume/);
+  expect(lines).not.toContain("deployment role access");
+  const refused = {
+    region: "us-west-1",
+    state: "failed",
+    cause: "BOOTSTRAP_AUDIT_REFUSED",
+    accessRefused: true,
+  } as const;
+  expect(formatRegionalAuditLines([refused, waiting], "resume").join(" ")).toMatch(
+    /Regions not started: us-west-2.*deployment role access.*resume/,
   );
 });

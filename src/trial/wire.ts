@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { HttpResponse } from "../awslite/http.js";
+import { AwsError, type HttpResponse } from "../awslite/http.js";
 import { queryError, serializeQuery } from "../awslite/query.js";
 import { MAX_SESSION_TOKEN_HEADER_VALUE, uriEncode } from "../awslite/sigv4.js";
 import { checkToken } from "../awslite/svc/service.js";
@@ -190,13 +190,8 @@ export function classifyResponse(operation: Operation, incoming: HttpResponse, l
   if (response.status < 300) return "success";
   if (response.status < 400) return "protocol";
   const { code } = queryError(response.body);
-  if (
-    operation.id === "sts.identity" &&
-    code &&
-    /^(InvalidClientTokenId|UnrecognizedClientException|ExpiredToken|ExpiredTokenException|InvalidToken|SignatureDoesNotMatch|RequestExpired)$/.test(
-      code,
-    )
-  )
+  // AWS refuses a bad session with the status of a denial, on every service. No permission would change that answer.
+  if (code && new AwsError(operation.family, operation.id, "client", response.status, code, null).sessionProblem)
     return "expired";
   if (operation.id === "pq.elbv2.ssl-policies" && code === "SSLPolicyNotFound") return "absent";
   if (response.status === 429 || (code && /^(Throttling|ThrottlingException|RequestLimitExceeded)$/.test(code)))

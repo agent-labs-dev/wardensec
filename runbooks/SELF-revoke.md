@@ -120,7 +120,7 @@ The scanner reads its configuration values from Secrets Manager. See [Install, F
 | `fingerprint_hmac_key`, `fingerprint_hmac_key_prev` | secret `wardensec/<install id>/scanner` | the scanner (keyed hashes) | only when the state bucket may have been read, by a two-key overlap run (below) |
 | `embers.json` | secret `wardensec/<install id>/embers` | The scanner checks decoy identifiers against an existing signed registration. | [Retire the registration](../docs/DECOYS.md#retire-and-remove) in **Settings → Watching**, remove the planted resources, then reset the registry to `{"v":1,"embers":[]}`. For a mismatch, follow [`R-23`](R-23.md). |
 | `notify_address`, `webhook_signing_key` | secret `wardensec/<install id>/push-staged` | the push step | never by hand: an approver signs the change under [Settings, Alerts](/settings#alerts) and the install service proves the value against its fingerprint and writes it. The scanner alone mounts it |
-| The Cognito **app client secret** | inside Cognito and the load balancer; never in git, a ConfigMap or a mounted file | the console endpoint | a stack update: [`R-console-edge`](R-console-edge.md), "Rotate the app client" |
+| The Cognito **app client secret** | inside Cognito and the load balancer; never in git, workload configuration or a mounted file | the console endpoint | a stack update: [`R-console-edge`](R-console-edge.md), "Rotate the app client" |
 | A person's **temporary password** | Cognito, from the install service | one person, once | `warden door reissue <e-mail>`: [`R-console-edge`](R-console-edge.md), "Reset a lost factor" |
 
 Two things Warden deliberately does **not** hold, so that nobody goes looking for a rotation that does not exist:

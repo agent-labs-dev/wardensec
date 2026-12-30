@@ -34,6 +34,7 @@ import {
   baseAdminPendingOf,
   type ReconcileDeps,
   type ReconcileJournal,
+  RUN_BUDGET_MS,
   readEffective,
   reconcile,
 } from "./reconcile.js";
@@ -328,6 +329,70 @@ describe("reconcile", () => {
     expect(latest()).toBe("");
   });
 
+  /** A hub whose ledger rows name the release before, and whose live stack runs the one a signed update brought. */
+  function movedHub(over: Partial<ReconcileDeps> = {}) {
+    const rows = (release: string) =>
+      Object.entries({ FlowLogBucket: "flow-logs", Release: release }).map(([name, shown]) => ({
+        stack: "hub" as const,
+        name,
+        shown,
+        value_sha256: paramSha256(shown),
+        by: null,
+        until_ms: null,
+      }));
+    const state = foldWith([{ key: "sensors.flowlogs", value: { on: true }, by: C1 }]);
+    const folded = { ...state, install_records: { ...state.install_records, params: rows("v1") } };
+    const regions = "eu-west-1,us-east-1";
+    const h = harness(() => Promise.resolve(folded), {
+      onEcs: true,
+      stacks: ["hub"],
+      derivers: [
+        FLOWLOGS,
+        { rows: ["scope.regions"], derive: () => [{ stack: "hub", name: "ProxiedRegions", value: regions, rows: [] }] },
+      ],
+      plan: async () => ({ ok: false, refusals: [{ code: "GATE_EXECUTE_PENDING", detail: "waits" }] }),
+      ecsEgressHub: () => {
+        const params = h.live.get("hub") ?? {};
+        return Promise.resolve({ params, outputs: { ...params, FlowLogsEnabled: "on" } });
+      },
+      ...over,
+    });
+    h.live.set("hub", { FlowLogBucket: "flow-logs", FlowLogsSensor: "on", ProxiedRegions: regions, Release: "v2" });
+    return { h, rows, projection: () => h.store.keys(ECS_WEBHOOK_PREFIX).length };
+  }
+
+  it("opens the ECS proxy's destinations when the hub holds what a signed release update brought", async () => {
+    const { h, rows, projection } = movedHub({
+      signedBaseline: async () => ({ params: rows("v2"), settling: null }),
+    });
+    await reconcile(h.deps);
+    expect(journal(h, 1)).toMatchObject({ drift: [], plans: [] });
+    expect(projection()).toBe(1);
+
+    h.live.set("hub", { ...h.live.get("hub"), Release: "v1" });
+    await reconcile(h.deps);
+    expect(journal(h, 2)).toMatchObject({ drift: ["hub.Release"], plans: [{ stack: "hub" }] });
+  });
+
+  it("takes either value of an update that is not confirmed, and no third one", async () => {
+    const { h, rows } = movedHub({
+      signedBaseline: async () => ({ params: rows("v1"), settling: { Release: "v2" } }),
+    });
+    for (const [i, release] of ["v1", "v2", "v3"].entries()) {
+      h.live.set("hub", { ...h.live.get("hub"), Release: release });
+      await reconcile(h.deps);
+      expect(journal(h, i + 1).drift).toEqual(release === "v3" ? ["hub.Release"] : []);
+    }
+  });
+
+  it("judges nothing on a stack whose signed release update cannot be read", async () => {
+    const { h, projection } = movedHub({ signedBaseline: () => Promise.reject(new Error("not read")) });
+    await reconcile(h.deps);
+    expect(journal(h, 1)).toMatchObject({ drift: [], plans: [] });
+    expect(journal(h, 1).refusals).toContainEqual(expect.objectContaining({ code: "GATE_PARAM_NOT_READ" }));
+    expect(projection()).toBe(0);
+  });
+
   it("refreshes and revokes Athena on a running ECS proxy without a webhook or a new deployment", async () => {
     let on = false;
     const bucket = "flow-logs";
@@ -580,6 +645,7 @@ describe("reconcile", () => {
         },
       },
       vouched: (s) => s === sha,
+      deliverable: (s) => (s === sha ? { ok: true } : { ok: false, unread: true }),
       facts: () => facts(release),
       hasDigestEvidence: () => true,
       running: () => Promise.reject(new Error("Unexpected adoption")),
@@ -995,6 +1061,66 @@ describe("reconcile", () => {
     expect(h.store.keys(JOURNAL_PREFIX)).toEqual([journalKey(1)]);
   });
 
+  describe("a deploy window the run left sealed", () => {
+    const WAIT = 66_000;
+    /** One stack window: sealed by the first run, closed by the next. */
+    function sealed(left: number, waits: readonly (number | null | Error)[] = [WAIT, null]) {
+      const slept: number[] = [];
+      const runs = () => h.store.keys(JOURNAL_PREFIX).length;
+      let asked = 0;
+      const h = harness(async () => signedRegions(), {
+        timeLeftMs: () => left - slept.reduce((a, b) => a + b, 0),
+        sealedWait: () => {
+          const wait = waits[asked++] ?? null;
+          return wait instanceof Error ? Promise.reject(wait) : Promise.resolve(wait);
+        },
+        sleep: (ms) => {
+          // The first run's journal is written before the wait: a crash here loses nothing.
+          expect(runs()).toBe(1);
+          slept.push(ms);
+          return Promise.resolve();
+        },
+      });
+      return { h, slept, runs };
+    }
+
+    it("is finished by one more run in the same invocation, after the gap", async () => {
+      const { h, slept, runs } = sealed(900_000);
+      expect(await reconcile(h.deps)).toMatchObject({ ok: true, seq: 2 });
+      expect(slept).toEqual([WAIT]);
+      expect(runs()).toBe(2);
+    });
+
+    it("waits out the gap even when a ring is already queued", async () => {
+      const { h, slept, runs } = sealed(900_000);
+      await h.store.putIfAbsent(queuedKey(1), new Uint8Array());
+      await reconcile(h.deps);
+      expect(slept).toEqual([WAIT]);
+      expect(runs()).toBe(2);
+    });
+
+    it("is left to the schedule when the gap would eat the next run's time", async () => {
+      const { h, slept, runs } = sealed(RUN_BUDGET_MS + WAIT - 1);
+      await reconcile(h.deps);
+      expect(slept).toEqual([]);
+      expect(runs()).toBe(1);
+    });
+
+    it("is waited for once, not forever", async () => {
+      const { h, slept, runs } = sealed(900_000, [WAIT, WAIT, WAIT]);
+      await reconcile(h.deps);
+      expect(slept).toEqual([WAIT]);
+      expect(runs()).toBe(2);
+    });
+
+    it.each([null, new Error("the journal is unread")])("adds no run when none is seen (%s)", async (wait) => {
+      const { h, slept, runs } = sealed(900_000, [wait]);
+      expect(await reconcile(h.deps)).toMatchObject({ ok: true, seq: 1 });
+      expect(slept).toEqual([]);
+      expect(runs()).toBe(1);
+    });
+  });
+
   it("applies nothing from a degraded fold, journals why, and releases the lease", async () => {
     for (const fold of [
       async () => foldWith([], { degraded: "unreadable" } as never),
@@ -1367,6 +1493,39 @@ describe("drift on the first day", () => {
     ];
     return { ...s, install_records: { ...s.install_records, params } } as unknown as FoldState;
   };
+
+  // An approver signed Other from "x" to "z". On a hub that still holds "x", the applier may not have got to it yet.
+  const OTHER_DRIFT = ["hub.Other was neither the signed value nor the last one applied; reset"];
+  it.each([
+    ["still waits for the applier", "x", async () => true, []],
+    ["was applied, and somebody set the earlier value back", "x", async () => false, OTHER_DRIFT],
+    ["waits, but the hub holds a value nobody signed", "y", async () => true, OTHER_DRIFT],
+    ["has evidence that could not be read", "x", () => Promise.reject(new Error("throttled")), OTHER_DRIFT],
+    ["is on a hub whose reader is not wired", "x", undefined, OTHER_DRIFT],
+  ])("judges a signed change that %s", async (_name, live, waiting, told) => {
+    const s = snapshotOn();
+    const change = {
+      stack: "hub",
+      name: "Other",
+      value_sha256: paramSha256("z"),
+      by: C1,
+      until_ms: null,
+      shown: "z",
+    };
+    const params = [...s.install_records.params, change];
+    const state = { ...s, install_records: { ...s.install_records, params } } as unknown as FoldState;
+    const h = harness(() => Promise.resolve(state), {
+      derivers: [FLOWLOGS],
+      stacks: ["hub"],
+      parameterStartingHash: (_state, stack, name, sha) =>
+        `${sha}:${stack}.${name}` === `${C1}:hub.Other` ? paramSha256("x") : undefined,
+      ...(waiting === undefined ? {} : { parameterWaiting: waiting }),
+    });
+    h.live.set("hub", { FlowLogsSensor: "off", FlowLogBucket: "", Other: live });
+    expect((await notices(h)).map((n) => n.detail)).toEqual(told);
+    // The words change, never the work: every run still plans the signed value.
+    expect(h.plans).toHaveLength(1);
+  });
 
   // A hub whose plans carry what the real plan carries: every snapshot value a run does not derive, at the snapshot's
   // clear form, under the values the run derives.

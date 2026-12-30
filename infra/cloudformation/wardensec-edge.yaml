@@ -688,9 +688,16 @@ Resources:
         - {Key: routing.http.desync_mitigation_mode, Value: strictest}
         - {Key: routing.http.preserve_host_header.enabled, Value: "true"}
         - {Key: routing.http.xff_header_processing.mode, Value: remove}
-        # Longer than the console's chat wait (src/llm/chat.ts CHAT_WAIT_MS, 75 s) and shorter than Cloudflare's 100 s
-        # edge budget, so a slow model answer reaches the person as the console's own timeout sentence rather than this
-        # load balancer's plain-text 504. tools/edge-template.test.ts holds the two numbers together.
+        # Longer than a signature's deadlines together: the notary call (src/notary/invoke.ts NOTARY_DEADLINE_MS, 60 s)
+        # and three ledger reads (src/console/command.ts CONSOLE_READ_DEADLINE_MS, 8 s each), for the sign-in, the
+        # setup check and the answer. A read is kept for 5 s from its start, so a slow one serves nobody after it, and
+        # the notary call drops it. A slow signature then reaches the person as the console's own words rather than this
+        # load balancer's plain-text 504. A veto, and a change that turns Defend off or ends its pause, reads the ledger
+        # once more before the notary: four reads, 92 s with every one at its deadline, and turning Defend off reads what
+        # it holds too. This limit does not cover those: at the very worst such a signature may be recorded while its
+        # answer is lost.
+        # tools/edge-template.test.ts holds the numbers together. The console keeps an idle connection open for longer
+        # than this (src/console/server.ts keepAliveTimeout).
         - {Key: idle_timeout.timeout_seconds, Value: "90"}
         - {Key: waf.fail_open.enabled, Value: "false"}
         - {Key: access_logs.s3.enabled, Value: "true"}
@@ -723,7 +730,10 @@ Resources:
       HealthyThresholdCount: 2
       UnhealthyThresholdCount: 2
       TargetGroupAttributes:
-        - {Key: deregistration_delay.timeout_seconds, Value: "10"}
+        # Longer than a signature's deadlines with four ledger reads and than idle_timeout on the load balancer, so a
+        # deploy does not cut a request the load balancer still waits for, and shorter than the 110 s its ECS task has to
+        # finish after it is told to stop.
+        - {Key: deregistration_delay.timeout_seconds, Value: "100"}
       Tags:
         - {Key: "wardensec:edge", Value: "wardensec-edge"}
         - {Key: "wardensec:install", Value: !Ref InstallId}
@@ -1206,7 +1216,7 @@ Resources:
       Description: A change to the Warden load balancer, its listeners, rules or target groups
       State: ENABLED
       EventPattern:
-        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{
+        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],
           "eventName":["CreateListener","ModifyListener","DeleteListener","CreateRule","ModifyRule","DeleteRule","SetRulePriorities","AddListenerCertificates",
             "RemoveListenerCertificates","ModifyLoadBalancerAttributes","ModifyListenerAttributes","SetSecurityGroups","SetSubnets","SetIpAddressType","DeleteLoadBalancer",
             "ModifyTargetGroup","ModifyTargetGroupAttributes","DeleteTargetGroup","AddTags","RemoveTags"],
@@ -1225,24 +1235,38 @@ Resources:
           InputTransformer:
             InputTemplate: '"Warden: Check the console load balancer (edge-w1-load-balancer). Someone other than Warden''s install changed the console''s load balancer, a listener, a rule or a target group. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
 
-  # Only a named controller can be excluded. The shared ECS service role cannot identify the
-  # registering service. A separate rule covers calls without a role session.
+  # W2 pages when what answers behind the console's load balancer changes, in two arms.
+  #   A target registered or removed by a role session other than the one that does it for the console: the named
+  #   controller, or with none (ECS) the role ECS registers every service's targets with, by its exact ARN. The deploy
+  #   role is left out too, only while CloudFormation makes the call for it.
+  #   A service or task set pointed at the console's target group by anyone but Warden's install, as its target group
+  #   or as the alternate one a blue/green deployment moves to. Every ECS service in the account registers with that one
+  #   role, so the first arm cannot tell the console's from another; this one names the call that decides it. The hub's
+  #   EcsChangeWatcherRule watches Warden's own cluster and services.
+  # A separate rule covers registrations without a role session.
   EdgeRegistrationWatcherRule:
     Type: AWS::Events::Rule
     Properties:
       Name: "wardensec-edge-w2-registrations"
-      Description: RegisterTargets or DeregisterTargets on a Warden target group by a role session other than the load balancer controller's
+      Description: A target registered or removed on a Warden target group by a role session other than the console's controller or ECS, or an ECS service pointed at one by anyone but Warden's install
       State: ENABLED
       EventPattern:
-        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["RegisterTargets","DeregisterTargets"],
-          "requestParameters":{"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]},
-          "userIdentity":{"sessionContext":{"sessionIssuer":{"arn":[
-            !If [HasControllerRole, {"anything-but": !Ref ControllerRoleArn}, {"exists":true}]]}}}}}
+        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+          {"source":["aws.elasticloadbalancing"],"detail":{"errorCode":[{"exists":false}],"eventName":["RegisterTargets","DeregisterTargets"],
+            "requestParameters":{"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]},
+            "userIdentity":{"$or":[
+              {"sessionContext":{"sessionIssuer":{"arn":[{"anything-but":[!If [HasControllerRole, !Ref ControllerRoleArn, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"], !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"]}]}}},
+              {"sessionContext":{"sessionIssuer":{"arn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"]}},"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}},
+          {"source":["aws.ecs"],"detail":{"errorCode":[{"exists":false}],"eventName":["CreateService","UpdateService","CreateTaskSet"],
+            "requestParameters":{"loadBalancers":{"$or":[
+              {"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]},
+              {"advancedConfiguration":{"alternateTargetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]}}]}},
+            "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}]}
       Targets:
         - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
           Id: pager
           InputTransformer:
-            InputTemplate: '"Warden: Check console target changes (edge-w2-registrations). Someone other than the console''s controller added or removed a target behind the console''s load balancer. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
+            InputTemplate: '"Warden: Check console target changes (edge-w2-registrations). Someone other than Warden or the console''s controller changed what runs behind the console''s load balancer. Next: if you or Warden did not make this change, open runbook R-console-edge in your Warden console; warden status prints its address."'
 
   EdgeRegistrationNoSessionWatcherRule:
     Type: AWS::Events::Rule
@@ -1251,7 +1275,7 @@ Resources:
       Description: RegisterTargets or DeregisterTargets on a Warden target group by a principal without a role session
       State: ENABLED
       EventPattern:
-        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["RegisterTargets","DeregisterTargets"],
+        {"source":["aws.elasticloadbalancing"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["RegisterTargets","DeregisterTargets"],
           "requestParameters":{"targetGroupArn":[{"prefix": !Sub "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/wardensec-edge-"}]},
           "userIdentity":{"sessionContext":{"sessionIssuer":{"arn":[{"exists":false}]}}}}}
       Targets:
@@ -1272,7 +1296,7 @@ Resources:
       Description: A change to the Warden user pool or an admin change to one of its users
       State: ENABLED
       EventPattern:
-        {"source":["aws.cognito-idp"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["UpdateUserPool","UpdateUserPoolClient","CreateUserPoolClient",
+        {"source":["aws.cognito-idp"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["UpdateUserPool","UpdateUserPoolClient","CreateUserPoolClient",
           "DeleteUserPoolClient","CreateIdentityProvider","UpdateIdentityProvider","UpdateUserPoolDomain","DeleteUserPoolDomain","SetUserPoolMfaConfig","AdminCreateUser",
           "AdminSetUserPassword","AdminDeleteSoftwareToken","AdminResetUserPassword","AdminSetUserMFAPreference","AdminEnableUser","AdminUpdateUserAttributes",
           "DeleteUserPool","AdminDeleteUser"],"requestParameters":{"userPoolId":[!Ref EdgeUserPoolId]},
@@ -1291,7 +1315,7 @@ Resources:
       Description: A change to the Warden web ACL, its associations or its logging
       State: ENABLED
       EventPattern:
-        {"source":["aws.wafv2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"$or":[
+        {"source":["aws.wafv2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"$or":[
           {"eventName":["UpdateWebACL","DeleteWebACL"],"requestParameters":{"name":["wardensec-edge"]}},
           {"eventName":["AssociateWebACL","DisassociateWebACL"],"requestParameters":{"resourceArn":[!Ref Alb, !Ref EdgeUserPoolArn]}},
           {"eventName":["PutLoggingConfiguration","DeleteLoggingConfiguration"],"requestParameters":{"resourceArn":[!Ref EdgeWebAclArn]}}]}}
@@ -1308,7 +1332,7 @@ Resources:
       Description: Deletion of the Warden edge certificate
       State: ENABLED
       EventPattern:
-        {"source":["aws.acm"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["DeleteCertificate","UpdateCertificateOptions"],"requestParameters":{"certificateArn":[!Ref Certificate]}}}
+        {"source":["aws.acm"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["DeleteCertificate","UpdateCertificateOptions"],"requestParameters":{"certificateArn":[!Ref Certificate]}}}
       Targets:
         - Arn: !If [HasPagerTopic, !Ref PagerTopicArn, !Ref EdgeTopic]
           Id: pager
@@ -1324,11 +1348,11 @@ Resources:
       EventPattern:
         !If
           - AdministratorOwnsAlbGroup
-          - {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["AuthorizeSecurityGroupIngress","AuthorizeSecurityGroupEgress",
+          - {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["AuthorizeSecurityGroupIngress","AuthorizeSecurityGroupEgress",
               "RevokeSecurityGroupIngress","RevokeSecurityGroupEgress","ModifySecurityGroupRules","DeleteSecurityGroup","UpdateSecurityGroupRuleDescriptionsIngress",
               "UpdateSecurityGroupRuleDescriptionsEgress"],"$or":[{"requestParameters":{"groupId":[!Ref AdministratorAlbSecurityGroupId, !Ref AdministratorConsoleSecurityGroupId]}},
               {"requestParameters":{"ModifySecurityGroupRulesRequest":{"GroupId":[!Ref AdministratorAlbSecurityGroupId, !Ref AdministratorConsoleSecurityGroupId]}}}]}}
-          - {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["AuthorizeSecurityGroupIngress","AuthorizeSecurityGroupEgress",
+          - {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["AuthorizeSecurityGroupIngress","AuthorizeSecurityGroupEgress",
               "RevokeSecurityGroupIngress","RevokeSecurityGroupEgress","ModifySecurityGroupRules","DeleteSecurityGroup","UpdateSecurityGroupRuleDescriptionsIngress",
               "UpdateSecurityGroupRuleDescriptionsEgress"],"$or":[
               {"requestParameters":{"groupId":[!GetAtt AlbSecurityGroup.GroupId]}},
@@ -1348,7 +1372,7 @@ Resources:
       Description: A route or association change on the edge route table or the edge subnets
       State: ENABLED
       EventPattern:
-        {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["CreateRoute","ReplaceRoute","DeleteRoute","DeleteRouteTable",
+        {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["CreateRoute","ReplaceRoute","DeleteRoute","DeleteRouteTable",
           "AssociateRouteTable","DisassociateRouteTable","ReplaceRouteTableAssociation"],"$or":[
           {"requestParameters":{"routeTableId":[!Ref EdgeRouteTable]}},
           {"requestParameters":{"associationId":[!Ref EdgeSubnetARouteTableAssociation, !Ref EdgeSubnetBRouteTableAssociation]}},
@@ -1370,7 +1394,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.lambda"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
+         "detail":{"errorCode":[{"exists":false}],"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
            {"prefix":"PutFunctionConcurrency"},{"prefix":"DeleteFunction"},{"prefix":"CreateAlias"},{"prefix":"UpdateAlias"},{"prefix":"DeleteAlias"},
            {"prefix":"PublishVersion"},{"prefix":"CreateFunctionUrlConfig"},{"prefix":"PutFunctionCodeSigningConfig"},{"prefix":"DeleteFunctionCodeSigningConfig"}],
            "requestParameters":{"functionName":[{"prefix":"wardensec-signer"},{"wildcard":"*:function:wardensec-signer*"}]},

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { BUILT_IN, Bucket, indexText, release, stock } from "../../gate/__fixtures__/stocked.js";
+import { B, BUILT_IN, Bucket, indexText, release, stock } from "../../gate/__fixtures__/stocked.js";
 import { Finding } from "../../model/finding.js";
 import { ruleStatuses } from "../../policy/shadow.js";
+import { INDEX_NAMESPACE } from "../../release/index.js";
+import { sha256Hex } from "../../release/root.js";
 import {
   type LineStanding,
   RULEPACK_CTX,
@@ -224,6 +226,31 @@ describe("a pack delivered in a stocked release", () => {
       now: "2026-10-23T00:00:00Z",
     });
     expect(out.statuses["P-001"]).toMatchObject({ status: "shadow", because: "introduced" });
+  });
+
+  it("reads the pack past an older stocked index short of its signatures, and never one only that index signs", async () => {
+    const packs = (older: string[], newest: string[]) => {
+      const bucket = new Bucket();
+      const r = release({ pack: BYTES });
+      const first = indexText({ serial: 1, releases: [r], rulepacks: older });
+      const second = indexText({ serial: 2, prev: sha256Hex(first), releases: [r], rulepacks: newest });
+      stock(bucket, r, [first, second]);
+      // Only one release key's signature over the older index is left, as when a newer root distrusts the other.
+      const key = `stock/${r.sha}.txt`;
+      const lost = sha256Hex(Buffer.from(B?.sign(first, INDEX_NAMESPACE, { counter: 1 }) ?? ""));
+      const text = Buffer.from(bucket.objects.get(key) as Uint8Array).toString("utf8");
+      expect(text).toContain(lost);
+      const left = text.split("\n").filter((l) => !l.includes(lost));
+      bucket.objects.set(key, new TextEncoder().encode(left.join("\n")));
+      return readStockedPacks({
+        release_sha256: r.sha,
+        builtInRoot: BUILT_IN,
+        get: (k) => bucket.get(k),
+        allowTestRoots: true,
+      });
+    };
+    expect(loadVendorPack(await packs([], [LINE]), EFFECTIVE)).toMatchObject({ kind: "loaded", sha256: SHA });
+    expect(await packs([LINE], [])).toBeNull();
   });
 
   it("never evaluates a pack the stocked index does not sign, or one it signs with another hash", async () => {

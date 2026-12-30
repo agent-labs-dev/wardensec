@@ -1,18 +1,20 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PLAN_READY_S } from "../src/console/__fixtures__/scenarios.js";
 import { ALICE, consoleHarness, HIGH, NOW } from "../src/console/__fixtures__/signing.js";
 import { SignOutcomes } from "../src/console/authority/decide.js";
+import { authorityDraftForm } from "../src/console/authority/draft-form.js";
 import { fontBytes, fontForPath } from "../src/console/fonts.js";
 import { CONSOLE_CSS_PATH, CONSOLE_STYLESHEET, fillChrome, type PageChrome, RAIL, shell } from "../src/console/html.js";
+import { WARDEN_STATES } from "../src/console/model/verdict.js";
 import { K1, Ledger, run } from "../src/console/pages/__fixtures__/authority.js";
 import { ONBOARDING_REVIEW_FORM } from "../src/console/pages/onboarding.js";
 import { readFilters, vulnsBody } from "../src/console/pages/vulns.js";
 import { INSTALL_PAGE } from "../src/console/words/install.js";
-import { RAIL_WORDS } from "../src/console/words/rail.js";
 import { WATCHING_WORDS } from "../src/console/words/settings.js";
+import { footWords } from "../src/console/words/verdict.js";
 import { handleSignerRequest, SIGNER_ROUTES } from "../src/signer/server.js";
 import { freshConsole } from "./console-fresh.js";
 import { ECS, FIRST_SCAN, localConsole } from "./console-local.js";
@@ -34,6 +36,10 @@ interface PwPage {
   keyboard: { press(key: string): Promise<void> };
   goto(url: string, o: { waitUntil: "load" }): Promise<unknown>;
   evaluate<T>(script: string): Promise<T>;
+  addInitScript(script: string): Promise<void>;
+  click(selector: string): Promise<void>;
+  reload(o: { waitUntil: "load" }): Promise<unknown>;
+  emulateMedia(o: { media: "print" | "screen" }): Promise<void>;
   screenshot(o: { path: string; fullPage: boolean }): Promise<unknown>;
   waitForTimeout(ms: number): Promise<void>;
   waitForURL(url: RegExp, options: { waitUntil: "load" }): Promise<void>;
@@ -46,7 +52,11 @@ interface PwPage {
   ): Promise<void>;
 }
 interface PwBrowser {
-  newContext(o: { viewport: { width: number; height: number } }): Promise<{
+  newContext(o: {
+    viewport: { width: number; height: number };
+    colorScheme?: "light" | "dark";
+    reducedMotion?: "reduce" | "no-preference";
+  }): Promise<{
     newPage(): Promise<PwPage>;
     close(): Promise<void>;
   }>;
@@ -284,9 +294,13 @@ function signerSource(): Source {
 const REFUSED_FEED =
   "Warden has tried to fetch the advisory list every 15 minutes since 09:10 UTC today; each time, what the vendor's feed served was refused: the vendor's signing authority failed a check, as it was not signed as the release requires. Warden keeps trying. Until a list is accepted, your software is not matched against known flaws, so no result here is a clean one.";
 
-function shellSource(instance: string, chrome?: PageChrome): Source {
+function shellSource(
+  instance: string,
+  chrome?: PageChrome,
+  home = "<h1>Now</h1><p>The install's own page.</p>",
+): Source {
   const pages = new Map([
-    ["/", "<h1>Now</h1><p>The install's own page.</p>"],
+    ["/", home],
     [
       "/notice",
       `<h1>Notice</h1><section class="card" id="fixes"><h2>Fix now</h2><p class="warn">${REFUSED_FEED}</p></section>`,
@@ -511,9 +525,12 @@ const CHECKS = String.raw`(function (wide, desktop) {
     });
   }
 
-  // (f) no runaway page at the desktop width: 8 screens; a page with an in-page index of sections may run to 30
+  // (f) no runaway page at the desktop width: 8 screens; a page with an in-page index of sections, or a runbook's article
+  // (a reference document), may run to 30
   var indexed = main && main.querySelectorAll('a[href^="#"]').length >= 4;
-  if (desktop && root.scrollHeight > (indexed ? 30 : 8) * H) add('runaway-height', 'html', 'viewport', root.scrollHeight + ' px tall, over 8 x ' + H);
+  var runbook = main && /^\/runbooks\/[^/]+$/.test(location.pathname) && main.querySelector(':scope > article.runbook');
+  var screens = indexed || runbook ? 30 : 8;
+  if (desktop && root.scrollHeight > screens * H) add('runaway-height', 'html', 'viewport', root.scrollHeight + ' px tall, over ' + screens + ' x ' + H);
 
   return out.slice(0, 40);
 })`;
@@ -526,6 +543,12 @@ const VIEWPORTS = [
   { width: 390, height: 844, wide: false, desktop: false },
 ] as const;
 
+const LIGHT_SIZES = [
+  { name: "1440x900", width: 1440, height: 900 },
+  { name: "1280x800", width: 1280, height: 800 },
+  { name: "390x844", width: 390, height: 844 },
+];
+
 interface Found {
   rule: string;
   a: string;
@@ -536,7 +559,7 @@ interface Found {
 describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440, 1024 and 390", () => {
   let browser: PwBrowser;
   const targets: Target[] = [];
-  const held: { first?: Source; watch?: Source; defend?: Source; attack?: Source } = {};
+  const held: { first?: Source; watch?: Source; defend?: Source; attack?: Source; quiet?: Source } = {};
 
   beforeAll(async () => {
     if (PW === null) throw new Error("WD_BROWSER_REQUIRED=1 and no playwright-core resolves");
@@ -570,6 +593,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     held.watch = sources[5]?.[0] as Source;
     held.defend = sources[6]?.[0] as Source;
     held.attack = sources[0]?.[0] as Source;
+    held.quiet = sources[3]?.[0] as Source;
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(join(SHOTS, "pages.txt"), `${targets.map((t) => `${t.source.name} ${t.url}`).join("\n")}\n`);
   }, 240_000);
@@ -637,11 +661,23 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     expect(after).not.toContain("Set up Warden");
   });
 
-  it("shows only the finish-setup action before signing on Home and Settings", async () => {
+  it("shows the one step that is left, with one button, before signing on Home and Settings", async () => {
+    const measure = `({
+      title: document.querySelector('main h1').innerText,
+      buttons: [...document.querySelectorAll('main .button.primary')].map((e) => e.getAttribute('href')),
+      bottom: document.querySelector('main .button.primary').getBoundingClientRect().bottom
+    })`;
     for (const url of ["/", "/settings"]) {
-      expect(
-        await looked<string>(held.first as Source, url, 1440, 900, 'document.querySelector("main").innerText'),
-      ).toBe("Finish setup: make your first signature");
+      const m = await looked<{ title: string; buttons: string[]; bottom: number }>(
+        held.first as Source,
+        url,
+        1440,
+        900,
+        measure,
+      );
+      expect(m.title).toBe("One step is left: make yourself the approver");
+      expect(m.buttons).toEqual(["/genesis"]);
+      expect(m.bottom).toBeLessThanOrEqual(900);
     }
   });
 
@@ -685,52 +721,37 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
       expect(m.page, name).toBeLessThanOrEqual(900);
       expect(m.primary, name).toBe(1);
       expect(m.text, name).toContain("The next scheduled scan starts at");
-      expect(m.chip, name).toBe("Waiting for the first scan");
+      expect(m.chip, name).toBe("Warden: starting");
       expect(m.unknown, name).toBe(0);
       expect((await looked<Hero>(source as Source, "/", 390, 844, hero)).across, name).toBe(390);
     }
   });
 
-  it("fits the stopped-read rail in four lines at 232 pixels", async () => {
-    const source = shellSource("dem7hubq", {
-      now: NOW,
-      signOut: true,
-      setupOpenSince: null,
-      railFailure: RAIL_WORDS.read_stop(
-        ["fail", "fail", ...Array<string>(9).fill("look"), "unknown", "unknown", "unknown"],
-        905.2,
-        900,
-        undefined,
-        true,
-      ),
-      licensePill: '<a class="license-pill" href="/settings#licence">Licensed until 2 Oct 2027</a>',
-      healthPill: '<a href="/install#needs">Failing</a>',
-    });
-    const m = await looked<{ words: number; lines: number; bottom: number; text: string }>(
-      source,
-      "/",
-      1728,
-      963,
-      `(() => {
-        const rail = document.querySelector('.sidebar');
-        rail.style.width = '232px';
-        const fold = rail.querySelector('details.rail-state'); fold.open = true;
-        const more = fold.querySelector('.rail-more');
-        const walker = document.createTreeWalker(more,NodeFilter.SHOW_TEXT);
-        const lines = new Set();
-        for(let n=walker.nextNode();n;n=walker.nextNode()){
-          const range=document.createRange();range.selectNodeContents(n);
-          for(const r of range.getClientRects()) if(r.width) lines.add(Math.round(r.top));
-        }
-        return {words:more.innerText.trim().split(/\\s+/).length,lines:lines.size,bottom:more.getBoundingClientRect().bottom,text:more.innerText};
-      })()`,
-    );
-    expect(m.text).toContain("3 unjudged");
-    expect(m.text).toContain("905.2/900s");
-    expect(m.text).toContain("no results");
-    expect(m.words).toBeLessThanOrEqual(25);
-    expect(m.lines).toBeLessThanOrEqual(4);
-    expect(m.bottom).toBeLessThanOrEqual(963);
+  it("fits Warden's state at the foot of the menu in two lines at 232 pixels, in every state", async () => {
+    for (const state of WARDEN_STATES) {
+      const words = footWords(state, 12);
+      const source = shellSource(
+        "dem7hubq",
+        { now: NOW, signOut: true, setupOpenSince: null, licensePill: "", healthPill: "" },
+        `<h1>Now</h1><p data-shell-state="${state}" data-verdict-label="${words}">The install's own page.</p>`,
+      );
+      const m = await looked<{ text: string; lines: number; bottom: number }>(
+        source,
+        "/",
+        1728,
+        963,
+        `(() => {
+          const rail = document.querySelector('.sidebar');
+          rail.style.width = '232px';
+          const foot = rail.querySelector('[data-rail-checks]');
+          const range = document.createRange(); range.selectNodeContents(foot);
+          return {text:foot.textContent.trim(),lines:new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,bottom:foot.getBoundingClientRect().bottom};
+        })()`,
+      );
+      expect(m.text, state).toBe(words);
+      expect(m.lines, state).toBeLessThanOrEqual(2);
+      expect(m.bottom, state).toBeLessThanOrEqual(963);
+    }
   });
 
   it("keeps Install's identities to short rows at 1440, and Settings' notice to one", async () => {
@@ -740,7 +761,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     })()`;
     expect(await looked<number>(held.defend as Source, "/install", 1440, 900, tall)).toBeLessThanOrEqual(160);
     const notices = `document.body.innerText.split(${JSON.stringify(WATCHING_WORDS.no_board)}).length - 1`;
-    expect(await looked<number>(held.defend as Source, "/settings", 1440, 900, notices)).toBe(1);
+    expect(await looked<number>(held.defend as Source, "/settings?tab=watching", 1440, 900, notices)).toBe(1);
   });
 
   // Risks' rule list: each rule's name, its severity and its counts, measured per row.
@@ -769,7 +790,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
   it.each([
     [1440, 900],
     [390, 844],
-  ] as const)("shows the incident action, coverage gap and Install actions at %i px", async (width, height) => {
+  ] as const)("shows the incident action, coverage gap and Install's answer at %i px", async (width, height) => {
     const source = held.attack as Source;
     const home = await looked<{ action: number; gap: number; width: number; primary: number }>(
       source,
@@ -791,7 +812,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
       "/install",
       width,
       height,
-      `document.querySelector("#needs h2").getBoundingClientRect().top`,
+      `document.querySelector("[data-health-state]").getBoundingClientRect().bottom`,
     );
     expect(install).toBeLessThan(height);
   });
@@ -833,6 +854,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
         height: number;
         words: number;
         next: number;
+        closed: boolean;
         reference: boolean;
         inline: number;
         footprint: string;
@@ -845,10 +867,16 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
         963,
         `(() => {
           const pieces = document.querySelector('#where');
-          return {
+          const fold = document.querySelector('#support');
+          const page = {
             height: document.documentElement.scrollHeight,
             words: document.querySelector('main').innerText.trim().split(/\\s+/).length,
-            next: document.querySelector('#needs h2').getBoundingClientRect().bottom,
+            next: document.querySelector('[data-health-state]').getBoundingClientRect().bottom,
+            closed: !fold.open
+          };
+          fold.open = true;
+          return {
+            ...page,
             reference: !!document.querySelector('main a[href="/install/reference/parameters"]'),
             inline: document.querySelectorAll('main table.params, main table.identities, main table.release-now').length,
             footprint: document.querySelector('#features a').pathname,
@@ -864,6 +892,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
           };
         })()`,
       );
+      expect(overview.closed).toBe(true);
       expect(overview.reference).toBe(true);
       expect(overview.inline).toBe(0);
       expect(overview.footprint).toBe("/install/reference/footprint");
@@ -875,7 +904,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
       const { needs } = overview;
       expect(needs.length).toBeGreaterThan(0);
       for (const row of needs) {
-        expect(["Failing", "Look", "Cannot tell"], row.text).toContain(row.status);
+        expect(["Failing", "Look", "Not checked"], row.text).toContain(row.status);
         expect(row.text.trim().split(/\s+/).length, row.text).toBeLessThanOrEqual(20);
         expect(row.links, row.text).toBe(1);
       }
@@ -904,8 +933,10 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
   );
 
   it("fits Install's parameters in their card at 1440, every column in sight and no tall rows, and stacks them at 390", async () => {
-    const PARAMS = `(function () {
-      var t = document.querySelector('table.params'), box = t.closest('section') || t.parentElement;
+    // The parameters nobody can change from this page are a second table, in a fold: open it and hold both to the same.
+    const params = (table: string) => `(function () {
+      document.querySelectorAll('details[data-param-read-only]').forEach(function (d) { d.open = true; });
+      var t = document.querySelector(${JSON.stringify(table)}), box = t.closest('section') || t.parentElement;
       var b = box.getBoundingClientRect();
       var heads = [].slice.call(t.querySelectorAll('thead th')).map(function (h) { var r = h.getBoundingClientRect(); return { h: h.textContent, right: r.right, width: r.width }; });
       // Blank: how far the row runs below the lowest line of text in any of its cells.
@@ -941,11 +972,19 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
       cut: string[];
     };
     // After the first signature the parameters are Install's own reference page.
-    const wide = await looked<Params>(held.attack as Source, "/install/reference/parameters", 1440, 900, PARAMS);
-    expect(wide.rows.map((r) => r.key)).toContain("hub.ProxiedRegions");
-    expect(wide.scroll).toBeLessThanOrEqual(1);
-    expect(wide.pageOverflow).toBeLessThanOrEqual(0);
-    expect(wide.cellPos).toBe("relative");
+    const tables = async (width: number, height: number) => {
+      const at = (table: string) =>
+        looked<Params>(held.attack as Source, "/install/reference/parameters", width, height, params(table));
+      return [await at("table.params"), await at("details[data-param-read-only] table.params")] as const;
+    };
+    const wide = await tables(1440, 900);
+    expect(wide[0].rows.map((r) => r.key)).toContain("gate.OwnerEmail");
+    expect(wide[1].rows.map((r) => r.key)).toContain("hub.ProxiedRegions");
+    for (const t of wide) {
+      expect(t.scroll).toBeLessThanOrEqual(1);
+      expect(t.pageOverflow).toBeLessThanOrEqual(0);
+      expect(t.cellPos).toBe("relative");
+    }
     // After the first signature the copyable digests that shared Install's page with the parameters are on Version.
     const SR = `[].slice.call(document.querySelectorAll('table input.sr-only')).map(function (i) {
       var r = i.getBoundingClientRect();
@@ -953,31 +992,35 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     })`;
     const version = (width: number, height: number) =>
       looked<Params["sr"]>(held.attack as Source, "/install/reference/version", width, height, SR);
-    const wideSr = [...wide.sr, ...(await version(1440, 900))];
+    const wideSr = [...wide.flatMap((t) => t.sr), ...(await version(1440, 900))];
     expect(wideSr.length).toBeGreaterThan(0);
     for (const s of wideSr) {
       expect(s.w, s.id).toBeLessThanOrEqual(1);
       expect(s.h, s.id).toBeLessThanOrEqual(1);
       expect(s.cellPos, s.id).toBe("relative");
     }
-    for (const h of wide.heads) {
-      expect(h.right, h.h).toBeLessThanOrEqual(wide.box + 1);
-      expect(h.width, h.h).toBeGreaterThan(60);
+    for (const t of wide) {
+      for (const h of t.heads) {
+        expect(h.right, h.h).toBeLessThanOrEqual(t.box + 1);
+        expect(h.width, h.h).toBeGreaterThan(60);
+      }
+      expect(t.cut).toEqual([]);
+      for (const r of t.rows) expect(r.h, `${r.key}: blank below its words`).toBeLessThanOrEqual(24);
     }
-    expect(wide.cut).toEqual([]);
-    for (const r of wide.rows) expect(r.h, `${r.key}: blank below its words`).toBeLessThanOrEqual(24);
-    const narrow = await looked<Params>(held.attack as Source, "/install/reference/parameters", 390, 844, PARAMS);
-    expect(narrow.scroll).toBeLessThanOrEqual(1);
-    expect(narrow.pageOverflow).toBeLessThanOrEqual(0);
-    expect(narrow.cellPos).toBe("relative");
-    const narrowSr = [...narrow.sr, ...(await version(390, 844))];
+    const narrow = await tables(390, 844);
+    for (const t of narrow) {
+      expect(t.scroll).toBeLessThanOrEqual(1);
+      expect(t.pageOverflow).toBeLessThanOrEqual(0);
+      expect(t.cellPos).toBe("relative");
+      expect(t.cut).toEqual([]);
+    }
+    const narrowSr = [...narrow.flatMap((t) => t.sr), ...(await version(390, 844))];
     expect(narrowSr.length).toBeGreaterThan(0);
     for (const s of narrowSr) {
       expect(s.w, s.id).toBeLessThanOrEqual(1);
       expect(s.h, s.id).toBeLessThanOrEqual(1);
       expect(s.cellPos, s.id).toBe("relative");
     }
-    expect(narrow.cut).toEqual([]);
   });
 
   it("draws the refused-feed notice on Vulnerabilities as the card's own words, with one border", async () => {
@@ -1039,6 +1082,36 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     }
   });
 
+  // The four runbooks whose tables hold the longest identifiers. The page itself does not scroll sideways, so what runs
+  // past the window is lost: the tables are measured, not the page.
+  it.each([390, 641, 768, 861, 1000, 1001, 1280, 1440])("keeps every runbook table whole at %i px", async (width) => {
+    const TABLES = `(function () {
+      var cut = [], split = [];
+      [].slice.call(document.querySelectorAll('.runbook table')).forEach(function (t) {
+        var r = t.getBoundingClientRect();
+        if (r.right > innerWidth + 1 || r.left < 0) cut.push(Math.round(r.right - innerWidth));
+        [].slice.call(t.querySelectorAll('td code')).forEach(function (c) {
+          var room = c.closest('td').clientWidth, whole = document.createRange();
+          if (c.closest('pre')) return;
+          whole.selectNodeContents(c);
+          if (/^\\w{1,30}$/.test(c.textContent) && room > 300 && whole.getClientRects().length > 1) split.push(c.textContent);
+        });
+      });
+      return { tables: document.querySelectorAll('.runbook table').length, cut: cut, split: split };
+    })()`;
+    for (const id of ["R-upkeep", "R-01", "R-16", "R-17"]) {
+      const m = await looked<{ tables: number; cut: number[]; split: string[] }>(
+        held.attack as Source,
+        `/runbooks/${id}`,
+        width,
+        900,
+        TABLES,
+      );
+      expect(m.tables, id).toBeGreaterThan(0);
+      expect({ cut: m.cut, split: m.split }, id).toEqual({ cut: [], split: [] });
+    }
+  });
+
   // Each source/viewport is an independent journey. Measure and exercise the same page instead of
   // launching three isolated contexts per journey under a shared unit-test timeout.
   let postScanSource: Source | undefined;
@@ -1088,7 +1161,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
           };
         }>(
           `(function () {
-            var c = document.querySelector('.shell-verdict-strip .verdict-strip-cause');
+            var c = document.querySelector('[data-warden-alert]:not([hidden])');
             var st = c ? getComputedStyle(c) : null;
             var r = c ? c.getBoundingClientRect() : null;
             return {
@@ -1156,7 +1229,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
             "/",
             390,
             1000,
-            `document.querySelector('#proactive').getBoundingClientRect().top`,
+            `document.querySelector('#fix-first .item').getBoundingClientRect().top`,
           ),
         ).toBeLessThan(1000);
       }
@@ -1183,11 +1256,11 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     async (url) => {
       const frame = `({
       links: [...document.querySelectorAll('.sidebar .nav a')].filter((a) => a.checkVisibility()).map((a) => a.pathname),
-      status: [...document.querySelectorAll('.rail-badge .health')].find((s) => s.checkVisibility())?.textContent
+      status: [...document.querySelectorAll('.rail-badge .health')].filter((s) => s.checkVisibility()).map((s) => s.textContent)
     })`;
-      const m = await looked<{ links: string[]; status: string }>(held.attack as Source, url, 390, 844, frame);
+      const m = await looked<{ links: string[]; status: string[] }>(held.attack as Source, url, 390, 844, frame);
       expect(m.links, url).toEqual(RAIL.map((row) => row.href));
-      expect(m.status, url).toBe("Under attack");
+      expect(m.status, url).toEqual(["Active attack: 1 case", "Warden: working"]);
     },
   );
 
@@ -1310,7 +1383,8 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
         controls: number;
         across: number;
       }>(held.attack as Source, "/install", width, height, measure, async (page) => {
-        await page.evaluate("window.scrollTo(0, 600)");
+        // The page itself is short. Its closed fold holds the places that other pages link to.
+        await page.evaluate("document.querySelector('#support').open = true; window.scrollTo(0, 600)");
       });
       expect(m.scrolled).toBe(600);
       expect(m.links).toEqual(INSTALL_PAGE.sections.filter((s) => s.id !== "health").map((s) => s.title));
@@ -1372,7 +1446,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
         titleBottom: number;
         navTop: number;
       }>(held.attack as Source, "/install", width, 900, measure, async (page) => {
-        await page.evaluate("window.scrollTo(0, 600)");
+        await page.evaluate("document.querySelector('#support').open = true; window.scrollTo(0, 600)");
       });
       if (width >= 1117) {
         expect(topState.headDisplay, `${width}: head stays a single flex row`).toBe("flex");
@@ -1423,7 +1497,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
 
   it("wraps the whole status and action inside Needs you", async () => {
     const measure = `(() => {
-      const row = document.querySelector('.item.need');
+      const row = document.querySelector('.item.need:has(.since)');
       const status = row.querySelector('.since');
       const action = row.querySelector('.act');
       status.textContent = 'Attack in progress since 16:18 UTC, for 1 h 26 min (the case was opened 14:45 UTC as suspected)';
@@ -1436,13 +1510,208 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
       return { width: document.documentElement.scrollWidth, statusFits: within(status), actionFits: within(action) };
     })()`;
     for (const width of [1440, 390]) {
-      expect(await looked(held.attack as Source, "/", width, 844, measure)).toEqual({
+      expect(await looked(held.quiet as Source, "/", width, 844, measure)).toEqual({
         width,
         statusFits: true,
         actionFits: true,
       });
     }
   });
+
+  // What a row, a heading and a count look like at a common laptop size, between the widths the gate walks.
+  const WHOLE = `((selector) => [...document.querySelectorAll(selector)].map((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const box = el.getBoundingClientRect();
+    const row = el.parentElement.getBoundingClientRect();
+    return {
+      text: el.textContent.trim(),
+      cut: el.scrollWidth > el.clientWidth + 1,
+      out: [...range.getClientRects()].some((r) => r.right > row.right + 1 || r.top < row.top - 1 || r.bottom > row.bottom + 1),
+      lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+      width: box.width,
+    };
+  }))`;
+  interface Whole {
+    text: string;
+    cut: boolean;
+    out: boolean;
+    lines: number;
+    width: number;
+  }
+
+  it.each(LIGHT_SIZES.filter((s) => s.width > 1000))(
+    "shows the encryption key heading whole on Findings at $name, its count on one line",
+    async ({ width, height }) => {
+      for (const scenario of [ECS, FIRST_SCAN] as const) {
+        const [title, count] = await looked<[Whole[], Whole[]]>(
+          await demoSource(scenario, PLAN_READY_S + 5),
+          "/findings",
+          width,
+          height,
+          `[".rule-t", ".count"].map((x) => ${WHOLE}("details[data-kms-deletion] > summary.rule > " + x))`,
+        );
+        expect(title, scenario).toHaveLength(1);
+        expect(title[0]?.text).toMatch(/a customer encryption key is scheduled for deletion\.$/);
+        expect(title[0]).toMatchObject({ cut: false, out: false });
+        expect(count[0]).toMatchObject({ cut: false, out: false, lines: 1 });
+      }
+    },
+  );
+
+  it("shows a live attack's headline whole on Findings at every desktop width", async () => {
+    // Minutes in, the reason beside the headline has grown to its full length.
+    const late = await demoSource("attack", 300);
+    for (const width of [1280, 1366, 1440, 1920]) {
+      const [head] = await looked<Whole[]>(
+        late,
+        "/findings",
+        width,
+        800,
+        `${WHOLE}('.lgroup[data-kind="case"] > .lg-what')`,
+      );
+      expect(head?.text, `${width}`).toMatch(/is breaking in\.$/);
+      expect(head, `${width}`).toMatchObject({ cut: false, out: false });
+    }
+  });
+
+  it("keeps a gap between a form's last field and its button, beside it at 1440 and above it at 390", async () => {
+    const gaps = `(() => {
+      document.querySelectorAll('main details').forEach((d) => { d.open = true; });
+      return [...document.querySelectorAll('main form > input[type=text] + button')].map((b) => {
+        const field = b.previousElementSibling.getBoundingClientRect();
+        const box = b.getBoundingClientRect();
+        return { beside: Math.round(box.left - field.right), under: Math.round(box.top - field.bottom),
+          wide: document.documentElement.scrollWidth > innerWidth };
+      });
+    })()`;
+    const note =
+      '<label for="note">Why</label><input type="text" id="note" name="note"><button>Return to v1.0.0</button>';
+    const plain = shellSource("wardensec", undefined, authorityDraftForm("release.adopt", note));
+    expect(await looked(plain, "/", 1440, 900, gaps)).toEqual([{ beside: 8, under: expect.any(Number), wide: false }]);
+    expect(await looked(plain, "/", 390, 844, gaps)).toEqual([{ beside: expect.any(Number), under: 8, wide: false }]);
+    const rows = await looked<{ beside: number; under: number }[]>(
+      held.attack as Source,
+      "/install/reference/parameters",
+      1440,
+      900,
+      gaps,
+    );
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.filter((r) => r.beside < 8 && r.under < 8)).toEqual([]);
+  });
+
+  it("never breaks a word in the Added column of Passkeys at 1280", async () => {
+    const broken = `[...document.querySelectorAll('table.passkeys-table td:nth-child(3)')].flatMap((cell) => {
+      const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      const found = [];
+      for (let n = walk.nextNode(); n; n = walk.nextNode())
+        for (const m of n.textContent.matchAll(/[A-Za-z]+/g)) {
+          const range = document.createRange();
+          range.setStart(n, m.index);
+          range.setEnd(n, m.index + m[0].length);
+          found.push([m[0], range.getClientRects().length]);
+        }
+      return found;
+    })`;
+    for (const scenario of [ECS, FIRST_SCAN] as const) {
+      const words = await looked<[string, number][]>(await demoSource(scenario, 0), "/passkeys", 1280, 800, broken);
+      expect(words.map(([w]) => w)).toContain("signature");
+      expect(words.filter(([, lines]) => lines !== 1)).toEqual([]);
+    }
+  });
+
+  // One browser tab on one origin, with the answers' own headers, so the page's policy holds the theme script as well.
+  // The stylesheet comes late: whatever the page paints before it is on show.
+  const themed = async (
+    source: Source,
+    url: string,
+    os: "light" | "dark",
+    stored: string | null,
+    use: (page: PwPage, state: () => Promise<Themed>) => Promise<void>,
+  ): Promise<void> => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: os });
+    try {
+      const page = await context.newPage();
+      await page.addInitScript(`(() => {
+        if (${JSON.stringify(stored)} !== null && localStorage.getItem("wd-theme") === null) localStorage.setItem("wd-theme", ${JSON.stringify(stored)});
+        window.seen = [];
+        window.refused = [];
+        document.addEventListener("securitypolicyviolation", (e) => window.refused.push(e.violatedDirective));
+        const look = () => {
+          const ground = document.body && getComputedStyle(document.documentElement).backgroundColor;
+          if (ground && !window.seen.includes(ground)) window.seen.push(ground);
+          requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await page.route("http://layout.test/**", async (route) => {
+        const u = new URL(route.request().url());
+        const r = await source.serve("GET", u.pathname + u.search, null);
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(r.headers)) headers[k] = Array.isArray(v) ? v.join(", ") : String(v);
+        delete headers["content-length"];
+        if (u.pathname === CONSOLE_CSS_PATH) await new Promise((ok) => setTimeout(ok, 400));
+        await route.fulfill({
+          status: r.status,
+          headers,
+          body: typeof r.body === "string" ? Buffer.from(r.body, "utf8") : Buffer.from(r.body),
+        });
+      });
+      await page.goto(`http://layout.test${url}`, { waitUntil: "load" });
+      await use(page, () =>
+        page.evaluate<Themed>(`({
+          seen: window.seen,
+          refused: window.refused,
+          theme: document.documentElement.dataset.theme,
+          ground: getComputedStyle(document.documentElement).backgroundColor,
+          button: [...document.querySelectorAll("[data-theme-toggle] > span")].filter((e) => e.checkVisibility()).map((e) => e.innerText.trim()).join(),
+          moving: document.getAnimations().filter((a) => a instanceof CSSTransition).length,
+        })`),
+      );
+    } finally {
+      await context.close();
+    }
+  };
+  interface Themed {
+    seen: string[];
+    refused: string[];
+    theme: string;
+    ground: string;
+    button: string;
+    moving: number;
+  }
+  const DARK = { theme: "dark", ground: "rgb(10, 14, 20)", button: "Switch to light theme", refused: [] };
+  const LIGHT = { theme: "light", ground: "rgb(245, 246, 248)", button: "Switch to dark theme", refused: [] };
+
+  it.each([
+    { on: "the console", source: () => held.quiet as Source, url: "/", next: "/findings" },
+    { on: "the signer", source: () => signerSource(), url: "/sign", next: "/warrant" },
+  ])(
+    "$on shows the chosen theme from its first frame, keeps it over a reload, and is dark until light is chosen",
+    async ({ source, url, next }) => {
+      for (const junk of [null, "LIGHT"])
+        await themed(source(), url, "light", junk, async (page, state) => {
+          expect(await state()).toMatchObject({ ...DARK, seen: [DARK.ground] });
+          await page.click("[data-theme-toggle]");
+          expect(await state()).toMatchObject({ ...LIGHT, moving: 0 });
+          await page.reload({ waitUntil: "load" });
+          expect(await state()).toMatchObject({ ...LIGHT, seen: [LIGHT.ground] });
+          await page.goto(`http://layout.test${next}`, { waitUntil: "load" });
+          expect(await state()).toMatchObject({ ...LIGHT, seen: [LIGHT.ground] });
+          await page.emulateMedia({ media: "print" });
+          expect(await state()).toMatchObject({ ground: "rgb(255, 255, 255)", button: "" });
+          await page.emulateMedia({ media: "screen" });
+          await page.click("[data-theme-toggle]");
+          await page.reload({ waitUntil: "load" });
+          expect(await state()).toMatchObject({ ...DARK, seen: [DARK.ground] });
+        });
+      await themed(source(), url, "dark", "light", async (_page, state) => {
+        expect(await state()).toMatchObject({ ...LIGHT, seen: [LIGHT.ground] });
+      });
+    },
+    60_000,
+  );
 
   it("uses the same heading scale in Cases, Settings and Install", async () => {
     const sizes = `['h1','h2','h3'].map((tag) => {
@@ -1451,7 +1720,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
     })`;
     for (const [path, expected] of [
       ["/cases", [28, 20, null]],
-      ["/settings", [28, 20, 15]],
+      ["/settings", [28, 20, null]],
       ["/install", [28, 20, 15]],
     ] as const) {
       expect(await looked(held.attack as Source, path, 1440, 900, sizes), path).toEqual(expected);
@@ -1555,6 +1824,69 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console layout gate: every page at 1440,
   }
 });
 
+// The walk of tools/look-check.mjs again, with the light theme chosen: every page of the sample consoles.
+interface Walk {
+  findBrowser(): string | null;
+  openBrowser(path: string | null): Promise<{
+    tab(style: string, time?: string): Promise<LookTab>;
+    close(): Promise<void>;
+    lost: Promise<unknown>;
+  }>;
+  startSamples(): Promise<{ bases: Record<string, string>; time: string; run(): void; stop(): void }>;
+  lookCheck(o: object): Promise<{ faults: object[]; missed: object[]; pages: { size: string }[] }>;
+  line(fault: object): string;
+}
+interface LookTab {
+  call(method: string, params: object): Promise<unknown>;
+  run(fn: string): Promise<unknown>;
+  go(url: string): Promise<void>;
+}
+
+const WALK = new URL("./look-check.mjs", import.meta.url);
+
+// The open source export leaves that program out, and this walk with it.
+describe.skipIf((!CAN_RUN && !REQUIRED) || !existsSync(WALK))(
+  "the light theme on every page at 1440, 1280 and 390",
+  () => {
+    it("has no text on text, no cut text, no page wider than the window and no weak contrast", async () => {
+      const look = (await import(WALK.href)) as Walk;
+      const samples = await look.startSamples();
+      const chrome = await look.openBrowser(look.findBrowser());
+      try {
+        const tab = async (style: string, time?: string) => {
+          const t = await chrome.tab(style, time);
+          await t.call("Page.addScriptToEvaluateOnNewDocument", {
+            source: `try { localStorage.setItem("wd-theme", "light"); } catch {}`,
+          });
+          const go = async (url: string) => {
+            await t.go(url);
+            const drawn = await t.run(
+              "() => document.documentElement.dataset.theme + ' ' + getComputedStyle(document.documentElement).backgroundColor",
+            );
+            if (drawn !== "light rgb(245, 246, 248)") throw new Error(`${url} is not light: ${drawn}`);
+          };
+          return { ...t, go };
+        };
+        const got = await look.lookCheck({
+          bases: samples.bases,
+          clock: samples,
+          shared: { ...chrome, tab },
+          rules: [1, 2, 3, 8],
+          sizes: LIGHT_SIZES,
+          live: false,
+        });
+        expect(got.missed).toEqual([]);
+        expect(got.faults.map(look.line)).toEqual([]);
+        for (const { name } of LIGHT_SIZES)
+          expect(got.pages.filter((p) => p.size === name).length).toBeGreaterThan(100);
+      } finally {
+        await chrome.close();
+        samples.stop();
+      }
+    }, 900_000);
+  },
+);
+
 // The ledger-rules turn-on is one-time governance, not an incident: without a browser, the same sources and page
 // list as the gate above prove its item renders only on Install (the Version page) and in the needs list, so no
 // other measured page's first screen can move for it.
@@ -1596,7 +1928,7 @@ describe("the ledger-rules item's two places, without a browser", () => {
         const body = typeof r.body === "string" ? r.body : Buffer.from(r.body).toString("utf8");
         if (!body.includes("<html")) continue;
         pages += 1;
-        if (body.includes("ledger rules that came with this release")) {
+        if (/(?:ledger rules|new rules? for the signed record) (?:that )?came with this release/.test(body)) {
           marked.add(url.replace(/[?#].*$/, ""));
         }
       }

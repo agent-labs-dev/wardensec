@@ -37,6 +37,11 @@ export async function localReadChecks(reader: BrokeredReader, binding: WorkerBin
     scope,
     [],
   );
+  for (const [id, counts] of progress) {
+    const skipped = result.skipped[`${id} ${scope.region}`] ?? 0;
+    counts.listed += skipped;
+    counts.skipped += skipped;
+  }
   const regional = result.regional[scope.region];
   if (!regional) throw new Error("TRIAL_REGION_MISSING");
   const notes = new Map<string, Observation[]>();
@@ -49,14 +54,20 @@ export async function localReadChecks(reader: BrokeredReader, binding: WorkerBin
   const facts = new Map([
     ["pq.elbv2.load-balancers", words.count(loadBalancers.balancers.length, "load balancer")],
     ["pq.classic.load-balancers", words.count(classic.balancers.length, "Classic Load Balancer")],
-    ["pq.cloudfront.distribution", words.distributions(result.global.distributions.length)],
+    ["pq.cloudfront.distribution", words.distributions(result.global?.distributions.length ?? 0)],
   ]);
+  let redirectCount = 0;
   for (const lb of loadBalancers.balancers) {
     for (const listener of lb.listeners.items) {
       const { sslPolicy, protocol, port } = listener;
       const item = { subject: lb.dnsName ?? lb.arn, port, protocol };
       if (protocol === "HTTP") {
-        note("pq.elbv2.listeners", { ...item, detailKind: "plainListener", attention: "review" });
+        if (listener.redirectsToHttps) redirectCount++;
+        note("pq.elbv2.listeners", {
+          ...item,
+          detailKind: "plainListener",
+          attention: listener.redirectsToHttps ? "ok" : "review",
+        });
         continue;
       }
       if (protocol !== "HTTPS" && protocol !== "TLS") continue;
@@ -83,6 +94,7 @@ export async function localReadChecks(reader: BrokeredReader, binding: WorkerBin
       });
     }
   }
+  if (redirectCount) facts.set("pq.elbv2.listeners", words.httpRedirects(redirectCount));
   for (const lb of classic.balancers) {
     for (const listener of lb.listeners ?? []) {
       if (listener.protocol === "HTTPS" || listener.protocol === "SSL")
@@ -95,7 +107,7 @@ export async function localReadChecks(reader: BrokeredReader, binding: WorkerBin
         });
     }
   }
-  for (const distribution of result.global.distributions) {
+  for (const distribution of result.global?.distributions ?? []) {
     const policy = distribution.certificate?.minimumProtocol;
     note("pq.cloudfront.distribution", {
       subject: distribution.id,
@@ -123,7 +135,9 @@ export async function localReadChecks(reader: BrokeredReader, binding: WorkerBin
     );
   }
 
-  return operations.map(({ id, dependencies }) => {
+  return operations.map(({ id, family, dependencies }) => {
+    if (family === "cloudfront" && !result.global)
+      return { id, status: "out-of-scope", reason: words.cloudfrontUnsupported };
     const receipt = receiptFor(id);
     const counts = progress.get(id);
     const data = { id, counts, items: notes.get(id) ?? [] };
@@ -134,7 +148,10 @@ export async function localReadChecks(reader: BrokeredReader, binding: WorkerBin
     const gaps = result.gaps.filter((gap) => gap.operation === id).map((gap) => gap.reason);
     if (!Object.values(dependencies).every(covered)) gaps.push(words.gap);
     if (!gaps.length && receipt.outcome !== "complete") gaps.push(receipt.outcome);
-    const reason = [...new Set(gaps)].join(", ");
+    const limit = productionManifest.familyLimits[family].regional;
+    const reason = [...new Set(gaps)]
+      .map((gap) => (gap === "refused: budget" ? words.readLimitReached(limit) : gap))
+      .join(", ");
     if (!receipt.completed) return { ...data, status: "gap", reason: reason || receipt.outcome };
     const fact = facts.get(id) ?? words.reads(receipt.completed);
     return reason ? { ...data, status: "partial", fact, gap: reason } : { ...data, status: "complete", fact };

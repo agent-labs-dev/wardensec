@@ -9,12 +9,12 @@ import { type DefendKeyLookup, type DefendTrailRead, KEY_LIFETIME_MS, type OwedC
 import type { AccountId, Region, RunId } from "../model/index.js";
 import { GLOBAL_REGION } from "../model/primitives.js";
 import type { ObsLog } from "../obs/log.js";
-import { StateStore } from "../state/s3.js";
 import type { TrailEvent } from "../verifier/trail-confirm.js";
 import { awsliteCredentialsFor } from "./awslite-creds.js";
 import type { EventScope } from "./composition.js";
 import { laneReader } from "./lane-store.js";
 import type { StepContext } from "./lifecycle.js";
+import { runStateStore } from "./state-store.js";
 
 // The Defend audit's trail. Read-only, under the scanner's own identity:
 //   (a) the lane's objects of the run's window, the `defend` family selected by the AWS-written session issuer or the
@@ -230,13 +230,7 @@ export function awsliteDefendTrail(
 ): DefendTrailPorts | null {
   const hubScope = ctx.broker.scope(hub.account, hub.region);
   if (hubScope === null) return null;
-  const config = ctx.run.config.config;
-  const state = new StateStore({
-    s3: ctx.clients.client("s3", hubScope),
-    bucket: config.state.bucket,
-    instance_id: config.instance_id,
-    log: ctx.log,
-  });
+  const state = runStateStore(ctx, ctx.clients.client("s3", hubScope));
   const credentials = awsliteCredentialsFor({
     broker: ctx.broker,
     clients: ctx.clients,

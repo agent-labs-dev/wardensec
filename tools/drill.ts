@@ -24,7 +24,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { type FoldState, fold } from "../src/authority/kernel/fold.js";
 import type { ProofRecords } from "../src/authority/kernel/kinds/proof.js";
 import { readAuthority } from "../src/authority/read.js";
-import { FoldClock, foldTime } from "../src/authority/time.js";
+import { FoldClock, foldTime, wholeSecondNow } from "../src/authority/time.js";
 import { baseTrust, readTrustFacts } from "../src/authority/trust-facts.js";
 import { decodeExport, foldSnapshot, MAX_EXPORT_BYTES } from "../src/cli/authority.js";
 import { createRequestHandler } from "../src/net/http.js";
@@ -202,7 +202,7 @@ async function main(argv: readonly string[]): Promise<void> {
         now_ms: now,
         state,
         state_read_ms: ex.read_ms,
-        orders_in_force: ordersInForce(state, { early: now, late: now }),
+        orders_in_force: ordersInForce(state, wholeSecondNow(now)),
         mode,
         caller_identity_arn: live.caller_identity_arn,
         creator_history:
@@ -336,7 +336,7 @@ async function main(argv: readonly string[]): Promise<void> {
     );
     // The standing orders and the timing come from the signed records in the export, never from a file of ours.
     const first = m.window.first_move_ms;
-    const orders = drillOrdersIn(ordersInForce(state, { early: first, late: first }), r, first).found;
+    const orders = drillOrdersIn(ordersInForce(state, wholeSecondNow(first)), r, first).found;
     const st = buildStatement(m, c, {
       ...ctx,
       order: view,

@@ -172,6 +172,9 @@ describe("shared identities", () => {
     expect(checks(at(RECENT_USE_DAYS, RECENT_USE_DAYS, SHARED_APART_DAYS))).toEqual(["key_shared"]);
     expect(at(RECENT_USE_DAYS + 1, 1, 100)).toEqual([]);
     expect(at(1, 1, SHARED_APART_DAYS - 1)).toEqual([]);
+    // The newer key must be that old itself: a younger one is a rotation still under way.
+    expect(checks(at(1, 1, 400 - SHARED_APART_DAYS))).toEqual(["key_shared"]);
+    expect(at(1, 1, 400 - SHARED_APART_DAYS + 1)).toEqual([]);
   });
 });
 

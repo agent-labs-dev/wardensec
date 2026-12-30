@@ -1,7 +1,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ownTrust, trustDelta, trustHashes } from "../src/authority/kernel/trust.js";
+import { archivedRelease, ownTrust, resolveTrust, trustDelta, trustHashes } from "../src/authority/kernel/trust.js";
 import { makeTempDir } from "../src/testing/__fixtures__/temp.js";
 import {
   archiveRelease,
@@ -19,6 +19,8 @@ import {
 // each release's manifest, and an index the kernel imports, held to itself by `check`.
 
 const RELEASE = { version: "1.0.0", release_sha256: "1".repeat(64), kernel_sha256: "2".repeat(64) };
+// The sha256 of the signed v0.1.0 release.txt.
+const V010_RELEASE_SHA256 = "44f535085097cc752ab1b000a554a6917ef3b6c008a0249d62b7c69b5776ee23";
 const dirs: string[] = [];
 function tempDir(): string {
   const d = makeTempDir("wd-history-");
@@ -68,6 +70,13 @@ describe("check", () => {
     expect(issues).toContain("index.ts: differs from what archive writes");
   });
 
+  it("holds v0.1.0 and can resolve its trust files", () => {
+    const v010 = archivedRelease(V010_RELEASE_SHA256);
+    expect(v010?.kernel_sha256).toBe("32b4cd5cd471e4a4854595c634b232235ec9bb914442f5b0386d3cdc2d3d2a3b");
+    expect(v010?.guards).not.toBeNull();
+    expect(v010 && resolveTrust(v010.trust, ownTrust())).toEqual(ownTrust());
+  });
+
   it("holds the committed archive, whose index is exactly what archive writes", () => {
     expect(checkHistory(HISTORY_DIR)).toEqual([]);
     expect(main(["check"], () => undefined)).toBe(0);
@@ -115,9 +124,10 @@ describe("delta and formatting", () => {
   });
 
   it("orders import paths as the formatter does and keeps short arrays on one line", () => {
-    expect(["./7968.json", "./7a3b.json", "./10.json", "./9.json"].sort(naturalCompare)).toEqual([
+    expect(["./7968.json", "./03e.json", "./7a3b.json", "./10.json", "./9.json"].sort(naturalCompare)).toEqual([
       "./7a3b.json",
       "./9.json",
+      "./03e.json",
       "./10.json",
       "./7968.json",
     ]);

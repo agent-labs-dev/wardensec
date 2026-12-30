@@ -41,13 +41,13 @@ import {
   TRAIL_BUS,
 } from "../selfcheck/lane.js";
 import type { SelfCheckReceipt } from "../selfcheck/receipt.js";
-import { StateStore } from "../state/s3.js";
 import { awsliteCredentialsFor } from "./awslite-creds.js";
-import { compositionOf, type EventScope } from "./composition.js";
+import { assertCollecting, compositionOf, type EventScope } from "./composition.js";
 import { type LaneHealth, readLaneHealth } from "./lane-health.js";
 import { laneReader } from "./lane-store.js";
 import type { Stage, StepContext } from "./lifecycle.js";
 import { scanReadPass } from "./scan-read.js";
+import { runStateStore } from "./state-store.js";
 import type { StageDeps } from "./steps/common.js";
 
 // The hourly sweep's half of the lane's silence checks: LANE_GAP over what the sweep's own event read saw and the
@@ -78,6 +78,11 @@ export interface LaneCheckPorts {
    * read.
    */
   recon?(account: AccountId, region: Region): Promise<boolean | null>;
+  /**
+   * Whether the member account's stack in this region makes the forwarder (awsliteForwarderStack): true yes, false no or
+   * no member stack there, null when it could not be read. Asked only where every forwarder rule is missing.
+   */
+  forwarderStack?(account: AccountId, region: Region): Promise<boolean | null>;
 }
 
 /** What the sweep reads to make the lane checks: the ports, and the lane's queue ages and last receipt. */
@@ -186,6 +191,10 @@ interface ForwarderReads {
   /** Account-regions whose rules were read but whose ReconEnabled was not: the recon rule's absence proves nothing there. */
   readonly reconUnread: number;
   readonly selected: ReadonlyMap<string, boolean | null>;
+  /** Member account-regions the organization's stack does not reach: no forwarder rule and no stack that makes one. */
+  readonly undeployed: readonly { account: AccountId; region: Region }[];
+  /** Member account-regions with no forwarder rule whose stack could not be read: neither missing nor undeployed. */
+  readonly stackUnread: number;
 }
 
 /**
@@ -200,12 +209,41 @@ export function forwarderScopes(
   return scopes.filter((s) => s.account !== hub.account || s.region === hub.region);
 }
 
+/**
+ * A member region besides the global and hub regions, which the organization's stack always reaches, holds a forwarder
+ * only where the administrator named it. With no trail rule left there, the member stack says which: a stack that
+ * makes the forwarder means its rules were removed, and no such stack means none was deployed.
+ */
+async function missingForwarder(i: LaneCheckInput, read: ForwarderRead): Promise<"undeployed" | "unread" | "owed"> {
+  if (
+    i.ports.forwarderStack === undefined ||
+    read.account === i.hub.account ||
+    read.region === i.hub.region ||
+    read.region === GLOBAL_REGION ||
+    read.listed === null ||
+    read.listed.length > 0 ||
+    [...read.rules.values()].some((rule) => rule !== null)
+  )
+    return "owed";
+  const stack = await i.ports.forwarderStack(read.account as AccountId, read.region as Region).catch(() => null);
+  return stack === null ? "unread" : stack ? "owed" : "undeployed";
+}
+
+/** The receipt's words for member regions with no deployed forwarder. */
+export function undeployedSentence(scopes: readonly { readonly account: string; readonly region: string }[]): string {
+  const regions = [...new Set(scopes.map((s) => s.region))].sort();
+  const accounts = new Set(scopes.map((s) => s.account)).size;
+  return `No live forwarder is deployed in ${accounts} member account${accounts === 1 ? "" : "s"} in ${regions.join(", ")}, so writes there are not watched live. The hourly sweep reads Event history there. To watch them live, have your organization's administrator check that MemberRegions on the wardensec-org stack lists ${regions.length === 1 ? "the region" : "these regions"}, and that its FailedMemberStacks command lists no failure there.`;
+}
+
 async function forwarderReads(
   i: LaneCheckInput,
   scopes: readonly { account: AccountId; region: Region }[],
 ): Promise<ForwarderReads> {
   const reads: ForwarderRead[] = [];
+  const undeployed: { account: AccountId; region: Region }[] = [];
   let reconUnread = 0;
+  let stackUnread = 0;
   const selected = new Map<string, boolean | null>();
   await pool(
     scopes,
@@ -246,7 +284,11 @@ async function forwarderReads(
       ) {
         rules.set(RECON_FORWARD_RULE, null);
       }
-      reads.push({ account: s.account, region: s.region, rules, listed });
+      const read: ForwarderRead = { account: s.account, region: s.region, rules, listed };
+      const missing = await missingForwarder(i, read);
+      if (missing === "undeployed") undeployed.push({ account: s.account, region: s.region });
+      else if (missing === "unread") stackUnread += 1;
+      else reads.push(read);
     },
     i.signal,
   );
@@ -254,6 +296,8 @@ async function forwarderReads(
     reads: reads.sort((a, b) => (key(a.account, a.region) < key(b.account, b.region) ? -1 : 1)),
     reconUnread,
     selected,
+    undeployed: undeployed.sort((a, b) => (key(a.account, a.region) < key(b.account, b.region) ? -1 : 1)),
+    stackUnread,
   };
 }
 
@@ -460,11 +504,12 @@ async function readManagementCoverage(
 const places = (n: number): string => `${n} account-region${n === 1 ? "" : "s"}`;
 
 /** Health's line for an unread forwarder check: which read failed, EventBridge's rules or the member stack's recon setting. */
-export function forwarderUnreadSentence(rulesUnread: number, reconUnread: number): string {
+export function forwarderUnreadSentence(rulesUnread: number, reconUnread: number, stackUnread = 0): string {
   const parts: string[] = [];
   if (rulesUnread > 0) parts.push(`the forwarder rules of ${places(rulesUnread)} (EventBridge)`);
   if (reconUnread > 0)
     parts.push(`the recon setting of ${places(reconUnread)} (hub or member stack, through CloudFormation)`);
+  if (stackUnread > 0) parts.push(`the member stack of ${places(stackUnread)} with no forwarder rule (CloudFormation)`);
   if (parts.length === 0) return "A forwarder rule could not be compared whole this run, so it is not vouched for.";
   return `Warden could not read ${parts.join(" or ")} this run, so those rules are not vouched for.`;
 }
@@ -606,19 +651,30 @@ export async function runLaneChecks(i: LaneCheckInput): Promise<LaneCheckResult>
   // says they are not watched live.
   const owed = forwarderScopes(i.scopes, i.hub);
   const notLive = i.scopes.filter((s) => !owed.includes(s));
+  const sources = await forwarderReads(i, owed);
+  const { reads, reconUnread, undeployed, stackUnread } = sources;
+  // Nor is anything owed where the organization's stack put no forwarder in a member account.
+  const noForwarder = new Set(undeployed.map((s) => key(s.account, s.region)));
+  const isOwed = (s: { account: string; region: string }) => !noForwarder.has(key(s.account, s.region));
   const gaps = laneGaps({
     horizon,
-    scopes: gapScopes,
-    sample,
-    integrity,
+    scopes: gapScopes.filter(isOwed),
+    sample: sample.filter(isOwed),
+    integrity: integrity.filter(isOwed),
     laneIds,
     laneComplete,
     notLive,
     ...(watchedFrom === undefined ? {} : { watchedFrom }),
   });
 
-  const sources = await forwarderReads(i, owed);
-  const { reads, reconUnread } = sources;
+  const gapReceipts =
+    undeployed.length === 0
+      ? gaps.receipts
+      : gaps.receipts.map((r) => ({
+          ...r,
+          status: "partial" as const,
+          sentence: [r.sentence, undeployedSentence(undeployed)].filter(Boolean).join(" "),
+        }));
   const readManagement =
     i.trails === undefined || i.ports.recon === undefined
       ? undefined
@@ -629,7 +685,9 @@ export async function runLaneChecks(i: LaneCheckInput): Promise<LaneCheckResult>
           selectedReads,
           readEvidenceComplete,
         );
-  const unreadScopes = owed.filter((s) => !reads.some((r) => r.account === s.account && r.region === s.region));
+  const unreadScopes = owed.filter(
+    (s) => isOwed(s) && !reads.some((r) => r.account === s.account && r.region === s.region),
+  );
   const tamper = reads.map((r) =>
     forwarderTampered({
       partition: i.partition,
@@ -646,7 +704,7 @@ export async function runLaneChecks(i: LaneCheckInput): Promise<LaneCheckResult>
   const tamperReceipt: SelfCheckReceipt = {
     code: "FORWARDER_TAMPERED",
     status: incomplete ? "partial" : "complete",
-    sentence: incomplete ? forwarderUnreadSentence(unreadScopes.length, reconUnread) : null,
+    sentence: incomplete ? forwarderUnreadSentence(unreadScopes.length - stackUnread, reconUnread, stackUnread) : null,
   };
   // The stall, read again where the sweep has the hub's session: the tick checks it every quarter hour, this keeps the
   // hourly record whole when a tick ran while the sweep was.
@@ -675,7 +733,7 @@ export async function runLaneChecks(i: LaneCheckInput): Promise<LaneCheckResult>
   }
   return {
     signals: [...gaps.signals, ...tamper.flatMap((t) => t.signals), ...stall.signals],
-    receipts: [...gaps.receipts, tamperReceipt, ...stall.receipts],
+    receipts: [...gapReceipts, tamperReceipt, ...stall.receipts],
     ...(readManagement === undefined ? {} : { readManagement }),
   };
 }
@@ -708,6 +766,7 @@ export function laneChecksAfter(inner: Stage, deps: StageDeps): Stage {
       return outcome;
     }
     const c = compositionOf(a);
+    assertCollecting(c);
     const hub = { account: plan.hub_account, region: plan.home_region };
     const budget = ctx.deadline.remaining() - LANE_CHECK_MARGIN_MS;
     const held = { signals: [], receipts: laneUnobserved() };
@@ -746,6 +805,7 @@ export function laneChecksAfter(inner: Stage, deps: StageDeps): Stage {
           ? { firstScanStarted: Date.parse(ctx.run.started) }
           : {}),
       });
+      assertCollecting(c);
       // An aborted run read part of what it was asked: nothing it says is a proof.
       c.laneChecks = stop.signal.aborted ? held : result;
       if (!stop.signal.aborted) c.signals.push(...result.signals);
@@ -754,6 +814,7 @@ export function laneChecksAfter(inner: Stage, deps: StageDeps): Stage {
         incomplete: c.laneChecks.receipts.filter((r) => r.status !== "complete").length,
       });
     } catch (e) {
+      assertCollecting(c);
       ctx.log.warn("selfcheck.lane.failed", { error: errorInfo(e) });
       c.laneChecks = held;
     } finally {
@@ -769,6 +830,58 @@ export const MEMBER_STACK_NAME = "wardensec-member";
 /** The recon rule's logical id in wardensec-member.yaml, made only where ReconEnabled is yes (Condition ReconOn). */
 export const RECON_RESOURCE = "TrailRecon";
 const HUB_RECON_RESOURCE = "HubTrailRecon";
+/** The forwarder's first rule in wardensec-member.yaml, made wherever that stack is deployed. */
+export const FORWARDER_RESOURCE = "TrailForwarder";
+
+/** Whether a stack holds a live resource; undefined when there is no such stack. */
+async function stackHolds(
+  client: ReturnType<typeof cloudFormationClient>,
+  stack: string,
+  resource: string,
+): Promise<boolean | undefined> {
+  const read = await readStackResource(client, stack, resource);
+  if (read.stack === "absent") return undefined;
+  return read.resource !== null && !read.resource.resourceStatus.startsWith("DELETE");
+}
+
+/** The member stack's resource in the client's account and region; StackSets give it a generated name. */
+async function memberStackHolds(
+  client: ReturnType<typeof cloudFormationClient>,
+  resource: string,
+  stackSets: boolean,
+): Promise<boolean | null> {
+  const plain = await stackHolds(client, MEMBER_STACK_NAME, resource);
+  if (plain !== undefined) return plain;
+  if (!stackSets) return false;
+  // Use the footprint reader's exact member-name mapping.
+  const stacks = await collectPages((token) => scanReadPass("lane_checks", () => client.listStacks(token)), {
+    maxPages: 10,
+    maxItems: 1000,
+  });
+  const instances = stacks.filter(
+    (stack) => templateOfStack(stack.stackName) === "member" && !stack.stackStatus.startsWith("DELETE"),
+  );
+  if (instances.length > 1) return null;
+  const instance = instances[0];
+  return instance === undefined ? false : ((await stackHolds(client, instance.stackId, resource)) ?? null);
+}
+
+/** Whether a member account's own stack makes the forwarder in a region; null when that could not be read. */
+export function awsliteForwarderStack(
+  credentials: (account: string) => Promise<Credentials | null>,
+  options?: Pick<ServiceOptions, "transport" | "now">,
+): (account: AccountId, region: Region) => Promise<boolean | null> {
+  return async (account, region) => {
+    try {
+      const c = await credentials(account);
+      if (c === null) return null;
+      const client = cloudFormationClient({ region, credentials: () => c, ...options });
+      return await memberStackHolds(client, FORWARDER_RESOURCE, true);
+    } catch {
+      return null;
+    }
+  };
+}
 
 /**
  * CloudFormation readback of the selected rule. The two hub stacks own same-account routes. Member stacks belong to
@@ -785,30 +898,12 @@ export function awsliteRecon(
     if (c === null) return null;
     try {
       const client = cloudFormationClient({ region, credentials: () => c, ...options });
-      const selected = async (stack: string, resource: string) => {
-        const read = await readStackResource(client, stack, resource);
-        if (read.stack === "absent") return undefined;
-        return read.resource !== null && !read.resource.resourceStatus.startsWith("DELETE");
-      };
       if (hub?.account === account) {
         return region === hub.region
-          ? ((await selected("wardensec-hub", HUB_RECON_RESOURCE)) ?? null)
-          : ((await selected("wardensec-hub-global", "HubTrailGlobalRecon")) ?? false);
+          ? ((await stackHolds(client, "wardensec-hub", HUB_RECON_RESOURCE)) ?? null)
+          : ((await stackHolds(client, "wardensec-hub-global", "HubTrailGlobalRecon")) ?? false);
       }
-      const plain = await selected(MEMBER_STACK_NAME, RECON_RESOURCE);
-      if (plain !== undefined) return plain;
-      if (hub === undefined) return false;
-      // StackSets use generated physical names. Use the footprint reader's exact member-name mapping.
-      const stacks = await collectPages((token) => scanReadPass("lane_checks", () => client.listStacks(token)), {
-        maxPages: 10,
-        maxItems: 1000,
-      });
-      const instances = stacks.filter(
-        (stack) => templateOfStack(stack.stackName) === "member" && !stack.stackStatus.startsWith("DELETE"),
-      );
-      if (instances.length > 1) return null;
-      const instance = instances[0];
-      return instance === undefined ? false : ((await selected(instance.stackId, RECON_RESOURCE)) ?? null);
+      return await memberStackHolds(client, RECON_RESOURCE, hub !== undefined);
     } catch {
       return null;
     }
@@ -825,13 +920,7 @@ export function awsliteLaneChecks(
 ): LaneCheckSources | null {
   const hubScope = ctx.broker.scope(hub.account, hub.region);
   if (hubScope === null) return null;
-  const config = ctx.run.config.config;
-  const state = new StateStore({
-    s3: ctx.clients.client("s3", hubScope),
-    bucket: config.state.bucket,
-    instance_id: config.instance_id,
-    log: ctx.log,
-  });
+  const state = runStateStore(ctx, ctx.clients.client("s3", hubScope));
   const lane = laneReader(state);
   const credentials = awsliteCredentialsFor({
     broker: ctx.broker,
@@ -851,6 +940,7 @@ export function awsliteLaneChecks(
         return c === null ? null : cloudTrailClient({ region, credentials: () => c });
       },
       recon: awsliteRecon(credentials, undefined, hub),
+      forwarderStack: awsliteForwarderStack(credentials),
     },
     health: async (firstCycle) => {
       const c = await credentials(hub.account);

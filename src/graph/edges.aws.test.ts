@@ -8,6 +8,7 @@ import { Rand } from "../testing/rng.js";
 import { type AwsGraph, buildAwsEdges, type GraphEdge, nodeIdOf } from "./edges/aws.js";
 import { loadRcpServices, patternFacts } from "./eval.js";
 import { opCounter, resolveGlobs } from "./glob.js";
+import { MAX_BUILDER_EDGES } from "./types.js";
 
 // AWS edges: the graph's AWS nodes and edges, built from the run's evidence records as normalise left them and decided
 // by the evaluator. Records here go through the real normaliser.
@@ -493,6 +494,16 @@ describe("budget", () => {
     for (const edge of cut.edges) expect(full.edges).toContainEqual(edge);
     expect(build({ maxEdges: 3 })).toEqual(cut);
     expect(build({ budget: 0 })).toMatchObject({ edges: [], complete: false });
+  });
+
+  it("still stops at the hard cap when the cap it is given is not a number", () => {
+    fresh();
+    for (let i = 0; i < 230; i++) user(`u${i}`, [policy(allow("iam:*"))]);
+    // Five ways into each other user.
+    expect(230 * 229 * 5).toBeGreaterThan(MAX_BUILDER_EDGES);
+    const g = build({ maxEdges: Number.NaN });
+    expect(g.complete).toBe(false);
+    expect(g.edges).toHaveLength(MAX_BUILDER_EDGES);
   });
 
   it("stops at the graph_ops budget, says the graph is incomplete, and never throws", () => {

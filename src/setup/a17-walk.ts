@@ -241,11 +241,9 @@ export async function a17Walk(input: A17WalkInput): Promise<A17WalkResult> {
   let enable: A17Enable = facts.enable;
   const decide = (on: A17Enable, whoCanChange: readonly string[], confirmed = readbackConfirmed) =>
     a17Decide({
-      want: "on",
       enable: on,
       readbackConfirmed: confirmed,
       installedRoots: roots,
-      liveActs: [],
       keepers: facts.keepers,
       secondPath: facts.secondPath,
       monthlyUsd: input.monthlyUsd,

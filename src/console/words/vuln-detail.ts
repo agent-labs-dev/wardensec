@@ -23,15 +23,6 @@ export const ANSWER_HEADING: Readonly<Record<AnswerKind, string>> = Object.freez
   could_not_tell: "Could not tell",
 });
 
-export const ANSWER_LEDE: Readonly<Record<AnswerKind, string>> = Object.freeze({
-  affected: "A match, with how sure it is.",
-  not_affected:
-    "A source that lists this kind of software completely finished reading it, and the version or the absence rules the flaw out.",
-  scanner_reports_none:
-    "A scanner covers it and scanned it after this advisory appeared, and reports nothing. That is not the same as not affected.",
-  could_not_tell: "Nothing could rule it in or out, with the reason.",
-});
-
 const ADVISORY_SOURCE: Readonly<Record<string, string>> = Object.freeze({
   osv: "OSV",
   ghsa: "GitHub",
@@ -96,18 +87,15 @@ export function answerWords(w: AnswerWhy): string {
 
 export const ADVISORY_WORDS = Object.freeze({
   title: "Advisory",
-  lede: "What this advisory says, and whether it applies to what you run. The answer is worked out for each running image, function or machine, never as a single yes or no.",
   not_found:
-    "The last run kept no match for this id. This console cannot tell whether the advisory is in the feed or applies to something that could not be read, so this is not a clean result. The advisory match is unconfirmed. Review the current advisory list.",
+    "The last run kept no match for this id. This console does not know whether the advisory is in the feed or applies to something that could not be read, so this is not a clean result. The advisory match is unconfirmed. Review the current advisory list.",
   unread: failureCopy`The advisory could not be read just now. This is not a clean result. The vulnerability read is incomplete. Review the inventory and advisory status in Install.`,
   demo: "fictional",
   aliases: "Other ids for it",
-  aliases_none: "No trusted alias is recorded.",
-  aliases_note: "Only ids joined by a reviewed source, the distribution's own feed or a curator are listed.",
-  title_head: "Title",
-  title_none: "The record's title is not held on this console.",
-  title_note: "A title is written by a third party. It is shown as text and decides nothing.",
-  source_link: "Canonical record",
+  aliases_none: "None recorded.",
+  title_none: "This console does not hold the advisory's title.",
+  kind_count: (kind: string, n: number): string => plural(n, kind, `${kind}s`),
+  source_link: "Published record",
   dates: "Dates",
   published: (d: string): string => `Published ${dayWords(d.slice(0, 10))}.`,
   first_feed: (d: string): string => `First in the feed ${dayWords(d.slice(0, 10))}.`,
@@ -131,7 +119,6 @@ export const ADVISORY_WORDS = Object.freeze({
   answers: "Are we affected?",
   answers_basis_matches:
     "This console reads the matches the last run kept. It lists what is affected; it has not worked out the other three answers for this advisory.",
-  answers_none: "Nothing.",
   whole_answer: (id: string): string => `The whole answer is on the advisory page, /vulnerabilities/a/${id}.`,
   count: (kind: AnswerKind, n: number): string => `${ANSWER_HEADING[kind]}: ${fmt(n)}`,
   learned: "When Warden learned of it",

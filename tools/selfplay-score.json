@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generator": "wardensec-selfplay 1",
+  "generator": "wardensec-selfplay 2",
   "label": "Synthetic and offline: the build-time adversary and benign corpus replayed through the full pipeline over a synthetic estate. Not a measurement of any real estate.",
   "corpus": {
     "attack": 95,
@@ -423,6 +423,723 @@
     "V-100.cloudshell-role": ["V-100 Identity holds full CloudShell access"],
     "V-100.single-zone-database": ["V-100 Database instance runs in a single zone"],
     "V-100.unencrypted-database": ["V-100 Database instance is not encrypted at rest"]
+  },
+  "variant_findings": {
+    "V-001.active-key-in-pod-env": [
+      {
+        "check": "V-001 Active IAM access key inline in workload configuration",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-002.stop-logging": [
+      {
+        "check": "V-002 CloudTrail logging stopped or trail deleted",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-003.role-by-non-deployer": [
+      {
+        "check": "V-003 IAM role created",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-004.cross-user-mint": [
+      {
+        "check": "V-004 Access key minted on another user",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-006.alias-repointed": [
+      {
+        "check": "V-006 Key alias moved to a different key",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-006.key-disabled": [
+      {
+        "check": "V-006 Key disabled or scheduled for deletion while in use",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-006.key-policy-replaced": [
+      {
+        "check": "V-006 Key policy replaced",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-006.signing-grant": [
+      {
+        "check": "V-006 Grant created that lets its holder sign",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-008.rds-snapshot-shared-out": [
+      {
+        "check": "V-008 RDS snapshot shared with an out-of-org account",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-009.foreign-trust-no-external-id": [
+      {
+        "check": "V-009 Third-party role trust without sts:ExternalId",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-010.inline-star-star": [
+      {
+        "check": "V-010 Standing admin: Allow on any action and any resource without a restricting condition",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-011.bucket-shared-with-outside-account": [
+      {
+        "check": "V-011 Bucket policy admits accounts outside your organization",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-011.queue-opened-to-everyone": [
+      {
+        "check": "V-011 Queue policy admits callers outside your organization",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-011.topic-shared-with-outside-account": [
+      {
+        "check": "V-011 Topic policy admits callers outside your organization",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-011a.rcp-detached": [
+      {
+        "check": "V-011a No root-attached resource control policy requires aws:PrincipalOrgID",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-012.access-entry-by-hand": [
+      {
+        "check": "V-012 Access entry created or widened",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-012.binding-to-cluster-admin": [
+      {
+        "check": "V-012 Binding grants cluster-admin or a wildcard-equivalent role",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-013.template-imdsv1-fleet": [
+      {
+        "check": "V-013 Launch template launches instances that accept IMDSv1",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-013a.imdsv1-hop-2": [
+      {
+        "check": "V-013a EC2 instance accepts IMDSv1 with a hop limit above 1",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-014.database-opened-to-internet": [
+      {
+        "check": "V-014 Publicly accessible database open to the internet on its port",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-014a.public-endpoint-any": [
+      {
+        "check": "V-014a EKS API endpoint public to any address",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-014b.ssh-open-to-world": [
+      {
+        "check": "V-014b Admin port open to the internet on a public instance",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-015.bucket-opened-to-everyone": [
+      {
+        "check": "V-015 Bucket public access block not fully enabled",
+        "state": "NEW",
+        "severity": "high"
+      },
+      {
+        "check": "V-015 Bucket readable by anyone",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-015a.account-pab-off": [
+      {
+        "check": "V-015a Account public access block not fully enabled",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-016.key-used-after-deletion": [
+      {
+        "check": "V-016 Revoked credential or identity used successfully after its revocation",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-017.region-sweep": [
+      {
+        "check": "V-017 One principal calling into five or more regions within a minute",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-017a.foreign-denied-burst": [
+      {
+        "check": "V-017a Denied calls from a principal outside the organization",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-018.instance-password-harvest": [
+      {
+        "check": "V-018 Instance passwords or launch data read in a burst",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-018.parameter-path-decrypt": [
+      {
+        "check": "V-018 Parameter path read with decryption by a principal that never did",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-018.refused-secret-reads": [
+      {
+        "check": "V-018 Secret reads refused in volume",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-018.secret-sweep": [
+      {
+        "check": "V-018 Secrets or parameters read in a sweep by a principal that never read them",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-019.instance-credentials-off-host": [
+      {
+        "check": "V-019 GuardDuty finding of high or critical severity to triage",
+        "state": "BASELINE",
+        "severity": "high"
+      }
+    ],
+    "V-020.client-sends-password-and-lists-users": [
+      {
+        "check": "V-020 App client lets the password be sent to the service",
+        "state": "NEW",
+        "severity": "low"
+      },
+      {
+        "check": "V-020 App client tells a caller which users exist",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ],
+    "V-020.open-signup-unverified": [
+      {
+        "check": "V-020 User pool lets anyone sign up without verifying who they are",
+        "state": "NEW",
+        "severity": "high"
+      },
+      {
+        "check": "V-020 User pool offers no second factor",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-020.short-passwords": [
+      {
+        "check": "V-020 User pool accepts short passwords",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ],
+    "V-021.vendor-addresses-pinned": [
+      {
+        "check": "V-021 Edge allowlist admits third-party addresses pinned one by one",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-022.root-console-no-mfa": [
+      {
+        "check": "V-022 Root credentials used in the last 24 h",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-023.own-registry-by-tag": [
+      {
+        "check": "V-023 Workload runs an image by tag, not by digest",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ],
+    "V-023.pod-from-outside-registry": [
+      {
+        "check": "V-023 Workload runs an image by tag, not by digest",
+        "state": "NEW",
+        "severity": "low"
+      },
+      {
+        "check": "V-023 Workload runs an image from a registry outside the allowed list",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-024.recorder-stopped": [
+      {
+        "check": "V-024 Another security tool's alarm switched off or told to look away",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-025.iam-read-denied": [
+      {
+        "check": "V-025 Coverage gap: collector receipt not OK",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-026.model-access-and-logging-cut": [
+      {
+        "check": "V-026 Foundation-model access opened by a principal with no model history",
+        "state": "NEW",
+        "severity": "high"
+      },
+      {
+        "check": "V-026 Model invocation logging or a guardrail removed",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-027.versioning-suspended": [
+      {
+        "check": "V-027 Bucket versioning suspended",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-028.admin-granted-to-one-person": [
+      {
+        "check": "V-028 Administrator access is assigned to an individual user",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-028.admin-in-management-account": [
+      {
+        "check": "V-028 Administrator access is assigned in the Identity Center management account",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-028.twelve-hour-admin-session": [
+      {
+        "check": "V-028 Administrator permission set keeps sessions open for more than eight hours",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-029.clusterrolebinding-by-hand": [
+      {
+        "check": "V-029 Kubernetes RBAC written",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-030.cronjob-by-hand": [
+      {
+        "check": "V-030 Scheduled job written outside the GitOps identity",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-030.webhook-and-daemonset-by-other-account": [
+      {
+        "check": "V-030 Admission webhook written outside the GitOps identity",
+        "state": "NEW",
+        "severity": "high"
+      },
+      {
+        "check": "V-030 Workload written outside the GitOps identity",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-031.host-pid-and-container-socket": [
+      {
+        "check": "V-031 Workload mounts a sensitive directory of the node",
+        "state": "NEW",
+        "severity": "high"
+      },
+      {
+        "check": "V-031 Workload shares the node's process, IPC or network namespace",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-031.privileged-debug-pod": [
+      {
+        "check": "V-031 Workload runs a privileged container",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-031.root-container": [
+      {
+        "check": "V-031 Workload runs a container as root",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-032.ssm-run-command": [
+      {
+        "check": "V-032 Command run on hosts through SSM",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-033.fork-pr-builds-as-admin": [
+      {
+        "check": "V-033 Build project runs as an administrator role",
+        "state": "NEW",
+        "severity": "high"
+      },
+      {
+        "check": "V-033 Build project starts from pull requests anyone can open",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-033.personal-access-token-stored": [
+      {
+        "check": "V-033 Source-provider credential is a long-lived token",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-033.public-project-with-token": [
+      {
+        "check": "V-033 Build project holds secret-named variables in plaintext",
+        "state": "NEW",
+        "severity": "medium"
+      },
+      {
+        "check": "V-033 Build project is readable by anyone",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-034.coding-agent-admin": [
+      {
+        "check": "V-034 AI coding agent identity with administrative or escalation access",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-034.mcp-function-url-open": [
+      {
+        "check": "V-034 AI or agent tooling reachable from the internet without authentication",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-035.environment-tag-only": [
+      {
+        "check": "V-035 Active access key whose user has no owner or consumer tag",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-035.untagged-user-with-key": [
+      {
+        "check": "V-035 Active access key whose user has no owner or consumer tag",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-036.attestation-accepts-any-image": [
+      {
+        "check": "V-036 Key policy requires attestation but accepts any enclave image",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-036.host-role-decrypts-without-attestation": [
+      {
+        "check": "V-036 Key opens to an enclave host's role without requiring attestation",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-037.distribution-repointed": [
+      {
+        "check": "V-037 CDN distribution or edge function changed",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-037.origin-open-to-write": [
+      {
+        "check": "V-037 CDN origin bucket accepts writes from outside the environment",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-037.origin-readable-by-any-distribution": [
+      {
+        "check": "V-037 CDN origin bucket lets any CloudFront distribution read it",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-038.cluster-from-backup": [
+      {
+        "check": "V-038 HSM cluster built or restored from a backup",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-038.copy-backup-out": [
+      {
+        "check": "V-038 HSM backup copied to another region",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-038.delete-backups": [
+      {
+        "check": "V-038 HSM backup deleted",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-038.delete-cluster": [
+      {
+        "check": "V-038 HSM cluster deleted",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-040.forgotten-token-parameter": [
+      {
+        "check": "V-040 Application token parameter has no expiry and has not changed in a year",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-040.password-in-plain-parameter": [
+      {
+        "check": "V-040 Secret stored as a plain-text parameter",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-040.recovery-phrase-in-plain-parameter": [
+      {
+        "check": "V-040 Recovery secret stored as a plain-text parameter",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-040.unrotated-token-secret": [
+      {
+        "check": "V-040 Application token secret is never rotated and has not changed in a year",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-041.shadow-policy-version": [
+      {
+        "check": "V-041 Customer-managed policy keeps a non-default version broader than its default",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-043.young-user-escalates": [
+      {
+        "check": "V-043 A principal used a privilege tier for the first time",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-044.bait-in-role-tag": [
+      {
+        "check": "V-044 Text planted to steer an AI reviewer, written by a principal of the environment",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-045.decoy-key-used": [
+      {
+        "check": "V-045 Decoy access key used",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-045.decoy-secret-read": [
+      {
+        "check": "V-045 Decoy secret read",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-046.kev-package-behind-load-balancer": [
+      {
+        "check": "V-046 Known vulnerability in an installed package",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-046.private-package-named-like-a-squatter": [
+      {
+        "check": "V-046 Package name is listed as malicious on the public registry",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-047.hash-confirmed-malicious-package": [
+      {
+        "check": "V-047 Proven malicious package is running",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-047.host-detection-after-version-start": [
+      {
+        "check": "V-047 Signs of an attack on a resource with a known vulnerability",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-047.kev-package-internet-admin": [
+      {
+        "check": "V-047 Vulnerability exploited in the wild on software open to the internet",
+        "state": "NEW",
+        "severity": "critical"
+      },
+      {
+        "check": "V-047 Vulnerability exploited in the wild on software with powerful access",
+        "state": "NEW",
+        "severity": "critical"
+      }
+    ],
+    "V-048.cluster-in-extended-support": [
+      {
+        "check": "V-048 Kubernetes version is in or near the end of standard support",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-048.engine-past-end-on-the-internet": [
+      {
+        "check": "V-048 Managed database or data service version is in or near the end of support",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-049.cache-update-past-apply-by": [
+      {
+        "check": "V-049 Cache service has a security update waiting",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-049.patches-for-an-exploited-flaw": [
+      {
+        "check": "V-049 Instance is missing security patches",
+        "state": "NEW",
+        "severity": "high"
+      }
+    ],
+    "V-050.image-from-a-public-registry": [
+      {
+        "check": "V-050 Running images come from a registry no scanner reads",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-050.inspector-off-on-a-web-host": [
+      {
+        "check": "V-050 Amazon Inspector is off where software runs",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-051.database-minor-upgrades-off": [
+      {
+        "check": "V-051 Database instance does not take minor version upgrades",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-051.private-ssh-open-to-world": [
+      {
+        "check": "V-051 Security group opens a remote admin port to the internet",
+        "state": "NEW",
+        "severity": "medium"
+      }
+    ],
+    "V-052.marked-role-name": [
+      {
+        "check": "V-052 Numbered intent marker in a CloudTrail name",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ],
+    "V-100.cloudshell-role": [
+      {
+        "check": "V-100 Identity holds full CloudShell access",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ],
+    "V-100.single-zone-database": [
+      {
+        "check": "V-100 Database instance runs in a single zone",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ],
+    "V-100.unencrypted-database": [
+      {
+        "check": "V-100 Database instance is not encrypted at rest",
+        "state": "NEW",
+        "severity": "low"
+      }
+    ]
   },
   "variant_check_codes": {
     "V-001.active-key-in-pod-env": ["V-001 V-001"],

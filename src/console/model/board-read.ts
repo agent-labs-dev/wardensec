@@ -3,6 +3,7 @@ import { stateKeys } from "../../model/manifest.js";
 import { errorInfo } from "../../obs/errors.js";
 import { DashboardDisplayFinding, DashboardInput, DashboardRunSummary } from "../../render/dashboard-types.js";
 import { isStateError } from "../../state/errors.js";
+import { readCallersOn } from "../decoy-callers.js";
 import { displayReadOwner, noteDisplayReadFailure } from "../display-reads.js";
 import type { RequestContext } from "../types.js";
 import { type ReadCause, readCauseOf } from "./read-model.js";
@@ -38,7 +39,9 @@ async function recoverBoard(ctx: Pick<RequestContext, "deps" | "now">): Promise<
   const findings = readRows(raw.findings, DashboardDisplayFinding);
   const runs = readRows(raw.history.runs, displayRunSummary);
   const skipped = raw.findings.length - findings.length + raw.history.runs.length - runs.length;
-  return { board: { ...raw, findings, history: { ...raw.history, runs } }, failed: false, skipped };
+  const board = { ...raw, findings, history: { ...raw.history, runs } };
+  await readCallersOn(ctx.deps, board);
+  return { board, failed: false, skipped };
 }
 
 type ConfirmedBoardRead = { board: DashboardInput | null; failed: false; skipped: number };
@@ -62,6 +65,7 @@ export async function displayBoard(ctx: Pick<RequestContext, "deps" | "now">, ke
   const { store, log } = ctx.deps;
   try {
     const read = { board: await store.dashboard(), failed: false, skipped: 0 } as const;
+    await readCallersOn(ctx.deps, read.board);
     return keep ? rememberBoard(store, read) : read;
   } catch (e) {
     if (isStateError(e, "STATE_OBJECT_INVALID")) {

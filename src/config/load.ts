@@ -4,6 +4,7 @@ import canonicalize from "canonicalize";
 import { parse as parseYaml } from "yaml";
 import type { z } from "zod";
 import {
+  hubAccountOf,
   type LoadedConfig,
   ModelsLock,
   OperatorsFile,
@@ -154,17 +155,56 @@ export function documentHash(doc: unknown): Sha256Hex {
   return sha256Hex(canonicalize(doc) ?? "null");
 }
 
+const RELEASE_SHA256 = /^[0-9a-f]{64}$/;
+
+// `setup reader` writes the release beside the config, not in its schema: it says which files judge the signed records
+// and is no setting, so it is no part of the config hash.
+function takeReaderRelease(
+  doc: Record<string, unknown>,
+  source: string,
+): { rawConfig: Record<string, unknown>; readerRelease?: NonNullable<LoadedConfig["readerRelease"]> } {
+  if (!Object.hasOwn(doc, "reader_release")) return { rawConfig: doc };
+  const { reader_release: block, ...rawConfig } = doc;
+  const fields = typeof block === "object" && block !== null && !Array.isArray(block) ? block : {};
+  const { release_sha256, kernel_sha256, bucket, ...others } = fields as Record<string, unknown>;
+  const isHash = (v: unknown): v is string => typeof v === "string" && RELEASE_SHA256.test(v);
+  if (
+    !isHash(release_sha256) ||
+    !isHash(kernel_sha256) ||
+    typeof bucket !== "string" ||
+    Object.keys(others).length > 0
+  ) {
+    throw new ConfigInvalidError("CONFIG_INVALID", source, [
+      { path: "reader_release", message: "expected exactly release_sha256, kernel_sha256 and bucket" },
+    ]);
+  }
+  return { rawConfig, readerRelease: { release: { release_sha256, kernel_sha256 }, bucket } };
+}
+
 // Loads and validates config.yaml, the secret files and models.lock in that order.
 export function loadConfig(options: LoadOptions = {}): LoadedConfig {
   const paths = resolvePaths(options.paths, options.env);
   const needs: ConfigNeeds = { ...NEEDS_NONE, ...options.needs };
   const warnings: string[] = [];
 
-  const rawConfig = readYamlDocument(paths.configFile);
+  const env = options.env ?? process.env;
+  const installed = options.ecsTask !== undefined || env.KUBERNETES_SERVICE_HOST !== undefined;
+  // An installed config keeps the block, and the strict schema refuses it: a cluster is not told its release this way.
+  const document = readYamlDocument(paths.configFile);
+  const { rawConfig, readerRelease } = installed
+    ? { rawConfig: document }
+    : takeReaderRelease(document, paths.configFile);
   // Before the schema, so a leftover Slack block is refused with the sentence that says where Slack went.
   const retired = retiredConfigIssues(rawConfig);
   if (retired.length > 0) throw new ConfigInvalidError("CONFIG_INVALID", paths.configFile, retired);
   const config = parseDocument(WardenConfig, rawConfig, paths.configFile);
+  // The same name `setup reader` checks before it writes one: this install's, in the account its state bucket names.
+  const releaseBucket = `wardensec-release-${hubAccountOf(config.state.bucket)}-${config.instance_id}`;
+  if (readerRelease !== undefined && readerRelease.bucket !== releaseBucket) {
+    throw new ConfigInvalidError("CONFIG_INVALID", paths.configFile, [
+      { path: "reader_release", message: "bucket is not the release bucket of this install" },
+    ]);
+  }
 
   // Detection's policy keys start from the kernel's defaults; the run replaces them with the ledger's once the
   // authority fold has run (run/steps/scope.ts).
@@ -172,8 +212,6 @@ export function loadConfig(options: LoadOptions = {}): LoadedConfig {
   // The frozen decision ledger's operators: none.
   const operators = parseDocument(OperatorsFile, {}, paths.configFile);
 
-  const env = options.env ?? process.env;
-  const installed = options.ecsTask !== undefined || env.KUBERNETES_SERVICE_HOST !== undefined;
   const loaded: LoadedConfig = {
     config,
     policy,
@@ -193,6 +231,7 @@ export function loadConfig(options: LoadOptions = {}): LoadedConfig {
     warnings,
     ...(installed ? { installedScanner: true as const } : {}),
     ...(options.ecsTask === undefined ? {} : { hosting: "ecs" as const }),
+    ...(readerRelease === undefined ? {} : { readerRelease }),
   };
 
   if (needs.secrets) {

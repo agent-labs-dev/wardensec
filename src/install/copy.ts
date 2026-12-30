@@ -167,25 +167,34 @@ export function installStep(heading: string): string {
 // ---- the page ----
 
 export const PAGE = {
-  title: "Warden setup",
+  title: "Set up Warden",
+  done: (done: number, total: number) => `${done} of ${total} done`,
+  openConsole: "Open the console",
+  next: "Next step",
+  steps: "All steps",
+  shownAbove: "Shown above",
+  evidence: "What was read",
+  allDone: "Every step is done",
+  allDoneText: "Warden is set up. Open the console to see what it found.",
+  // The tab's title: which install this is and how far it has got.
   header: (consoleHostname: string, account: string, done: number, total: number) =>
     `Warden setup · ${consoleHostname} · account ${account} · ${done} of ${total} done`,
   // Not "everything below is read live": R3 renders this release's declaration, read from no account.
   signedIn: (email: string, region: string) =>
-    `Signed in as ${email}. Every row below is read live from ${region}, except where a row says a line is this release's own declaration.`,
+    `Signed in as ${email}. Each step is read live from ${region}, except a line marked as this release's own declaration.`,
   refreshing: (seconds: number) =>
     seconds < 60
-      ? `Rows marked Waiting are checked again every ${seconds} seconds.`
-      : `Rows marked Waiting are checked again every ${durationWords(seconds * 1000)}. A row that is close to an answer asks for a shorter interval.`,
+      ? `Waiting steps are checked again every ${seconds} seconds.`
+      : `Waiting steps are checked again every ${durationWords(seconds * 1000)}.`,
   checkedAt: (d: Date) => `Checked ${utcTime(d)}`,
   needsFirst: (titles: readonly string[]) => `Needs first: ${titles.join("; ")}.`,
   openDays: (days: number) =>
-    `Setup has been open ${plural(days, "day", "days")}. It closes when you finish, and after 14 days this page shows only Finish.`,
+    `Setup has been open ${plural(days, "day", "days")}. After 14 days this page stops checking.`,
   linkRefused: "The link for this step was withheld: its address is not one this page may send you to.",
   noEstate: (onlyFinish: boolean) =>
     onlyFinish
-      ? "Your clusters, the monthly bill and anything half-done are not shown while this page shows only Finish. Nothing about them has changed; they were not read."
-      : "Your clusters, the monthly bill and anything half-done could not be assembled this time, so they are not shown. That is a failure to read them, not a finding about them. Reload to try again.",
+      ? "This page has stopped checking, so your steps, clusters and costs were not read."
+      : "Warden could not read your clusters and costs this time, so they are not shown. Reload to try again.",
 } as const;
 
 // ---- the estate screen ----
@@ -199,60 +208,61 @@ export function money(cents: number): string {
 export const ESTATE = {
   heading: "What Warden found in your environment",
   intro: (account: string, region: string) =>
-    `Read just now from account ${account} in ${region}, with the only credential Warden has here: a role that can describe things and read nothing. Nothing on this screen was created, changed or deleted, and nothing on it is remembered — reload and it is read again.`,
+    `Read from account ${account} in ${region} just now. Nothing was changed.`,
 
   clustersHeading: "Your clusters",
-  clustersCount: (n: number, region: string) => `${plural(n, "cluster", "clusters")} in ${region}`,
+  clustersCount: (n: number, region: string) => `${plural(n, "cluster", "clusters")} in ${region}.`,
+  clustersFold: "What was and was not read",
   clusterHome: "Warden runs inside this cluster",
-  clusterWatched: "discovered through AWS · no in-cluster reader",
+  clusterWatched: "watched through AWS only",
   clustersHomeMissing: (name: string, region: string) =>
-    `This install names the cluster ${name}, and ${name} was not among the clusters in ${region}. Either it is in another region or the name is wrong; the cluster rows below will say the same thing.`,
+    `This install names the cluster ${name}, and ${name} was not among the clusters in ${region}. Check its region and its name.`,
   clustersInsideChecks: (n: number, checks: readonly string[]) =>
     `For the ${plural(n, "cluster", "clusters")} watched from AWS only, these checks do not run: ${checks.join("; ")}.`,
   clustersCoverage: (regions: readonly string[], account: string) =>
-    `Warden looked in ${regions.join(", ")}, in account ${account}, and nowhere else. The setup page holds no credential in any other region or account, so a cluster outside them is not counted here and is not claimed to be absent.`,
+    `Warden looked only in ${regions.join(", ")}, in account ${account}. Clusters anywhere else are not counted here.`,
   clustersOtherAccounts: (n: number) =>
     n === 0
-      ? "Your organization has no other accounts, so there is nothing else to look in."
-      : `Your organization has ${plural(n, "other account", "other accounts")}. None of them was read: the setup page cannot assume a role anywhere. They are counted once the watched account roles exist.`,
+      ? "Your organization has no other accounts."
+      : `Your organization has ${plural(n, "other account", "other accounts")}. None was read yet: they are counted once the watched account roles exist.`,
 
   costHeading: "Usage charges in this account",
   costPlan:
     "The setup plan shows the fixed monthly price for your installation. After the first full scan, Install › Footprint prices the resources found.",
   costMeasured: "measured here",
   costFromTemplates: "counted from this release's templates",
-  costNoFigure: "no figure",
+  costNoFigure: "No price yet",
+  costFold: "How each line was worked out",
   costArithmetic: (unitCents: number, count: number, unit: string) => `${money(unitCents)} ${unit} × ${count}`,
-  costTotal: (cents: number) => `${money(cents)} a month, for the lines above that carry a figure`,
+  costTotal: (cents: number) => `${money(cents)} a month in total`,
   costOmitted: (n: number) =>
     n === 0
-      ? "Every line above carries a figure."
-      : `${plural(n, "line", "lines")} above ${n === 1 ? "carries" : "carry"} no figure and ${n === 1 ? "is" : "are"} not in that total. Each says why. A total that quietly dropped them would be the most useful-looking lie on this page.`,
+      ? "Every item above has a price."
+      : `${plural(n, "item", "items")} ${n === 1 ? "has" : "have"} no price yet and ${n === 1 ? "is" : "are"} not in this total.`,
   costUnreadable: (failures: readonly { what: string; code: string }[]) =>
-    `Warden could not read ${failures.map((f) => `${f.what} (${f.code})`).join(", ")}. Those lines carry no figure.`,
+    `Warden could not read ${failures.map((f) => `${f.what} (${f.code})`).join(", ")}. Those items have no price yet.`,
   // Name the read, name the code, claim nothing.
   couldNotRead: (failures: readonly { what: string; code: string }[]) =>
-    `Warden could not read ${failures.map((f) => `${f.what} (${f.code})`).join(", ")}, so it is not shown and it is not assumed to be absent.`,
+    `Warden could not read ${failures.map((f) => `${f.what} (${f.code})`).join(", ")}. It is not shown here, which does not mean it is absent.`,
 
   authorityHeading: "Who you will need",
   authorityCount: (counts: { total: number; yours: number; notYours: number }) => {
     const unknown = counts.total - counts.yours - counts.notYours;
-    const found =
-      counts.notYours > 0
-        ? `at least ${counts.notYours} of them ${counts.notYours === 1 ? "is" : "are"} not yours`
-        : unknown === 0
-          ? "every one of them is yours"
-          : `none of them is known to be not yours, and for ${unknown} of them Warden cannot tell from here`;
-    return `${counts.total} authorities, and ${found}. They are named now rather than discovered at hour six.`;
+    const needed = `${plural(counts.total, "approval", "approvals")} needed.`;
+    if (counts.notYours > 0)
+      return `${needed} At least ${counts.notYours} ${counts.notYours === 1 ? "is" : "are"} from someone else.`;
+    if (unknown === 0) return `${needed} All of them are yours.`;
+    return `${needed} Warden cannot tell from here who gives ${unknown} of them.`;
   },
-  authorityYours: "this one is yours",
-  authorityNotYours: "not yours",
-  authorityUnknown: "Warden cannot tell from here",
-  authorityFor: (rows: readonly string[]) => `needed by ${rows.join(", ")}`,
+  authorityFold: "Why each one is needed",
+  authorityYours: "yours",
+  authorityNotYours: "someone else",
+  authorityUnknown: "owner not known",
+  authorityFor: (rows: readonly string[]) => `Needed for: ${rows.join(", ")}`,
 
   residueHeading: "Already half-done",
-  residueNone:
-    "Nothing Warden can see is half-done: none of the stacks it knows by name is in a failed state, and no VPC service has two endpoints where it should have one.",
+  residueNone: "No failed Warden stack and no duplicate endpoint was found.",
+  residueFold: "What was checked",
   residueState: (state: string) => `is ${state}. This name cannot be reused until it is deleted.`,
   residueLeaves: (leaves: readonly string[]) =>
     leaves.length === 0
@@ -260,27 +270,26 @@ export const ESTATE = {
       : `Deleting it leaves behind: ${leaves.join("; ")}. Those keep billing.`,
   // Read, not assumed: only Interface endpoints, Warden's services, State "available", so "billed" was checked.
   residueDuplicate: (keeps: string) =>
-    `The available ones are all billed, and nothing will ever notice. The command keeps ${keeps}, the oldest of them, and deletes the rest. Warden cannot see what else in your environment is pinned to one of these ids: check before you run it.`,
+    `Each one is billed. The command keeps ${keeps}, the oldest, and deletes the rest. Warden cannot see what else uses these ids: check before you run it.`,
   residueNotDuplicate:
-    "There is no command here: these are not two available interface endpoints Warden installed. More than one endpoint for one service is often normal — a gateway endpoint is one per route-table group — and one that is failed or pending is not a second billed copy. Which of these you want is a question about your VPC.",
-  residueWardenWillNot:
-    "Warden will not run these commands. It holds no credential that can delete anything in your account, and it is not going to be given one.",
+    "More than one endpoint for a service is often normal, and Warden did not install these, so it suggests no command.",
+  residueWardenWillNot: "Warden will not run these commands: it cannot delete anything in your account.",
   residueLooked: (names: readonly string[]) =>
-    `Warden described these stacks by name: ${names.join(", ")}. It cannot list every stack in your account — its role is scoped to stack/wardensec*/* on purpose — so residue under another name is not visible here. This command finds it:`,
+    `Warden described these stacks by name: ${names.join(", ")}. Its role cannot list other stacks. This command lists every failed one:`,
 
-  signInHeading: "The first sign-in, and what it trusts",
+  signInHeading: "Your first sign-in",
+  signInFold: "Why it works this way, and the way back",
   signInWhere: (account: string) =>
-    `Your one-time sign-in code is in Secrets Manager, and reading it needs an AWS session in account ${account} presenting MFA. That is one step more than it looks like it should be. It was kept on purpose, and here is the whole reasoning so you can disagree with it.`,
+    `Your one-time code is in Secrets Manager. Read it with an AWS session in account ${account} that uses MFA.`,
   signInTrusts:
-    "What that step trusts: an AWS principal of this account, with MFA. Not an inbox, not a link, not a browser session, and not this page — the setup page is denied secretsmanager:GetSecretValue outright and could not read your code if it were asked to.",
+    "This step trusts an AWS principal of this account with MFA. This setup page is denied secretsmanager:GetSecretValue, so it cannot read your code.",
   signInRefusedOutput:
-    "A stack Output would be the shortest route. CloudFormation Outputs are plain text: anyone who can call DescribeStacks on this account would read the code, without MFA, for as long as the stack exists.",
+    "Not a stack Output: Outputs are plain text, so anyone who can call DescribeStacks here would read the code without MFA.",
   signInRefusedEmail:
-    "An e-mail from Cognito would be shorter. Warden cannot confirm that the message arrived, and a code nobody received is an install that stops with nothing to read.",
+    "Not an e-mail: Warden could not confirm that it arrived, and a lost message would stop the install.",
   signInRefusedParameter:
-    "A password you type at launch would be shortest of all. AWS's own guidance is not to pass a secret as a stack parameter, and NoEcho does not promise the value is hidden everywhere it travels.",
-  signInWatched: (stack: string) =>
-    `So it stays where it is, and Warden watches it instead: every read of that secret raises an alert from ${stack}, and the row named "Your sign-in" below names who read it and when — including anyone who read it before you did.`,
+    "Not a password typed at launch: AWS advises against passing a secret as a stack parameter, and NoEcho does not hide it everywhere.",
+  signInWatched: (stack: string) => `Every read of that secret raises an alert from ${stack}.`,
   signInFallback: (stack: string) =>
     `If the code is lost or has expired: run \`warden door reissue <e-mail>\` with the address ${stack} was made for, which resends the first operator's temporary password. A second person is invited from the console once you are set up.`,
 } as const;

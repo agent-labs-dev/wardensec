@@ -33,7 +33,10 @@ import {
 } from "../collectors/aws/lambda.js";
 import { collectSsm, type SsmClientFactory, type SsmInput, type SsmResult } from "../collectors/aws/ssm-inventory.js";
 import type { PageSink, ScopeContext } from "../collectors/aws/types.js";
+import { clientUntil } from "../collectors/aws/until.js";
 import type { AccountId, Region } from "../model/primitives.js";
+import { inRegionalRegistry, parseImageRef } from "../vulns/images.js";
+import { imageReadCalls, SOFTWARE_READ } from "./budgets.js";
 import { scanReadPass } from "./scan-read.js";
 
 // The vulnerability scanner's AWS sources, wired to the run's SDK clients. A source that fails records it in its own
@@ -66,6 +69,13 @@ export function vulnClientsOf(
     kafka: (a, r) => clients.client("kafka", scopeOf(a, r)),
     mq: (a, r) => clients.client("mq", scopeOf(a, r)),
   };
+}
+
+/** The same clients for as long as `signal` stands (collectors/aws/until.ts). */
+export function vulnClientsUntil(clients: VulnClients, signal: AbortSignal): VulnClients {
+  const until = (service: keyof VulnClients) => (account: AccountId, region: Region) =>
+    clientUntil(clients[service](account, region), signal);
+  return new Proxy(clients, { get: (_, service) => until(service as keyof VulnClients) });
 }
 
 // The ECR port over the SDK (ecr.ts EcrReads).
@@ -108,6 +118,19 @@ export function ecsReadsOf(client: ECSClient): EcsReads {
   };
 }
 
+type RunningRef = { readonly image?: string | undefined; readonly digest?: string | undefined };
+
+/** Repository to the running digests, for the images that come from this account's own registry in this Region. */
+function runningIn(refs: readonly RunningRef[], account: AccountId, region: Region): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const { image, digest } of refs) {
+    const ref = parseImageRef(image);
+    if (ref === null || digest === undefined || !inRegionalRegistry(ref, account, region)) continue;
+    out.set(ref.path, (out.get(ref.path) ?? new Set<string>()).add(digest));
+  }
+  return out;
+}
+
 export interface VulnSourcesInput {
   // The ECR read: the tick's pushed digests, or the daily sweep.
   ecr: Omit<EcrReadRequest, "running" | "maxCalls">;
@@ -115,8 +138,10 @@ export interface VulnSourcesInput {
   running: ReadonlySet<string>;
   // digests this scope's own ECS read found running, joined to `running` before the ECR read.
   runningFrom?: (r: { ecs: EcsImagesResult }) => ReadonlySet<string>;
-  // Calls each of the ECR and ECS reads may make.
-  maxCalls: number;
+  // What the cluster's pods run, with the image references: the ECR read starts with these and the ECS tasks' images.
+  runningRefs?: readonly RunningRef[];
+  // Calls each of the ECR and ECS reads may make. Absent: what runs in the scope decides (budgets.ts SOFTWARE_READ).
+  maxCalls?: number;
   inspector?: Inspector2Options;
   ssm?: SsmInput;
   lambda?: LambdaInput;
@@ -140,6 +165,34 @@ export interface VulnSourcesResult {
   lambdaCovered?: { functions: number; unrepresentable: number };
 }
 
+/** What ECS runs, then the registry's images and scans, those that run first. */
+async function readImageSources(
+  ctx: ScopeContext,
+  clients: VulnClients,
+  region: Region,
+  input: VulnSourcesInput,
+): Promise<{ ecs: EcsImagesResult; ecr: EcrRead }> {
+  // The other sources stop at the deadline and the abort by themselves; these two are told when it is over.
+  const expired = () =>
+    ctx.signal?.aborted === true || (ctx.budget.deadline_ms !== undefined && ctx.clock.now() >= ctx.budget.deadline_ms);
+  const ecs = await collectEcsImages(ecsReadsOf(clients.ecs(ctx.account, region)), {
+    maxCalls: input.maxCalls ?? SOFTWARE_READ.calls_max,
+    expired,
+  });
+  const running = new Set([...input.running, ...(input.runningFrom?.({ ecs }) ?? [])]);
+  const refs = [...ecs.tasks.flatMap((t) => t.containers), ...(input.runningRefs ?? [])];
+  const request = {
+    ...input.ecr,
+    running,
+    runningIn: runningIn(refs, ctx.account, region),
+    ...(input.maxCalls === undefined
+      ? { maxCalls: imageReadCalls(running.size), callCeiling: SOFTWARE_READ.calls_max }
+      : { maxCalls: input.maxCalls }),
+  } as EcrReadRequest;
+  const ecr = await readEcr(ecrReadsOf(clients.ecr(ctx.account, region)), request, expired);
+  return { ecs, ecr };
+}
+
 export async function collectVulnSources(
   ctx: ScopeContext,
   clients: VulnClients,
@@ -148,12 +201,13 @@ export async function collectVulnSources(
 ): Promise<VulnSourcesResult> {
   if (ctx.region === "global") throw new RangeError("the vulnerability sources are read per region");
   const region: Region = ctx.region;
-  const inspector2 = await collectInspector2({ clients }, ctx, sink, input.inspector ?? {});
-  const ecs = await collectEcsImages(ecsReadsOf(clients.ecs(ctx.account, region)), { maxCalls: input.maxCalls });
-  const running = new Set([...input.running, ...(input.runningFrom?.({ ecs }) ?? [])]);
-  const request = { ...input.ecr, running, maxCalls: input.maxCalls } as EcrReadRequest;
-  const ecr = await readEcr(ecrReadsOf(clients.ecr(ctx.account, region)), request);
-  const ssm = await collectSsm(ctx, { clients }, input.ssm ?? {});
+  // The three reads that can be long go side by side: a Region with very many Inspector findings must not use up the
+  // time in which its images and instances are read.
+  const [inspector2, { ecs, ecr }, ssm] = await Promise.all([
+    collectInspector2({ clients }, ctx, sink, input.inspector ?? {}),
+    readImageSources(ctx, clients, region, input),
+    collectSsm(ctx, { clients }, input.ssm ?? {}),
+  ]);
   const covers =
     input.lambda?.inspector_covers ??
     (input.lambdaFromInspector === true && inspectorCoversLambda(inspector2, ctx.account));

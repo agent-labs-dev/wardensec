@@ -6,6 +6,7 @@ import type { HubSession } from "../aws/identity.js";
 import { testCommands } from "../cli/__fixtures__/table.js";
 import { dispatch } from "../cli/dispatch.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
+import { loadConfig } from "../config/load.js";
 import { createObsLogger } from "../log.js";
 import {
   CONSOLE_ONLY_CONFIG_YAML,
@@ -14,7 +15,7 @@ import {
   suppression,
 } from "../model/__fixtures__/samples.js";
 import { RETIRED_SLACK_SENTENCE } from "../model/config.js";
-import { SecretMissingError } from "../model/errors.js";
+import { ConfigInvalidError, SecretMissingError } from "../model/errors.js";
 import type { ProbeResult } from "../net/http.js";
 import {
   ENDPOINT_HOST,
@@ -478,6 +479,46 @@ describe("warden preflight", () => {
     expect(renderPreflight(report)).toContain("result: CONFIG_INVALID · exit 65");
     const missing = { ...paths, configFile: `${paths.configFile}.absent` };
     expect((await runPreflight({ paths: missing, env: POD_ENV, log }, deps())).exit_code).toBe(65);
+  });
+
+  it.each([
+    ["a duplicate key", `${MINIMAL_CONFIG_YAML}password: hunter2\npassword: hunter2\n`],
+    ["an unclosed quote", `${MINIMAL_CONFIG_YAML}password: "hunter2\n`],
+  ])("never prints what the YAML parser quoted from the file: %s", async (_name, config) => {
+    const paths = podEstate({ config });
+    expect(() => loadConfig({ paths, env: {} })).toThrow("hunter2");
+    const report = await runPreflight({ paths, env: POD_ENV, log }, deps());
+    expect(row(report, "config.yaml validates").detail).toMatch(
+      /^CONFIG_INVALID in \S+: top level: not valid YAML \(line \d+, column \d+\)$/,
+    );
+    expect(renderPreflight(report)).not.toContain("hunter2");
+    expect(JSON.stringify(report)).not.toContain("hunter2");
+    expect(report.exit_code).toBe(65);
+  });
+
+  it("redacts a secret from the path and from a refused key", async () => {
+    const paths = podEstate({ config: `${MINIMAL_CONFIG_YAML}AKIAIOSFODNN7EXAMPLE: 1\n` });
+    const report = await runPreflight({ paths, env: POD_ENV, log }, deps());
+    expect(row(report, "config.yaml validates").detail).toContain("[REDACTED:aws_access_key_id]");
+    const missing = { ...paths, configFile: "/srv/AKIAIOSFODNN7EXAMPLE/config.yaml" };
+    const absent = await runPreflight({ paths: missing, env: POD_ENV, log }, deps());
+    expect(row(absent, "config.yaml validates").detail).toBe(
+      "CONFIG_MISSING in /srv/[REDACTED:aws_access_key_id]/config.yaml: top level: file not found",
+    );
+    expect(JSON.stringify([report, absent])).not.toContain("AKIA");
+  });
+
+  it("prints a refused caller's issues through the same redaction", async () => {
+    const refused = new ConfigInvalidError("PARTITION_UNSUPPORTED", "sts:GetCallerIdentity", [
+      { path: "partition", message: "caller partition AKIAIOSFODNN7EXAMPLE != configured aws" },
+    ]);
+    const report = await runPreflight(
+      { paths: podEstate(), env: POD_ENV, log },
+      deps({ caller: () => Promise.reject(refused) }),
+    );
+    expect(row(report, "sts:GetCallerIdentity").detail).toBe(
+      "PARTITION_UNSUPPORTED: partition: caller partition [REDACTED:aws_access_key_id] != configured aws (exit 65 at run)",
+    );
   });
 
   // no suppression is read from the mount any more, so the subject "malformed suppressions" left with the file; the

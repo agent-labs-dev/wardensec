@@ -3,6 +3,7 @@ import { DemoScenario } from "./__fixtures__/scenarios.js";
 import { consoleHarness, VIEWER } from "./__fixtures__/signing.js";
 import { CONSOLE_CSS } from "./css.js";
 import { sentenceHtml } from "./model/cases.js";
+import { HOME_WORDS } from "./pages/now.js";
 import { caseHeadline } from "./words/contain.js";
 
 // A real session name is long: an assumed-role ARN with its session. On a phone the open case page draws it in the
@@ -36,8 +37,9 @@ describe("a case with a real-length session name", () => {
     for (const at of shown) {
       expect(main.slice(Math.max(0, at - 60), at)).toMatch(/<span class="nm"><span class="nm-q">‹<\/span>$/);
     }
+    // The head of a case under attack has the class of the red band.
     expect(main).toMatch(
-      /<div class="cc-headline"><p class="cc-status">(?:(?!<\/p>).)*<\/p><header class="page-head"><h1><span class="nm">/,
+      /<div class="cc-headline(?: case-attack)?"><p class="cc-status">(?:(?!<\/p>).)*<\/p><header class="page-head"><h1><span class="nm">/,
     );
     expect(main).toMatch(/<tr id="actor-[^"]+"[^>]*class="actor /);
     expect(main).not.toContain('class="actor-chip');
@@ -71,9 +73,11 @@ describe("one title per case", () => {
     const title = plain(sentenceHtml(caseHeadline(c)));
     expect(title).not.toBe(plain(sentenceHtml(c.headline)));
     const home = (await h.get(VIEWER, "/")).body;
-    expect(plain(/<main[^>]*>.*?<h1>(.*?)<\/h1>/s.exec(home)?.[1] ?? "")).toBe(title);
+    // Home says "Under attack:" first, so the same title goes on with a small letter there.
+    const after = `${title.charAt(0).toLowerCase()}${title.slice(1)}`;
+    expect(plain(/<main[^>]*>.*?<h1>(.*?)<\/h1>/s.exec(home)?.[1] ?? "")).toBe(`${HOME_WORDS.attack} ${after}`);
     const page = (await h.get(VIEWER, `/c/${c.case_id}`)).body;
-    expect(plain(/<div class="cc-headline">.*?<h1>(.*?)<\/h1>/s.exec(page)?.[1] ?? "")).toBe(title);
+    expect(plain(/<div class="cc-headline case-attack">.*?<h1>(.*?)<\/h1>/s.exec(page)?.[1] ?? "")).toBe(title);
     expect(plain(/<span data-case-crumb-name>(.*?)<\/span> <span class="muted mono">/s.exec(page)?.[1] ?? "")).toBe(
       title,
     );

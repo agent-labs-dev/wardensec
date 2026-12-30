@@ -114,7 +114,7 @@ describe("warden setup refresh", () => {
     const calls: string[] = [];
     const t = harness({ refreshGate: () => gate(calls, "failed") });
     expect(await setupDispatch(["setup", "refresh"], t.deps)).toBe(1);
-    expect(t.text()).toContain("no previous adopted release");
+    expect(t.text()).toContain("There is no earlier adopted release to roll back to");
   });
 
   it("refuses, changing nothing, in a build with no transport to the install service", async () => {

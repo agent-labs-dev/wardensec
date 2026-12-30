@@ -4,6 +4,9 @@ On ECS/Fargate and EKS, the scanner exports committed findings to the targets ap
 `export.targets`. Each target sets a minimum severity and one or more formats. The run delivery record lists
 each target and format with sent, refused, unconfirmed and skipped counts.
 
+This release raises only `EXPORT_FANOUT` by itself. It does not alert on a failed, stalled, changed or forged export, so
+check the delivery record regularly.
+
 | Sink | Formats and destination |
 |---|---|
 | Files | OCSF, ASFF, CSV or JSONL in the installation's S3 spool, under `exports/<install id>/<run id>/<target id>/` |
@@ -48,7 +51,10 @@ A rule on the default EventBridge bus can forward Security Hub imports outside t
 pattern and targets. Use the hub Region for `R`.
 
 ```sh
-aws events list-rules --region "$R" --event-bus-name default
+aws events list-rules --region "$R" --event-bus-name default --query 'Rules[].[Name,State,EventPattern]' --output text
+aws events list-targets-by-rule --region "$R" --event-bus-name default --rule <rule name> --query 'Targets[].Arn'
 ```
 
-Confirm that every forwarding target is authorized by your organization.
+Run the second command for each rule whose pattern can match Security Hub findings. The account number in each target ARN
+shows where they go. Confirm that your organization authorized every target outside this account. If nobody did, treat it
+as a data leak: record the rule and its targets, then disable the rule.

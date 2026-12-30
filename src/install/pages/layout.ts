@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { MARK } from "../../console/brand-geometry.js";
+import { PAGE } from "../copy.js";
 
 // The setup page's shell: no script, no form field, one style block admitted by a per-response nonce, nothing loaded
 // from anywhere.
@@ -33,53 +35,125 @@ export function pageHeaders(nonce: string): Record<string, string> {
   };
 }
 
+// The console's own palette and type (src/console/css.ts), held to it by layout.test.ts, and a light set of the same roles
+// for a person whose browser asks for one. This page loads nothing, so the faces are the ones already installed.
+export const DARK = {
+  bg: "#0A0E14",
+  card: "#111722",
+  raised: "#18202E",
+  line: "#273143",
+  edge: "#5A6578",
+  ink: "#ECE8DF",
+  muted: "#A4AAB6",
+  caution: "#F0904A",
+} as const;
+export const LIGHT = {
+  bg: "#F7F6F2",
+  card: "#FFFFFF",
+  raised: "#EFEDE7",
+  line: "#D9D6CD",
+  edge: "#767D8A",
+  ink: "#141922",
+  muted: "#555C69",
+  caution: "#9A4A0C",
+} as const;
+const vars = (set: Readonly<Record<string, string>>) =>
+  Object.entries(set)
+    .map(([name, value]) => `--${name}:${value}`)
+    .join(";");
+
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f6f5f2;--card:#fff;--ink:#1d1f23;--muted:#5d636d;--line:#dcdad4;
---done:#1f7a4d;--waiting:#a15c00;--needs:#1f5fbf;--problem:#b3261e;--quiet:#6b7079;--waived:#8a5a00}
-@media (prefers-color-scheme:dark){:root{--bg:#15171a;--card:#1d2024;--ink:#e8e6e1;--muted:#a3a8b0;--line:#33373d;
---done:#5fc594;--waiting:#e6a545;--needs:#79a8f0;--problem:#f08a82;--quiet:#9aa0a8;--waived:#d9aa55}}
+:root{color-scheme:light dark;${vars(LIGHT)};
+--sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+--mono:"IBM Plex Mono",ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+@media (prefers-color-scheme:dark){:root{${vars(DARK)}}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:880px;margin:0 auto;padding:28px 18px 56px}
-header h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}
-header p{margin:0;color:var(--muted)}
-.note{margin:18px 0;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
-.row{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--quiet);border-radius:8px;
-margin:14px 0;padding:14px 16px}
-.row h2{font-size:16px;margin:0;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
-.row .n{color:var(--muted);font-weight:500;min-width:2.2em}
-.pill{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding:1px 8px;border-radius:99px;
-border:1px solid currentColor;margin-left:auto}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans);letter-spacing:-.011em;
+font-variant-numeric:tabular-nums}
+.top{display:flex;align-items:center;gap:8px 12px;min-height:44px;padding:0 16px;background:var(--card);
+border-bottom:1px solid var(--line)}
+.top .brand{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:600;line-height:1.3;color:var(--ink)}
+.top svg{display:block;flex:none;fill:currentColor;fill-rule:evenodd}
+main{max-width:880px;margin:0 auto;padding:24px 16px 48px}
+h1,h2,h3{font-weight:600;line-height:1.3;margin:0}
+h1{font-size:28px;letter-spacing:-.01em}
+h2{font-size:20px}
+h3{font-size:15px}
+header p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
+.progress{display:flex;align-items:center;gap:12px;margin:12px 0 0}
+.progress strong{font-weight:600;white-space:nowrap}
+progress{appearance:none;-webkit-appearance:none;flex:1 1 auto;min-width:0;height:8px;border:1px solid var(--edge);border-radius:6px;background:var(--card);
+overflow:hidden}
+progress::-webkit-progress-bar{background:var(--card)}
+progress::-webkit-progress-value{background:var(--ink)}
+progress::-moz-progress-bar{background:var(--ink)}
+.note{margin:12px 0 0;color:var(--muted)}
+.message{margin:16px 0 0;padding:16px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+.message p{margin:0 0 16px}
+a{color:var(--ink);text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.button{display:inline-flex;align-items:center;min-height:44px;padding:0 24px;border-radius:6px;background:var(--ink);
+color:var(--bg);font-weight:600;text-decoration:none}
+.group{margin:32px 0 12px}
+.row,.estate{background:var(--card);border:1px solid var(--line);border-radius:6px}
+.row{margin:8px 0;padding:0 16px}
+.row.next>p{margin:8px 0}
+.row.next{margin:16px 0 0;padding:16px;border-left:3px solid var(--ink)}
+.row.next.s-problem{border-left-color:var(--caution)}
+.next .eyebrow{margin:0 0 4px;color:var(--muted);font-size:13px}
+.head{display:flex;gap:4px 12px;align-items:baseline;justify-content:space-between}
+.head h3,.head h2{min-width:0;overflow-wrap:anywhere}
+.row summary .head,.here .head{padding:12px 0}
+.pill{flex:none;font-size:13px;color:var(--muted);white-space:nowrap}
+.s-needs_you .pill,.s-waiting .pill,.s-unavailable .pill{color:var(--ink)}
+.s-problem .pill{color:var(--caution);font-weight:600}
+.s-done .pill::before{content:"\\2713\\A0"}
+.row summary .pill::after{content:"\\203A";display:inline-block;width:1em;text-align:right;color:var(--muted);font-weight:400}
+.row details[open]>summary .pill::after{content:"\\2304"}
+.found>summary{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+code{font:13px/1.45 var(--mono);overflow-wrap:anywhere}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+.row summary p,.here p{margin:-8px 0 12px;color:var(--muted)}
 .purpose{color:var(--muted);margin:4px 0 8px}
 .summary{margin:8px 0}
-dl{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:4px 14px;margin:8px 0;font-size:14px}
-dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
-.fix{border-top:1px dashed var(--line);margin-top:10px;padding-top:10px}
+dl{display:grid;grid-template-columns:minmax(120px,200px) minmax(0,1fr);gap:4px 16px;margin:8px 0}
+dt{color:var(--muted);min-width:0;overflow-wrap:anywhere}
+dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.fix{margin:12px 0;padding:12px 0 0;border-top:1px solid var(--line)}
+.fix p{margin:0 0 8px}
 .fix .label{font-weight:600;margin-right:6px}
-.fix a{display:inline-block;margin-top:6px;font-weight:600}
+.fix a{font-weight:600}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:6px;
-padding:8px 10px;font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;margin:8px 0 0}
-.meta{color:var(--muted);font-size:13px;margin:8px 0 0}
-.s-done{border-left-color:var(--done)}.s-done .pill{color:var(--done)}
-.s-waiting{border-left-color:var(--waiting)}.s-waiting .pill{color:var(--waiting)}
-.s-needs_you{border-left-color:var(--needs)}.s-needs_you .pill{color:var(--needs)}
-.s-problem{border-left-color:var(--problem)}.s-problem .pill{color:var(--problem)}
-.s-not_needed{border-left-color:var(--quiet)}.s-not_needed .pill{color:var(--quiet)}
-.s-waived{border-left-color:var(--waived)}.s-waived .pill{color:var(--waived)}
-a{color:var(--needs)}
-.estate{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:14px 0;padding:14px 16px}
-.estate h2{font-size:15px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-.estate.lead h2{font-size:18px;text-transform:none;letter-spacing:-.01em;color:var(--ink)}
-.estate dl{grid-template-columns:minmax(150px,max-content) 1fr}
-.estate dl.cost{grid-template-columns:minmax(180px,1fr) max-content}
-.estate dl.cost .why,.estate dl.cost .sum{grid-column:1/-1}
-.estate .figure{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
-.estate .sum{color:var(--muted);font-size:13px}
-.estate .why{color:var(--muted);font-size:13px;margin-bottom:6px}
-.estate .tag{font-weight:400;font-size:12px;color:var(--muted)}
-.estate .total{font-weight:600;margin:10px 0 0}
-.estate ul{margin:8px 0;padding-left:20px;color:var(--muted);font-size:14px}
+padding:8px 12px;font:13px/1.45 var(--mono);margin:8px 0 0}
+.meta{color:var(--muted);font-size:13px;margin:8px 0}
+.estate{margin:8px 0;padding:16px}
+.estate.lead{background:none;border:0;padding:0;margin:32px 0 12px}
+.estate.lead p{color:var(--muted);margin:4px 0 0}
+.estate h2{font-size:15px;margin:0 0 4px}
+.estate.lead h2{font-size:20px}
+.estate p{margin:4px 0}
+.estate dl{grid-template-columns:minmax(150px,240px) minmax(0,1fr)}
+.estate dl .why,.estate dl .sum{grid-column:1/-1}
+.estate dl.cost{grid-template-columns:minmax(0,1fr) minmax(200px,max-content)}
+.estate .figure{text-align:right;font-weight:600}
+.estate .sum,.estate .why{color:var(--muted);font-size:13px}
+.estate .why{margin-bottom:8px}
+.estate .tag{font-weight:400;font-size:13px;color:var(--muted)}
+.estate .total{font-weight:600;margin:12px 0 0}
+.estate ul{margin:8px 0;padding-left:20px}
 .estate li{margin:4px 0}
+.estate details{margin-top:8px}
+.estate summary{color:var(--muted);min-height:24px;text-decoration:underline;text-underline-offset:3px}
+.estate summary:hover{color:var(--ink)}
+@media (max-width:560px){
+.estate dl:not(.cost){grid-template-columns:minmax(0,1fr)}
+.estate dl.cost{grid-template-columns:minmax(0,1fr) minmax(88px,max-content)}
+.estate dl.cost .tag{display:block}
+.row dl{grid-template-columns:minmax(0,1fr)}
+dd+dt{margin-top:4px}
+.row.next .button{width:100%;justify-content:center}
+}
 `;
 
 export interface Shell {
@@ -107,6 +181,7 @@ export function renderShell(shell: Shell): string {
     `<style nonce="${escapeHtml(shell.nonce)}">${STYLE}</style>`,
     "</head>",
     "<body>",
+    `<div class="top"><span class="brand"><svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true" focusable="false"><path d="${MARK.mono}"/></svg>Warden</span></div>`,
     `<main>${shell.main}</main>`,
     "</body>",
     "</html>",
@@ -115,12 +190,13 @@ export function renderShell(shell: Shell): string {
     .join("\n");
 }
 
-// A page that says one thing: every refusal and every failure the responder answers with.
+// A page that says one thing: every refusal and every failure the responder answers with. It is served on the console's
+// own address, so the way on is that address's root: no host is taken from the request.
 export function messagePage(p: { nonce: string; heading: string; sentence: string }): string {
   return renderShell({
     title: p.heading,
     nonce: p.nonce,
     refresh: null,
-    main: `<header><h1>${escapeHtml(p.heading)}</h1></header><p class="note">${escapeHtml(p.sentence)}</p>`,
+    main: `<header><h1>${escapeHtml(p.heading)}</h1></header><div class="message"><p>${escapeHtml(p.sentence)}</p><a class="button" href="/">${escapeHtml(PAGE.openConsole)}</a></div>`,
   });
 }

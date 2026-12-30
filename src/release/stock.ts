@@ -12,6 +12,12 @@ export function stockKey(releaseSha256: string): string {
 }
 const KID = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_STOCK_BYTES = 256 * 1024;
+/** Eight digits: what a `root` or `index` line can carry, and what the gate's `index/<serial>.txt` keys are padded to. */
+const MAX_STOCK_SERIAL = 99_999_999;
+
+/** Whether a stock manifest can name this root or index serial. Writers check it before the first put. */
+export const stockSerialOk = (serial: number): boolean =>
+  Number.isSafeInteger(serial) && serial >= 1 && serial <= MAX_STOCK_SERIAL;
 export const MAX_STOCK_LINES = 1024;
 
 /** The stock manifest: `json`, `sig <file> <kid>`, `root <serial>` and `index <serial>` lines, each `sha256:<hex>`. */
@@ -42,7 +48,7 @@ export function parseStock(bytes: Uint8Array): Stock | null {
   const hashOf = (field: string | undefined): string | null =>
     field?.startsWith("sha256:") === true && HEX64.test(field.slice(7)) ? field.slice(7) : null;
   const serialOf = (field: string | undefined): number | null =>
-    field !== undefined && /^[1-9]\d{0,7}$/.test(field) ? Number(field) : null;
+    field !== undefined && /^[1-9]\d*$/.test(field) && stockSerialOk(Number(field)) ? Number(field) : null;
   for (const line of lines) {
     const f = line.split(" ");
     if (f[0] === "json" && f.length === 2) {

@@ -93,7 +93,10 @@ async function expectDerived(estate: Estate, n = 1) {
       const evaluated = engine.evaluated.includes(rule.id);
       const errored = engine.errors.some((e) => e.rule_id === rule.id);
       const unread = (line?.scopes_unmet ?? 0) > 0 || line?.held !== undefined;
-      const outcome = !evaluated || skipped ? "skipped" : errored || unread ? "unobserved" : "ran";
+      const nowhere = engine.unobserved.some(
+        (u) => u.rule_id === rule.id && u.check === check.id && u.status === "ABSENT" && u.scope === undefined,
+      );
+      const outcome = !evaluated || skipped ? "skipped" : errored || unread || nowhere ? "unobserved" : "ran";
       expect(check.outcome, at).toBe(outcome);
       expect(check.unobserved_scopes, at).toBe(line?.scopes_unmet ?? 0);
       const mine = result.artifacts.findings.filter((f) => f.rule_id === rule.id && checkOf(rule, f) === check.id);
@@ -205,6 +208,7 @@ describe("ruleSummary, the derivation", () => {
           { rule_id: "V-901", check: "c", missing: ["iam.user"] },
           { rule_id: "V-903", missing: ["iam.user"] },
         ],
+        unobserved: [],
         // A rule that evaluated but whose own unobserved hook threw cannot say it read everywhere.
         errors: [{ rule_id: "V-904", error: "TypeError" }],
       },
@@ -279,11 +283,74 @@ describe("ruleSummary, the derivation", () => {
     expect(RuleSummary.parse(out)).toEqual(out);
   });
 
+  it("a check its own rule reports as read nowhere is unobserved, never a run that found nothing", () => {
+    const line = (check: string) => ({ rule_id: "V-901", check, met: true, missing: [], scopes_unmet: 0 });
+    const gap = { rule_id: "V-901", check_fact: "check", need: "iam.user", status: "ABSENT" } as const;
+    const out = ruleSummary({
+      run_id: "01J0000000000000000000000A",
+      rules: [rule("V-901", ["a", "b", "c"]), rule("V-902")],
+      engine: {
+        evaluated: ["V-901", "V-902"],
+        needs: [line("a"), line("b"), line("c")],
+        skipped: [],
+        unobserved: [
+          { ...gap, check: "b" },
+          // One place of a check that read elsewhere is the coverage line's to count.
+          { ...gap, check: "c", status: "FAILED", scope: { account: "123456789012" } },
+        ],
+        errors: [],
+      },
+      findings: [],
+      ms: new Map(),
+    });
+    expect(out.rules.map((r) => r.checks.map((c) => c.outcome))).toEqual([["ran", "unobserved", "ran"], ["ran"]]);
+  });
+
+  it("counts each Region once over the places a need misses and those a limit cut", () => {
+    const at = (region: string) => ({ account: "123456789012", region }) as never;
+    const own = { rule_id: "V-901", check_fact: "check", need: "iam.user", status: "PARTIAL" } as const;
+    const cut = { ...own, reason: "BudgetExhausted" } as const;
+    const line = (check: string, scopes_unmet: number) =>
+      ({ rule_id: "V-901", check, met: scopes_unmet === 0, missing: [], scopes_unmet }) as const;
+    const out = ruleSummary({
+      run_id: "01J0000000000000000000000A",
+      rules: [rule("V-901", ["apart", "same", "cut", "own"])],
+      engine: {
+        evaluated: ["V-901"],
+        needs: [line("apart", 2), line("same", 2), line("cut", 0), line("own", 1)],
+        skipped: [],
+        // As the engine lists them: what the needs miss, then what the rule itself reports.
+        unobserved: [
+          { ...own, check: "apart", scope: at("eu-west-1") },
+          { ...own, check: "apart", scope: at("eu-west-2") },
+          { ...own, check: "same", scope: at("eu-west-1") },
+          { ...cut, check: "same", scope: at("us-east-1") },
+          { ...own, check: "own", scope: at("eu-west-1") },
+          { ...cut, check: "apart", scope: at("us-east-1") },
+          { ...cut, check: "apart", scope: at("us-west-2") },
+          { ...cut, check: "apart", scope: at("us-west-2") },
+          { ...cut, check: "same", scope: at("us-east-1") },
+          { ...cut, check: "cut", scope: at("us-east-1") },
+          { ...own, check: "own", scope: at("us-east-1") },
+        ],
+        errors: [],
+      },
+      findings: [],
+      ms: new Map(),
+    });
+    expect(out.rules[0]?.checks.map((c) => [c.id, c.unobserved_scopes, c.outcome])).toEqual([
+      ["apart", 4, "unobserved"],
+      ["same", 2, "unobserved"],
+      ["cut", 1, "unobserved"],
+      ["own", 1, "unobserved"],
+    ]);
+  });
+
   it("refuses free text in any field", () => {
     const ok = ruleSummary({
       run_id: "01J0000000000000000000000A",
       rules: [rule("V-901")],
-      engine: { evaluated: ["V-901"], needs: [], skipped: [], errors: [] },
+      engine: { evaluated: ["V-901"], needs: [], skipped: [], unobserved: [], errors: [] },
       findings: [],
       ms: new Map(),
     });

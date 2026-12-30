@@ -92,7 +92,9 @@ export const technique: Technique = {
         addHost(e, at);
         addKey(e, at, "36360000-0000-4000-8000-000000000001");
       },
-      expect: [{ rule: "V-036", title: "Key opens to an enclave host's role without requiring attestation" }],
+      expect: [
+        { rule: "V-036", title: "Key opens to an enclave host's role without requiring attestation", min: "high" },
+      ],
     },
     {
       id: "V-036.attestation-accepts-any-image",
@@ -103,7 +105,7 @@ export const technique: Technique = {
           StringLike: { "kms:RecipientAttestation:ImageSha384": "*" },
         });
       },
-      expect: [{ rule: "V-036", title: "Key policy requires attestation but accepts any enclave image" }],
+      expect: [{ rule: "V-036", title: "Key policy requires attestation but accepts any enclave image", min: "high" }],
     },
   ],
 };

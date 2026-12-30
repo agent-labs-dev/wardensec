@@ -394,6 +394,22 @@ describe("same_source", () => {
     expect(verdict(check({ t: "same_source", a: E.mint.tid, b: E.office.tid }))).toBe("rejected:SOURCE_SHARED");
     expect(verdict(check({ t: "same_source", a: E.use.tid, b: E.use2.tid }))).toBe("rejected:MISMATCH");
   });
+
+  it("does not join an address to the same one copied behind another party's VPC endpoint", () => {
+    const behind = (e: EventRecord, net_h: string) =>
+      strip({ ...e, vpc_endpoint: true, src: { ...e.src, net_h } } as EventRecord);
+    const between = (a: EventRecord, b: EventRecord) =>
+      check(
+        { t: "same_source", a: E.denied.tid, b: E.again.tid },
+        storeWith(undefined, undefined, [...EVENTS.filter((e) => e.tid !== a.tid && e.tid !== b.tid), a, b]),
+      );
+    const [a, b] = [strip(E.denied), strip(E.again)];
+    expect(verdict(between(a, behind(b, h("b"))))).toBe("rejected:MISMATCH");
+    expect(verdict(between(behind(a, h("c")), behind(b, h("b"))))).toBe("rejected:MISMATCH");
+    const same = between(behind(a, h("b")), behind(b, h("b")));
+    expect(verdict(same)).toBe("confirmed");
+    expect(same.cites.every((c) => c.fields.includes("src.net_h"))).toBe(true);
+  });
 });
 
 describe("precedes", () => {

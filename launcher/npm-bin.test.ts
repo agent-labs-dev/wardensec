@@ -68,15 +68,22 @@ function setup(script: string, extra: Env = {}) {
 }
 
 describe("wardensec.cjs", () => {
-  it("answers --help and --version with the three lines and runs nothing", async () => {
+  it("answers --help and --version with a usage example and the installer hash, and runs nothing", async () => {
     for (const flag of ["--help", "--version"]) {
       const s = setup("echo ran >&2\n", { argv: [flag] });
       expect(await main(s.env)).toEqual({ code: 0 });
       expect(s.out.join("")).toBe(
         [
-          "wardensec 9.9.9: runs the Warden installer this package carries.",
-          `install.sh sha256 ${sha("echo ran >&2\n")}; compare it with the installer lines of https://raw.githubusercontent.com/agent-labs-dev/warden-trust/main/ROOTS.txt`,
-          "Any other arguments go to the installer: --to=<release> --now, --root-sha256=<hex>.",
+          "Usage: npx wardensec --to=<release> --now",
+          "Example: npx wardensec@9.9.9 --to=v9.9.9 --now",
+          "",
+          "Installs the warden command. Then run warden setup.",
+          "  --to=<release>       Install this release.",
+          "  --now                Install it before its 72-hour wait ends. Needs --to.",
+          "  --root-sha256=<hex>  Pin the trust root from your setup instructions.",
+          "",
+          "wardensec 9.9.9 runs the Warden installer this package carries.",
+          `install.sh sha256 ${sha("echo ran >&2\n")}; compare it with the installer lines of https://raw.githubusercontent.com/agent-labs-dev/warden-trust/main/hybrid/ROOTS.txt`,
           "",
         ].join("\n"),
       );

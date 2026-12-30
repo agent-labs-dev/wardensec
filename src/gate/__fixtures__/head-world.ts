@@ -490,7 +490,7 @@ export class HeadWorld {
   /** The hub role's genesis-commitment tag: the commitment of the world's setup code unless a suite moves it. */
   commitmentTag: string = setupCommitment(SETUP_CODE) as string;
   /** The account's IAM roles and users by unique id, as ListRoles and ListUsers answer. */
-  readonly roles: { name: string; id: string }[] = [];
+  readonly roles: { name: string; id: string; path?: string }[] = [];
   readonly stacks = new Map<string, LiveStack>();
   readonly keptBuckets = new Map<string, KeptBucket>();
   readonly signInWrites: { operation: string; input: Record<string, unknown> }[] = [];
@@ -662,6 +662,34 @@ export class HeadWorld {
     }
     this.stockGateArchive(r);
     return r;
+  }
+
+  /**
+   * Offers the index after the one `addRelease` stocked with the newest of `releases` (the base release first), as a
+   * refresh does: signed, listing the same releases, and revoking, withdrawing or outdating some of them.
+   */
+  offerIndex(
+    releases: readonly ReturnType<typeof headRelease>[],
+    over: Pick<Parameters<typeof indexText>[0], "revokes" | "withdraws" | "minimum">,
+  ): void {
+    const listed = releases as never[];
+    let prev: string | undefined;
+    for (let serial = 1; serial <= listed.length; serial++)
+      prev = sha(indexText({ serial, ...(prev ? { prev } : {}), releases: listed.slice(0, serial) }));
+    const serial = listed.length + 1;
+    const bytes = indexText({ serial, ...(prev ? { prev } : {}), releases: listed, ...over });
+    const stocked = new StockBucket();
+    const lines = [
+      `json sha256:${stocked.content((releases[0] as ReturnType<typeof headRelease>).json)}`,
+      `index ${serial} sha256:${stocked.content(bytes)}`,
+      ...[A, B].map(
+        (k) => `sig index.txt ${k.kid} sha256:${stocked.content(k.sign(bytes, INDEX_NAMESPACE, { counter: serial }))}`,
+      ),
+    ];
+    const manifest = Buffer.from(`${lines.sort().join("\n")}\n`);
+    stocked.objects.set(`stock/index/${sha(manifest)}.txt`, manifest);
+    for (const [key, body] of stocked.objects)
+      if (this.release.latest(key) === undefined) this.putBytes(this.release, key, Buffer.from(body));
   }
 
   /** The fixture's adoption signs a derivation the release bucket actually holds. */
@@ -1294,7 +1322,7 @@ export class HeadWorld {
       const m = this.roles
         .map(
           (r) =>
-            `<member><Path>/</Path><RoleName>${r.name}</RoleName><RoleId>${r.id}</RoleId><Arn>arn:aws:iam::${ACCOUNT}:role/${r.name}</Arn><CreateDate>2026-09-01T00:00:00Z</CreateDate></member>`,
+            `<member><Path>${r.path ?? "/"}</Path><RoleName>${r.name}</RoleName><RoleId>${r.id}</RoleId><Arn>arn:aws:iam::${ACCOUNT}:role${r.path ?? "/"}${r.name}</Arn><CreateDate>2026-09-01T00:00:00Z</CreateDate></member>`,
         )
         .join("");
       return iamXml("ListRoles", `<Roles>${m}</Roles>`);

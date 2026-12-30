@@ -63,6 +63,7 @@ import {
 import { journalKey } from "../gate/lease.js";
 import { fullEnv } from "../install/__fixtures__/value-env.js";
 import { retainedPlanKey } from "../install/defend-plan-request.js";
+import { REGIONAL_AUDIT_RECEIPTS } from "../install/regional-audit.js";
 import { stackRows } from "../install/removal-stack-binding.js";
 import { UNINSTALL_STACKS } from "../install/removal-target.js";
 import { resolveChartValues } from "../install/values.js";
@@ -89,6 +90,7 @@ import { buildTelemetry, encodeTelemetry } from "../obs/telemetry.js";
 import { quietAsk } from "../policy/measure.js";
 import { baselineFacts } from "../posture/__fixtures__/posture.js";
 import { encodePosture } from "../posture/store.js";
+import { emptyDashboardInput } from "../render/__fixtures__/dashboard.js";
 import { attackedEstate } from "../run/__fixtures__/live-runs.js";
 import { ulid as runUlid } from "../run/lifecycle.js";
 import * as self from "../run/self.js";
@@ -101,6 +103,7 @@ import type { TrustedTime } from "../time/trusted.js";
 import { ALB_ARN, ALB_KID, albKeyPem, albToken } from "./__fixtures__/alb.js";
 import { rosterSource } from "./__fixtures__/roster.js";
 import { DemoScenario } from "./__fixtures__/scenarios.js";
+import { everySection } from "./__fixtures__/settings-pages.js";
 import {
   ALICE,
   browserHeaders,
@@ -470,6 +473,45 @@ it("propagates a denied deployment journal listing from the installed console", 
   }
 });
 
+it("reads the Regions' forwarding receipts once for the readers of thirty seconds, and never holds a failed read", async () => {
+  const bucket = fakeStateBucket();
+  const at = "2026-11-02T10:00:00.000Z";
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(at) });
+  try {
+    const { deps } = await prepareConsole(ctx(ALB));
+    const put = (region: string, state: "submitted" | "deployed") =>
+      bucket.objects.set(
+        `${REGIONAL_AUDIT_RECEIPTS}${region}/1.json`,
+        Buffer.from(JSON.stringify({ region, at, state, stack_id: "stack", cause: null, next_step: "wait_for_event" })),
+      );
+    const regions = ["eu-west-1", "us-west-2"];
+    for (const region of regions) put(region, "submitted");
+    const states = async () => (await deps.regionalAudit?.())?.map((r) => `${r.region} ${r.state}`);
+    const submitted = ["eu-west-1 submitted", "us-west-2 submitted"];
+    const requests = () => bucket.mock.calls().length;
+    const before = requests();
+    expect(await Promise.all([states(), states()])).toEqual([submitted, submitted]);
+    // One listing and one object per Region, whoever asks.
+    expect(requests() - before).toBe(3);
+    put("us-west-2", "deployed");
+    vi.setSystemTime(Date.parse(at) + 29_999);
+    expect(await states()).toEqual(submitted);
+    expect(requests() - before).toBe(3);
+    vi.setSystemTime(Date.parse(at) + 30_000);
+    expect(await states()).toEqual(["eu-west-1 submitted", "us-west-2 deployed"]);
+    expect(requests() - before).toBe(6);
+    // A receipt that cannot be read is an error for this reader and a new read for the next one.
+    bucket.objects.set(`${REGIONAL_AUDIT_RECEIPTS}eu-west-1/1.json`, Buffer.from("{"));
+    vi.setSystemTime(Date.parse(at) + 60_000);
+    await expect(states()).rejects.toThrow("unreadable for eu-west-1");
+    put("eu-west-1", "deployed");
+    expect(await states()).toEqual(["eu-west-1 deployed", "us-west-2 deployed"]);
+  } finally {
+    vi.useRealTimers();
+    bucket.restore();
+  }
+});
+
 it("splits install alarm requests at one hundred names and reads the final partial batch", async () => {
   const bucket = fakeStateBucket();
   const cloud = mockClient(CloudWatchClient);
@@ -722,8 +764,9 @@ describe("warden console: the live cases and the chat", () => {
       const snap = read.kind === "ok" ? read.snap : null;
       expect(snap).not.toBeNull();
       const s = snap as LiveSnapshot;
-      const req = { deps, now: new Date(Date.parse(s.at) + 60_000) } as unknown as RequestContext;
-      expect((await watchFacts(req, s, null)).lastCompleteAt).toBe(s.now.last_full_read_at);
+      // One request lists the runs once, so each read below is a request of its own.
+      const req = () => ({ deps, now: new Date(Date.parse(s.at) + 60_000) }) as unknown as RequestContext;
+      expect((await watchFacts(req(), s, null)).lastCompleteAt).toBe(s.now.last_full_read_at);
       const runId = s.version.split(".")[0] as string;
       const marker = {
         v: 1,
@@ -741,7 +784,7 @@ describe("warden console: the live cases and the chat", () => {
       );
       // A run that reached its ledger step wrote its start marker first; the listing counts nothing without one.
       bucket.objects.set(`wardensec/wardensec/runs/${runId}.started.json`, new TextEncoder().encode("{}"));
-      const facts = await watchFacts(req, s, null);
+      const facts = await watchFacts(req(), s, null);
       expect(facts.lastCompleteAt).toBeNull();
       expect(facts.unrecorded).toBe(1);
     } finally {
@@ -1339,7 +1382,7 @@ describe("warden console: the authority and the door", () => {
       t.aws.state.set(key + ".json", Buffer.from(JSON.stringify(history)));
       t.aws.state.set(key + "-checkpoint.json", Buffer.from(JSON.stringify(checkpoint)));
       expect(t.deps.alertPublishes).toBeTypeOf("function");
-      const res = await t.get(KEEPER, "/settings");
+      const res = await everySection(t, KEEPER);
       expect(res.status).toBe(200);
       expect(res.body).toContain("Pages · 12 (0 alarm messages)");
       expect(res.body).toContain("Notices · 2 (2 alarm messages)");
@@ -1357,7 +1400,7 @@ describe("warden console: the authority and the door", () => {
           key + "-checkpoint.json",
           Buffer.from(JSON.stringify({ ...checkpoint, globalGap: partial.globalGap ?? null })),
         );
-        const lower = await t.get(KEEPER, "/settings");
+        const lower = await everySection(t, KEEPER);
         expect(lower.body).toContain("These are minimum counts");
         expect(lower.body).toContain(partial.truncated ? "storage limit" : "global watchers in us-east-1");
         expect(lower.body).toContain("Pages · 12");
@@ -1393,7 +1436,7 @@ describe("warden console: the authority and the door", () => {
       expect(await t.deps.firstScanRead?.(RUN_ID)).toBeNull();
       await state.putLedgerHead(head);
       expect(await t.deps.firstScanRead?.("another")).toBeNull();
-      const res = await t.get(KEEPER, "/settings");
+      const res = await everySection(t, KEEPER);
       expect(res.status).toBe(200);
       expect(res.body.match(/1 proposed entry/g)).toHaveLength(2);
       expect(res.body).toContain(role + "</code> · 3 deployment calls");
@@ -1411,7 +1454,7 @@ describe("warden console: the authority and the door", () => {
         expect(await t.deps.firstScanRead?.(RUN_ID)).toBeNull();
       }
       t.aws.state.set(key, Buffer.from("{}"));
-      const unread = await t.get(KEEPER, "/settings");
+      const unread = await everySection(t, KEEPER);
       expect(unread.body).not.toContain("1 proposed entry");
       expect(unread.body).not.toContain("0 proposed entries");
       t.aws.state.set(key, Buffer.from(JSON.stringify(saved)));
@@ -1581,15 +1624,15 @@ describe("warden console: the authority and the door", () => {
   });
 
   // the licence comes from the same kept fold every CLI boot line judges, and a quieting change is judged against the
-  // newest complete run's board in the state bucket.
-  it("wires the licence from the fold and a quiet basis from the newest complete run", async () => {
+  // newest finished run's board in the state bucket.
+  it("wires the licence from the fold and a quiet basis from the newest finished run", async () => {
     const t = await boot(recordedLedger());
     try {
       const state = await t.deps.authority?.fold();
       const lic = await t.deps.license?.();
       expect(lic?.status).toEqual(state?.license);
       expect(lic?.status.state).toBe("unlicensed");
-      const settings = await t.get(KEEPER, "/settings");
+      const settings = await t.get(KEEPER, "/settings?tab=licence");
       expect(settings.body).toContain('id="s-licence"');
       expect(settings.body).not.toContain("could not read the license");
       const quiet = { key: "rules.shadow_days", op: "set" as const, value: 30 };
@@ -1628,12 +1671,14 @@ describe("warden console: the authority and the door", () => {
       });
       const board = await seeded.getFindings(RUN_ID);
       const basis = await t2.deps.authority?.quietBasis?.(quiet, state);
-      expect(basis).toEqual({ run_id: RUN_ID, report_hash: board?.report_hash, quiets: [], quiets_total: 0 });
+      const scan = { run_id: RUN_ID, started: expect.any(String), complete: true, made: 0, tried: 0 };
+      expect(basis).toEqual({ run_id: RUN_ID, report_hash: board?.report_hash, quiets: [], quiets_total: 0, scan });
       expect(await t2.deps.authority?.quietBasis?.(add, state)).toEqual({
         run_id: RUN_ID,
         report_hash: board?.report_hash,
         quiets: [HIGH.finding_id.slice(2)],
         quiets_total: 1,
+        scan,
       });
       // A change the run did not measure has no basis: the console never guesses what it quiets.
       const other = { key: "assets.public_by_design", op: "add" as const, value: "arn:aws:s3:::other-site" };
@@ -1652,6 +1697,44 @@ describe("warden console: the authority and the door", () => {
       expect(await t2.deps.authority?.measureLater?.(other, null)).toBe(false);
     } finally {
       t2.aws.restore();
+    }
+  });
+
+  // A scan that stopped at a limit is a finished scan: one unread host must not hold back every quieting change until a
+  // scan reads everything. A failed scan is no basis.
+  it("judges a quieting change by a scan with limits, and by no scan that failed", async () => {
+    const quiet = { key: "rules.shadow_days", op: "set" as const, value: 30 };
+    for (const state of ["PARTIAL", "DEGRADED", "FAILED", "FAILED_POST"] as const) {
+      const t = await boot(recordedLedger(), { stateListing: true });
+      try {
+        const seeded = new StateStore({
+          s3: new S3Client({ region: EDGE_REGION }),
+          bucket: t.deps.config.config.state.bucket,
+          instance_id: t.deps.config.config.instance_id,
+          log,
+        });
+        const empty = emptyDashboardInput();
+        await seedBoard(seeded, [HIGH], {
+          run: { ...empty.run, run_id: RUN_ID, instance_id: t.deps.config.config.instance_id, state },
+          coverage: {
+            ...empty.coverage,
+            receipts: ["OK", "OK", "FAILED"].map((status) => ({
+              collector: "s3",
+              account: ACCOUNT,
+              region: "us-east-1",
+              status,
+              ...(status === "OK" ? {} : { reason: "Throttled" }),
+            })),
+          },
+        });
+        const fold = await t.deps.authority?.fold();
+        if (fold === undefined) throw new Error("no fold");
+        const basis = await t.deps.authority?.quietBasis?.(quiet, fold);
+        if (state.startsWith("FAILED")) expect(basis, state).toBeNull();
+        else expect(basis, state).toMatchObject({ run_id: RUN_ID, scan: { complete: false, made: 2, tried: 3 } });
+      } finally {
+        t.aws.restore();
+      }
     }
   });
 
@@ -1888,16 +1971,16 @@ describe("warden console: the authority and the door", () => {
       expect(await doorFor(t.deps.people, who(KEEPER), now)).toEqual({ role: "keeper" });
       expect(await doorFor(t.deps.people, who(READER), now)).toEqual({ role: "viewer" });
       expect(await doorFor(t.deps.people, who(STRANGER), now)).toEqual({ role: null, why: "not_invited" });
-      const keeper = await t.get(KEEPER, "/settings");
+      const keeper = await everySection(t, KEEPER);
       expect(keeper.status).toBe(200);
       expect(keeper.body).not.toContain("Cannot read the ledger");
       expect(keeper.body).toContain('<details class="setting-change"');
       const k = t.deps.authority?.keeperOf(who(KEEPER), (await t.deps.authority?.fold()) as never);
       expect(k).toBe(keeperId(1));
-      const reader = await t.get(READER, "/settings");
+      const reader = await everySection(t, READER);
       expect(reader.status).toBe(200);
       expect(reader.body).not.toContain('<details class="setting-change"');
-      const stranger = await t.get(STRANGER, "/settings");
+      const stranger = await everySection(t, STRANGER);
       expect(stranger.status).toBe(403);
       expect(stranger.body).toContain("Ask an approver to invite you");
     } finally {

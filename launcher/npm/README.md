@@ -25,7 +25,7 @@ tar -xOf wardensec-*.tgz package/install.sh | sha256sum
 ```
 
 The result must equal an `installer sha256` line of the public trust record,
-https://raw.githubusercontent.com/agent-labs-dev/warden-trust/main/ROOTS.txt. `npx wardensec@@@VERSION@@ --help` prints the
+https://raw.githubusercontent.com/agent-labs-dev/warden-trust/main/hybrid/ROOTS.txt. `npx wardensec@@@VERSION@@ --help` prints the
 same hash and runs nothing.
 
 It needs a POSIX shell: macOS, Linux, or WSL on Windows. Elsewhere it stops with one line and the `curl` command.

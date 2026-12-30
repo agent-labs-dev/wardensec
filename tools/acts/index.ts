@@ -611,11 +611,7 @@ function buildCatalogueUncached(opts: BuildOptions): Catalogue {
         Object.assign(
           act,
           conditionalPrices(base.template, { region: "session" }, act.disclosure.cost, (parameters, region) =>
-            quotedCost(
-              foundations.flatMap((f) =>
-                quotedRows(f.name, f.template, { ...parameters, DefendProduct: "watch" }, region),
-              ),
-            ),
+            quotedCost(foundations.flatMap((f) => quotedRows(f.name, f.template, parameters, region))),
           ),
         );
       }

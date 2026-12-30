@@ -12,7 +12,9 @@ export const technique: Technique = {
       act(e) {
         e.org.targets = {};
       },
-      expect: [{ rule: "V-011a", title: "No root-attached resource control policy requires aws:PrincipalOrgID" }],
+      expect: [
+        { rule: "V-011a", title: "No root-attached resource control policy requires aws:PrincipalOrgID", min: "high" },
+      ],
     },
   ],
 };

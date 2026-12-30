@@ -64,13 +64,39 @@ describe("the console's headers", () => {
     }
   });
 
-  it("let a form reach the Cognito sign-in domain under alb-cognito, and only this origin without one", () => {
+  it("let a form reach the Cognito sign-in domain and the signing host under alb-cognito, and only this origin without one", () => {
     expect(securityHeaders(NONCE, consoleHeaderOptions(ALB))["content-security-policy"]).toBe(
-      `default-src 'none'; script-src 'nonce-${NONCE}'; style-src 'self' 'nonce-${NONCE}'; font-src 'self'; img-src data:; connect-src 'self'; form-action 'self' https://${COGNITO_DOMAIN}; frame-ancestors 'none'; base-uri 'none'`,
+      `default-src 'none'; script-src 'nonce-${NONCE}'; style-src 'self' 'nonce-${NONCE}'; font-src 'self'; img-src data:; connect-src 'self'; form-action 'self' https://${COGNITO_DOMAIN} https://sign.wardensec.example.com; frame-ancestors 'none'; base-uri 'none'`,
     );
     expect(securityHeaders(NONCE, consoleHeaderOptions(ACCESS))["content-security-policy"]).toBe(
       `default-src 'none'; script-src 'nonce-${NONCE}'; style-src 'self' 'nonce-${NONCE}'; font-src 'self'; img-src data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
     );
+  });
+
+  it("let the sign-out form reach where its redirect goes, which browsers hold to form-action too", () => {
+    const formAction = (cfg: ConsoleConfig) =>
+      /; form-action ([^;]+);/.exec(
+        securityHeaders(NONCE, consoleHeaderOptions(cfg))["content-security-policy"] ?? "",
+      )?.[1];
+    for (const cfg of [ALB, { ...ALB, signing_hostname: null }]) {
+      const location = signOutLocation(cfg);
+      if (location === null) throw new Error("alb-cognito has a sign-out");
+      expect(formAction(cfg)?.split(" ")).toContain(new URL(location).origin);
+    }
+    // With no signing host, or one that is not a plain host name, sign-out goes straight to Cognito.
+    for (const signing of [
+      null,
+      "",
+      "evil.example.com; script-src *",
+      "evil.example.com https://*",
+      "https://evil.example.com",
+      "*",
+    ]) {
+      expect(formAction({ ...ALB, signing_hostname: signing }), String(signing)).toBe(
+        `'self' https://${COGNITO_DOMAIN}`,
+      );
+    }
+    expect(formAction(ACCESS)).toBe("'self'");
   });
 
   it("never put anything but a Cognito prefix domain in form-action", () => {

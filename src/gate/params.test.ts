@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { UNREAD_RETURNS } from "../applier/__fixtures__/returns.js";
 import { deploymentApproval } from "../applier/approval.js";
 import { applyDeploymentRequest } from "../applier/request.js";
 import { policySettingMatches, settingMatches } from "../applier/starting-state.js";
@@ -800,6 +801,7 @@ describe("install.params from Install › Parameters to the install service's pl
       const ports = {
         ...scope,
         readLedger: () => Promise.resolve({ input: L.input({ trust }), now: L.now() }),
+        returns: UNREAD_RETURNS,
         verifiedRelease: () => Promise.resolve(release),
         template: () => Promise.resolve({ bytes, version: "pinned" }),
         verifiedCode: () => Promise.resolve(intent.code),
@@ -921,6 +923,7 @@ describe("install.params from Install › Parameters to the install service's pl
     const ports = {
       ...scope,
       readLedger: async () => ({ input: signed.L.input({ trust }), now: signed.L.now() }),
+      returns: UNREAD_RETURNS,
       verifiedRelease: async () => release,
       template: async () => ({ bytes, version: "pinned" }),
       verifiedCode: async () => ({}),

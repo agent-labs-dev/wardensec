@@ -19,6 +19,7 @@ import {
   reply,
   serviceOf,
 } from "./protocol.js";
+import { isReadOperation } from "./retry.js";
 import { type Infer, ShapeError, type StructShape } from "./shape.js";
 import { uriEncode } from "./sigv4.js";
 
@@ -120,7 +121,13 @@ export function restJsonClient(opts: ClientOptions): RestJsonClient {
         body = Buffer.from(serializeJson(req.body), "utf8");
         headers["content-type"] = "application/json";
       }
-      const res = await exchange(opts, { method: req.method, path: req.path, query: req.query, headers, body }, o);
+      // Both must say so: a GET whose operation is not named a read, and a POST that is, are sent once.
+      const readErrorCode = req.method === "GET" && isReadOperation(operation) ? jsonErrorCode : undefined;
+      const res = await exchange(
+        opts,
+        { method: req.method, path: req.path, query: req.query, headers, body, readErrorCode },
+        o,
+      );
       const requestId = jsonRequestId(res);
       if (res.status < 200 || res.status > 299) {
         throw failure(service, operation, res, jsonErrorCode(res), requestId);

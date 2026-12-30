@@ -13,6 +13,7 @@ import { escHtml } from "../../../render/html-escape.js";
 import { declaredLinesOf } from "../../../run/digest.js";
 import { regionClusterScopeHash } from "../../../run/scope-policy.js";
 import { keeperId, Ledger, newKey } from "../../../testing/authority-ledger.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { POLICY_DRAFT_ACTION, readPolicyForm } from "../../authority/policy-form.js";
@@ -225,7 +226,7 @@ describe("Watching › Accounts and Regions", () => {
     const partial = render("partial", "current");
     expect(partial).toContain(W.account_partial);
     expect(partial).not.toContain(`>${W.watched}<`);
-    expect(partial).toContain("2 of 3 planned scopes completed");
+    expect(partial).toContain("2 of 3 service checks completed");
     expect(partial).toContain("Global services, us-east-1");
     expect(partial).toContain(`datetime="${lastFull.started}"`);
     expect(partial).toContain(`datetime="${lastFull.finished}"`);
@@ -569,12 +570,12 @@ describe("Settings on an ECS install", () => {
     const ecs = await harness([], null);
     ecs.deps.config = { ...ecs.deps.config, hosting: "ecs" };
     ecs.deps.store.dashboard = withLines(declaredLinesOf([], "ecs"));
-    const page = (await ecs.get(ALICE, "/settings")).body;
+    const page = (await everySection(ecs, ALICE)).body;
     expect(page).toContain(escHtml(ECS_NOT_THERE_HEADING));
     for (const line of ECS_NOT_THERE_LINES) expect(page, line).toContain(escHtml(line));
     const eks = await harness([], null);
     eks.deps.store.dashboard = withLines(declaredLinesOf([], undefined));
-    const plain = (await eks.get(ALICE, "/settings")).body;
+    const plain = (await everySection(eks, ALICE)).body;
     expect(plain).not.toContain(escHtml(ECS_NOT_THERE_HEADING));
     for (const line of ECS_NOT_THERE_LINES) expect(plain, line).not.toContain(escHtml(line));
   });
@@ -583,7 +584,7 @@ describe("Settings on an ECS install", () => {
 describe("the routes", () => {
   it("draws every Watching group on /settings from the board and the gate's steps", async () => {
     const h = await harness([], null);
-    const page = await h.get(ALICE, "/settings");
+    const page = await everySection(h, ALICE);
     expect(page.status).toBe(200);
     for (const g of WATCHING_GROUPS) expect(page.body, g.id).toContain(`id="${g.id}"`);
     expect(rowOf(page.body, "web")).toContain(escHtml(W.step_reason.cluster_unread));
@@ -609,7 +610,7 @@ describe("the routes", () => {
         p === "/clusters" ? "/settings#w-clusters" : "/settings#watching",
       ]);
     }
-    expect((await h.get(VIEWER, "/settings")).body).toContain('id="w-clusters"><h3>Clusters</h3>');
+    expect((await everySection(h, VIEWER)).body).toContain('id="w-clusters"><h3>Clusters</h3>');
   });
 
   it("runs the access-entry check once on an approver's ask, and lets no viewer run one", async () => {
@@ -742,7 +743,7 @@ describe("Watching › Advisory knowledge and Software lists from Inspector", ()
       return Promise.resolve(true);
     };
     const res = await h.post(ALICE, ADVISORIES_CHECK_ACTION, {}, ADVISORIES_CHECK_FORM);
-    expect([res.status, res.headers.location]).toEqual([303, "/settings?advisories=asked#w-knowledge"]);
+    expect([res.status, res.headers.location]).toEqual([303, "/settings?tab=watching&advisories=asked#w-knowledge"]);
     expect(asked).toBe(1);
     const viewer = await h.post(VIEWER, ADVISORIES_CHECK_ACTION, {}, ADVISORIES_CHECK_FORM);
     expect(viewer.status).not.toBe(303);
@@ -753,11 +754,13 @@ describe("Watching › Advisory knowledge and Software lists from Inspector", ()
     for (const mode of ["throws", "no"] as const) {
       const h = await route(mode);
       const res = await h.post(ALICE, ADVISORIES_CHECK_ACTION, {}, ADVISORIES_CHECK_FORM);
-      expect(res.headers.location).toBe("/settings?advisories=failed#w-knowledge");
+      expect(res.headers.location).toBe("/settings?tab=watching&advisories=failed#w-knowledge");
     }
     const h = await route("yes");
-    expect((await h.get(ALICE, "/settings?advisories=failed")).body).toContain("could not be asked just now");
-    expect((await h.get(ALICE, "/settings")).body).toContain("Last fetch");
+    expect((await h.get(ALICE, "/settings?tab=watching&advisories=failed")).body).toContain(
+      "could not be asked just now",
+    );
+    expect((await everySection(h, ALICE)).body).toContain("Last fetch");
   });
 });
 
@@ -857,9 +860,10 @@ it("cross-links detection budgets to Defend limits while keeping them separate",
 
 it("keeps the #s-defend anchor on /settings in both normal and Defend create-failure states", async () => {
   const normal = await harness([], null);
-  const okRes = await normal.get(ALICE, "/settings");
+  const okRes = await everySection(normal, ALICE);
   expect(okRes.status).toBe(200);
-  expect(okRes.body).toContain('href="#s-defend"');
+  // Defend's settings stand on their own section page.
+  expect(okRes.body).toContain('href="/settings?tab=defend#s-defend"');
   expect(okRes.body).toContain('id="s-defend"');
 
   const failed = await harness([], null);
@@ -869,9 +873,9 @@ it("keeps the #s-defend anchor on /settings in both normal and Defend create-fai
       stack: "wardensec-defend",
       reason: "AWS refused the resource.",
     });
-  const failRes = await failed.get(ALICE, "/settings");
+  const failRes = await everySection(failed, ALICE);
   expect(failRes.status).toBe(200);
-  expect(failRes.body).toContain('href="#s-defend"');
+  expect(failRes.body).toContain('href="/settings?tab=defend#s-defend"');
   expect(failRes.body).toContain('id="s-defend"');
   expect(failRes.body).toContain("AWS refused the resource.");
 });

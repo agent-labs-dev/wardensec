@@ -664,11 +664,13 @@ it("shows the retained run and failed listing page on the Runs route", async () 
   expect(response.status).toBe(200);
   expect(response.body).toContain(`/runs/${RUN_A}`);
   expect(response.body).toContain("Page 2 could not be read (read failed).");
-  expect(response.body).not.toContain("Stopped before it wrote its manifest");
+  expect(response.body).not.toContain("Stopped before it wrote its run summary");
   for (const path of ["/", "/now/live", "/rules", "/rules/V-009"]) {
     const page = await h.get(VIEWER, path);
     expect(page.status, path).toBe(200);
     expect(page.body, path).toContain("Page 2 could not be read (read failed).");
+    // Home says it once, in the part that a live update draws again.
+    if (!path.startsWith("/rules")) expect(page.body.match(/Page 2 could not be read/g), path).toHaveLength(1);
   }
 });
 
@@ -742,11 +744,9 @@ it.each(["invalid JSON", "invalid fields", "oversized"] as const)(
     for (const path of ["full", "change check"]) {
       const { bucket, store } = newStore();
       const key = store.liveSnapshotKey();
-      await store.putLiveSnapshotBytes(
-        problem === "oversized"
-          ? Buffer.alloc(16 * 1024 * 1024 + 1, 32)
-          : Buffer.from(problem === "invalid JSON" ? "{" : "{}"),
-      );
+      // Placed in the bucket as an older release could have left it: the store itself refuses to write one this large.
+      if (problem === "oversized") bucket.objects.set(key, Buffer.alloc(16 * 1024 * 1024 + 1, 32));
+      else await store.putLiveSnapshotBytes(Buffer.from(problem === "invalid JSON" ? "{" : "{}"));
       const etag = await store.headEtag(key);
       const put = vi.spyOn(store, "putBytesConditional");
       expect(await writeLiveSnapshot(store, silentLog, snapshotInput(), path === "full" ? undefined : store)).toBe(

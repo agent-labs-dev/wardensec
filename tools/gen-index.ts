@@ -178,7 +178,7 @@ Generated reference is under [reference/](reference/CATALOG.md): ${REFERENCE.map
   .replace(
     /, ([^,]*)$/,
     " and $1",
-  )}. [DECOYS.md](DECOYS.md) describes the decoys in \`src/embers/\`. [release-ceremony.md](release-ceremony.md) is the vendor's signing and publishing procedure; no customer runs it.
+  )}. [DECOYS.md](DECOYS.md) describes the decoys in \`src/embers/\`. [release-ceremony.md](release-ceremony.md) is the vendor's signing and publishing procedure and [bad-release.md](bad-release.md) takes a release back; no customer runs either.
 
 | Directory | What it does | Tests | Website |
 |---|---|---|---|

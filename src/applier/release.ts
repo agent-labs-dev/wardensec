@@ -1,4 +1,5 @@
 import { type AdoptionView, fold } from "../authority/kernel/fold.js";
+import { inEffectOrder } from "../gate/adoption-order.js";
 import { releaseFacts } from "../gate/apply/consent.js";
 import { bindingAdoption } from "../gate/apply/rollback.js";
 import { type LoadInput, loadReviewRelease, type ReleaseStore, verifyStocked } from "../gate/release-load.js";
@@ -14,16 +15,21 @@ export type ApplierReleaseStore = Pick<ReleaseStore, "get" | "list"> & {
 export type ApplierReleaseCheck = VerifiedRelease | null | { readonly state: "publication_unread" };
 
 /**
+ * `now` is AWS's time for a move to a release, and null for a change on the release that already runs. The index has an
+ * end date, and that date judges only a move: a late index can delay a new release, but it never stops a signed setting
+ * of the running release. The install service has the same rule (gate/apply/rollback.ts, "Freshness").
+ *
  * Read only the independently owned artifact store. Once the publication record is stocked and the signed checks
  * (signatures, index, minimum sequence) pass, the release is permitted at once: the signed release.adopt kernel
  * floor (at once with two approvers, 1 hour solo) is the single wait, so the applier adds no post-stocking hold.
  */
 export async function applierRelease(
   store: ApplierReleaseStore,
-  input: Omit<LoadInput, "index_chain" | "now"> & { readonly now: number },
+  input: Omit<LoadInput, "index_chain" | "now"> & { readonly now: number | null },
   minimumSequence: number,
 ): Promise<ApplierReleaseCheck> {
-  if (!Number.isSafeInteger(minimumSequence) || minimumSequence < 1 || !Number.isFinite(input.now)) return null;
+  if (!Number.isSafeInteger(minimumSequence) || minimumSequence < 1) return null;
+  if (input.now !== null && !Number.isFinite(input.now)) return null;
   const checked = await loadReviewRelease(store, { ...input, index_chain: [] });
   if (!checked.ok || checked.release.text.seq < minimumSequence) return null;
 
@@ -52,10 +58,9 @@ export async function installedEdgeSource(
     state.trust.adopted?.release_sha256 !== intent.release_sha256
   )
     return null;
-  const prior = state.install_records.adoptions
+  const prior = inEffectOrder(state.install_records.adoptions)
     .filter(
       (a) =>
-        a.lane === "effective" &&
         a.release_sha256 !== intent.release_sha256 &&
         a.version.replace(/^v/, "") === live.parameters.Release?.replace(/^v/, ""),
     )
@@ -74,7 +79,7 @@ export async function bindingDeploymentSequence(
   allowTestRoots = false,
   stocked = (sha: string) => verifyStocked(store, sha, root, allowTestRoots),
 ): Promise<number | null> {
-  const effective = adoptions.filter(({ lane }) => lane === "effective");
+  const effective = inEffectOrder(adoptions);
   if (effective.length === 0 || effective.length > 256) return null;
   const verified = new Map<string, ReturnType<typeof releaseFacts>>();
   for (const adoption of effective) {

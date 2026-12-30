@@ -10,7 +10,7 @@ import { deploymentSha256, readGenesisDeployment } from "../../authority/kernel/
 import { seal } from "../../authority/kernel/seal.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
 import { emailHmac } from "../../authority/people-hmac.js";
-import { codeWords } from "../../authority/setup-words.js";
+import { codeWords, drawSetupV2 } from "../../authority/setup-words.js";
 import { MemoryGateStore } from "../../gate/__fixtures__/gate-store.js";
 import { OWNER_DOOR, reconcileDoors } from "../../gate/door.js";
 import { channelOpeningReader } from "../../gate/openings.js";
@@ -20,10 +20,11 @@ import { doorKey } from "../../notary/door-address.js";
 import { createNotary } from "../../notary/handler.js";
 import { genesisOpening } from "../../notary/opening.js";
 import { dashboardInput } from "../../render/__fixtures__/dashboard.js";
+import { PAIRING_FALLBACK } from "../../setup/card.js";
 import { pairFirstSignature } from "../../setup/first-signature.js";
 import { issueFoundingDraft } from "../../setup/founding-draft.js";
 import { showFoundingReceipt } from "../../setup/genesis.js";
-import { fakeRegistrar, openPage } from "../../signer/__fixtures__/browser.js";
+import { draftedAt, fakeRegistrar, openPage } from "../../signer/__fixtures__/browser.js";
 import {
   checkFoundingDraft,
   checkWarrant,
@@ -49,6 +50,7 @@ import { defendTestLicense, testLicense } from "../../testing/license-keys.js";
 import { ALICE, consoleHarness, HOST, SIGN_HOST } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { draftGenesis, GENESIS_DRAFT_FORM, type GenesisDraftInput, STALE_SNAPSHOT } from "../authority/genesis.js";
+import { consolePairing } from "../authority/pairing.js";
 import { doorSealer } from "../door-seal.js";
 import type { AuthorityConsoleDeps, ConsoleGenesis } from "../types.js";
 import { BENCH_LINE, REFUSAL_WORDS, ONBOARDING_WORDS as W } from "../words/onboarding.js";
@@ -105,6 +107,7 @@ const INSTALL: ConsoleGenesis = {
 
 const BASE_CHOICES = {
   display: "AB",
+  options: "1",
   invite_name: "CD",
   invite_email: "cd@example.com",
   accounts_mode: "only",
@@ -117,6 +120,11 @@ const BASE_CHOICES = {
   defend: "watch",
 };
 const CHOSEN = { ...BASE_CHOICES, defend: "later", license: DEFEND_LIC };
+
+// words/plain.ts wants "(shown once at install)" behind every "setup words". Setup never shows them: it saves them in a
+// file, and the form names that file. So these pages keep every other rule and leave this one out.
+const offPlain = (html: string) =>
+  plainViolations(screenText(html), { keepers: 1 }).filter((v) => v.word !== "setup words");
 
 function form(fields: Record<string, string | readonly string[]>): URLSearchParams {
   const f = new URLSearchParams();
@@ -155,22 +163,28 @@ describe("the setup screen", () => {
     const kinds = html.slice(html.indexOf('<details class="fold ob-kinds">'), html.indexOf("</details>"));
     expect(kinds.match(/name="defend_class"/g)).toHaveLength(3);
     expect(kinds).toContain('value="identity" checked');
-    // One more closed fold: a second approver and what to watch. Nothing else is asked.
+    // The other closed fold is help. Nothing else is asked: a second approver and what to watch are on their own page.
     expect(html.match(/<details/g)).toHaveLength(2);
     expect(html).not.toMatch(/<details[^>]* open/);
-    expect(html).toContain("Here you can limit watching by account and Region.");
     expect(html).not.toContain("12 hours");
-    const optional = html.slice(html.indexOf('<details class="fold ob-optional">'));
-    for (const name of ["invite_name", "invite_email", "accounts_mode", "regions_mode"]) {
+    expect(html).not.toMatch(/name="(?:options|invite_|accounts|regions|clusters?)/);
+    expect(html).not.toMatch(/name="(?:owner|weekday|agents|anchor_utc|timezone)"/);
+  });
+
+  it("asks for a second approver and what to watch only on the page that says so", () => {
+    const optional = firstSignatureForm("tok", { ...DEFAULT_CHOICES, options: true });
+    for (const name of ["options", "invite_name", "invite_email", "accounts_mode", "regions_mode"]) {
       expect(optional).toContain(`name="${name}"`);
     }
     expect(optional).not.toContain('name="clusters_mode"');
     expect(optional).toContain(esc(W.invite_line));
-    expect(optional).toContain("An invitation starts enrollment");
-    expect(W.removal_change).toContain("confirmed and have an eligible passkey");
-    expect(W.removal_change).toContain("An invitation alone does not shorten the wait");
+    expect(optional).toContain("After you sign, this person can become an approver.");
+    expect(W.removal_change).toContain(
+      "If a second approver signs too, there is no wait. An invitation alone does not count.",
+    );
     expect(optional).toContain(esc(W.scope_line));
-    expect(html).not.toMatch(/name="(?:owner|weekday|agents|anchor_utc|timezone)"/);
+    expect(offPlain(optional)).toEqual([]);
+    expect(claimViolations(screenText(optional))).toEqual([]);
   });
 
   it("Review says, before the signature, that Warden judges from it on and shows what came before as history", () => {
@@ -186,9 +200,9 @@ describe("the setup screen", () => {
   });
 
   it("says what it asks in plain words", () => {
-    const text = screenText(firstSignatureForm("tok", DEFAULT_CHOICES, undefined, undefined, false, "", true));
-    expect(plainViolations(text, { keepers: 1 })).toEqual([]);
-    expect(claimViolations(text)).toEqual([]);
+    const html = firstSignatureForm("tok", DEFAULT_CHOICES, undefined, undefined, false, "", true);
+    expect(offPlain(html)).toEqual([]);
+    expect(claimViolations(screenText(html))).toEqual([]);
   });
 });
 
@@ -199,9 +213,7 @@ describe("what the signature carries", () => {
     const view = viewOfCarry("AB", carry);
     expect(view).not.toBeNull();
     const groups = reviewGroups(view as never, { later: false, owner: ALICE });
-    expect(groups.find((g) => g.screen === "you")?.lines.join(" ")).toContain(
-      "After setup, add a spare from Passkeys.",
-    );
+    expect(groups.find((g) => g.screen === "you")?.lines).toEqual([W.line_name("AB"), W.line_no_invite]);
     expect(groups.find((g) => g.screen === "watch")?.lines).toHaveLength(5);
     expect(groups.find((g) => g.screen === "defend")?.lines).toEqual([W.line_watch_only, W.line_free]);
   });
@@ -280,10 +292,10 @@ describe("what the signature carries", () => {
       return c.ok ? null : c.screen;
     };
     // The hub account is always watched: Only these without it is refused, as the scope row refuses it.
-    expect(refused({ display: "AB", accounts_mode: "only", accounts: OTHER })).toBe("watch");
+    expect(refused({ display: "AB", options: "1", accounts_mode: "only", accounts: OTHER })).toBe("watch");
     expect(refused({ display: "AB", anchor_utc: "25:00" })).toBe("watch");
-    expect(refused({ display: "AB", invite_name: "CD" })).toBe("you");
-    expect(refused({ display: "AB", invite_name: "CD", invite_email: "not an address" })).toBe("you");
+    expect(refused({ display: "AB", options: "1", invite_name: "CD" })).toBe("you");
+    expect(refused({ display: "AB", options: "1", invite_name: "CD", invite_email: "not an address" })).toBe("you");
     expect(refused({ display: "AB", defend: "now", defend_class: [] })).toBe("defend");
     expect(refused({ display: "AB", defend: "soon" })).toBe("defend");
     expect(refused({ display: ["AB", "CD"] })).toBe("you");
@@ -360,6 +372,7 @@ describe("onboarding over HTTP, to position 0", () => {
     hub?: ConsoleGenesis["hub"],
     pairing?: ConsoleGenesis["pairing"],
     params?: ConsoleGenesis["params"],
+    release = INSTALL.release,
   ) {
     const L = new Ledger();
     if (tag !== undefined) L.genesisCommitment = tag;
@@ -387,6 +400,7 @@ describe("onboarding over HTTP, to position 0", () => {
       openDoor: sealer.open,
       genesis: {
         ...INSTALL,
+        release,
         ...(params ? { params } : {}),
         ...(pairing === undefined ? {} : { pairing }),
         ...(hub === undefined ? {} : { hub, authorityBucket: `wardensec-authority-${ACCOUNT}-${hub.install_id}-g01` }),
@@ -398,6 +412,8 @@ describe("onboarding over HTTP, to position 0", () => {
 
   // The launcher's commitment for these words bound to `owner` (setup/genesis.ts drawSetupCode).
   const launcherTag = (owner: string) => ownerCommitment(SETUP_CODE, ownerFingerprint(SETUP_CODE, owner)) as string;
+  // The file setup saved those words in (setup/genesis.ts).
+  const wordsFile = (tag: string) => `setup-words-${tag.slice(0, 16)}.txt`;
 
   // Review, then the draft with the setup words: the response and the enrolment link it hands the signer, if any.
   async function drafted(t: Awaited<ReturnType<typeof setup>>) {
@@ -439,7 +455,34 @@ describe("onboarding over HTTP, to position 0", () => {
 
   it("goes from setup defaults to a paired signer and allows Defend to be deselected", () => pairedWalk(false));
 
-  it("keeps the co-founder address sealed through terminal pairing until the gate opens it", () => pairedWalk(true));
+  it("keeps the second approver's address sealed through terminal pairing until the gate opens it", () =>
+    pairedWalk(true));
+
+  it("accepts and records a terminal-paired first signature for the release named v0.1.0", () =>
+    pairedWalk(false, "v0.1.0"));
+
+  it("links to the setup words while the pairing offer lasts, and asks for them directly once it expires", async () => {
+    const offer = JSON.stringify({ expires_at: new Ledger().t + 10 * MIN, license: null, deployment: null });
+    const s3 = {
+      send: async () => ({ ContentLength: offer.length, Body: { transformToString: async () => offer } }),
+    } as unknown as Parameters<typeof consolePairing>[0];
+    const t = await setup(
+      launcherTag(ALICE),
+      undefined,
+      undefined,
+      consolePairing(s3, "state", "authority", ACCOUNT, INSTANCE),
+    );
+    const link = '<a href="/genesis?words=1">Use setup words</a>';
+    const paired = await t.h.get(ALICE, "/genesis");
+    expect(paired.body).toContain(link);
+    expect(paired.body).not.toContain('name="words"');
+    t.h.clock.now = new Date(t.L.t + 10 * MIN);
+    const expired = await t.h.get(ALICE, "/genesis");
+    expect(expired.body).not.toContain(link);
+    expect(expired.body).toContain('name="words"');
+    // What the terminal says then holds on both pages.
+    expect(PAIRING_FALLBACK).toBe("Choose Use setup words if shown, then paste your saved setup words.");
+  });
 
   it("offers Watch without a Defend license and keeps invalid edits in the paired form", async () => {
     const prepare = vi.fn(async () => null);
@@ -448,13 +491,14 @@ describe("onboarding over HTTP, to position 0", () => {
       offer: async () => ({ license: null, deployment: null }),
       stage: async () => true,
     });
-    for (const path of ["/genesis?words=1", "/genesis?change=1"]) {
+    for (const path of ["/genesis?words=1", "/genesis?change=1", "/genesis?options=1"]) {
       const page = await t.h.get(ALICE, path);
-      expect(page.body).toContain(W.setup_watch);
+      expect(page.status, path).toBe(200);
+      expect(page.body).toContain('action="/genesis/draft"');
       expect(page.body).not.toMatch(/name="defend(_class)?"/);
     }
     for (const invalid of ["invite", "region", "defend"]) {
-      const page = await t.h.get(ALICE, "/genesis?change=1");
+      const page = await t.h.get(ALICE, "/genesis?options=1");
       const fields = fillDraftForm(
         page.body,
         "genesis",
@@ -480,7 +524,147 @@ describe("onboarding over HTTP, to position 0", () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
-  async function pairedWalk(invited: boolean) {
+  // A setup terminal that waits until `until` and then is gone, as the stored offer answers for it.
+  const waitingUntil = (until: () => number, license: string | null = null) => ({
+    prepare: vi.fn(async () => null),
+    offer: async (_tag: string, now: number) => (now >= until() ? null : { license, deployment: null }),
+    stage: async () => true,
+  });
+  const EDITS = {
+    display: "Jane",
+    invite_name: "CD",
+    invite_email: "cd@example.com",
+    regions_mode: "only",
+    regions: "eu-west-1",
+  };
+
+  it("reviews a paired first signature in four rows, with what it changes about removal beside the button", async () => {
+    const t = await setup(
+      launcherTag(ALICE),
+      undefined,
+      undefined,
+      waitingUntil(() => Number.POSITIVE_INFINITY),
+    );
+    const main = mainOf((await t.h.get(ALICE, "/genesis")).body);
+    for (const words of [W.step_one, ALICE, W.second_none, "This account, all Regions", W.paired_wait])
+      expect(main).toContain(esc(words));
+    expect(main.match(/class="primary"/g)).toHaveLength(1);
+    const button = main.indexOf(esc(W.passkey_open));
+    expect(main.indexOf(esc(W.removal_line))).toBeGreaterThan(-1);
+    expect(main.indexOf(esc(W.removal_line))).toBeLessThan(button);
+    // The whole text stays one fold away, the invitation's limit included.
+    expect(main).toContain(esc(W.removal_change));
+    expect(offPlain(main)).toEqual([]);
+    const change = mainOf((await t.h.get(ALICE, "/genesis?change=1")).body);
+    expect(change).toContain(esc(W.removal_line));
+    expect(change).toContain(esc(W.setup_continue));
+    // A refused close opens the detail by itself.
+    t.h.deps.bootstrapCloseRefusal = () => Promise.reject(new Error("AccessDenied"));
+    expect(mainOf((await t.h.get(ALICE, "/genesis")).body)).toMatch(
+      /first-signature-removal"><p>[^<]+<\/p><details class="fold" open>/,
+    );
+  });
+
+  it("takes the first signature by words, choices kept, once the setup terminal has stopped waiting", async () => {
+    let until = Number.POSITIVE_INFINITY;
+    const pairing = waitingUntil(() => until);
+    const t = await setup(launcherTag(ALICE), undefined, undefined, pairing);
+    const opened = t.h.clock.now.getTime();
+    until = opened + 15 * MIN;
+    const page = await t.h.get(ALICE, "/genesis?options=1");
+    const fields = fillDraftForm(page.body, "genesis", EDITS, "/genesis/draft");
+    // The page was opened first thing and pressed after the terminal gave up: its own form token still holds.
+    t.h.clock.now = new Date(opened + 16 * MIN);
+    const late = await t.h.post(ALICE, "/genesis/draft", fields);
+    expect(late.status, late.body).toBe(200);
+    const main = mainOf(late.body);
+    expect(main).toContain(W.offer_stopped);
+    expect(main).toContain(W.choices_kept);
+    expect(main).toContain(W.words_next(27));
+    expect(main).not.toContain(esc(BENCH_LINE));
+    expect(main).toContain('name="words"');
+    // The next form reads the invitation and the limit only while its optional part is open.
+    expect(main).toContain('<input type="hidden" name="options" value="1">');
+    for (const kept of ['value="Jane"', 'value="CD"', 'value="cd@example.com"', ">eu-west-1</textarea>"])
+      expect(main).toContain(kept);
+    expect(offPlain(main)).toEqual([]);
+    expect(pairing.prepare).not.toHaveBeenCalled();
+    // Followed exactly, the next step works.
+    const words = codeWords(SETUP_CODE).join(" ");
+    const next = await t.h.post(
+      ALICE,
+      "/genesis/draft",
+      fillDraftForm(late.body, "genesis", { words, regions_mode: "all", regions: "" }, "/genesis/draft"),
+    );
+    expect(next.status, next.body).toBe(200);
+    expect(next.body).toContain("/enrol#");
+    // A reload says the same, and promises nothing about choices it never received.
+    const reload = mainOf((await t.h.get(ALICE, "/genesis")).body);
+    expect(reload).toContain(W.offer_stopped);
+    expect(reload).not.toContain(W.choices_kept);
+    expect(reload).toContain(`value="${ALICE}"`);
+  });
+
+  it("names no expiry it cannot know, and says when Defend was not kept", async () => {
+    let read: () => Promise<{ license: string; deployment: null } | null> = async () => ({
+      license: DEFEND_LIC,
+      deployment: null,
+    });
+    const prepare = vi.fn(async () => null);
+    const t = await setup(launcherTag(ALICE), undefined, undefined, {
+      prepare,
+      offer: () => read(),
+      stage: async () => true,
+    });
+    const post = (over: Record<string, string> = {}) =>
+      t.h.post(ALICE, "/genesis/draft", { pair: "1", ...over }, "paired-first-signature");
+    // The terminal's offer still stands and it does not answer.
+    const silent = mainOf((await post()).body);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(silent).toContain(esc(W.offer_unread));
+    expect(silent).not.toContain(W.offer_stopped);
+    expect(silent).toContain(`value="${ALICE}"`);
+    for (const gone of [() => Promise.resolve(null), () => Promise.reject(new Error("AccessDenied"))]) {
+      read = gone;
+      const res = await post({ defend: "now" });
+      expect(res.status).toBe(200);
+      const main = mainOf(res.body);
+      expect(main).toContain(esc(W.offer_unread));
+      expect(main).not.toContain(W.offer_stopped);
+      expect(main).toContain(W.choices_kept_not_defend);
+      expect(main).not.toContain('name="defend"');
+      // An install that never had an offer gets the plain words form, with no notice.
+      expect(mainOf((await t.h.get(ALICE, "/genesis")).body)).not.toContain('data-notice="warn"');
+    }
+    expect(mainOf((await t.h.get(ALICE, "/genesis?change=1")).body)).toContain(esc(W.offer_unread));
+  });
+
+  it("keeps the Defend choice when setup sealed a license under the words", async () => {
+    const pairing = waitingUntil(() => 1, DEFEND_LIC);
+    const t = await setup(launcherTag(ALICE), DEFEND_LIC, undefined, pairing);
+    const res = await t.h.post(ALICE, "/genesis/draft", { pair: "1", defend: "now" }, "paired-first-signature");
+    const main = mainOf(res.body);
+    expect(main).toContain(W.offer_stopped);
+    expect(main).toContain(W.choices_kept);
+    expect(main).toMatch(/id="ob-defend"[^>]* checked/);
+    expect(main).toMatch(/id="ob-class-identity"[^>]* checked/);
+  });
+
+  it("refuses an invitation it cannot protect on the form, before the terminal is asked", async () => {
+    const pairing = waitingUntil(() => Number.POSITIVE_INFINITY);
+    const t = await setup(launcherTag(ALICE), undefined, undefined, pairing);
+    delete (t.h.deps.authority as { sealDoor?: unknown }).sealDoor;
+    const invite = { invite_name: EDITS.invite_name, invite_email: EDITS.invite_email };
+    const page = await t.h.get(ALICE, "/genesis?options=1");
+    const res = await t.h.post(ALICE, "/genesis/draft", fillDraftForm(page.body, "genesis", invite, "/genesis/draft"));
+    expect(res.status).toBe(422);
+    expect(res.body).toContain(esc(REFUSAL_WORDS.invite_unsealed));
+    expect(pairing.prepare).not.toHaveBeenCalled();
+  });
+
+  // `releaseName` is the name in the signed release.txt, which setup reads and hands to the draft as it stands.
+  async function pairedWalk(invited: boolean, releaseName = "v1.0.0") {
+    const version = releaseName.slice(1);
     const facts = {
       deploy_assumers: [],
       path_access: [],
@@ -493,7 +677,7 @@ describe("onboarding over HTTP, to position 0", () => {
     if (sha256 === null) throw new Error("No digest for fixture");
     const stage = vi.fn((_commitment: string, _record: string) => Promise.resolve(true));
     const issued: Array<{ at: PairingInstall; challenge: string }> = [];
-    const madeAt = Date.UTC(2026, 9, 22);
+    const madeAt = new Ledger().t;
     const pairing = {
       prepare: async (commitment: string, input: GenesisDraftInput) => {
         const install = input.install;
@@ -512,7 +696,7 @@ describe("onboarding over HTTP, to position 0", () => {
         };
         const draft = await issueFoundingDraft(
           at,
-          { release: install.release.version, seq: install.release.seq },
+          { release: releaseName, seq: install.release.seq },
           createHash("sha256").update(JSON.stringify(install.params)).digest("hex"),
           input.carry?.license ?? null,
           readGenesisDeployment(input.carry?.defendDeployment),
@@ -528,8 +712,13 @@ describe("onboarding over HTTP, to position 0", () => {
       offer: () => Promise.resolve({ license: DEFEND_LIC, deployment: { facts, sha256 } }),
       stage,
     };
-    const t = await setup(launcherTag(ALICE), undefined, undefined, pairing);
+    const t = await setup(launcherTag(ALICE), undefined, undefined, pairing, undefined, {
+      ...INSTALL.release,
+      version,
+    });
     const first = await t.h.get(ALICE, "/genesis");
+    // The refusal in the terminal names this link.
+    expect(first.body).toContain('<a href="/genesis?words=1">Use setup words</a>');
     expect(first.body).toContain('name="defend" value="now" checked');
     expect(first.body).toContain("/genesis?change=1");
     expect(first.body).not.toContain('name="words"');
@@ -538,7 +727,7 @@ describe("onboarding over HTTP, to position 0", () => {
       const form =
         invited && defend
           ? fillDraftForm(
-              (await t.h.get(ALICE, "/genesis?change=1")).body,
+              (await t.h.get(ALICE, "/genesis?options=1")).body,
               "genesis",
               {
                 display: "AB",
@@ -562,7 +751,7 @@ describe("onboarding over HTTP, to position 0", () => {
           instanceId: body.instance_id,
           signingHostname: SIGN_HOST,
         }),
-        { hash: fragment, hostname: SIGN_HOST },
+        { hash: fragment, hostname: SIGN_HOST, now: madeAt },
       );
       await tab.until(
         "paired genesis review or refusal",
@@ -612,6 +801,9 @@ describe("onboarding over HTTP, to position 0", () => {
         const landed = t.L.hub[0];
         if (!landed?.bytes) throw new Error("missing the stored paired record");
         const state = fold(t.L.input(), t.L.now(2 * MIN));
+        expect(state.status).toBe("folded");
+        const { release_sha256, kernel_sha256, seq } = INSTALL.release;
+        expect(state.genesis?.release).toMatchObject({ version, release_sha256, kernel_sha256, seq });
         expect(state.genesis?.defend_deployment?.sha256).toBe(sha256);
         registerPairedFoundingWalk(founded, { key: landed.key, bytes: landed.bytes }, state, form);
         if (invited) await checkInvite(t, state);
@@ -635,7 +827,7 @@ describe("onboarding over HTTP, to position 0", () => {
     if (sha256 === null) throw new Error("No digest for fixture");
     const stage = vi.fn((_commitment: string, _record: string) => Promise.resolve(true));
     const issued: Array<{ at: PairingInstall; challenge: string }> = [];
-    const madeAt = Date.UTC(2026, 9, 22);
+    const madeAt = new Ledger().t;
     const pairing = {
       prepare: async (commitment: string, input: GenesisDraftInput) => {
         const install = input.install;
@@ -667,7 +859,7 @@ describe("onboarding over HTTP, to position 0", () => {
         );
         const draft = await issueFoundingDraft(
           at,
-          { release: install.release.version, seq: install.release.seq },
+          { release: `v${install.release.version}`, seq: install.release.seq },
           createHash("sha256").update(JSON.stringify(install.params)).digest("hex"),
           input.carry?.license ?? null,
           readGenesisDeployment(input.carry?.defendDeployment),
@@ -861,9 +1053,10 @@ describe("onboarding over HTTP, to position 0", () => {
           ? { account_id: ACCOUNT, home_region: "us-east-1", cluster_arn: null, install_id: INSTANCE }
           : undefined;
       const t = await setup(launcherTag(ALICE), license, hub);
-      const screen = await t.h.get(ALICE, "/genesis");
+      const optional = "invite_name" in picked || "accounts_mode" in picked;
+      const screen = await t.h.get(ALICE, optional ? "/genesis?options=1" : "/genesis");
       const words = codeWords(SETUP_CODE).join(" ");
-      // The form as a browser posts it: its defaults (identity ticked, the closed fold's values), then what was picked.
+      // The form as a browser posts it: its defaults (identity ticked, the install's scope), then what was picked.
       const edits: Record<string, string | string[]> = { display: "AB", words };
       for (const [name, value] of Object.entries(picked)) {
         if (typeof value === "string") edits[name] = value;
@@ -908,7 +1101,7 @@ describe("onboarding over HTTP, to position 0", () => {
       install_id: "abcd2345",
     });
     const board = dashboardInput();
-    t.h.deps.store.dashboard = async () => ({
+    const dashboard = vi.fn(async () => ({
       ...board,
       coverage: {
         ...board.coverage,
@@ -916,30 +1109,32 @@ describe("onboarding over HTTP, to position 0", () => {
           name,
           account: ACCOUNT,
           region: "us-east-1",
-          observation: "unread",
-          observed_from_aws: true,
+          observation: "unread" as const,
+          observed_from_aws: true as const,
         })),
       },
-    });
-    const screen = await t.h.get(ALICE, "/genesis");
-    expect(screen.body.match(/name="cluster_pick"/g)).toHaveLength(2);
-    // The scope line names the cluster choice it sits under, and that the list is what Warden found.
-    expect(screen.body).toContain(esc(W.scope_line_clusters));
-    expect(screen.body).not.toContain(esc(W.scope_line));
+    }));
+    t.h.deps.store.dashboard = dashboard as unknown as typeof t.h.deps.store.dashboard;
+    const screen = await t.h.get(ALICE, "/genesis?options=1");
+    // Nobody has proved to be the owner yet: the field shows the shape of a cluster name, and none of the account's.
+    expect(screen.body).toContain(esc(W.cluster_example));
+    expect(screen.body).not.toContain(cluster);
+    expect(screen.body).not.toContain("cluster_pick");
     const fields = {
       first_signature: "1",
       display: "AB",
       words: codeWords(SETUP_CODE).join(" "),
       defend: "now",
       defend_class: "identity",
+      options: "1",
       clusters_mode: "only",
-      cluster_pick: cluster,
+      clusters: cluster,
       regions_mode: "only",
       regions: "bad region",
     };
     const error = await t.h.post(ALICE, "/genesis/draft", fields, "first-signature");
     expect(error.status).toBe(422);
-    expect(error.body).toContain(`value="${cluster}" checked`);
+    expect(error.body).toContain(`>${cluster}</textarea>`);
     expect(error.body).not.toContain('name="license"');
     expect(error.body).not.toContain(DEFEND_LIC);
     const next = await t.h.post(ALICE, "/genesis/draft", { ...fields, regions: "us-east-1" }, "first-signature");
@@ -963,7 +1158,7 @@ describe("onboarding over HTTP, to position 0", () => {
     const unseen: Record<string, string>[] = [
       { anchor_utc: "07:30" },
       { defend: "later", license: DEFEND_LIC },
-      { cluster_pick: "a".repeat(257), clusters_mode: "only" },
+      { options: "1", cluster_pick: "a".repeat(257), clusters_mode: "only" },
     ];
     for (const extra of unseen) {
       const result = await t.h.post(ALICE, "/genesis/draft", { ...fields, ...extra });
@@ -974,6 +1169,210 @@ describe("onboarding over HTTP, to position 0", () => {
     const changed = await t.h.post(ALICE, "/genesis/draft", withoutMarker);
     expect(changed.status).toBe(400);
     expect(changed.body).not.toContain("/enrol#");
+  });
+
+  const WORDS = codeWords(SETUP_CODE).join(" ");
+  const mainOf = (html: string) => /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? "";
+  /** What stands on the page without opening a fold. */
+  const inTheOpen = (html: string) => screenText(mainOf(html).replace(/<details\b[\s\S]*?<\/details>/g, ""));
+  const draftOf = (html: string) => {
+    const fragment = /href="https:[^"]+\/enrol#([A-Za-z0-9_-]+)"/.exec(html)?.[1];
+    if (fragment === undefined) throw new Error("No signer link");
+    return JSON.parse(JSON.parse(Buffer.from(fragment, "base64url").toString("utf8")).body);
+  };
+  /** The two forms of step 1: the one with the setup words, and the one setup's terminal waits for. */
+  const twoForms = async () => {
+    const pairing = (open: boolean) => ({
+      offer: async () => (open ? { license: null, deployment: null } : null),
+      prepare: (_commitment: string, input: GenesisDraftInput) => {
+        const { display, emailHmac, instanceId, signingHostname, consoleOrigin, install, carry } = input;
+        const rest = {
+          display,
+          emailHmac,
+          instanceId,
+          signingHostname,
+          consoleOrigin,
+          install,
+          ...(carry ? { carry } : {}),
+        };
+        const made = draftGenesis({ ...rest, words: WORDS, owner: ALICE }, new Date(Date.UTC(2026, 9, 22)));
+        return Promise.resolve(made.ok ? made.draft : null);
+      },
+      stage: async () => true,
+    });
+    const make = (open: boolean) => setup(launcherTag(ALICE), undefined, undefined, pairing(open));
+    return [
+      { form: "first-signature", fields: { first_signature: "1", words: WORDS }, t: await make(false) },
+      { form: "paired-first-signature", fields: { pair: "1", pair_edit: "1" }, t: await make(true) },
+    ] as const;
+  };
+
+  it("invites nobody when a browser fills in fields that were never shown", async () => {
+    // What a browser sent on the day this was found: a saved name, a saved address, and nobody saw either.
+    const saved = { invite_name: "Alex Kim", invite_email: "alex@example.com" };
+    for (const { t, form, fields } of await twoForms()) {
+      const plain = await t.h.post(ALICE, "/genesis/draft", { ...fields, display: "AB" }, form);
+      for (const filled of [
+        saved,
+        { invite_name: "", invite_email: saved.invite_email },
+        { ...saved, invite_email: "" },
+      ]) {
+        const unseen = { ...filled, accounts_mode: "only", accounts: OTHER, regions_mode: "only", regions: "wrong" };
+        const res = await t.h.post(ALICE, "/genesis/draft", { ...fields, display: "AB", ...unseen }, form);
+        expect(res.status, `${form} ${/id="ob-error"[^>]*>([^<]+)/.exec(res.body)?.[1]}`).toBe(200);
+        const body = draftOf(res.body);
+        expect(body.invite ?? null, form).toBeNull();
+        // What is watched stays what setup said, too.
+        expect(body.policy, form).toEqual(draftOf(plain.body).policy);
+        expect(res.body, form).not.toContain("You also invite");
+        expect(res.body, form).not.toContain(saved.invite_email);
+      }
+    }
+  });
+
+  it("names the empty field of an invitation, and keeps the filled one in the open", async () => {
+    for (const { t, form, fields } of await twoForms()) {
+      const send = (invite: Record<string, string>) =>
+        t.h.post(ALICE, "/genesis/draft", { ...fields, display: "AB", options: "1", ...invite }, form);
+      const cases = [
+        [
+          { invite_name: "", invite_email: "sam@example.com" },
+          "The second approver has an e-mail address but no name. Add the name, or empty the field.",
+          "ob-invite_name",
+          'name="invite_email" maxlength="254" autocomplete="off" value="sam@example.com"',
+        ],
+        [
+          { invite_name: "Sam Lee", invite_email: "" },
+          "The second approver has a name but no e-mail address. Add the address, or empty the field.",
+          "ob-invite_email",
+          'name="invite_name" maxlength="64" autocomplete="off" value="Sam Lee"',
+        ],
+      ] as const;
+      for (const [invite, says, field, kept] of cases) {
+        const res = await send(invite);
+        expect(res.status, form).toBe(422);
+        const main = mainOf(res.body);
+        expect(inTheOpen(res.body), form).toContain(says);
+        expect(main, form).toContain(kept);
+        expect(main, form).toContain('name="options" value="1"');
+        expectBelow(main, field, says);
+        expect(main, form).not.toContain("/enrol#");
+      }
+    }
+  });
+
+  it("says whom you invite, with the full address, before the passkey, and Back keeps it", async () => {
+    const invite = { options: "1", invite_name: "Sam Lee", invite_email: "sam@example.com" };
+    for (const { t, form, fields } of await twoForms()) {
+      const res = await t.h.post(ALICE, "/genesis/draft", { ...fields, display: "AB", ...invite }, form);
+      expect(res.status, form).toBe(200);
+      expect(mainOf(res.body), form).toContain("<h1>Create your passkey</h1>");
+      const open = inTheOpen(res.body);
+      expect(open, form).toContain(
+        "You also invite Sam Lee, sam@example.com. After you sign, this person can become an approver.",
+      );
+      expect(open, form).toContain(`Step 2 of 2. The next page opens at ${SIGN_HOST}.`);
+      expect(open.toLowerCase(), form).not.toContain("founder");
+      expect(draftOf(res.body).invite?.display, form).toBe("Sam Lee");
+      const back = await t.h.post(
+        ALICE,
+        "/genesis/draft",
+        fillDraftForm(res.body, "genesis", { change: "1" }, "/genesis/draft"),
+      );
+      expect(back.status, form).toBe(200);
+      expect(mainOf(back.body), form).toContain('value="Sam Lee"');
+      expect(mainOf(back.body), form).toContain('value="sam@example.com"');
+      expect(mainOf(back.body).includes('name="pair_edit"'), form).toBe(form !== "first-signature");
+      expect(mainOf(back.body).includes('name="words"'), form).toBe(form === "first-signature");
+    }
+  });
+
+  /** The error stands under its own field: after its input, before the next label. The field points at it. */
+  function expectBelow(main: string, field: string, says: string) {
+    const input = main.indexOf(` id="${field}"`);
+    const error = main.indexOf(`id="ob-error" role="alert">${esc(says)}</p>`);
+    expect(input, says).toBeGreaterThan(-1);
+    expect(error, says).toBeGreaterThan(input);
+    expect(main.slice(input, error), says).not.toContain("<label");
+    const tag = main.slice(main.lastIndexOf("<", input), main.indexOf(">", input));
+    expect(tag, says).toContain('aria-invalid="true"');
+    expect(tag, says).toMatch(/aria-describedby="[^"]*ob-error"/);
+  }
+
+  it("each refusal stands under its field, keeps the name and never returns a setup word", async () => {
+    const code = drawSetupV2((n) => new Uint8Array(n).fill(9)).code;
+    const words = codeWords(code);
+    const tag = ownerCommitment(code, ownerFingerprint(code, ALICE)) as string;
+    const elsewhere = codeWords(drawSetupV2((n) => new Uint8Array(n).fill(3)).code);
+    const last = words.at(-1) ?? "";
+    const swapped = [...words.slice(0, -2), last, words.at(-2) ?? ""];
+    const t = await setup(tag, undefined, undefined, {
+      offer: async () => null,
+      prepare: async () => null,
+      stage: async () => true,
+    });
+    const ended = t.h.deps.hubParameterStack;
+    const window = (value: "yes" | "no") =>
+      Promise.resolve({
+        retryAt: 0,
+        checks: { gate: { verified: true, params: { GateBootstrap: value }, createdMs: t.L.t - MIN } },
+      } as never);
+    const cases: [string, string, readonly string[], string, boolean?][] = [
+      ["Type your name.", "ob-display", words, "  "],
+      ["Paste the setup words.", "genesis-words", [], "Alex Kim"],
+      [
+        "You pasted 26 words. The file has 27. Copy the whole of line 2.",
+        "genesis-words",
+        words.slice(0, 26),
+        "Alex Kim",
+      ],
+      ["You pasted 1 word. The file has 27. Copy the whole of line 2.", "genesis-words", words.slice(0, 1), "Alex Kim"],
+      [
+        "Word 14 is not one of the setup words. Check its spelling.",
+        "genesis-words",
+        words.map((w, i) => (i === 13 ? "tabel" : w)),
+        "Alex Kim",
+      ],
+      [
+        "One of the words is wrong or out of order. Copy the whole of line 2 again.",
+        "genesis-words",
+        swapped,
+        "Alex Kim",
+      ],
+      [
+        `These words belong to another install. Use the file ${wordsFile(tag)}. Nothing was signed.`,
+        "genesis-words",
+        elsewhere,
+        "Alex Kim",
+      ],
+      [
+        "Setup is still running. Come back when it says that it is finished. Nothing was signed.",
+        "genesis-words",
+        words,
+        "Alex Kim",
+        true,
+      ],
+    ];
+    for (const [says, field, posted, display, running] of cases) {
+      t.h.deps.hubParameterStack = running === true ? () => window("yes") : ended;
+      const fields = { first_signature: "1", display, words: posted.join(" ") };
+      const res = await t.h.post(ALICE, "/genesis/draft", fields, "first-signature");
+      expect(res.status, says).toBe(422);
+      const main = mainOf(res.body);
+      expect(main.match(/role="alert"/g), says).toHaveLength(1);
+      expectBelow(main, field, says);
+      expect(main, says).toContain(`required value="${display.trim()}"`);
+      expect(main, says).toMatch(/<textarea id="genesis-words"[^>]*><\/textarea>/);
+      for (let i = 1; i < posted.length; i++) {
+        expect(res.body, says).not.toContain(`${posted[i - 1]} ${posted[i]}`);
+      }
+      expect(res.body, says).not.toContain("tabel");
+      expect(res.body, says).not.toContain("/enrol#");
+    }
+    // The same form, with the words of this install, goes on.
+    t.h.deps.hubParameterStack = ended;
+    const fields = { first_signature: "1", display: "Alex Kim", words: words.join(" ") };
+    expect((await t.h.post(ALICE, "/genesis/draft", fields, "first-signature")).status).toBe(200);
   });
 
   it("refuses Defend with nothing it may do, and opens the fold that asks", async () => {
@@ -988,7 +1387,7 @@ describe("onboarding over HTTP, to position 0", () => {
     expect(res.status).toBe(422);
     expect(res.body).toContain(esc(REFUSAL_WORDS.defend_classes));
     expect(res.body).toContain('<details class="fold ob-kinds" open>');
-    expect(res.body).not.toContain('<details class="fold ob-optional" open>');
+    expect(res.body).not.toContain('name="invite_name"');
     expect(t.L.hub).toEqual([]);
   });
 
@@ -1002,7 +1401,9 @@ describe("onboarding over HTTP, to position 0", () => {
       "first-signature",
     );
     expect(res.status).toBe(422);
-    expect(res.body).toContain(esc(REFUSAL_WORDS.words_install));
+    expect(res.body).toContain(
+      `These words belong to another install. Use the file ${wordsFile(launcherTag(ALICE))}. Nothing was signed.`,
+    );
     expect(res.body).not.toContain(esc(W.refused_defend_licence));
     expect(res.body).not.toContain(other);
     expect(t.L.hub).toEqual([]);
@@ -1021,7 +1422,6 @@ describe("onboarding over HTTP, to position 0", () => {
     expect(res.body).toContain(esc(W.refused_defend_licence));
     expect(res.body).toContain('required value="AB"');
     expect(res.body).not.toContain('name="defend"');
-    expect(res.body).toContain(W.setup_watch);
     expect(res.body).not.toContain(words);
     expect(res.body).not.toContain("/enrol#");
     expect(t.L.hub).toEqual([]);
@@ -1055,6 +1455,7 @@ describe("onboarding over HTTP, to position 0", () => {
       {
         hash: Buffer.from(JSON.stringify(link)).toString("base64url"),
         hostname: SIGN_HOST,
+        now: draftedAt(link.body),
         create: async (options) => {
           capture.credential = (await registrar.create(options)) as CreatedPasskey;
           return capture.credential;
@@ -1130,8 +1531,8 @@ describe("onboarding over HTTP, to position 0", () => {
     const out = await t.h.post(ALICE, link.return, submission.fields);
     expect(out.status, out.body).toBe(200);
     expect(out.body).toContain("Recorded at position 0.");
-    expect(out.body).toContain('<a href="/settings#your-passkeys">Add a spare passkey</a>');
-    expect(out.body.indexOf("Recorded at position 0.")).toBeLessThan(out.body.indexOf("Add a spare passkey"));
+    expect(out.body).toContain('<a class="button primary" href="/">See what Warden found</a>');
+    expect(out.body).toContain('<a href="/settings#your-passkeys">Add a second passkey</a>');
     expect(out.body).not.toContain("warden recover --new-generation");
     const state = fold(t.L.input(), t.L.now(2 * MIN));
     expect(state.degraded).toBeNull();
@@ -1209,8 +1610,8 @@ describe("onboarding over HTTP, to position 0", () => {
     const { res, link } = await drafted(t);
     expect(res.status).toBe(422);
     expect(link).toBeNull();
-    expect(res.body).toContain(esc(REFUSAL_WORDS.words_install));
-    expect(plainViolations(screenText(res.body), { keepers: 1 })).toEqual([]);
+    expect(res.body).toContain(esc(REFUSAL_WORDS.words_install(wordsFile(launcherTag("someone@example.com")))));
+    expect(offPlain(res.body)).toEqual([]);
     expect(t.L.hub).toEqual([]);
   });
 
@@ -1219,7 +1620,7 @@ describe("onboarding over HTTP, to position 0", () => {
     const { res, link } = await drafted(t);
     expect(res.status).toBe(422);
     expect(link).toBeNull();
-    expect(res.body).toContain(esc(REFUSAL_WORDS.no_commitment));
+    expect(res.body).toContain(esc(REFUSAL_WORDS.setup_running));
   });
 
   // A name drawn more than once (the ticked Defend kinds) is carried as all its values.
@@ -1253,9 +1654,7 @@ describe("onboarding over HTTP, to position 0", () => {
     const screensMain = screens.body.slice(screens.body.indexOf("<main"), screens.body.indexOf("</main>"));
     expect(screensMain.match(/<form[^>]*>/g)).toHaveLength(1);
     expect(screens.body.match(/<form[^>]+class="[^"]*onboarding/g)).toHaveLength(1);
-    for (const name of ["display", "words", "invite_name", "invite_email", "accounts_mode", "regions_mode"]) {
-      expect(screens.body).toContain(`name="${name}"`);
-    }
+    for (const name of ["display", "words"]) expect(screens.body).toContain(`name="${name}"`);
     expect(screens.body).not.toMatch(/href="\/(?:agents|genesis\/agents)"/);
     expect(screens.body).not.toContain('name="agents"');
     const review = await t.h.post(ALICE, "/genesis/review", { display: "AB" }, ONBOARDING_REVIEW_FORM);
@@ -1374,7 +1773,7 @@ describe("onboarding over HTTP, to position 0", () => {
       const invitee = BASE_CHOICES.invite_email;
       const founder = fakeRegistrar(-7, SIGN_HOST);
       const second = fakeRegistrar(-7, SIGN_HOST);
-      const screen = await h.get(ALICE, "/genesis");
+      const screen = await h.get(ALICE, "/genesis?options=1");
       const draft = fillDraftForm(
         screen.body,
         "genesis",
@@ -1437,7 +1836,7 @@ describe("onboarding over HTTP, to position 0", () => {
       expect(state.genesis?.params).toHaveLength(count);
       const kept = await checkInvite(t, state);
       h.deps.people = { fold: () => Promise.resolve(fold(L.input(), L.now())), emailHmac: hmac };
-      const panel = await h.get(invitee, "/settings");
+      const panel = await h.get(invitee, "/settings?tab=people");
       const acceptForm = fillDraftForm(panel.body, "keeper.accept", { note: "I join as the second approver." });
       const acceptance = await decide(
         invitee,
@@ -1448,7 +1847,7 @@ describe("onboarding over HTTP, to position 0", () => {
       const accepted = fold(L.input(), L.now());
       expect(accepted.roster.keepers.some((k) => k.state === "pending_confirm")).toBe(true);
       await kept(accepted);
-      const settings = await h.get(ALICE, "/settings");
+      const settings = await h.get(ALICE, "/settings?tab=people");
       const confirmForm = fillDraftForm(settings.body, "keeper.confirm", { note: "We compared the fingerprints." });
       expect(String(confirmForm.fields).length).toBeGreaterThan(16 * 1024);
       const confirmation = await decide(
@@ -1468,7 +1867,7 @@ describe("onboarding over HTTP, to position 0", () => {
   it("requires the exact enrolment seal and the signed invite address before calling the notary", async () => {
     const t = await setup(launcherTag(ALICE));
     const draft = async () => {
-      const screen = await t.h.get(ALICE, "/genesis");
+      const screen = await t.h.get(ALICE, "/genesis?options=1");
       const values = fillDraftForm(
         screen.body,
         "genesis",
@@ -1508,20 +1907,20 @@ describe("onboarding over HTTP, to position 0", () => {
     const t = await setup(launcherTag(ALICE));
     const landing = await t.h.get(ALICE, "/");
     expect(landing.status).toBe(200);
-    expect(landing.body).toContain('<h1><a href="/genesis">Finish setup: make your first signature</a></h1>');
+    expect(landing.body).toContain("<h1>One step is left: make yourself the approver</h1>");
+    expect(landing.body).toContain('<a class="button primary" href="/genesis">Start (about 2 minutes)</a>');
     const screens = await t.h.get(ALICE, "/genesis");
     expect(screens.body).toContain(esc(W.title));
     expect(screens.body.match(/<form[^>]+class="[^"]*onboarding/g)).toHaveLength(1);
     expect(screens.body).toContain('action="/genesis/draft"');
-    expect(screens.body).toContain('name="accounts_mode"');
+    expect(screens.body).not.toContain('name="accounts_mode"');
     expect(screens.body).not.toContain('name="defend"');
-    expect(screens.body).toContain(W.setup_watch);
     expect(screens.body).not.toContain('href="/agents"');
-    // Watch shows the optional choices and the removal disclosure, with no Defend action fold.
+    // Two folds: where the words are, and what changes after the signature. No Defend action fold.
     expect(screens.body).not.toContain(BENCH_LINE);
     expect(screens.body).not.toContain("setup genesis");
     expect(screens.body.match(/<details class="fold/g)).toHaveLength(2);
-    expect(screens.body).toContain("Removing Warden changes at this signature");
+    expect(screens.body).toContain(esc(W.removal_line));
 
     const review = await t.h.post(ALICE, "/genesis/review", BASE_CHOICES, ONBOARDING_REVIEW_FORM);
     expect(review.status, review.body).toBe(200);
@@ -1581,6 +1980,7 @@ describe("onboarding over HTTP, to position 0", () => {
     const after = await t.h.get(ALICE, "/genesis");
     expect(after.body).not.toContain('action="/authority/defend.enable/draft"');
     expect(after.body).toContain("Read back from the first signature");
+    expect(after.body).toContain("<h1>Warden is set up.</h1>");
     // Now does not send the founder to onboarding.
     expect((await t.h.get(ALICE, "/")).status).toBe(200);
   });
@@ -1599,13 +1999,13 @@ describe("onboarding over HTTP, to position 0", () => {
     const res = await t.h.post(
       ALICE,
       "/genesis/review",
-      { display: "AB", accounts_mode: "only", accounts: OTHER },
+      { display: "AB", options: "1", accounts_mode: "only", accounts: OTHER },
       ONBOARDING_REVIEW_FORM,
     );
     expect(res.status).toBe(422);
     expect(res.body).toContain('id="ob-error"');
     expect(res.body).toContain("AWS accounts Warden watches: Warden could not use one of the lines.");
-    expect(res.body).toContain('name="display" maxlength="64" autocomplete="off" required value="AB"');
+    expect(res.body).toContain('name="display" maxlength="64" autocomplete="name" required value="AB"');
   });
 });
 
@@ -1631,13 +2031,26 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
   const SAYS: [string, Record<string, string>, string][] = [
     ["a blank name", { display: "   " }, REFUSAL_WORDS.display_empty],
     ["a name over 64 characters", { display: "A".repeat(65) }, REFUSAL_WORDS.display_long(64)],
-    ["a co-founder name without an address", { display: "AB", invite_name: "CD" }, REFUSAL_WORDS.invite_half],
     [
-      "a co-founder address that is not one",
-      { display: "AB", invite_name: "CD", invite_email: "nope" },
+      "a second approver's name without an address",
+      { display: "AB", options: "1", invite_name: "CD" },
+      "The second approver has a name but no e-mail address. Add the address, or empty the field.",
+    ],
+    [
+      "a second approver's address without a name",
+      { display: "AB", options: "1", invite_email: "cd@example.com" },
+      "The second approver has an e-mail address but no name. Add the name, or empty the field.",
+    ],
+    [
+      "a second approver's address that is not one",
+      { display: "AB", options: "1", invite_name: "CD", invite_email: "nope" },
       REFUSAL_WORDS.invite_email,
     ],
-    ["Only these with nothing listed", { display: "AB", regions_mode: "only" }, REFUSAL_WORDS.scope_empty("Regions")],
+    [
+      "Only these with nothing listed",
+      { display: "AB", options: "1", regions_mode: "only" },
+      REFUSAL_WORDS.scope_empty("Regions"),
+    ],
     ["a time zone that does not exist", { display: "AB", timezone: "Mars/Olympus" }, REFUSAL_WORDS.timezone_bad],
     ["an unexpected browser licence", { display: "AB", license: "abc" }, REFUSAL_WORDS.body_bad],
   ];
@@ -1649,18 +2062,24 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
       expect(res.body).toContain(esc(says));
       expect(res.body).toContain('id="ob-error"');
       expect(res.body).not.toContain("/enrol#");
-      expect(plainViolations(screenText(res.body), { keepers: 1 })).toEqual([]);
+      expect(offPlain(res.body)).toEqual([]);
     });
   }
 
   it("ERR-X17: an obsolete cluster list is refused and the current Watching choices submit", async () => {
     const t = await setup();
-    const rejected = await review(t, { display: "AB", clusters_mode: "only", clusters: "example-cluster" });
+    const rejected = await review(t, {
+      display: "AB",
+      options: "1",
+      clusters_mode: "only",
+      clusters: "example-cluster",
+    });
     expect(rejected.status).toBe(422);
     expect(rejected.body).toContain(esc(REFUSAL_WORDS.cluster_scope_at_setup));
     const marked = await review(t, {
       display: "AB",
       first_signature: "1",
+      options: "1",
       clusters_mode: "only",
       clusters: "example-cluster",
     });
@@ -1683,16 +2102,13 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
     expect(res.status).toBe(422);
     expect(res.body).toContain(esc(W.review_title));
     expect(res.body).toContain('id="words-error"');
-    expect(res.body).toContain(
-      "These are not your setup words (shown once at install). Expected 27 words or 13 words from earlier setup. You entered 12.",
-    );
-    expect(res.body).toContain("Type them as shown");
+    expect(res.body).toContain("You pasted 12 words. The file has 13. Copy the whole of line 2.");
     expect(res.body).toContain('name="words"');
     expect(res.body).toMatch(/<textarea id="genesis-words"[^>]* autofocus[^>]*><\/textarea>/);
     expect(res.body).not.toContain(wrong);
     expect(res.body).toContain(esc(W.line_invite("CD")));
     expect(res.body).toContain('name="accounts_mode" value="only"');
-    expect(plainViolations(screenText(res.body), { keepers: 1 })).toEqual([]);
+    expect(offPlain(res.body)).toEqual([]);
   });
 
   it("Change a choice returns to setup without the license or setup words", async () => {
@@ -1707,14 +2123,13 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
     );
     expect(res.status).toBe(200);
     expect(res.body).not.toContain('id="ob-defend"');
-    expect(res.body).toContain(W.setup_watch);
-    expect(res.body).toContain('name="display" maxlength="64" autocomplete="off" required value="AB"');
+    expect(res.body).toContain('name="display" maxlength="64" autocomplete="name" required value="AB"');
     expect(res.body).not.toContain(DEFEND_LIC);
     expect(res.body).not.toContain("secret words here");
     expect(res.body).not.toContain('name="license"');
   });
 
-  it("the page before the passkeys offers Change a choice too, with the choices and no license", async () => {
+  it("the page before the passkeys leads back to the form, with the choices and no license", async () => {
     const t = await setup();
     const res = await t.h.post(
       ALICE,
@@ -1727,7 +2142,7 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
     expect(res.body).not.toContain(DEFEND_LIC);
   });
 
-  it("the page before the passkeys says the earlier link still signs the old choices, without a browser licence field", async () => {
+  it("the page before the passkeys says how to tell an older passkey page, without a browser licence field", async () => {
     const t = await setup();
     const res = await t.h.post(
       ALICE,
@@ -1736,7 +2151,8 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
       GENESIS_DRAFT_FORM,
     );
     expect(res.status, res.body).toBe(200);
-    expect(res.body).toContain(esc(W.passkey_again_hint));
+    // A passkey page opened before a change still signs the old choices, and shows other words.
+    expect(res.body).toContain("It must show these six words. If it shows others, close it.");
     // a flag, never the license
     expect(res.body).not.toContain('name="had_license"');
     expect(res.body).not.toContain(DEFEND_LIC);
@@ -1747,7 +2163,6 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
     const again = await t.h.post(ALICE, "/genesis/draft", { ...fields, change: "1" }, GENESIS_DRAFT_FORM);
     expect(again.status).toBe(200);
     expect(again.body).not.toContain('id="ob-defend"');
-    expect(again.body).toContain(W.setup_watch);
     expect(again.body).not.toContain('name="license"');
     // no license pasted, none dropped: no note
     const none = await t.h.post(ALICE, "/genesis/draft", { ...BASE_CHOICES, change: "1" }, GENESIS_DRAFT_FORM);
@@ -1805,8 +2220,8 @@ describe("refusals lead on, keep what was typed, and never echo the words or a l
     t.L.genesis([newKey("k_01J00000000000000000000001")]);
     const late = await review(t, CHOSEN);
     expect(late.status).toBe(409);
-    expect(late.body).toContain("This install already has its first signature");
-    expect(late.body).toContain('href="/genesis">Read it back');
+    expect(late.body).toContain("<h1>This step is already done.</h1>");
+    expect(late.body).toContain('<a class="button primary" href="/">See what Warden found</a>');
     expect(late.body).not.toContain("Position 0");
   });
 });

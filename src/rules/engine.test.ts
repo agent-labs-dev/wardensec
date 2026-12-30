@@ -133,6 +133,7 @@ describe("rule engine", () => {
       region: undefined,
       state: "CHANGED",
       change: [{ path: "material.x", from_hash: "a".repeat(64), to_hash: "b".repeat(64) }],
+      change_elided: 2,
     };
     const denied = receipt("k8s", { cluster: CLUSTER, status: "FAILED", reason: "AccessDenied" });
     const out = runEngine([r], ctx([denied, receipt("k8s", { cluster: "other-cluster" })]), "detect");
@@ -140,6 +141,7 @@ describe("rule engine", () => {
     expect(unobserved).toHaveLength(1);
     expect(unobserved[0]).toMatchObject({ state: "UNOBSERVED", finding_id: stale.finding_id });
     expect(unobserved[0]?.change).toBeUndefined();
+    expect(unobserved[0]?.change_elided).toBeUndefined();
     expect(unobservedFromBaseline([stale], [stale], out.unobserved)).toEqual([]);
     const other = { ...stale, cluster: "other-cluster" };
     expect(unobservedFromBaseline([other], [], out.unobserved)).toEqual([]);

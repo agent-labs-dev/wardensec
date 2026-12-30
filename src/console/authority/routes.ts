@@ -2,6 +2,7 @@ import { recordedBack } from "./recorded-back.js";
 
 export { recordedBack } from "./recorded-back.js";
 
+import { carriedWhileOff } from "../../authority/defend-standing.js";
 import { evidenceLine, evidenceOf } from "../../authority/evidence.js";
 import { pairingCommitment } from "../../authority/genesis-pairing.js";
 import { keyRank } from "../../authority/kernel/assurance.js";
@@ -28,10 +29,14 @@ import { type Json, parseStrict } from "../../authority/kernel/strictjson.js";
 import type { KeyClass } from "../../authority/kernel/webauthn.js";
 import { sameHmac } from "../../authority/people-hmac.js";
 import { currentChannelDecision } from "../../install/channel-deployment.js";
+import {
+  hasRetainedPrincipals,
+  omittedProtectionWords,
+  readRetainedPrincipals,
+} from "../../install/defend-plan-request.js";
 import { deploymentIntentSetSha256, deploymentIntentSha256 } from "../../install/deployment-intent.js";
 import { WARDEN_ERROR_CODES } from "../../model/errors.js";
 import { modelApprovalLines, modelLabel } from "../../model/model-choice.js";
-import { RunId } from "../../model/primitives.js";
 import { ulid } from "../../model/ulid.js";
 import { DOOR_KINDS, doorAddress } from "../../notary/door-address.js";
 import { genesisOpening, OPENING_KINDS } from "../../notary/opening.js";
@@ -42,6 +47,7 @@ import { deploymentOf, deploymentText } from "../defend-deployment.js";
 import { backOf, messagePage, type TerminalCommand } from "../html.js";
 import { formValue, redirect } from "../http.js";
 import { readLive } from "../live-read.js";
+import { readInstallTopics } from "../model/alert-delivery.js";
 import { readCauseOf } from "../model/read-model.js";
 import { caseRefusalPage, caseReviewDetail } from "../pages/case-decide.js";
 import { readFold } from "../pages/ledger.js";
@@ -62,7 +68,6 @@ import { personOf } from "../roles.js";
 import { readFootprint, verifiedParameterStacks } from "../routes/footprint.js";
 import { checkRuleSign } from "../routes/rules.js";
 import { inertAiSetting, installedAiLine, installedAiWords } from "../scanner-ai.js";
-import { offeredAdoptFields, repairAdoptFields } from "../stocked-releases.js";
 import type { AuthorityConsoleDeps, ConsoleResponse, RequestContext, Route } from "../types.js";
 import { CHANNEL_FORM_WORDS, CHANNEL_NO_SEAL, CHANNEL_SEAL_REFUSED, channelWarrantWords } from "../words/alerts.js";
 import { CASE_DECIDE_REFUSAL_WORDS, CASE_DECIDE_WORDS } from "../words/case-decide.js";
@@ -76,8 +81,8 @@ import { REVIEW_WORDS } from "../words/review.js";
 import { RULE_SIGN_WORDS } from "../words/rules.js";
 import {
   DEFEND_FORM_WORDS,
+  defendFormWords,
   EFFECT_REFUSAL_WORDS,
-  PEOPLE_WORDS,
   SETTING_HEADLINES,
   settingValueWords,
   WAIT_WORDS,
@@ -93,7 +98,7 @@ import {
   TEACH_FORM_FIELD,
   teachForm,
 } from "./case-forms.js";
-import { type ChannelSeal, channelForm, isChannelForm, proveSeal, sealText } from "./channels.js";
+import { type ChannelSeal, channelForm, channelsAdded, isChannelForm, proveSeal, sealText } from "./channels.js";
 import {
   AWS_ERROR_KINDS,
   type DecideAnswer,
@@ -105,16 +110,26 @@ import {
   type Unreached,
 } from "./decide.js";
 import { defendForm, isDefendForm } from "./defend-forms.js";
+import { DEFEND_SETTINGS, defendOffGuard } from "./defend-off.js";
 import {
   AUTHORITY_DRAFT_FORM,
   authorityFormId,
   type DraftRefusal,
   draftAuthority,
   enrolLink,
+  linkFields,
+  namedOrder,
   seenCredentialIds,
   signLink,
 } from "./draft.js";
-import { draftPolicyChange, type EffectDraftRefusal } from "./effect-draft.js";
+import {
+  basisScanOf,
+  boardBasis,
+  draftPolicyChange,
+  type EffectDraftRefusal,
+  newestFinishedScan,
+  scanBasisWords,
+} from "./effect-draft.js";
 import { consoleEmberScan, EMBER_CONTROL_FORM, emberControlFields, isEmberControlForm } from "./ember-forms.js";
 import {
   type BoardBasis,
@@ -144,10 +159,12 @@ import {
   tooLargeSentence,
 } from "./limits.js";
 import { releaseOf } from "./managed-order-form.js";
-import { PARAMS_FORM_FIELD, paramsChangeWords, paramsForm, readParamsForm } from "./params-form.js";
+import { draftedProtection, protectionRefusalWords } from "./member-deployment.js";
+import { PARAMS_FORM_FIELD, paramsChangeWords, paramsForm, readParamsForm, settingsHold } from "./params-form.js";
 import { isFloorPolicyKey, peoplePrecheckRefusal, precheckPeopleChange } from "./people-prechecks.js";
 import { readPolicyForm } from "./policy-form.js";
 import { isProofForm, PROOF_FORM_FIELD, proofForm } from "./proof-forms.js";
+import { decideAdoption } from "./release-adoption.js";
 import {
   openRenewQueue,
   RENEW_QUEUE_TTL_MS,
@@ -155,7 +172,9 @@ import {
   renewQueueFormId,
   sealRenewQueue,
 } from "./renew-queue.js";
-import { signsInAs } from "./signs-in.js";
+import { returnGuard } from "./return-guard.js";
+import { addressSignsIn, doorHmacOf, doorToken, typedAddress } from "./typed-address.js";
+import { channelNotSavedPage, type JudgedByScan, type ScanFirstRefusal, scanFirstPage } from "./unsaved.js";
 
 // the console drafts an authority record and hands its signed reply to the notary.
 //   POST /authority/:kind/draft a console form: fold, draft, show the review with the seal and the signer link.
@@ -394,33 +413,6 @@ function vetoTargetTooLate(
   return d !== undefined && vetoTooLate(d, nowMs);
 }
 
-/** Whether posted release.adopt fields are exactly a form Install › Version offers now, recomputed here. */
-async function adoptOffered(
-  authority: AuthorityConsoleDeps,
-  state: Awaited<ReturnType<AuthorityConsoleDeps["fold"]>>,
-  form: URLSearchParams | null,
-): Promise<boolean> {
-  // Fail closed: a console wired with neither offers no form, so it accepts none.
-  if (authority.stocked === undefined && authority.release === undefined) return false;
-  const parsed = parseStrict(formValue(form, "fields", 16 * 1024) ?? "");
-  if (!parsed.ok) return false;
-  let read = null;
-  try {
-    read = (await authority.stocked?.(state.trust.adopted?.release_sha256 ?? null)) ?? null;
-  } catch {
-    read = null;
-  }
-  if (form?.has("repair_commitment")) {
-    const current = state.trust.adopted?.release_sha256;
-    const repair = formValue(form, "repair_commitment", 64);
-    if (current === undefined || repair === null || repairAdoptFields(state, read) !== canon(parsed.value))
-      return false;
-    const review = await authority.reviewReleaseDeployment?.(current).catch(() => null);
-    return typeof review === "object" && review !== null && review.repair === true && review.commitment === repair;
-  }
-  return offeredAdoptFields(state, read?.running ?? authority.release ?? null, read).includes(canon(parsed.value));
-}
-
 const REMOVE_REASONS: ReadonlySet<string> = new Set(["left", "lost_keys", "compromised"]);
 const SMALL_COUNT = /^[1-9]$/;
 const DAYS = /^[0-9]{1,3}$/;
@@ -459,13 +451,6 @@ function licenceFields(form: URLSearchParams): string {
 const FREEZE_REASONS: ReadonlySet<string> = new Set(["lost", "stolen", "suspect"]);
 const INVITE_DAYS_MS = 6 * 86_400_000;
 
-// the address as the door will hold it, lower-cased and trimmed, or null when the gate could not hand it to Cognito. An
-// address the form cannot hash or the door cannot hold is no person: the draft then refuses the empty fields as
-// bad_fields.
-function typedAddress(form: URLSearchParams): string | null {
-  return doorAddress((formValue(form, "email", 320) ?? "").trim().toLowerCase());
-}
-
 function inviteFields(form: URLSearchParams, authority: AuthorityConsoleDeps, now: Date): string {
   const email = typedAddress(form);
   const display = (formValue(form, "display", 256) ?? "").trim();
@@ -482,52 +467,6 @@ function readerFields(form: URLSearchParams, authority: AuthorityConsoleDeps): s
   const display = (formValue(form, "display", 256) ?? "").trim();
   if (authority.emailHmac === undefined || email === null) return "";
   return canon({ email_hmac: authority.emailHmac(email), display, role: "viewer" });
-}
-
-/** Why a typed person cannot be drafted: their address already signs in under another door; else null. */
-function addressSignsIn(
-  ctx: RequestContext,
-  kind: AuthorityKind,
-  state: Awaited<ReturnType<AuthorityConsoleDeps["fold"]>>,
-  form: URLSearchParams | null,
-  authority: AuthorityConsoleDeps,
-): string | null {
-  if (kind !== "people.set" && kind !== "keeper.invite") return null;
-  const email = form?.has("email") === true ? typedAddress(form) : null;
-  if (email === null || authority.emailHmac === undefined) return null;
-  const founder = ctx.deps.people?.founderEmail ?? authority.genesis?.founderEmail;
-  const role = signsInAs(state, kind, authority.emailHmac(email), email, founder, ctx.now.getTime());
-  if (role === null) return null;
-  return role === PEOPLE_WORDS.sign_in_roles.viewer || role === PEOPLE_WORDS.sign_in_roles.waiting
-    ? PEOPLE_WORDS.viewer_to_approver(role)
-    : PEOPLE_WORDS.address_signs_in(role);
-}
-
-/** the typed address sealed to the drafted body, for the signer link; undefined when there is none to carry. */
-function doorToken(
-  kind: string,
-  form: URLSearchParams | null,
-  authority: AuthorityConsoleDeps,
-  body_sha256: string,
-): string | undefined {
-  if (!DOOR_KINDS.includes(kind) || form?.has("email") !== true || authority.sealDoor === undefined) return undefined;
-  const email = typedAddress(form);
-  return email === null ? undefined : authority.sealDoor(email, body_sha256);
-}
-
-/** The `email_hmac` a door may be made for: an invite's person, or a reader a `people.set` makes; else null. */
-function doorHmacOf(record: string): string | null {
-  const env = parseEnvelope(Buffer.from(record, "utf8"), { source: "mailbox" });
-  if (!env.ok) return null;
-  const p = parseStrict(env.record.body_c14n);
-  if (!p.ok || !isPlainJsonObject(p.value)) return null;
-  const b = p.value;
-  if (b.kind === "keeper.invite" && isPlainJsonObject(b.person ?? null)) {
-    const h = (b.person as { readonly email_hmac?: Json }).email_hmac;
-    return typeof h === "string" ? h : null;
-  }
-  if (b.kind === "people.set" && b.role === "viewer" && typeof b.email_hmac === "string") return b.email_hmac;
-  return null;
 }
 
 function isPlainJsonObject(v: Json): v is { readonly [key: string]: Json } {
@@ -574,19 +513,6 @@ function refusalWords(
     : DRAFT_WORDS[r as DraftRefusal];
 }
 
-// the newest board the console reads, hash-checked by its reader (state/s3.ts FindingsBoard), as an exception's basis.
-// Null when there is none or it cannot be read: the draft is then refused (`basis_unavailable`).
-async function boardBasis(ctx: RequestContext): Promise<BoardBasis | null> {
-  try {
-    const runId = RunId.safeParse((await ctx.deps.store.dashboard())?.run.run_id);
-    if (!runId.success) return null;
-    const board = await ctx.deps.store.state.getFindings(runId.data);
-    return board === null ? null : { run_id: board.run_id, report_hash: board.report_hash, findings: board.findings };
-  } catch {
-    return null;
-  }
-}
-
 const FINDING_FIELD = /^f\/[1-9A-HJ-NP-Za-km-z]{10}$/;
 
 // Not a problem, Accept all like this, Renew and End. The form names a finding or a record position, a reason and a
@@ -597,6 +523,7 @@ async function exceptionDraft(
   state: Awaited<ReturnType<AuthorityConsoleDeps["fold"]>>,
   kind: string,
   form: URLSearchParams,
+  scan: Awaited<ReturnType<typeof newestFinishedScan>>,
 ): Promise<ExceptionDraftOutcome> {
   const note = formValue(form, "note", 1024) ?? "";
   const days = Number(formValue(form, "days", 4) ?? "");
@@ -612,7 +539,11 @@ async function exceptionDraft(
     return draftEnd(state, { seq, body_c14n: body, note, actor }, ctx.now);
   }
   if (form.has("renew")) {
-    return draftRenew(state, { seq: seqOf("renew"), basis: await boardBasis(ctx), days, note, actor }, ctx.now);
+    return draftRenew(
+      state,
+      { seq: seqOf("renew"), basis: await boardBasis(ctx.deps.store), days, note, actor },
+      ctx.now,
+    );
   }
   const fid = formValue(form, "finding", 16) ?? "";
   if (!FINDING_FIELD.test(fid)) return { ok: false, refusal: "not_on_board" };
@@ -641,9 +572,11 @@ async function exceptionDraft(
     contested = rows.some((r) => r.requires_counter_ack && r.findings.includes(fid as never));
     if (contested && !ticked) return { ok: false, refusal: proposal === null ? "finding_contested" : "counter_unread" };
   }
+  if (scan === null) return { ok: false, refusal: "basis_unavailable" };
   let on: Awaited<ReturnType<typeof findOnBoard>> = null;
   try {
-    on = await findOnBoard(ctx.deps.store, fid);
+    // The finding as the scan the exception is judged by has it: a failed scan after that one changes nothing.
+    on = await findOnBoard({ dashboard: async () => scan, state: ctx.deps.store.state } as typeof ctx.deps.store, fid);
   } catch {
     on = null;
   }
@@ -748,11 +681,7 @@ async function acceptDraftPage(
   }
   const intent = ctx.deps.intents.issue(ctx.identity.key, enrolFormId(d.challenge), ctx.now.getTime(), 1_800_000);
   const link = acceptEnrolLink(signing, d, intent, seenCredentialIds(state));
-  const finished = JSON.parse(Buffer.from(link.slice(link.indexOf("#") + 1), "base64url").toString("utf8")) as Record<
-    string,
-    unknown
-  >;
-  const finishedTooLarge = tooLargeForLink(d.text, finished);
+  const finishedTooLarge = tooLargeForLink(d.text, linkFields(link));
   if (finishedTooLarge !== null) return notDraftedPage(ctx, 422, tooLargeSentence(finishedTooLarge));
   const described = describeWarrant(d.text, d.facts, { enrolling: true });
   const kernel = described.ok ? described.warrant : null;
@@ -804,17 +733,29 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
   }
   const gaps = evidenceOf(state);
   if (gaps.length) return notDrafted(gaps.map(evidenceLine).join(" "));
-  if (kind === "release.adopt" && !(await adoptOffered(authority, state, form))) {
-    return notDrafted(DRAFT_WORDS.form_required);
-  }
-  const repairDraft = kind === "release.adopt" && form?.has("repair_commitment") === true;
-  const repairCommitment = repairDraft ? formValue(form, "repair_commitment", 64) : null;
+  const posted = parseStrict(formValue(form, "fields", draftFieldsCharsForKind(kind)) ?? "");
+  const off = await defendOffGuard(ctx, () => Promise.resolve(state), kind, posted.ok ? posted.value : null);
+  if (off !== null) return messagePage(ctx, off.status, "Not drafted", off.words, DEFEND_SETTINGS);
+  // An adoption is judged as a return with the rest of its form, from the one read that decides it.
+  const held =
+    kind === "release.adopt"
+      ? null
+      : await returnGuard(ctx, authority, () => Promise.resolve(state), kind, posted.ok ? posted.value : null);
+  if (held !== null) return notDraftedPage(ctx, held.status, held.words);
+  const adoption = kind === "release.adopt" ? await decideAdoption(ctx, authority, state, form) : null;
+  if (adoption?.ok === false)
+    return adoption.why === null
+      ? notDrafted(DRAFT_WORDS.form_required)
+      : notDraftedPage(ctx, adoption.why.status, adoption.why.words);
   const taken = addressSignsIn(ctx, kind, state, form, authority);
   if (taken !== null) return notDrafted(taken);
   // A veto written from the end of its target's lock is ignored by the kernel: refused here in a sentence instead.
   if (kind === "veto" && vetoTargetTooLate(state, form, ctx.now.getTime()))
     return notDrafted(LEDGER_WORDS.veto_too_late);
   if (kind === "keeper.accept") return await acceptDraftPage(ctx, authority, state);
+  // The one answer to a change no finished scan can be judged by yet: the form comes back with it.
+  const scanFirst = (refusal: ScanFirstRefusal, key: string | null) =>
+    scanFirstPage(ctx, kind as JudgedByScan, refusal, key);
   // a Settings row's generated form. The class, the effect and the end are the console's to compute from the fold,
   // never the form's to choose; the warrant line is recomputed from the drafted body.
   let warrant: string | null = null;
@@ -827,6 +768,8 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
   // a test run's statement, handed to the signer beside a seal or a publication.
   let proof: { readonly statement?: string; readonly proofRecords?: readonly string[] } | undefined;
   let modelReview: string[] = [];
+  // the protected identities a Turn on leaves out of the session cutoff.
+  let defendReview: string[] = [];
   let outcome: ReturnType<typeof draftAuthority>;
   if (kind === "policy.change" && form?.has("key") === true) {
     const registersEmbers = form.get("key") === "assets.embers" && form.get("ember_action") === "activate";
@@ -884,14 +827,15 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
     );
     // An allowlist or asset change the newest run has not measured: the next run measures it, and the keeper signs it
     // against what that run lists.
-    if (!p.ok && p.refusal === "basis_unavailable" && quietAsk(state, policy.change) !== null) {
+    if (!p.ok && p.refusal === "basis_unavailable") {
+      if (quietAsk(state, policy.change) === null) return await scanFirst(p.refusal, policy.change.key);
       let asked = false;
       try {
         asked = (await authority.measureLater?.(policy.change, actor)) === true;
       } catch {
         asked = false;
       }
-      return notDraftedPage(ctx, 422, refusalWords(asked ? "measure_queued" : "measure_unavailable"));
+      return await scanFirst(asked ? "measure_queued" : "measure_unavailable", policy.change.key);
     }
     if (!p.ok) return notDraftedPage(ctx, 422, refusalWords(p.refusal, state, p.tooLarge));
     if (policy.change.key === "scope.accounts" && authority.reviewMemberDeployment !== undefined) {
@@ -937,9 +881,12 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
     change = { key: p.policy.effect.key, before: p.policy.effect.before, after: p.policy.effect.after };
     outcome = { ok: true, draft: p.policy.draft };
   } else if (isExceptionForm(kind, form)) {
-    const x = await exceptionDraft(ctx, authority, state, kind, form);
+    // Ending an exception makes Warden louder, so it needs no scan to be judged by.
+    const scan = kind === "revoke" ? null : await newestFinishedScan(ctx.deps.store).catch(() => null);
+    const x = await exceptionDraft(ctx, authority, state, kind, form, scan);
+    if (!x.ok && x.refusal === "basis_unavailable") return await scanFirst(x.refusal, null);
     if (!x.ok) return notDraftedPage(ctx, 422, refusalWords(x.refusal, undefined, x.tooLarge));
-    warrant = x.exception.words;
+    warrant = scan === null ? x.exception.words : `${x.exception.words} ${scanBasisWords(basisScanOf(scan), ctx.now)}`;
     outcome = { ok: true, draft: x.exception.draft };
   } else if (kind === "witness.test") {
     const route = alertTestRoute(formValue(form, "alert_test", 8));
@@ -959,7 +906,8 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
     // Settings › Alerts. The class is the kernel's for the new set (or `access` for a stage), never the form's.
     const note = formValue(form, "note", 1024) ?? "";
     const c = channelForm(state, form);
-    if (!c.ok) return notDraftedPage(ctx, 422, CHANNEL_FORM_WORDS[c.refusal]);
+    if (!c.ok)
+      return (await channelNotSavedPage(ctx, c.refusal)) ?? notDraftedPage(ctx, 422, CHANNEL_FORM_WORDS[c.refusal]);
     if (c.draft.kind !== kind) return notDraftedPage(ctx, 422, CHANNEL_FORM_WORDS.bad_form);
     if (c.draft.seal !== null && authority.sealDoor === undefined) return notDraftedPage(ctx, 503, CHANNEL_NO_SEAL);
     let fields = c.draft.fields;
@@ -974,7 +922,10 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
       if (deployment !== "legacy") fields = JSON.stringify({ ...JSON.parse(fields), channel_deployment: deployment });
     }
     channelSeal = c.draft.seal;
-    warrant = channelWarrantWords(c.draft);
+    warrant = channelWarrantWords(c.draft, {
+      confirmed: (await readInstallTopics(ctx))?.pager?.confirmed ?? null,
+      added: await channelsAdded(state, authority.body),
+    });
     outcome = draftAuthority(
       state,
       {
@@ -1021,6 +972,11 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
         409,
         "Could not verify the next deployment review. Reload Defend settings and check the current deployment state before continuing.",
       );
+    if (planned && !hasRetainedPrincipals(planned))
+      return notDraftedPage(ctx, 409, DEFEND_FORM_WORDS.review_unpublished ?? "");
+    // An activation signs the choice its preparation already carries, so nothing is carried into this form.
+    const carries = kind === "defend.enable" && retained?.stage !== "activate";
+    const standing = carries ? await carriedWhileOff(state, authority) : null;
     const d = defendForm(
       kind,
       form,
@@ -1028,10 +984,12 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
       note,
       ctx.now.getTime(),
       releaseOf(authority.release, state),
-      Boolean(retained),
+      retained?.stage ?? false,
       ctx.deps.homeRegion,
+      standing,
+      planned ? new Map(Object.entries(readRetainedPrincipals(planned))) : undefined,
     );
-    if (!d.ok) return notDraftedPage(ctx, 422, DEFEND_FORM_WORDS[d.refusal] ?? DRAFT_WORDS.bad_fields);
+    if (!d.ok) return notDraftedPage(ctx, 422, defendFormWords(d) ?? DRAFT_WORDS.bad_fields);
     let fields = d.fields;
     if (retained && planned) {
       if (retained.stage === "activate") {
@@ -1054,6 +1012,9 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
           return notDraftedPage(ctx, 409, "The signed preparation for this activation could not be verified.");
         fields = canon({ ...choice, defend_deployment: planned.defend_deployment });
       } else fields = canon({ ...JSON.parse(fields), defend_deployment: planned.defend_deployment });
+      const protection = draftedProtection(state, JSON.parse(fields), planned);
+      if ("refusal" in protection) return notDraftedPage(ctx, 422, protectionRefusalWords(protection));
+      if (protection.omitted.length > 0) defendReview = [omittedProtectionWords(protection.omitted)];
     } else if (
       d.kind === "defend.enable" &&
       ctx.deps.config.installedScanner &&
@@ -1070,7 +1031,8 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
     ) {
       try {
         const body = JSON.parse(fields);
-        const review = await authority.reviewMemberDeployment(state, { kind: d.kind, fields: body });
+        const change = { kind: d.kind, fields: body, ...(retained ? { retainedDraft: planned } : {}) };
+        const review = await authority.reviewMemberDeployment(state, change);
         if (review !== null)
           fields =
             retained && review.apply
@@ -1135,6 +1097,8 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
     const note = formValue(ctx.req.form, "note", 1024) ?? "";
     const input = formValue(form, PARAMS_FORM_FIELD, 1) === "1" ? readParamsForm(form) : null;
     if (input === null) return notDraftedPage(ctx, 422, PARAMS_FORM_WORDS.bad_form);
+    const hold = settingsHold(authority, state);
+    if (hold !== null) return notDraftedPage(ctx, 409, PARAMS_FORM_WORDS[hold]);
     const release = state.trust.adopted?.release_sha256 ?? null;
     let manifest: Awaited<ReturnType<NonNullable<AuthorityConsoleDeps["paramsManifest"]>>> = null;
     if (release !== null) {
@@ -1208,10 +1172,9 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
       ctx.now,
     );
   } else if (form !== null && kind === "baseline.accept") {
-    // a baseline finding's Teach this value: the principal, the dimension and the value are the finding's own, as the
-    // last run's board holds it; the keeper's note is the reason.
+    // Teach this value: who, what and the value come from the finding on the last run's board, the reason from the note.
     const fid = formValue(form, "finding", 16) ?? "";
-    const basis = FINDING_FIELD.test(fid) ? await boardBasis(ctx) : null;
+    const basis = FINDING_FIELD.test(fid) ? await boardBasis(ctx.deps.store) : null;
     const finding = basis?.findings.find((f) => f.finding_id === fid);
     if (finding === undefined) return notDrafted(EXCEPTION_REFUSAL_WORDS.not_on_board);
     const note = formValue(form, "note", 1024) ?? "";
@@ -1224,26 +1187,9 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
     );
   } else {
     // a typed Settings › People form (its marker checked above), or a page's own fields.
-    let fields = fieldsOf(kind, form, authority, ctx.now);
+    const fields = adoption?.fields ?? fieldsOf(kind, form, authority, ctx.now);
     const blocked = peoplePrecheckRefusal(state, kind, fields, ctx.now.getTime());
     if (blocked !== null) return notDraftedPage(ctx, 422, blocked);
-    if (kind === "release.adopt" && authority.reviewReleaseDeployment !== undefined) {
-      const body = JSON.parse(fields);
-      const review =
-        typeof body.release_sha256 === "string"
-          ? await authority.reviewReleaseDeployment(body.release_sha256).catch(() => null)
-          : null;
-      if (
-        review === null ||
-        (repairDraft && (review === "legacy" || review.repair !== true || review.commitment !== repairCommitment))
-      )
-        return notDraftedPage(
-          ctx,
-          409,
-          "No deployment plan matches this release and request. Run the approved upgrade stocking step first.",
-        );
-      if (review !== "legacy") fields = JSON.stringify({ ...body, deployment_intents_sha256: review.commitment });
-    }
     outcome = draftAuthority(
       state,
       {
@@ -1266,6 +1212,7 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
   // comes back with a claim the console never saw, so its intent is bound to the enrolment challenge instead, and the
   // link opens the signer's enrolment page.
   let link: string;
+  const tooLarge = (made: string) => tooLargeForLink(d.text, linkFields(made));
   if (d.kind === "credential.add") {
     const challenge = enrolChallenge(JSON.parse(d.text) as Json);
     if (challenge === null) return notDraftedPage(ctx, 422, DRAFT_WORDS.bad_body);
@@ -1279,22 +1226,16 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
       1_800_000,
     );
     const sealed = channelSeal === null ? undefined : authority.sealDoor?.(sealText(channelSeal), d.bodySha256);
-    link = signLink(
-      signing,
-      d,
-      intent,
-      caseReview?.proof ?? sealed ?? doorToken(d.kind, form, authority, d.bodySha256),
-      caseReview === undefined ? undefined : CASE_DECIDE_WORDS.help,
-      proof,
-    );
+    const door = caseReview?.proof ?? sealed ?? doorToken(d.kind, form, authority, d.bodySha256);
+    const context = caseReview === undefined ? undefined : CASE_DECIDE_WORDS.help;
+    const order = await namedOrder(d, authority.body);
+    link = signLink(signing, d, intent, door, context, proof, order);
+    // An order too long for the link never stops a person from ending it: the signer then says that it is missing.
+    if (order !== undefined && tooLarge(link) !== null) link = signLink(signing, d, intent, door, context, proof);
   }
   // The draft passed the signable bound on its own; what this route adds beside the body (a sealed door, a case
   // proof, a test run's statement and records) is held to the same bound on the finished link, here, not at the signer.
-  const finished = JSON.parse(Buffer.from(link.slice(link.indexOf("#") + 1), "base64url").toString("utf8")) as Record<
-    string,
-    unknown
-  >;
-  const finishedTooLarge = tooLargeForLink(d.text, finished);
+  const finishedTooLarge = tooLarge(link);
   if (finishedTooLarge !== null) return notDraftedPage(ctx, 422, tooLargeSentence(finishedTooLarge));
   const install = state.install?.genesis_hash ?? "";
   // the lead is worked out from the drafted body (the kernel's describe path) and, for a setting, from the effect the
@@ -1306,6 +1247,7 @@ async function draftRoute(ctx: RequestContext, authority: AuthorityConsoleDeps):
   const firstWeek = d.cls === "quiet" ? baselineLine(state.baseline) : null;
   const effect = [
     ...modelReview,
+    ...defendReview,
     ...(warrant !== null
       ? [warrant]
       : kernel === null
@@ -1482,7 +1424,7 @@ async function renewQueueLandedPage(
     return messagePage(ctx, 200, "Recorded", RENEW_BATCH_WORDS.fold_failed_next(answer.seq, done, queue.total), back);
   }
   const pending = await pendingRenewalsOn(nextState, authority.body);
-  const basis = await boardBasis(ctx);
+  const basis = await boardBasis(ctx.deps.store);
   const actor = authority.keeperOf(ctx.identity, nextState);
   const step = draftNextRenewStep(
     nextState,
@@ -1545,10 +1487,7 @@ async function renewQueueLandedPage(
     RENEW_QUEUE_TTL_MS,
   );
   const nextLink = signLink(signing, d, nextIntent, nextDoor);
-  const finished = JSON.parse(
-    Buffer.from(nextLink.slice(nextLink.indexOf("#") + 1), "base64url").toString("utf8"),
-  ) as Record<string, unknown>;
-  const finishedTooLarge = tooLargeForLink(d.text, finished);
+  const finishedTooLarge = tooLargeForLink(d.text, linkFields(nextLink));
   if (finishedTooLarge !== null) return notDraftedPage(ctx, 422, tooLargeSentence(finishedTooLarge));
   const install = nextState.install?.genesis_hash ?? "";
   const firstWeek = d.cls === "quiet" ? baselineLine(nextState.baseline) : null;
@@ -1650,6 +1589,13 @@ async function decideRoute(ctx: RequestContext, authority: AuthorityConsoleDeps)
   if (read.kind === "veto" && (await signedVetoTooLate(authority, record, ctx.now.getTime()))) {
     return messagePage(ctx, 422, "Not recorded", LEDGER_WORDS.veto_too_late);
   }
+  // Defend may have acted since the draft: what it holds is read again before a signature that turns it off is sent.
+  const signedBody = parseEnvelope(Buffer.from(record, "utf8"), { source: "mailbox" });
+  const decided = signedBody.ok ? parseStrict(signedBody.record.body_c14n) : null;
+  const off = await defendOffGuard(ctx, () => authority.fold(), read.kind, decided?.ok ? decided.value : null);
+  if (off !== null) return messagePage(ctx, off.status, "Not recorded", off.words, DEFEND_SETTINGS);
+  const held = await returnGuard(ctx, authority, () => authority.fold(), read.kind, decided?.ok ? decided.value : null);
+  if (held !== null) return messagePage(ctx, held.status, "Not recorded", held.words, recordedBack(read.kind));
   // a door comes back only beside the body it was sealed to, and only for an address that hashes to the person that
   // body names. Anything else is refused whole: nothing reaches the notary.
   const token = formValue(ctx.req.form, "door", 800);
@@ -1853,7 +1799,11 @@ async function renewSelectedRoute(ctx: RequestContext, authority: AuthorityConso
   const days = Number(formValue(form, "days", 4) ?? "");
   const actor = authority.keeperOf(ctx.identity, state);
   const pending = await pendingRenewalsOn(state, authority.body);
-  const batch = draftRenewBatch(state, { seqs, basis: await boardBasis(ctx), days, note, actor, pending }, ctx.now);
+  const batch = draftRenewBatch(
+    state,
+    { seqs, basis: await boardBasis(ctx.deps.store), days, note, actor, pending },
+    ctx.now,
+  );
   if (!batch.ok) return notDraftedPage(ctx, 422, renewBatchRefusalWords(batch.refusal, state, batch.tooLarge));
   const signing = ctx.deps.config.config.console.signing_hostname;
   if (typeof signing !== "string" || signing === "") {
@@ -1878,11 +1828,7 @@ async function renewSelectedRoute(ctx: RequestContext, authority: AuthorityConso
     RENEW_QUEUE_TTL_MS,
   );
   const link = signLink(signing, d, stepIntent, door);
-  const finished = JSON.parse(Buffer.from(link.slice(link.indexOf("#") + 1), "base64url").toString("utf8")) as Record<
-    string,
-    unknown
-  >;
-  const finishedTooLarge = tooLargeForLink(d.text, finished);
+  const finishedTooLarge = tooLargeForLink(d.text, linkFields(link));
   if (finishedTooLarge !== null) return notDraftedPage(ctx, 422, tooLargeSentence(finishedTooLarge));
   const install = state.install?.genesis_hash ?? "";
   const installWords = sealWords(install);

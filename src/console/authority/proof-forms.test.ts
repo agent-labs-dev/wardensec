@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROOF_STATEMENT } from "../../authority/__fixtures__/warrant.js";
 import { foldEvidence } from "../../authority/evidence.js";
 import type { AuthorityKind } from "../../authority/kernel/body.js";
@@ -13,7 +13,7 @@ import type { DrillStatement } from "../../authority/words/proof-statement.js";
 import { parseArgv } from "../../cli/args.js";
 import { insideWork, type PublicationPort, publicPreviewLines, runPublication } from "../../cli/publication.js";
 import { findApproval, makeSigningLink } from "../../cli/publication-approval.js";
-import { PUBLICATION_WORDS } from "../../cli/words.js";
+import { PUBLICATION_SERVICE_WORDS, PUBLICATION_WORDS, publicationDisclosure } from "../../cli/words.js";
 import { sha256Hex } from "../../model/primitives.js";
 import { Clock, notaryDeps } from "../../notary/__fixtures__/notary.js";
 import { createNotary } from "../../notary/handler.js";
@@ -43,6 +43,19 @@ import {
   STATEMENT_SCHEMA,
   TEST_RUN_ORDER,
 } from "./proof-forms.js";
+
+// The verifier names no online check the publication commands do not know, so a test adds one to its real answer.
+const verifier = vi.hoisted(() => ({ unknownCheck: false }));
+vi.mock("../../proof/wdp2/wdproof-verify.mjs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../proof/wdp2/wdproof-verify.mjs")>();
+  const verifyWdproof = async (...args: Parameters<typeof real.verifyWdproof>) => {
+    const verdict = await real.verifyWdproof(...args);
+    return verifier.unknownCheck && verdict.outcome === "partial"
+      ? { ...verdict, online: [...verdict.online, { check: "later", sentence: "A later check." }] }
+      : verdict;
+  };
+  return { ...real, verifyWdproof };
+});
 
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
   (await import("../../testing/license-keys.js")).testLicenseKeyModule(),
@@ -796,6 +809,9 @@ const checkPublicationWire = async (scenario: (typeof publicationScenarios)[numb
     out: (lines) => {
       output.push(...lines);
     },
+    fail: (lines) => {
+      output.push(...lines);
+    },
   };
 
   const invoke = (...argv: string[]) => {
@@ -1098,11 +1114,13 @@ describe("publication review fixes", () => {
     } = { current: null };
 
     const makeHarness = (
-      harnessOpts: { signer?: typeof t.a; gaps?: readonly EvidenceGap[]; rawFile?: Buffer } = {},
+      harnessOpts: { signer?: typeof t.a; gaps?: readonly EvidenceGap[]; rawFile?: Buffer; confirmation?: string } = {},
     ) => {
       let saved = Buffer.alloc(0);
       let confirmations = 0;
       const output: string[] = [];
+      const stdout: string[] = [];
+      const stderr: string[] = [];
       const signer = harnessOpts.signer ?? t.a;
       const port: PublicationPort = {
         clock: () => t.L.t,
@@ -1139,7 +1157,7 @@ describe("publication review fixes", () => {
         question: (prompt) => {
           if (prompt.startsWith('Type "publish"')) {
             confirmations++;
-            return Promise.resolve("publish");
+            return Promise.resolve(harnessOpts.confirmation ?? "publish");
           }
           if (prompt.startsWith("Choose your approver number")) {
             const choices = output.filter((line) => /^\d+\. Approver /.test(line));
@@ -1173,11 +1191,18 @@ describe("publication review fixes", () => {
           }),
         out: (lines) => {
           output.push(...lines);
+          stdout.push(...lines);
+        },
+        fail: (lines) => {
+          output.push(...lines);
+          stderr.push(...lines);
         },
       };
       return {
         port,
         output,
+        stdout,
+        stderr,
         saved: () => saved,
         confirmations: () => confirmations,
       };
@@ -1190,11 +1215,13 @@ describe("publication review fixes", () => {
     const fx = await makeFixture();
     const bad = fx.makeHarness({ rawFile: Buffer.from("{}") });
     expect(await runPublication("prepare", "result.wdproof", bad.port)).not.toBe(0);
-    expect(bad.output.join("\n")).toContain("Not verified");
+    expect(bad.stderr.join("\n")).toContain("Not verified");
+    expect(bad.stdout).toEqual([]);
 
     const gapped = fx.makeHarness({ gaps: [{ kind: "run history", key: "logs" }] });
     expect(await runPublication("prepare", "result.wdproof", gapped.port)).not.toBe(0);
-    expect(gapped.output.at(-1)).toContain("run history");
+    expect(gapped.stderr.join("\n")).toContain("run history");
+    expect(gapped.stdout.join("\n")).not.toContain("run history");
 
     const failedTrail = publicPreviewLines({
       ...VALID_STATEMENT,
@@ -1206,6 +1233,148 @@ describe("publication review fixes", () => {
     expect(failedTrail.join("\n")).toContain("last seen ");
     expect(failedTrail.join("\n")).toContain("worst containment ");
   });
+
+  it("writes a declined approval to stderr and keeps the preview on stdout", async () => {
+    const fx = await makeFixture();
+    const h = fx.makeHarness({ confirmation: "no" });
+    expect(await runPublication("prepare", "result.wdproof", h.port)).toBe(1);
+    expect(h.confirmations()).toBe(1);
+    expect(h.stderr).toEqual([PUBLICATION_WORDS.publicSharingDeclined]);
+    expect(h.stdout).not.toContain(PUBLICATION_WORDS.publicSharingDeclined);
+    expect(h.stdout).toContain(PUBLICATION_WORDS.publicPageDetailsHeading);
+  });
+
+  describe("without a terminal", () => {
+    const stdinTty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    beforeEach(() => {
+      Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    });
+    afterEach(() => {
+      if (stdinTty) Object.defineProperty(process.stdin, "isTTY", stdinTty);
+      else Reflect.deleteProperty(process.stdin, "isTTY");
+    });
+    const withoutPrompt = ({ question: _, ...port }: PublicationPort): PublicationPort => port;
+
+    it("refuses a new approval on stderr and leaves stdout empty", async () => {
+      const h = (await makeFixture()).makeHarness();
+      expect(await runPublication("prepare", "result.wdproof", withoutPrompt(h.port))).toBe(1);
+      expect(h.stderr).toEqual([PUBLICATION_WORDS.terminalRequired]);
+      expect(h.stdout).toEqual([]);
+    });
+
+    it("reports an approval that is already recorded, which needs no prompt", async () => {
+      const fx = await makeFixture();
+      expect(await runPublication("prepare", "result.wdproof", fx.makeHarness().port)).toBe(0);
+      const h = fx.makeHarness();
+      expect(await runPublication("prepare", "result.wdproof", withoutPrompt(h.port))).toBe(0);
+      expect(h.stderr).toEqual([]);
+      expect(h.stdout).toContain(PUBLICATION_WORDS.publicPageDetailsHeading);
+      expect(h.stdout).toContain(PUBLICATION_WORDS.approvalRecorded);
+    });
+
+    it("refuses a recorded approval whose hold outlives file expiry without writing stdout", async () => {
+      const fx = await makeFixture();
+      expect(await runPublication("prepare", "result.wdproof", fx.makeHarness().port)).toBe(0);
+      const h = fx.makeHarness();
+      const expiry = Date.parse(JSON.parse(fx.st).validity.expires);
+      const port: PublicationPort = {
+        ...withoutPrompt(h.port),
+        ledger: async () => {
+          const loaded = await h.port.ledger();
+          return {
+            ...loaded,
+            state: {
+              ...loaded.state,
+              decisions: loaded.state.decisions.map((decision) =>
+                decision.kind === "proof.publish" ? { ...decision, effective_at: expiry + 30 * MIN } : decision,
+              ),
+            },
+          };
+        },
+      };
+      expect(await runPublication("prepare", "result.wdproof", port)).toBe(1);
+      expect(h.stderr).toEqual([PUBLICATION_WORDS.expiresDuringHold]);
+      expect(h.stdout).toEqual([]);
+    });
+
+    it("refuses a pending recorded approval when remaining file validity cannot outlive the hold without writing stdout", async () => {
+      const fx = await makeFixture();
+      expect(await runPublication("prepare", "result.wdproof", fx.makeHarness().port)).toBe(0);
+      const h = fx.makeHarness();
+      const expiry = Date.parse(JSON.parse(fx.st).validity.expires);
+      const now = expiry - 30 * MIN;
+      const port: PublicationPort = {
+        ...withoutPrompt(h.port),
+        clock: () => now,
+        ledger: async () => {
+          const loaded = await h.port.ledger();
+          return {
+            ...loaded,
+            now: { early: now, late: now },
+            state: {
+              ...loaded.state,
+              decisions: loaded.state.decisions.map((decision) =>
+                decision.kind === "proof.publish" ? { ...decision, status: "pending" as const } : decision,
+              ),
+            },
+          };
+        },
+      };
+      expect(await runPublication("prepare", "result.wdproof", port)).toBe(1);
+      expect(h.stderr).toEqual([PUBLICATION_WORDS.expiresDuringHold]);
+      expect(h.stdout).toEqual([]);
+    });
+  });
+
+  it("shows the report, the preview and the disclosure before it asks", async () => {
+    const h = (await makeFixture()).makeHarness();
+    let shown: string[] = [];
+    const question = () => {
+      shown = [...h.stdout];
+      return Promise.resolve("no");
+    };
+    expect(await runPublication("prepare", "result.wdproof", { ...h.port, question })).toBe(1);
+    expect(shown[0]).toBe("Signatures valid, release not checked.");
+    expect(shown).toContain(PUBLICATION_WORDS.publicPageDetailsHeading);
+    expect(shown).toContain(PUBLICATION_WORDS.onlineChecksHeading);
+    expect(shown.slice(-publicationDisclosure(true).length)).toEqual([...publicationDisclosure(true)]);
+  });
+
+  it.each(["prepare", "resume", "withdraw"] as const)(
+    "writes a file that fails its check to stderr alone (%s)",
+    async (step) => {
+      const h = (await makeFixture()).makeHarness({ rawFile: Buffer.from("{}") });
+      expect(await runPublication(step, "result.wdproof", h.port)).toBe(1);
+      expect(h.stderr[0]).toMatch(/^Not verified: /);
+      expect(h.stdout).toEqual([]);
+    },
+  );
+
+  it("writes an expired file's failure and its end to stderr alone", async () => {
+    const fx = await makeFixture();
+    fx.t.wait(fx.expiry - fx.t.L.t + MIN);
+    const h = fx.makeHarness();
+    expect(await runPublication("prepare", "result.wdproof", h.port)).toBe(1);
+    expect(h.stderr[0]).toMatch(/^Not verified: .*\[expired\]$/);
+    expect(h.stderr.at(-1)).toBe(PUBLICATION_WORDS.expired(fx.expiry));
+    expect(h.stdout).toEqual([]);
+  });
+
+  it.each(["prepare", "resume", "withdraw"] as const)(
+    "writes an online check it does not know to stderr alone (%s)",
+    async (step) => {
+      const h = (await makeFixture()).makeHarness();
+      verifier.unknownCheck = true;
+      try {
+        expect(await runPublication(step, "result.wdproof", h.port)).toBe(1);
+      } finally {
+        verifier.unknownCheck = false;
+      }
+      expect(h.stderr).toContain("  - A later check.");
+      expect(h.stderr.at(-1)).toBe(PUBLICATION_SERVICE_WORDS.unverifiedOnlineChecks);
+      expect(h.stdout).toEqual([]);
+    },
+  );
 
   it("blocks expired publication but allows withdrawing an expired published result", async () => {
     const fx = await makeFixture();

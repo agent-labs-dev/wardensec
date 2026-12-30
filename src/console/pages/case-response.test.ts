@@ -91,7 +91,9 @@ describe("the response section", () => {
       expect(html).toContain(`Undo: ${escHtml(st.undo.preview)}`);
     }
     expect(html).toContain("runs when you sign");
-    if (plan.plan.steps.some((x) => x.tranche === "held")) expect(html).toContain("held: waits for a second approver");
+    if (plan.plan.steps.some((x) => x.tranche === "held")) expect(html).toContain(">waits for one more check</span>");
+    // An install with one approver has no second one: the page names none.
+    expect(html).not.toMatch(/second approver/i);
     expect(html).toContain("Tested: ");
     expect(html).toMatch(/Lasts [0-9]+ (h|min)/);
     expect(html).toContain(`data-k="${plan.plan_id}-1" data-s="done"`);
@@ -168,7 +170,7 @@ describe("the response section", () => {
     expect(html).toContain(`value="${escHtml(intent(planAskFormId(c.case_id)))}"`);
     expect(html).toContain(`name="case_sha256" value="${plan.plan.case_sha256}"`);
     expect(html).not.toContain(HOSTILE);
-    expect(html).toContain("always held");
+    expect(html).toContain("always wait for one more check");
     // An actor a step already serves is not offered again.
     const served = {
       ...plan,

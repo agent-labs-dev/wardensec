@@ -17,7 +17,7 @@ import type { RunFailure } from "../../model/run-request.js";
 import type { DiedRun } from "../../obs/telemetry.js";
 import { stepNote } from "../../obs/words.js";
 import { cellStatus } from "../../rules/coverage/cells.js";
-import { EKS_READER_WORDS, RUN_STATE_WORDS } from "./status.js";
+import { EKS_READER_WORDS } from "./status.js";
 
 export type ScanFailure = RunFailure | DiedRun | "no_result" | null;
 
@@ -46,9 +46,6 @@ export function runFailureWords(failure: ScanFailure): string {
   }
 }
 
-export const FULL_SCAN_FAILED = `Full scan ${RUN_STATE_WORDS.FAILED}`;
-export const FULL_SCAN_STOPPED = `Full scan ${RUN_STATE_WORDS.STOPPED}`;
-export const LAST_FULL_SCAN_OF = "Showing the full scan from";
 export const RUN_FAILURE_NEXT = "Check the scanner logs for this run before retrying.";
 
 /** What the run a scan compared against was worth as a starting point (model/manifest.ts BaselineStatus). */
@@ -80,7 +77,7 @@ const DEGRADED_WORD: Readonly<Record<string, string>> = Object.freeze({
   EXCLUDED_WRITE_FAILED: "a record of what was set aside could not be written",
   CHECKPOINT_WRITE_FAILED: "a checkpoint could not be written",
   STATE_WRITE_FAILED: "a record could not be written",
-  LEDGER_WRITE_FAILED: "the ledger could not be written",
+  LEDGER_WRITE_FAILED: "the signed record could not be written",
 });
 
 /** Each degraded note as a plain clause; a step that ran out of time is said as one. */
@@ -135,7 +132,7 @@ export const COLLECTOR_WORD: Readonly<Record<CollectorId, string>> = Object.free
   flowlogs: "VPC flow logs",
   "trail-stream": "The organization trail's stream",
   backup: "AWS Backup",
-  inspector2: "Amazon Inspector",
+  inspector2: "Running software and images",
   beanstalk: "Elastic Beanstalk",
   dataservices: "Data services",
   "ai-surface": "AI services",
@@ -519,7 +516,7 @@ export const RUN_GAP_WORDS = Object.freeze({
   gap: (what: string, where: string, why: string) => [`${what} in ${where}`, `: ${why}.`] as const,
   /** The run page's lead when the run was marked down. */
   marked_down: (clauses: readonly string[]) => `${capital(clauses.join("; "))}.`,
-  partly_read: (bad: string, total: string) => `Partly read: ${bad} of ${total} reads did not complete.`,
+  partly_read: (bad: string, total: string) => `Not all read: ${bad} of ${total} reads did not complete.`,
   left_out: "Left out by design",
   codes_summary: "The run's own codes, for support",
   /** The Runs list's coverage line for the newest full scan, said in words; the run's page names each gap. */
@@ -584,17 +581,7 @@ export const HOME_GAP_WORDS = {
   events: (unread: number, places: number, regions: string) =>
     `Event history did not complete in ${unread} of ${places} account and Region reads (${regions}) in the`,
   full_scan: (when: string) => `full scan of ${when}`,
-  events_next: "See each read and what to do",
   lane_unread: failureCopy`Reader delay`,
-  lane_lag: (seconds: number, when: string, overdue: boolean) =>
-    `Catching up. ${overdue ? "Waiting for the next reader report. " : ""}Oldest message waited ${seconds} s${seconds >= 120 ? ` (${Math.floor(seconds / 60)} minutes)` : ""} in the cycle ending ${when}`,
-  guard_duty: (when: string) => `The full scan of ${when} observed open high or critical GuardDuty findings`,
-  route_failed: (regions: string, when: string) =>
-    failureCopy`Live events from ${regions} are not forwarded since ${when}: setting up forwarding there failed. Open that Region's Warden stack in CloudFormation and inspect its events.`,
-  route_absent: (regions: string, command: string) =>
-    `No live-event forwarding stack is deployed in ${regions}. Run \`${command}\` to deploy missing Regions.`,
-  route_region_unread: (regions: string) =>
-    failureCopy`Live-event forwarding is unconfirmed in ${regions}. Check forwarding in Health.`,
   get route_unread() {
     return readFailures.regionAudit();
   },

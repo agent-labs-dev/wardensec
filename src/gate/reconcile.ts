@@ -9,7 +9,13 @@ import type { ApplyResult, StackPlanResult } from "./apply/apply.js";
 import { carriedDrift, sealDrift, signedState } from "./apply/carry.js";
 import { installationHold } from "./decommission.js";
 import type { DefendCreateFailure } from "./defend-create-failure.js";
-import { DEFEND_PLAN_PREFIX, type DefendDeployment } from "./defend-deployment.js";
+import {
+  DEFEND_PLAN_PREFIX,
+  type DefendDeployment,
+  MAX_DEFEND_DETAIL,
+  MAX_DEFEND_NOTICES,
+  PROTECTED_LIST_REMEDY,
+} from "./defend-deployment.js";
 import type { ConfirmSubscriptionPlan, DefendDeploy, DefendStackPlan } from "./derived/defend.js";
 import { type DefendInstance, defendInstances } from "./derived/defend-targets.js";
 import { DERIVERS, GATE_DRIFT_PARAMS } from "./derived/index.js";
@@ -73,6 +79,7 @@ import {
   UNKNOWN_ATTEMPT,
   writerPending,
 } from "./record-refusal.js";
+import type { SignedBaseline } from "./release-baseline.js";
 import { SETTLED_STATUSES } from "./stack-status.js";
 import { verifiesApproval, verifiesTerminalFailure } from "./verified-outcome.js";
 
@@ -149,6 +156,13 @@ export interface ReconcileDeps {
     name: string,
     sha: string,
   ) => string | undefined;
+  /**
+   * Whether the signed change that carries this stack's value still waits for the applier. The applier's evidence is
+   * read now: unread, refused or already applied answers false. Absent: every difference is told.
+   */
+  readonly parameterWaiting?: (sha: string, stack: GateStack) => Promise<boolean>;
+  /** Absent: the ledger's own rows. */
+  readonly signedBaseline?: (state: FoldState, stack: GateStack) => Promise<SignedBaseline>;
   readonly holdRefusedParam?: (state: FoldState, param: EffectiveParam) => void;
   readonly preserveSlots?: (state: FoldState) => boolean;
   readonly parameterRefusals?: (state: FoldState) => readonly JournalRecord[];
@@ -157,6 +171,12 @@ export interface ReconcileDeps {
   readonly now: () => number;
   /** Milliseconds this invocation has left; a second run starts only with RUN_BUDGET_MS of it. */
   readonly timeLeftMs?: () => number;
+  /**
+   * How long until a deploy window this run left sealed can take its second read, or null when it left none. The read
+   * must come from a later applier invocation, so the bell waits it out and runs again when the time allows.
+   */
+  readonly sealedWait?: () => Promise<number | null>;
+  readonly sleep?: (ms: number) => Promise<void>;
   /** The kernel's fold of the authority ledger, read by the gate itself. */
   readonly fold: () => Promise<FoldState>;
   /** A degraded fold's cause and commitment prints, as the refusal says them; absent, the fixed words alone. */
@@ -172,6 +192,8 @@ export interface ReconcileDeps {
    * protected identity in effect is named by unique id; a failed read is null and refuses the member-defend plan.
    */
   readonly principals?: () => Promise<ReadonlyMap<string, string>>;
+  /** Reads the identities the next Turn on review names, while one is due; false when they could not be read. */
+  readonly reviewIdentities?: (state: FoldState) => Promise<boolean>;
   /** Services signed Pager tests and reads provider acceptance for the journal. */
   readonly readPagerTests?: (state: FoldState) => Promise<readonly JournalRecord[]>;
   /** An email opening, proved against the channel fingerprint before any use in effective.ts. */
@@ -185,6 +207,8 @@ export interface ReconcileDeps {
   readonly clusters?: () => Promise<readonly SeenCluster[]>;
   /** The member template's live parameters in one account and Region, or null when that stack instance is unread. */
   readonly memberLive?: (account: string, region: string) => Promise<Readonly<Record<string, string>> | null>;
+  /** Why this run sent nothing of an effective return to an older release; null when none is held. */
+  readonly returnHold?: () => GateIssue | null;
   /** The stacks the bell drives, in order. Only a stack that exists is driven: the bell never creates one. */
   readonly derived?: (state: FoldState, effective: EffectiveState) => void;
   readonly stacks: readonly GateStack[];
@@ -225,6 +249,11 @@ export interface ReconcileDeps {
   readonly memberDefend?: {
     readonly live: () => Promise<ReadonlyMap<string, MemberDefendRead> | "pending" | null>;
     readonly fenceReady?: (account: string) => boolean;
+    /**
+     * The parameters each settled instance of the account holds as its own, one per Region, from the last `live`; empty
+     * unless every Region was read.
+     */
+    readonly protections?: (account: string) => readonly Readonly<Record<string, string>>[];
     readonly earlier?: (record: string) => Promise<boolean | "pending" | GateCode>;
     readonly update: (
       instances: readonly DefendInstance[],
@@ -589,6 +618,9 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
         ? `${r.detail} Signed record ${recipientRef}.`
         : r.detail,
   }));
+  // First, so the cap on a run's causes never cuts it.
+  const returnHold = deps.returnHold?.() ?? null;
+  if (returnHold !== null) causes.unshift(returnHold);
   const pagerTests = deps.readPagerTests === undefined ? [] : await deps.readPagerTests(folded).catch(() => []);
   const said = (stack: string, refusals: readonly { code: GateCode; detail?: string }[]) => {
     for (const r of refusals)
@@ -598,15 +630,20 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
   const byStack = new Map<string, EffectiveParam[]>();
   for (const p of eff.params) byStack.set(p.stack, [...(byStack.get(p.stack) ?? []), p]);
 
+  let hubSigned = signedState(folded.install_records.params, "hub");
   for (const stack of deps.stacks) {
     const derived = byStack.get(stack);
-    // a stack no signed setting derives a value for is still compared with the signed state it carries.
-    const carried = signedState(folded.install_records.params, stack, folded.genesis?.commitment ?? null);
-    if (derived === undefined && carried.size === 0) continue;
     const wanted = derived ?? [];
     const derives = new Set(wanted.map((p) => p.name));
+    let baseline: SignedBaseline = { params: folded.install_records.params, settling: null };
+    let carried: ReturnType<typeof signedState>;
     let read: Readonly<Record<string, string>> | null;
     try {
+      baseline = (await deps.signedBaseline?.(folded, stack)) ?? baseline;
+      // a stack no signed setting derives a value for is still compared with the signed state it carries.
+      carried = signedState(baseline.params, stack, folded.genesis?.commitment ?? null);
+      if (derived === undefined && carried.size === 0) continue;
+      if (stack === "hub") hubSigned = carried;
       read = await live(stack);
     } catch {
       // A stack this run could not read is told as not read, never as a stack with no drift: nothing on it is judged,
@@ -634,6 +671,8 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
       }
       continue;
     }
+    if (baseline.settling !== null)
+      causes.push({ code: "GATE_EXECUTE_PENDING", detail: `${stack}${UPDATE_UNCONFIRMED}` });
     const now = read;
     let outcome: StackOutcome;
     let executed = false;
@@ -649,7 +688,10 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
       }
       // A carried parameter whose live value is not the signed one is drift, and the plan sets it back; a genesis seal
       // is GATE_SEAL_DRIFT and is never planned. No record ever keeps a name out of the plan.
-      const drifted = carriedDrift(carried, now, stack, derives);
+      // A signed release update that was sent and not confirmed yet may have set its own value already.
+      const drifted = carriedDrift(carried, now, stack, derives).filter(
+        (name) => baseline.settling?.[name] !== now[name],
+      );
       // The record only chooses the words: on a parameter this service derives, a live value equal to its own last write
       // is its own work, so the set-back is not told as a change outside Warden. A stale or forged record can at most
       // silence one set-back that still happens. carriedDrift already skips the names this run derives.
@@ -658,7 +700,20 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
         const was = before[name];
         return deriverOwned(stack, name) && value !== undefined && was !== undefined && paramSha256(value) === was;
       };
-      for (const name of drifted) if (!ownWork(name)) drift.push(`${stack}.${name}`);
+      // A signed change that the applier has not carried out yet leaves the value from before it, by hash as the record
+      // names it. That is the change waiting, not a change outside Warden. Once the applier has applied it, the earlier
+      // value is drift again.
+      const waits = async (name: string) => {
+        const value = now[name];
+        const by = baseline.params.find((p) => p.stack === stack && p.name === name)?.by ?? null;
+        return (
+          by !== null &&
+          value !== undefined &&
+          deps.parameterStartingHash?.(folded, stack, name, by) === paramSha256(value) &&
+          (await deps.parameterWaiting?.(by, stack).catch(() => false)) === true
+        );
+      };
+      for (const name of drifted) if (!ownWork(name) && !(await waits(name))) drift.push(`${stack}.${name}`);
       for (const name of sealDrift(carried, now, stack)) seals.push(`${stack}.${name}`);
       if (differs.length === 0 && drifted.length === 0) outcome = { ok: true, refusal: null };
       else {
@@ -717,6 +772,8 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
   // Defend's member targets: every instance gets its value explicitly; none is ever removed.
   let defendOutcome: StackOutcome | null = null;
   const memberFences: NonNullable<ReconcileJournal["member_fences"]>[number][] = [];
+  /** The member accounts whose instances may run a session cutoff; null while their state is not known. */
+  let membersOn: readonly string[] | null = null;
   const memberActor = deps.memberApproval?.() ?? (scope !== null && !scopeRefused ? scope : defendSha);
   const scopeDrivingMembers = scope !== null && !scopeRefused && memberActor === scope;
   if (
@@ -744,6 +801,8 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
         } else {
           const instances = live ?? new Map<string, string>();
           const hub = folded.install?.hub_account_id;
+          // Off in every Region, or no instance at all, runs no cutoff; anything else is held to the signed values.
+          membersOn = eff.defend_targets.filter((a) => a !== hub && (instances.get(a) ?? "no") !== "no");
           const wanted = defendInstances(eff.defend_targets, [...instances.keys()]).filter((i) => {
             const observed = instances.get(i.account);
             if (typeof observed === "object") {
@@ -813,9 +872,29 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
   }
 
   // Defend after a signed defend.enable (or off after a defend.disable), after the stacks the bell drives.
-  const dd = eff.defend_deploy;
+  const derivedDefend = eff.defend_deploy;
   // genesis's choice, effective by the A17 readback, is applied under the genesis hash.
-  const defendRecordSha = dd !== null && !("refusal" in dd) ? dd.record_sha256 : defendSha;
+  const defendRecordSha =
+    derivedDefend !== null && !("refusal" in derivedDefend) ? derivedDefend.record_sha256 : defendSha;
+  // Defend that this record already turned on stays on: what changed since is told, and holds nobody's new work back.
+  const activation =
+    derivedDefend === null ||
+    defendRecordSha === null ||
+    defendPrior?.outcome === "refused" ||
+    (!("refusal" in derivedDefend) && derivedDefend.enabled !== "yes") ||
+    ("refusal" in derivedDefend && derivedDefend.unresolved === undefined && derivedDefend.oversized !== true)
+      ? false
+      : await deps.defendActivated?.(defendRecordSha).catch(() => false);
+  const defendStands = activation === true || defendPrior?.outcome === "applied";
+  // Told beside the deployment's state, never as a refusal: a run with nothing else to say stays clean.
+  const defendNotices: string[] = [];
+  const notice = (text: string) => {
+    defendNotices.push(text.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, MAX_DEFEND_DETAIL));
+  };
+  const dd =
+    defendStands && derivedDefend !== null && "refusal" in derivedDefend && derivedDefend.standing !== undefined
+      ? derivedDefend.standing
+      : derivedDefend;
   let defendRecord: JournalRecord | null = null;
   let deploymentPending = false;
   let deployIssue = dd !== null && "refusal" in dd ? { code: dd.refusal, detail: dd.detail } : undefined;
@@ -825,25 +904,28 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
     if (deps.onEcs === true && "refusal" in dd) said("defend", [{ code: dd.refusal, detail: dd.detail }]);
     const prior = defendPrior;
     if (prior?.outcome === "refused") defendRecord = prior;
-    else {
-      const activated =
-        "refusal" in dd || dd.enabled !== "yes"
-          ? false
-          : await deps.defendActivated?.(defendRecordSha).catch(() => false);
+    else if ("refusal" in dd && dd.oversized === true && defendStands) {
+      // A write-once refusal of the enable would outlive the list that caused it. This run says it, and stores nothing.
+      deployIssue = { code: dd.refusal, detail: `${dd.detail} ${PROTECTED_LIST_REMEDY}` };
+      if (deps.onEcs !== true) said("defend", [deployIssue]);
+      defendRecord = prior;
+    } else {
       const refusal =
         "refusal" in dd
           ? dd.refusal
-          : activated === "pending"
+          : activation === "pending"
             ? "GATE_EXECUTE_PENDING"
             : deps.defendDeploy === undefined
               ? "GATE_OP_UNAVAILABLE"
               : await driveDefend(
                   deps,
                   deps.defendDeploy,
-                  activated === true ? { ...dd, stacks: [] } : dd,
+                  activation === true,
+                  dd,
                   plans,
                   confirm,
                   pager,
+                  defendStands ? { tell: notice, declines: defendPrior?.outcome === "applied" } : null,
                   (issue) => {
                     deployIssue = issue;
                   },
@@ -872,6 +954,19 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
             : await observedRefusal(defendRecordSha, failed, false, gateDecision);
     }
   }
+  if (defendStands && dd !== null && !("refusal" in dd)) {
+    const hub = folded.install?.hub_account_id;
+    const members = membersOn ?? (eff.defend_targets ?? []).filter((a) => a !== hub);
+    // Not read, not settled or not looked at: no account is confirmed, whatever an earlier reading held.
+    const read = membersOn === null ? () => [] : deps.memberDefend?.protections;
+    for (const accounts of membersBehind(dd, members, read))
+      notice(memberProtectionNotice(accounts, membersOn !== null));
+  }
+  // Last: these stand for as long as the identity is signed, and must not push out what is new.
+  if (derivedDefend !== null && "refusal" in derivedDefend && dd !== derivedDefend)
+    for (const id of derivedDefend.unresolved ?? []) notice(unresolvedNotice(id));
+  if ((await deps.reviewIdentities?.(folded)) === false)
+    causes.push({ code: "GATE_PARAM_NOT_READ", detail: REVIEW_IDENTITIES_UNREAD });
 
   const webhook = eff.params.find((p) => p.stack === "hub" && p.name === "WebhookHosts");
   const tracksWebhooks =
@@ -882,7 +977,7 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
     // The immutable task pins stable routes. Keep revocable grants together under the existing
     // write-once prefix. An unproved or removed destination is absent from the newest decision.
     const expected = (name: string) => byStack.get("hub")?.find((p) => p.name === name)?.value;
-    const signed = signedState(folded.install_records.params, "hub");
+    const signed = hubSigned;
     const bucket = signed.get("FlowLogBucket")?.value_sha256;
     const sensor = expected("FlowLogsSensor");
     const query =
@@ -1251,7 +1346,7 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
   const detail = reportIssue
     ? redactString(issue.detail)
         .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-        .slice(0, 500)
+        .slice(0, MAX_DEFEND_DETAIL)
     : "";
   const phaseNeedsProof =
     adoption !== null && ["settled", "delivered", "watching", "rolled_back"].includes(adoption.phase);
@@ -1269,6 +1364,7 @@ async function runOnce(deps: ReconcileDeps, seq: number): Promise<JournalDraft> 
             at_ms: deps.now(),
             record: defendRecordSha,
             ...(reportIssue ? { issue: { code: issue.code, detail } } : {}),
+            ...(defendNotices.length === 0 ? {} : { notices: defendNotices.slice(0, MAX_DEFEND_NOTICES) }),
           },
         }),
     ...(defendFailure == null ? {} : { defend_create_failure: defendFailure }),
@@ -1423,75 +1519,185 @@ const DEFEND_LABEL: Readonly<Record<DefendStackPlan["kind"], JournalPlan["stack"
   cluster: "cluster",
 };
 
+/** A signed protected identity the hub account's IAM does not hold, named with what to do about it. */
+function unresolvedNotice(id: string): string {
+  return `Protected identity ${id.slice(0, 120)} is not in this install's AWS account, so no session cutoff names it: not here, and not in a member account that holds it. Defend itself still does not act on it. If it was deleted, remove it under Settings, Defend, Limits. If it is in a member account, leave it.`;
+}
+
+const REVIEW_IDENTITIES_UNREAD =
+  "The account's IAM roles and users could not be read, so no new review for turning Defend on was published. The next scheduled check reads them again.";
+
+/** The most member accounts one notice names within MAX_DEFEND_DETAIL. */
+const MEMBERS_PER_NOTICE = 10;
+
+/**
+ * Member accounts, of those given, whose instances do not show the signed protections in every Region, in groups one
+ * notice can name. A member instance changes only under an approval that carries its exact values, and `defend.settings`
+ * carries none, so this is told and never driven.
+ */
+function membersBehind(
+  dd: DefendDeploy,
+  on: readonly string[],
+  read: ((account: string) => readonly Readonly<Record<string, string>>[]) | undefined,
+): readonly (readonly string[])[] {
+  const signed = dd.stacks.find((p) => p.kind === "member-defend")?.params ?? {};
+  if (dd.enabled !== "yes" || read === undefined || signed.ProtectedPrincipals === undefined) return [];
+  const list = (v: string | undefined) => v?.split(",").sort().join(",");
+  const behind = on.filter((account) => {
+    const held = read(account);
+    return !(
+      held.length > 0 &&
+      held.every(
+        (p) => p.BlockSets === signed.BlockSets && list(p.ProtectedPrincipals) === list(signed.ProtectedPrincipals),
+      )
+    );
+  });
+  return Array.from({ length: Math.ceil(behind.length / MEMBERS_PER_NOTICE) }, (_, n) =>
+    behind.slice(n * MEMBERS_PER_NOTICE, (n + 1) * MEMBERS_PER_NOTICE),
+  );
+}
+
+function memberProtectionNotice(accounts: readonly string[], known: boolean): string {
+  if (!known) {
+    return `The signed protected identities or block sets are not confirmed in member account ${accounts.join(", ")}: the deployment there could not be read or has not settled. Defend itself follows the signed list. The next scheduled check reads it again.`;
+  }
+  return `The signed protected identities or block sets are not confirmed in member account ${accounts.join(", ")}, so the session cutoff there may still use earlier values. Defend itself follows the signed list. To deploy them there, turn Defend off in Settings, then run warden defend on.`;
+}
+
+/** An approver's address AWS declined to subscribe once Defend was on. Never the address. */
+function declinedNotice(s: ConfirmSubscriptionPlan): string {
+  return `AWS declined the e-mail subscription for approver ${s.keeper_id} on the ${s.topic} topic, so its mail does not reach them. Check their confirmation address, subscribe it to that topic in Amazon SNS, then confirm it with warden alerts confirm. Other approvers are not affected.`;
+}
+
+/** A signed protection change the fence writer's stack does not hold yet, or (null) a stack that could not be read. */
+function protectionNotice(code: GateCode | null): string {
+  if (code === null) {
+    return "The wardensec-member-defend stack could not be read, so whether the session cutoff there uses the signed protected identities and block sets is not known. Defend itself follows the signed list. The next scheduled check reads it again.";
+  }
+  return `The signed protected identities or block sets are not on the wardensec-member-defend stack yet (${code}), so the session cutoff there still uses the earlier values. Defend itself follows the signed list. Turning Defend off and on again deploys it.`;
+}
+
+/** An approver's address the topic does not hold, after the one Subscribe this record sends for it. Never the address. */
+function unsubscribedNotice(s: ConfirmSubscriptionPlan): string {
+  return `The e-mail subscription for approver ${s.keeper_id} is not on the ${s.topic} topic, so its mail does not reach them. Subscribe their confirmation address to that topic in Amazon SNS, then confirm it with warden alerts confirm. Other approvers are not affected.`;
+}
+
+/** How a Defend that is already on tells what changed since. */
+interface StandingDefend {
+  readonly tell: (detail: string) => void;
+  readonly declines: boolean;
+}
+
+/** Drives one Defend stack to its derived values: its refusal, or null when they stand or it is left alone. */
+async function driveStack(
+  deps: ReconcileDeps,
+  port: NonNullable<ReconcileDeps["defendDeploy"]>,
+  p: DefendStackPlan,
+  record: string,
+  plans: JournalPlan[],
+  report: (issue: { code: GateCode; detail: string }) => void,
+): Promise<GateCode | null> {
+  const stack = DEFEND_LABEL[p.kind];
+  try {
+    const earlier = await port.earlier?.(p, record);
+    if (earlier === "unseen") return "GATE_ATTEMPT_UNKNOWN";
+    if (earlier === "failed") return "GATE_CHANGE_SET_FAILED";
+    if (earlier === "pending") return "GATE_DEPLOY_NOT_SETTLED";
+    const live = await port.live(p);
+    if (live === null && !p.create) return null;
+    if (live !== null && Object.entries(p.params).every(([k, v]) => live[k] === v)) {
+      const status = await port.status?.(p);
+      if (status === undefined || (status !== null && SETTLED_STATUSES.has(status))) return null;
+      return status?.endsWith("_IN_PROGRESS") ? "GATE_STACK_IN_PROGRESS" : "GATE_EXECUTE_PENDING";
+    }
+    const planned = await port.plan(p);
+    if (!planned.ok) {
+      plans.push({ stack, plan_sha256: null, executed: false, refusals: planned.refusals.map((r) => r.code) });
+      const issue = planned.refusals[0];
+      if (issue?.detail) report({ code: issue.code, detail: issue.detail });
+      return firstCode(planned);
+    }
+    if (planned.plan.refusals.length > 0) {
+      const codes = planned.plan.refusals.map((r) => r.code);
+      plans.push({ stack, plan_sha256: planned.plan.plan_sha256, executed: false, refusals: codes });
+      const issue = planned.plan.refusals[0];
+      if (issue?.detail) report({ code: issue.code, detail: issue.detail });
+      return firstCode(planned.plan);
+    }
+    const applied = await deps.apply(planned.plan.plan_sha256);
+    plans.push({
+      stack,
+      plan_sha256: planned.plan.plan_sha256,
+      executed: applied.ok && applied.executed,
+      refusals: applied.ok ? [] : applied.refusals.map((r) => r.code),
+    });
+    if (!applied.ok) {
+      const issue = applied.refusals[0];
+      if (issue?.detail) report({ code: issue.code, detail: issue.detail });
+      return firstCode(applied);
+    }
+    const status = await port.status?.(p);
+    if (status === "ROLLBACK_COMPLETE") return "GATE_STACK_FAILED_CREATE";
+    if (status !== undefined) {
+      if (status === null || !SETTLED_STATUSES.has(status)) return "GATE_EXECUTE_PENDING";
+      const confirmed = await port.live(p);
+      if (confirmed === null) return "GATE_EXECUTE_PENDING";
+      if (Object.entries(p.params).some(([k, v]) => confirmed[k] !== v)) return "GATE_CHANGE_SET_FAILED";
+    }
+  } catch {
+    plans.push({ stack, plan_sha256: null, executed: false, refusals: ["GATE_EXECUTE_PENDING"] });
+    return "GATE_EXECUTE_PENDING";
+  }
+  return null;
+}
+
+/** Whether the fence writer's stack holds the signed protections; null when it could not be read. */
+async function protectionsStand(
+  port: NonNullable<ReconcileDeps["defendDeploy"]>,
+  p: DefendStackPlan,
+): Promise<boolean | null> {
+  const live = await port.live(p).catch(() => null);
+  if (live === null) return null;
+  return (["ProtectedPrincipals", "BlockSets"] as const).every(
+    (name) => p.params[name] === undefined || live[name] === p.params[name],
+  );
+}
+
 /**
  * Drives the Defend stacks in order (each one's outputs are a later one's facts), stopping at the first that fails,
  * then subscribes every proved confirmation address the topic does not hold. A stack that does not exist and may not
  * be created is left alone; a stack whose derived values already stand is not planned. Answers the record's refusal,
- * or null when everything it names stands.
+ * or null when everything it names stands. `standing` is given once Defend is on: a subscription that went missing since
+ * is told through it, and is not the record's outcome. Its `declines` is set once the record was applied: until then an
+ * address AWS declines refuses the record. After a staged activation the stacks are its approval's, and only the fence
+ * writer's protections, which later signed changes move, are driven here.
  */
 async function driveDefend(
   deps: ReconcileDeps,
   port: NonNullable<ReconcileDeps["defendDeploy"]>,
+  activated: boolean,
   dd: DefendDeploy,
   plans: JournalPlan[],
   confirm: ConfirmRow[],
   pager: ConfirmRow[],
+  standing: StandingDefend | null,
   report: (issue: { code: GateCode; detail: string }) => void,
 ): Promise<GateCode | null> {
   // where each confirmed keeper's words can reach them, for the act page and Health; never an address.
   for (const k of dd.unproved_keepers ?? []) confirm.push({ keeper_id: k, state: "unproved" });
   for (const k of dd.no_address_keepers ?? []) confirm.push({ keeper_id: k, state: "missing" });
-  for (const p of dd.stacks) {
-    const stack = DEFEND_LABEL[p.kind];
-    try {
-      const earlier = await port.earlier?.(p, dd.record_sha256);
-      if (earlier === "unseen") return "GATE_ATTEMPT_UNKNOWN";
-      if (earlier === "failed") return "GATE_CHANGE_SET_FAILED";
-      if (earlier === "pending") return "GATE_DEPLOY_NOT_SETTLED";
-      const live = await port.live(p);
-      if (live === null && !p.create) continue;
-      if (live !== null && Object.entries(p.params).every(([k, v]) => live[k] === v)) {
-        const status = await port.status?.(p);
-        if (status === undefined || (status !== null && SETTLED_STATUSES.has(status))) continue;
-        return status?.endsWith("_IN_PROGRESS") ? "GATE_STACK_IN_PROGRESS" : "GATE_EXECUTE_PENDING";
-      }
-      const planned = await port.plan(p);
-      if (!planned.ok) {
-        plans.push({ stack, plan_sha256: null, executed: false, refusals: planned.refusals.map((r) => r.code) });
-        const issue = planned.refusals[0];
-        if (issue?.detail) report({ code: issue.code, detail: issue.detail });
-        return firstCode(planned);
-      }
-      if (planned.plan.refusals.length > 0) {
-        const codes = planned.plan.refusals.map((r) => r.code);
-        plans.push({ stack, plan_sha256: planned.plan.plan_sha256, executed: false, refusals: codes });
-        const issue = planned.plan.refusals[0];
-        if (issue?.detail) report({ code: issue.code, detail: issue.detail });
-        return firstCode(planned.plan);
-      }
-      const applied = await deps.apply(planned.plan.plan_sha256);
-      plans.push({
-        stack,
-        plan_sha256: planned.plan.plan_sha256,
-        executed: applied.ok && applied.executed,
-        refusals: applied.ok ? [] : applied.refusals.map((r) => r.code),
-      });
-      if (!applied.ok) {
-        const issue = applied.refusals[0];
-        if (issue?.detail) report({ code: issue.code, detail: issue.detail });
-        return firstCode(applied);
-      }
-      const status = await port.status?.(p);
-      if (status === "ROLLBACK_COMPLETE") return "GATE_STACK_FAILED_CREATE";
-      if (status !== undefined) {
-        if (status === null || !SETTLED_STATUSES.has(status)) return "GATE_EXECUTE_PENDING";
-        const confirmed = await port.live(p);
-        if (confirmed === null) return "GATE_EXECUTE_PENDING";
-        if (Object.entries(p.params).some(([k, v]) => confirmed[k] !== v)) return "GATE_CHANGE_SET_FAILED";
-      }
-    } catch {
-      plans.push({ stack, plan_sha256: null, executed: false, refusals: ["GATE_EXECUTE_PENDING"] });
-      return "GATE_EXECUTE_PENDING";
+  if (activated) {
+    const writer = dd.stacks.find((p) => p.kind === "member-defend");
+    const stands = writer === undefined ? true : await protectionsStand(port, writer);
+    if (stands === null) standing?.tell(protectionNotice(null));
+    if (writer !== undefined && stands === false) {
+      const code = await driveStack(deps, port, writer, dd.record_sha256, plans, () => undefined);
+      if (code !== null) standing?.tell(protectionNotice(code));
+    }
+  } else {
+    for (const p of dd.stacks) {
+      const refusal = await driveStack(deps, port, p, dd.record_sha256, plans, report);
+      if (refusal !== null) return refusal;
     }
   }
   if (dd.subscriptions.length > 0) {
@@ -1510,15 +1716,25 @@ async function driveDefend(
     const missing = dd.subscriptions.filter((s) => !have.has(s.endpoint));
     // A Subscribe that failed sent AWS's confirmation to nobody: that row is not known, never "pending".
     let refusal: GateCode | null = null;
+    let lost: GateCode | null = null;
     const sent = new Set<string>();
     for (const s of missing) {
       const made = await subscribeOnce(deps.store, port, dd, s);
       if (made === true) sent.add(s.endpoint);
       if (made === false) {
-        refusal = "GATE_SNS_SUBSCRIPTION_DECLINED";
-        break;
+        if (standing?.declines !== true) {
+          refusal = "GATE_SNS_SUBSCRIPTION_DECLINED";
+          break;
+        }
+        lost = "GATE_SNS_SUBSCRIPTION_DECLINED";
+        standing.tell(declinedNotice(s));
       }
-      if (typeof made === "string") refusal = made === "pending" ? "GATE_ATTEMPT_UNKNOWN" : made;
+      if (typeof made !== "string") continue;
+      const code = made === "pending" ? "GATE_ATTEMPT_UNKNOWN" : made;
+      if (standing !== null && code === "GATE_ATTEMPT_UNKNOWN") {
+        lost ??= code;
+        standing.tell(unsubscribedNotice(s));
+      } else refusal = code;
     }
     for (const s of dd.subscriptions) {
       const state =
@@ -1534,16 +1750,17 @@ async function driveDefend(
       confirm.push({ keeper_id: s.keeper_id, state });
     }
     if (missing.length > 0) {
+      const told = refusal ?? lost;
       plans.push({
         stack: "defend-confirm",
         plan_sha256: null,
-        executed: refusal === null,
-        refusals: refusal === null ? [] : [refusal],
+        executed: told === null,
+        refusals: told === null ? [] : [told],
       });
       if (refusal !== null) return refusal;
     }
   }
-  const paged = await drivePager(deps.store, port, dd, plans, pager);
+  const paged = await drivePager(deps.store, port, dd, plans, pager, standing);
   if (paged !== null) return paged;
   if (dd.unproved.length > 0) return "GATE_PARAM_NOT_READ";
   if (dd.elsewhere.length > 0) return "GATE_OP_UNAVAILABLE";
@@ -1573,6 +1790,7 @@ async function drivePager(
   dd: DefendDeploy,
   plans: JournalPlan[],
   pager: ConfirmRow[],
+  standing: StandingDefend | null,
 ): Promise<GateCode | null> {
   const pg = dd.pager ?? null;
   if (pg === null) return null;
@@ -1601,7 +1819,11 @@ async function drivePager(
       executed: made === true,
       refusals: refusal === null ? [] : [refusal],
     });
-    return refusal;
+    if (standing !== null && refusal === "GATE_ATTEMPT_UNKNOWN") standing.tell(unsubscribedNotice(s));
+    else if (standing?.declines === true && refusal === "GATE_SNS_SUBSCRIPTION_DECLINED")
+      standing.tell(declinedNotice(s));
+    else return refusal;
+    return null;
   }
   const done = port.confirmed === undefined ? null : await port.confirmed(s.topic).catch(() => null);
   pager.push({
@@ -1679,7 +1901,10 @@ export async function reconcile(deps: ReconcileDeps): Promise<GateResponse> {
       throw new Error("reconcile: the journal of a held run is already written");
     }
     const timeLeft = deps.timeLeftMs?.() ?? Number.POSITIVE_INFINITY;
-    if (run >= maxRuns || timeLeft < RUN_BUDGET_MS || !(await rungDuring(deps.store, k))) break;
+    if (run >= maxRuns || timeLeft < RUN_BUDGET_MS) break;
+    const wait = (await deps.sealedWait?.().catch(() => null)) ?? null;
+    if (wait !== null && deps.sleep !== undefined && timeLeft - wait >= RUN_BUDGET_MS) await deps.sleep(wait);
+    else if (!(await rungDuring(deps.store, k))) break;
     if (!(await takeNext(deps.store, k, deps.now))) break;
     k += 1;
   }
@@ -1727,6 +1952,7 @@ export function baseAdminPendingOf(n: ReconcileNotice): number {
 
 const UNREAD_DETAIL =
   ": the install service could not read this stack's parameters this run, so it judged and set nothing on it";
+const UPDATE_UNCONFIRMED = ": the signed release update of this stack is not confirmed yet";
 const DRIFT_DETAIL = " was neither the signed value nor the last one applied; reset";
 const SEAL_DETAIL =
   " is a genesis seal whose live value is not the signed one; nothing plans it back, and its stack plans no other change until it is restored";

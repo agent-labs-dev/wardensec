@@ -7,6 +7,7 @@ import { canon } from "../authority/kernel/canon.js";
 import { enrolChallenge } from "../authority/kernel/enrol.js";
 import type { FoldInput } from "../authority/kernel/fold.js";
 import { setupCommitment } from "../authority/kernel/genesis.js";
+import { evaluateChange } from "../authority/kernel/policykeys.js";
 import type { Ceremony, KeeperSig } from "../authority/kernel/record.js";
 import { recordKey } from "../authority/kernel/record.js";
 import type { Json } from "../authority/kernel/strictjson.js";
@@ -483,4 +484,34 @@ function object(key: string, lm: number, raw: Buffer): MailboxObject {
     storage_class: "STANDARD",
     bytes: new Uint8Array(raw),
   };
+}
+
+/** Away mode set until `value`, or ended early with null, by an estate's only approver. */
+export function setAway(L: Ledger, key: Key, value: string | null, before: string | null): Placed {
+  const change = { key: "assurance.away_until", op: "set", value };
+  const v = evaluateChange(change, before, {
+    at_ms: (L.t + MIN) as never,
+    assurance: { keepers: [{ confirmed: true, live: ["device_bound"], frozen: [] }], floor_authority: "synced" },
+  });
+  if (!v.ok) throw new Error(v.reason);
+  const effect = { class: v.class, before_sha256: v.before_sha256, after_sha256: v.after_sha256 };
+  const link = v.class === "restraint" ? "anchor" : "prev";
+  return L.put("policy.change", key.keeper, { change, effect, reason: "Away." }, { key, link });
+}
+
+/** A second approver, whom every release needs from here on, enrolled by the first. */
+export function secondApprover(L: Ledger, first: Key): Key {
+  const id = keeperId(2);
+  const person = { keeper_id: id, email_hmac: "b".repeat(64), display: "CD" };
+  const expires = new Date(L.t + 6 * DAY).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const invited = L.put("keeper.invite", first.keeper, { person, expires }, { key: first });
+  L.wait(DAY + 10 * MIN);
+  const second = newKey(id);
+  const accepted = L.enrolling("keeper.accept", id, Ledger.ref(invited), [second]);
+  const spki_sha256 = [hex(Buffer.from(second.spki, "base64url"))];
+  L.put("keeper.confirm", first.keeper, { ...Ledger.ref(accepted), spki_sha256 }, { key: first });
+  L.wait(3 * DAY + 10 * MIN);
+  L.put("quorum.set", first.keeper, { quorum: { quiet: 1, access: 1, root: 2, defend: 2 } }, { key: first });
+  L.wait(3 * DAY + 10 * MIN);
+  return second;
 }

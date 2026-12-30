@@ -1,8 +1,14 @@
 import { AsyncLocalStorage, createHook } from "node:async_hooks";
 import { expect, it, vi } from "vitest";
+import type { RunLedgerRecord } from "../model/ledger.js";
+import { GENESIS_CHAIN_HASH } from "../model/manifest.js";
+import type { RunId, Sha256Hex } from "../model/primitives.js";
+import { ulid } from "../run/lifecycle.js";
+import { ledgerFor } from "../state/__fixtures__/fakes.js";
 import { DAY, iso, keeperId, Ledger, newKey } from "../testing/authority-ledger.js";
 import { foldEvidence } from "./evidence.js";
 import { OBSERVATION_STEPS, ObservationDeadline, readBeforeDeadline, readRunFactsJoined } from "./read-deadline.js";
+import { NO_RUN_FACTS, RUN_FACTS_PAGE_SIZE, type RunLedgerPort } from "./run-facts.js";
 
 it.each(OBSERVATION_STEPS)("refuses at the deadline and names a stalled %s", async (stalled) => {
   vi.useFakeTimers();
@@ -155,6 +161,35 @@ it("leaves no live timer handle when a stalled history read is canceled early", 
   } finally {
     hook.disable();
   }
+});
+
+it("takes a run history that proves no first week as an answer, and a failed call as an error", async () => {
+  const day = Date.UTC(2026, 9, 1);
+  const id = (i: number) => ulid(day + i * DAY) as RunId;
+  const first = ledgerFor(id(0), GENESIS_CHAIN_HASH as Sha256Hex, { state: "PARTIAL" });
+  const second = ledgerFor(id(1), first.chain_hash, { state: "COMPLETE" });
+  const read = (held: readonly RunLedgerRecord[], empty = 0, denied = false) => {
+    const names = [...held.map((r) => r.run_id), ...Array.from({ length: empty }, (_, i) => id(2 + i))];
+    const log = (): RunLedgerPort => ({
+      streams: (_prefix, token) => {
+        const to = Number(token ?? 0) + RUN_FACTS_PAGE_SIZE;
+        return Promise.resolve({
+          names: names.slice(to - RUN_FACTS_PAGE_SIZE, to).map((n) => `fixture/${n}`),
+          next: to < names.length ? String(to) : null,
+        });
+      },
+      first: (stream) => {
+        if (denied) return Promise.reject(new Error("denied"));
+        const record = held.find((r) => stream === `fixture/${r.run_id}`);
+        return Promise.resolve(record === undefined ? null : { message: JSON.stringify(record), ingested_at: day });
+      },
+    });
+    return readBeforeDeadline(20_000, (scope) => readRunFactsJoined(log, "fixture", scope));
+  };
+  expect((await read([first, second], 3)).first_complete_ms).toBe(day);
+  expect(await read([second], 3)).toEqual(NO_RUN_FACTS);
+  expect(await read([first], 4 * RUN_FACTS_PAGE_SIZE)).toEqual(NO_RUN_FACTS);
+  await expect(read([first, second], 0, true)).rejects.toThrow("denied");
 });
 
 it("invokes the deadline check inside walkOne and aborts a fold mid-walk when the deadline fires", () => {

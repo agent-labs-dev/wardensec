@@ -1,6 +1,6 @@
-import { closeSync, openSync, readdirSync, readSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseUtcSeconds } from "../authority/kernel/clock.js";
 import { ownStdout } from "../obs/stdio-guard.js";
 import { MAX_WDPROOF2_BYTES } from "../proof/wdp2/format.js";
@@ -94,7 +94,19 @@ export function proofReleaseCommand(args: readonly string[], now: number) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+// Node says whether it was started on this module, however it was asked to treat symlinks. Where it does not, both
+// names are resolved before they are compared: a miss would print nothing and exit 0, as a verified release does.
+function isEntry(path: string | undefined): boolean {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  if (!path) return false;
+  try {
+    return realpathSync(path) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntry(process.argv[1])) {
   const answer = proofReleaseCommand(process.argv.slice(2), Date.now());
   ownStdout(`${answer.out}\n`);
   process.exitCode = answer.code;

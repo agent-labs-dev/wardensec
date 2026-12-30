@@ -21,11 +21,17 @@ import {
 } from "../../authority/kernel/policykeys.js";
 import { type Json, parseStrict } from "../../authority/kernel/strictjson.js";
 import type { KeyClass } from "../../authority/kernel/webauthn.js";
+import { RunId } from "../../model/primitives.js";
 import { signedModelRuleDeclared } from "../../model/scanner-route.js";
+import type { DashboardInput } from "../../render/dashboard-types.js";
+import { fmtInt } from "../../render/layouts.js";
+import { scanReadOf } from "../model/scan-read.js";
 import { readInRelease } from "../pages/settings/state.js";
-import { EFFECT_WORDS, type EffectRefusalWord, WAIT_WORDS } from "../words/settings.js";
+import type { ConsoleStore } from "../store.js";
+import { BASIS_SCAN_WORDS, EFFECT_WORDS, type EffectRefusalWord, WAIT_WORDS } from "../words/settings.js";
 import { dateTimeWords } from "../words/when.js";
 import { type AuthorityDraft, type DraftRefusal, draftAuthority } from "./draft.js";
+import type { BoardBasis } from "./exceptions.js";
 
 // The effect of one setting change, computed in the console before anyone signs.
 //
@@ -43,6 +49,77 @@ import { type AuthorityDraft, type DraftRefusal, draftAuthority } from "./draft.
 
 export type EffectDraftRefusal = EffectRefusalWord | DraftRefusal;
 
+// A full scan that stopped at a limit still finished: its findings stand, and what it did not read is named beside
+// them. A failed one is no scan at all.
+const FINISHED: ReadonlySet<string> = new Set(["COMPLETE", "PARTIAL", "DEGRADED"]);
+/** How many finished scans are tried when the newest one's board is gone from the bucket. */
+const FINISHED_TRIES = 3;
+
+export const scanFinished = (state: string): boolean => FINISHED.has(state);
+
+/**
+ * The newest full scan that finished, which every change is judged by. A failed scan is passed over, so one bad run
+ * does not stop every change until the next. Null when none has finished yet.
+ */
+export async function newestFinishedScan(
+  store: Pick<ConsoleStore, "dashboard" | "state">,
+): Promise<DashboardInput | null> {
+  const newest = await store.dashboard();
+  if (newest === null || scanFinished(newest.run.state)) return newest;
+  const earlier = newest.history.runs
+    .filter((r) => scanFinished(r.state) && r.run_id !== newest.run.run_id)
+    .sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
+  for (const run of earlier.slice(0, FINISHED_TRIES)) {
+    const id = RunId.safeParse(run.run_id);
+    const board = id.success ? await store.state.getDashboardRunInput(id.data) : null;
+    if (board !== null) return board;
+  }
+  return null;
+}
+
+/** That scan's board, hash-checked by its reader, as an exception's basis. Null when it cannot be read: no draft then. */
+export async function boardBasis(store: ConsoleStore): Promise<BoardBasis | null> {
+  try {
+    const runId = RunId.safeParse((await newestFinishedScan(store))?.run.run_id);
+    if (!runId.success) return null;
+    const board = await store.state.getFindings(runId.data);
+    return board === null ? null : { run_id: board.run_id, report_hash: board.report_hash, findings: board.findings };
+  } catch {
+    return null;
+  }
+}
+
+/** The scan a change is judged by, as its review names it. Shown to the person, never signed. */
+export interface BasisScan {
+  readonly run_id: string;
+  readonly started: string;
+  /** False when the scan stopped at a limit. */
+  readonly complete: boolean;
+  readonly made: number;
+  readonly tried: number;
+}
+
+export function basisScanOf(board: DashboardInput): BasisScan {
+  const { made, tried } = scanReadOf(board);
+  return {
+    run_id: board.run.run_id,
+    started: board.run.started,
+    complete: board.run.state === "COMPLETE",
+    made,
+    tried,
+  };
+}
+
+/** "Based on the scan of 24 December, 11:14 UTC. It finished 415 of 416 reads. ..." */
+export function scanBasisWords(scan: BasisScan, now: Date): string {
+  const W = BASIS_SCAN_WORDS;
+  const when = `${dayWords(scan.started, now)}, ${new Date(scan.started).toISOString().slice(11, 16)} UTC`;
+  if (scan.complete) return W.scan(when);
+  const missing = scan.tried - scan.made;
+  if (missing <= 0) return `${W.scan(when)} ${W.limits}`;
+  return [W.scan(when), W.reads(fmtInt(scan.made), fmtInt(scan.tried)), W.missing(missing, fmtInt(missing))].join(" ");
+}
+
 /** What a quieting change on an allowlist row was judged against: the newest finished run and what it quiets there. */
 export interface QuietBasisInput {
   readonly run_id: string;
@@ -50,6 +127,8 @@ export interface QuietBasisInput {
   /** Finding ids the change quiets in that run, at most MAX_QUIETS of them. */
   readonly quiets: readonly string[];
   readonly quiets_total: number;
+  /** The scan itself, for the sentence that names it on the review. */
+  readonly scan?: BasisScan;
 }
 
 export interface PolicyChangeInput {
@@ -272,8 +351,9 @@ function usd(n: number): string {
 }
 
 /**
- * The warrant in plain words: what the change does, how long it waits and who hears of it, when it ends, and what it
- * costs. "Makes Warden quieter. Waits 1 hour, then takes effect. Ends on 18 January unless renewed."
+ * The warrant in plain words: what the change does, how long it waits and who hears of it, when it ends, what it
+ * costs, and the scan it was judged by.
+ * "Makes Warden quieter. Waits 1 hour, then takes effect. Ends on 18 January unless renewed."
  */
 export function warrantWords(
   e: Pick<ComputedPolicyEffect, "key" | "class" | "lock_row" | "expires" | "cost">,
@@ -282,6 +362,7 @@ export function warrantWords(
     readonly lock_s: number;
     readonly solo_notice?: boolean;
     readonly away_hold_until_ms?: number | null;
+    readonly scan?: BasisScan;
   },
   now: Date,
 ): string {
@@ -300,6 +381,7 @@ export function warrantWords(
     if (Math.round(delta) > 0) out.push(WAIT_WORDS.cost_up(usd(delta)));
     else if (Math.round(delta) < 0) out.push(WAIT_WORDS.cost_down(usd(delta)));
   }
+  if (facts.scan !== undefined) out.push(scanBasisWords(facts.scan, now));
   return out.join(" ");
 }
 
@@ -355,7 +437,8 @@ export function draftPolicyChange(
   );
   if (!out.ok) return out;
   // The words a keeper reads are recomputed from the body the console drafted, never from the form it came from.
-  const read = policyWarrantFromBody(state, out.draft.text, now, opts);
+  const scan = input.basis?.scan;
+  const read = policyWarrantFromBody(state, out.draft.text, now, scan === undefined ? opts : { ...opts, scan });
   if (!read.ok) return read;
   return { ok: true, policy: { draft: out.draft, effect: e, words: read.words } };
 }
@@ -363,13 +446,13 @@ export function draftPolicyChange(
 /**
  * The warrant words for a drafted `policy.change` body, recomputed from the body itself against the fold: its change
  * is applied again, and the body's signed effect must equal what that computes. A body whose effect or end does not
- * match (one changed after it was drafted) gets no words.
+ * match (one changed after it was drafted) gets no words. A scan is named only when the body signs that scan's run.
  */
 export function policyWarrantFromBody(
   state: FoldState,
   text: string,
   now: Date,
-  opts: ComputeOpts = {},
+  opts: ComputeOpts & { readonly scan?: BasisScan } = {},
 ): { readonly ok: true; readonly words: string } | { readonly ok: false; readonly refusal: EffectDraftRefusal } {
   const parsed = parseStrict(text);
   if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value)) {
@@ -425,6 +508,7 @@ export function policyWarrantFromBody(
           },
   });
   if (!waited.ok) return no(waited.reason);
+  const scan = opts.scan !== undefined && opts.scan.run_id === basis?.run_id ? opts.scan : undefined;
   return {
     ok: true,
     words: warrantWords(
@@ -434,6 +518,7 @@ export function policyWarrantFromBody(
         lock_s: waited.lock_s,
         solo_notice: waited.solo_notice,
         away_hold_until_ms: waited.away_hold_until_ms,
+        ...(scan === undefined ? {} : { scan }),
       },
       now,
     ),

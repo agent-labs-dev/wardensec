@@ -203,6 +203,9 @@ export function draftProducers(fixtures: Readonly<Record<string, string>> = {}):
     } else if (ts.isConditionalExpression(node)) {
       trace(node.whenTrue, member);
       trace(node.whenFalse, member);
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+      trace(node.left, member);
+      trace(node.right, member);
     } else if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isAwaitExpression(node)) {
       trace(node.expression, member);
     }

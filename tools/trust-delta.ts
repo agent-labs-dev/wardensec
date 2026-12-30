@@ -64,7 +64,8 @@ export function jsonText(v: Json): string {
 //
 // The index.
 
-// The order the repository's formatter sorts import paths in: runs of digits compare as numbers.
+// The order the repository's formatter sorts import paths in: a shorter run of digits comes first, leading zeros
+// counted, so runs without one compare as numbers.
 export function naturalCompare(a: string, b: string): number {
   const split = (x: string) => x.match(/\d+|\D+/g) ?? [];
   const pa = split(a);
@@ -76,10 +77,8 @@ export function naturalCompare(a: string, b: string): number {
     const dx = /^\d/.test(x);
     const dy = /^\d/.test(y);
     if (dx && dy) {
-      const nx = BigInt(x);
-      const ny = BigInt(y);
-      if (nx !== ny) return nx < ny ? -1 : 1;
-      return x.length - y.length;
+      if (x.length !== y.length) return x.length - y.length;
+      return x < y ? -1 : 1;
     }
     return x < y ? -1 : 1;
   }

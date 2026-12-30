@@ -7,7 +7,7 @@ import { DashboardInput } from "../../render/dashboard-types.js";
 import { bigBoardInput } from "../__fixtures__/big-board.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, browserHeaders, consoleHarness } from "../__fixtures__/signing.js";
-import { renderFindings } from "../pages/findings.js";
+import { gapWordsHtml, renderFindings } from "../pages/findings.js";
 import { linkSourceOf } from "../pages/findings-links.js";
 import { renderOverview } from "../pages/overview.js";
 import { postureSection } from "../pages/posture.js";
@@ -267,7 +267,12 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
     for (const [viewName, page] of views) {
       const txt = stripHtml(page.body);
       expect(txt, viewName).toContain(`${facts.openFindings} open · ${facts.openBySeverity.critical} critical`);
-      expect(txt, viewName).toContain("414 of 415 reads");
+      // Findings counts no reads. It names the place that the same scan did not check whole, and links to Coverage.
+      expect(txt, viewName).not.toContain("414 of 415 reads");
+      if (facts.coverage === null) throw new Error("missing coverage");
+      const unchecked = stripHtml(gapWordsHtml(facts.coverage, "list"));
+      expect(unchecked).toContain("Not fully checked on this scan: ");
+      expect(txt, viewName).toContain(unchecked);
       expect(page.body, viewName).toContain('data-coverage-reads="414/415"');
       // Full coverage paragraph is never pasted on Findings
       expect(txt, viewName).not.toContain("One read is one data source in one place");
@@ -294,7 +299,10 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
     const risksHtml = postureSection(snap, undefined, facts);
     const risksText = stripHtml(risksHtml);
     expect(risksText).toContain(`${facts.openFindings} open · ${facts.openBySeverity.critical} critical`);
-    expect(risksText).toContain("414 of 415 reads");
+    // Risks names the same place, and counts no reads either.
+    expect(risksText).not.toContain("414 of 415 reads");
+    if (facts.coverage === null) throw new Error("missing coverage");
+    expect(risksText).toContain(stripHtml(gapWordsHtml(facts.coverage, "page")));
     expect(risksHtml).toContain('data-coverage-reads="414/415"');
     expect(risksText).toContain("Live alerts: 59 min late (as of 18:47 UTC");
     expect(risksText).not.toMatch(/3,?548\s*s/);
@@ -726,7 +734,7 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
     expect(liveAudit({ now_ms: now.getTime(), receipts: [oldReceipt], latency: [] }, now.getTime()).ready).toBe(false);
   });
 
-  it("keeps page headers (/, /cases, /chat) and /live.json aligned on stalled alarm, not_watching snapshot, and 7 min queue wait", async () => {
+  it("keeps every page and /live.json aligned on stalled alarm, not_watching snapshot, and 7 min queue wait", async () => {
     const fx = buildEstateFixture();
     const now = fx.now;
     const sc = new DemoScenario("quiet", { wall: () => now.getTime() });
@@ -748,7 +756,7 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
       readonly stalled: boolean;
       readonly notWatching: boolean;
       readonly receipt: string;
-      readonly expectHeaderText: string;
+      readonly expectFoot: string;
       readonly expectLagNotCurrent: boolean;
       readonly expectLaneState: string;
     }) => {
@@ -785,20 +793,13 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
         expect(liveBody.live_lag.status, `${opts.name} /live.json live_lag`).not.toContain("current");
       }
 
-      for (const path of ["/", "/cases", "/chat"] as const) {
+      // Every page says the same state. An alarm or a queue that waits changes no fact, so it does not change it.
+      for (const path of ["/", "/cases", "/chat", "/install"] as const) {
         const res = await h.get(ALICE, path);
         expect(res.status, `${opts.name} ${path}`).toBe(200);
-        expect(stripHtml(res.body), `${opts.name} ${path} header`).toContain(opts.expectHeaderText);
         expect(stripHtml(res.body), `${opts.name} ${path} lag`).not.toContain("Live alerts: current");
-      }
-
-      // Verdict strip on `/` and `/install` must agree with the header and `/live.json` (never "Live events: Working").
-      for (const path of ["/", "/install"] as const) {
-        const res = await h.get(ALICE, path);
-        expect(res.status, `${opts.name} ${path} verdict`).toBe(200);
-        const stripText = stripHtml(res.body);
-        expect(stripText, `${opts.name} ${path} verdict lane`).not.toContain("Live events Working");
-        expect(stripText, `${opts.name} ${path} verdict lane`).not.toContain("Live events: Working");
+        const foot = /data-rail-checks[^>]*>([^<]+)/.exec(res.body)?.[1] ?? "";
+        expect(foot, `${opts.name} ${path} state`).toContain(opts.expectFoot);
       }
     };
 
@@ -807,7 +808,7 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
       stalled: true,
       notWatching: false,
       receipt: freshReceipt,
-      expectHeaderText: "Live-event reader unavailable",
+      expectFoot: "Warden: working",
       expectLagNotCurrent: true,
       expectLaneState: "stalled",
     });
@@ -816,7 +817,7 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
       stalled: false,
       notWatching: true,
       receipt: freshReceipt,
-      expectHeaderText: "Live-event reader unavailable",
+      expectFoot: "Warden: not watching",
       expectLagNotCurrent: true,
       expectLaneState: "unknown",
     });
@@ -825,7 +826,7 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
       stalled: false,
       notWatching: false,
       receipt: sevenMinReceipt,
-      expectHeaderText: "(behind)",
+      expectFoot: "Warden: working",
       expectLagNotCurrent: true,
       expectLaneState: "behind",
     });
@@ -851,9 +852,10 @@ describe("cross-surface parity for open counts, coverage denominator, live lag, 
           expect(lj.live_lag.status, `${name} blind stream`).not.toMatch(/current/);
         }
         const header =
-          /Live-event reader[^.]*?(?=Reader cycle|Queue wait|\d\d:\d\d:\d\d UTC)/.exec(screenText(po))?.[0]?.trim() ??
-          "";
-        if (header.includes("no recent event receipt")) {
+          /(?:No AWS events|No live-event report|Live events)[^.]*?(?=\d\d:\d\d:\d\d UTC)/
+            .exec(screenText(po))?.[0]
+            ?.trim() ?? "";
+        if (/^(?:No AWS events|No live-event report) in the last hour/.test(header)) {
           expect(lj.live_lag.kind, `${name} header vs live_lag`).toBe("absent");
         }
       }

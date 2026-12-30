@@ -191,7 +191,8 @@ export interface RunInfo {
   // rules/shared/deployment.ts proves the install's own deployment by. Absent, none is proven.
   readonly self_deploy?: SelfDeployKeyed;
   readonly prior_trails?: readonly TrailRead[];
-  readonly self_policy_documents_h?: Readonly<Record<KeyedHash, KeyedHash>>;
+  // The documents the adopted release gives each install policy, by keyed ARN (run/self-policies.ts signedPolicies).
+  readonly self_policy_documents_h?: Readonly<Record<KeyedHash, readonly KeyedHash[]>>;
   readonly self_access_clusters?: readonly { region: Region; name_h: KeyedHash }[];
   readonly self_deployment_writers_h?: readonly KeyedHash[];
   // The install's own works in its namespace, keyed (run/kube-own.ts; V-029). Absent, no write is the install's own.

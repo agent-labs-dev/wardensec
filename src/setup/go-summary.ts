@@ -19,7 +19,7 @@ import {
 } from "../footprint/survivors.js";
 import { APPLIER_CUSTODY_AFTER_REMOVAL, FINDINGS_ACCESS_AFTER_HUB } from "../footprint/uninstall-words.js";
 import { APPLIER_STACK, RELEASE_STACK, STACK_NAMES } from "../install/contract.js";
-import { SETUP_PROPOSAL_ESTIMATE_MS, WINDOW_CLOSE_BUDGET_MS } from "../install/deploy-window-caller.js";
+import { closeBudgetMs, proposalBudgetMs } from "../install/deploy-window-caller.js";
 import { DELEGATION_TTL_SECONDS } from "../install/dns-records.js";
 import { NO_TRAIL_GROUP } from "../install/trail-group.js";
 import node from "../model/embedded-node.json" with { type: "json" };
@@ -322,6 +322,18 @@ const REACH_RULES: Readonly<Record<string, string>> = {
   "wardensec-release BootstrapPrincipalArn": "your session's role, emptied again by the seal",
 };
 
+/** Who can install, on a crowded approval screen: each user by name. The saved plan has the handover steps. */
+export function reachBrief(plan: WholePlan): string[] {
+  const committed = plan.acts.find((a) => a.id === "A02")?.committed;
+  const principals = committed?.["wardensec-base InstallerPrincipals"];
+  if (committed?.["wardensec-base InstallerTrust"] !== "iam-user-mfa" || !principals) return reachLines(plan, true);
+  const seconds = Number(committed["wardensec-base InstallerMfaWindow"]);
+  const operators = committed["wardensec-base OperatorRoles"] === "create" ? ", as do the new operator roles" : "";
+  return [
+    `Installer trusts only ${principals.split(",").join(" and ")}${seconds > 0 ? ` within ${installWindowDuration(seconds)} of MFA` : " with MFA"}${operators}.`,
+  ];
+}
+
 export function reachLines(plan: WholePlan, compact = false): string[] {
   const a02 = plan.acts.find((a) => a.id === "A02");
   if (a02 === undefined) return [];
@@ -508,6 +520,17 @@ function hubNetworkLines(plan: WholePlan): string[] {
   ];
 }
 
+/** The Regions this plan covers by name, how to leave one out before approving, and that the choice is final. */
+function regionalForwardingLines({ regions }: NonNullable<WholePlan["regional_audit"]>): string[] {
+  if (regions.length === 0) return ["Regional forwarding: no other Region."];
+  const answers = shortCommand("setup", "answers", ["--expert", "--audit-region-opt-out", "<regions>"]);
+  return [
+    `Regional forwarding: ${regions.map(({ region }) => region).join(", ")}.`,
+    `To leave one out, run ${answers}, then ${shortCommand("setup", "go")}.`,
+    "Regions are fixed when setup finishes. This release cannot add or remove one later.",
+  ];
+}
+
 function embeddedNetworkLines(plan: WholePlan): string[] {
   const receipt = plan.embedded_network;
   if (!receipt) return [];
@@ -533,7 +556,7 @@ function approvedEksUidLines(plan: WholePlan): string[] {
 
 // Stack retention and what uninstall leaves behind are different decisions. Keep the
 // stack identity until after classification, including for the multi-stack bootstrap.
-export function removalRetention(plan: WholePlan, view: "approval" | "full" | "stop"): string[] {
+export function removalRetention(plan: WholePlan, view: "approval" | "crowded" | "full" | "stop"): string[] {
   const resources = new Map<string, string>();
   const roles = new Set<string>();
   for (const act of plan.acts) {
@@ -559,11 +582,12 @@ export function removalRetention(plan: WholePlan, view: "approval" | "full" | "s
   // A retry screen names the resources without suggesting the removal command.
   const keptLabel = view === "stop" ? "Kept after removal" : "Kept after warden uninstall";
   const cleanup = view === "stop" ? "at uninstall" : "by warden uninstall";
+  const details = view === "crowded" ? crowdedRetention(kept) : retentionDetails(plan, kept, view !== "full");
   return [
-    ...(kept.length ? [`${keptLabel}: ${kept.join(", ")}.`, ...retentionDetails(plan, kept, view !== "full")] : []),
+    ...(kept.length ? [`${keptLabel}: ${kept.join(", ")}.`, ...details] : []),
     ...(removed.length
       ? [
-          `Kept by their stacks, then removed ${cleanup} unless still in use: ${view === "full" ? removed.join(", ") : `${removed.length} (the full plan lists them)`}.`,
+          `Kept by their stacks, then removed ${cleanup} unless still in use: ${view === "full" ? removed.join(", ") : view === "stop" ? `${removed.length} (the full plan lists them)` : removed.length}.`,
         ]
       : []),
   ];
@@ -598,6 +622,16 @@ export function sbomStandingPriceLine(plan: WholePlan): string[] {
       : `SBOM export key: ${monthly(monthlyPrice)}, including when exports are off.`,
   ];
 }
+
+/** On a crowded approval screen: that what stays costs, and who must be ready. The saved plan has the prices. */
+const crowdedRetention = (names: readonly string[]): string[] => [
+  names.includes("StateBucket")
+    ? "Kept storage stays billed. Before removal, name a findings reader in IAM."
+    : "Kept storage stays billed.",
+  ...(names.includes("wardensec-applier/ApplierJournalCustody")
+    ? ["Keep the deployment custodian available for the kept applier buckets."]
+    : []),
+];
 
 function retentionDetails(plan: WholePlan, names: readonly string[], compact = false): string[] {
   const keyPrice = priceOf("AWS::KMS::Key", {}, plan.region)?.usd_month;
@@ -885,11 +919,7 @@ export function goSummaryLines(plan: WholePlan, facts: SummaryFacts = {}): strin
     ...(hosting.join() === "ecs" ? para(ECS_KUBERNETES_LINE) : []),
     ...setupLicenseLines(plan, width).flatMap(para),
     `Watch scope: ${WATCH_SCOPE_CHOICES[plan.watch_scope]}${org.length === 0 ? "" : ` (${org.join(", ")})`}.`,
-    ...(plan.regional_audit === undefined
-      ? []
-      : [
-          `Regional forwarding: ${plan.regional_audit.regions.length} ${plan.regional_audit.regions.length === 1 ? "Region" : "Regions"}. See --full for routes and opt-outs.`,
-        ]),
+    ...(plan.regional_audit === undefined ? [] : regionalForwardingLines(plan.regional_audit).flatMap(para)),
     ...para(`Console: https://${consoleHost} · signing at https://${vals(SIGNING_KEYS).join(", ")}`),
     ...para(dnsLine),
     ...admission,
@@ -969,16 +999,14 @@ export function setupCheckpointTimes(plan: WholePlan, typical: ReadonlyMap<strin
   if (plan.acts.some((act) => act.deploy_window === HELD_PLAN)) {
     const hosting = plan.acts.some(({ id }) => id === "A05e" || id === "A11e") ? "ecs" : "eks";
     const estimate = estimateRunDuration(plan, hosting, plan.watch_scope, typical);
-    return estimate.steps.map(
-      ({ workMs, settles, regionalMs }) => workMs + regionalMs + settles * WINDOW_CLOSE_BUDGET_MS,
-    );
+    return estimate.steps.map(({ workMs, settles, regionalMs }) => workMs + regionalMs + settles * closeBudgetMs());
   }
   return plan.acts.flatMap((act) => {
     if (act.does === "delegation") return [];
     const duration = typical.get(act.id) ?? bootstrapCloseBudget(act);
     const stackOperations = (window: boolean, execute = duration) => {
-      const close = window ? WINDOW_CLOSE_BUDGET_MS : 0;
-      return [SETUP_PROPOSAL_ESTIMATE_MS + close, execute + close];
+      const close = window ? closeBudgetMs() : 0;
+      return [proposalBudgetMs() + close, execute + close];
     };
     // Every other step is one atomic budget, checked whole before it starts: the run's own check (runGo).
     if (act.id !== ACT.bootstrap) {
@@ -1001,7 +1029,11 @@ export function setupCheckpointTimes(plan: WholePlan, typical: ReadonlyMap<strin
   });
 }
 
-export function setupSessionWorkLine(work: NonNullable<SummaryFacts["sessionWork"]>, compact = false): string {
+export function setupSessionWorkLine(
+  work: NonNullable<SummaryFacts["sessionWork"]>,
+  compact = false,
+  crowded = false,
+): string {
   const total = work.checkpoints.reduce((sum, duration) => sum + duration, 0);
   const minutes = Math.ceil(total / 60_000);
   const workLine = compact
@@ -1035,6 +1067,7 @@ export function setupSessionWorkLine(work: NonNullable<SummaryFacts["sessionWork
     left -= checkpoint;
   }
   const count = pauses === 1 ? "once" : `${pauses} times`;
+  if (crowded && pauses > 0) return `${workLine}: yours ends ${when} UTC, then setup pauses ${count}.`;
   if (compact && pauses === 0) return `${workLine}, sign-in ends ${when} UTC`;
   return `${workLine}. Your sign-in lasts until ${when} UTC${pauses === 0 ? "." : `, so expect setup to pause ${count} at a safe checkpoint. It requests a new session from your profile or stops and prints the command to continue. A sign-in lasting at least ${Math.ceil(minutes / 60) + 1} hours can avoid these pauses.`}`;
 }

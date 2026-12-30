@@ -1,11 +1,11 @@
 // The Witness, as the kernel sees it.
 //
-// `witness.bind` (root, 72 hours; a Witness in the hub account is accepted) puts the Witness's checkpoint key in the
-// ledger. A Witness in the hub account that exists before genesis is named by genesis itself (the `witness` field;
-// genesis.ts) and is bound at position 0 with no `witness.bind`. From then on every folder verifies the Witness's
-// signed checkpoints with that key and nothing else: a checkpoint is canonical JSON under its own `ctx`, signed with
-// ECDSA P-256 over SHA-256 (KMS `ECDSA_SHA_256`, raw message), the signature in strict DER. A checkpoint that does not
-// verify is not a checkpoint.
+// `witness.bind` (root: 24 hours with one approver, 1 hour with two; a Witness in the hub account is accepted) puts the
+// Witness's checkpoint key in the ledger. A Witness in the hub account that exists before genesis is named by genesis
+// itself (the `witness` field; genesis.ts) and is bound at position 0 with no `witness.bind`. From then on every folder
+// verifies the Witness's signed checkpoints with that key and nothing else: a checkpoint is canonical JSON under its
+// own `ctx`, signed with ECDSA P-256 over SHA-256 (KMS `ECDSA_SHA_256`, raw message), the signature in strict DER. A
+// checkpoint that does not verify is not a checkpoint.
 //
 // What the fold does with a verified checkpoint:
 //   - it names another generation or genesis, or a different hash at a position the fold accepted: WITNESS_DISAGREES;

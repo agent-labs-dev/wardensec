@@ -214,7 +214,15 @@ async function collectedItems(over: Partial<EksAuditOptions>, rows: Partial<Reco
 describe("Kubernetes identity classes (intelligence 3.20)", () => {
   it("are decided by the authenticator's fields, never by a name prefix", () => {
     const req = (o: Record<string, unknown>) =>
-      identityClass({ iam_mapped: false, pod_bound: false, impersonated: false, agent_class: "other", ...o });
+      identityClass({
+        iam_mapped: false,
+        bound: false,
+        pod_bound: false,
+        impersonated: false,
+        agent_class: "other",
+        credential_type: "other",
+        ...o,
+      });
     // aws-auth maps any role to any username: an IAM caller is iam_mapped whatever it is called.
     expect(
       req({ username: "system:kube-controller-manager", iam_mapped: true, agent_class: "controller_manager" }),
@@ -228,18 +236,34 @@ describe("Kubernetes identity classes (intelligence 3.20)", () => {
     expect(req({ username: "system:serviceaccount:payments:api", pod_bound: true })).toBe("service_account");
     expect(req({ username: "system:serviceaccount:payments:api" })).toBe("other");
     expect(req({ username: "system:serviceaccount:payments:api", pod_bound: true, impersonated: true })).toBe("other");
-    // Control plane: an exact name, the agent the list names for it, no IAM, no impersonation.
-    expect(req({ username: "system:kube-scheduler", agent_class: "scheduler" })).toBe("control_plane");
-    expect(req({ username: "system:kube-scheduler", agent_class: "other" })).toBe("other");
-    expect(req({ username: "system:kube-scheduler", agent_class: "controller_manager" })).toBe("other");
-    expect(req({ username: "system:kube-scheduler", agent_class: "scheduler", impersonated: true })).toBe("other");
-    expect(req({ username: "system:kube-scheduler-x", agent_class: "scheduler" })).toBe("other");
-    expect(
-      req({ username: "system:serviceaccount:kube-system:replicaset-controller", agent_class: "controller_manager" }),
-    ).toBe("control_plane");
-    expect(req({ username: "system:serviceaccount:kube-system:aws-node", agent_class: "controller_manager" })).toBe(
-      "other",
-    );
+    // Control plane: an exact name, the agent the list names for it, the credential that component holds, no IAM, no
+    // impersonation. The caller writes its own agent, so the agent alone is no proof.
+    const scheduler = { username: "system:kube-scheduler", agent_class: "scheduler" };
+    const cert = { credential_type: "client_certificate" };
+    expect(req({ ...scheduler, ...cert })).toBe("control_plane");
+    expect(req(scheduler)).toBe("other");
+    expect(req({ ...scheduler, credential_type: "service_account_token" })).toBe("other");
+    expect(req({ ...scheduler, ...cert, bound: undefined })).toBe("other");
+    expect(req({ ...scheduler, ...cert, agent_class: "other" })).toBe("other");
+    expect(req({ ...scheduler, ...cert, agent_class: "controller_manager" })).toBe("other");
+    expect(req({ ...scheduler, ...cert, impersonated: true })).toBe("other");
+    expect(req({ ...scheduler, ...cert, username: "system:kube-scheduler-x" })).toBe("other");
+    const controller = {
+      username: "system:serviceaccount:kube-system:replicaset-controller",
+      agent_class: "controller_manager",
+    };
+    const jwt = { credential_type: "service_account_token" };
+    expect(req({ ...controller, ...jwt })).toBe("control_plane");
+    expect(req({ ...controller, ...jwt, username: "system:serviceaccount:kube-system:aws-node" })).toBe("other");
+    // A token bound to a pod is a pod's, whatever agent it sends; one bound to a node alone is no controller's either.
+    expect(req({ ...controller, ...jwt, bound: true, pod_bound: true })).toBe("service_account");
+    expect(req({ ...controller, ...jwt, bound: true })).toBe("other");
+    // A Secret's token has no credential id, a certificate is no service account's, and unknown is not unbound.
+    expect(req(controller)).toBe("other");
+    expect(req({ ...controller, ...cert })).toBe("other");
+    expect(req({ ...controller, ...jwt, bound: undefined })).toBe("other");
+    expect(req({ ...controller, ...jwt, pod_bound: undefined })).toBe("other");
+    expect(req({ ...controller, ...jwt, iam_mapped: true })).toBe("iam_mapped");
     // EKS's own components: exact names from the bootstrap bindings, agent not yet known (V18); never through IAM.
     expect(req({ username: "eks:addon-manager" })).toBe("control_plane");
     expect(req({ username: "eks:addon-manager", iam_mapped: true })).toBe("iam_mapped");
@@ -257,7 +281,7 @@ describe("Kubernetes identity classes (intelligence 3.20)", () => {
         "(ispresent(`user.extra.authentication.kubernetes.io/pod-name.0`) and ispresent(`user.extra.authentication.kubernetes.io/pod-uid.0`)) as pod_bound",
       );
       expect(q).toContain('strcontains(userAgent, "kube-scheduler/") as scheduler');
-      expect(q).toMatch(/by user\.username, .*iam_mapped, pod_bound, scheduler, apiserver, iam_arn/);
+      expect(q).toMatch(/by user\.username, .*iam_mapped, pod_bound, scheduler, apiserver, iam_arn, jwt, client_cert/);
     }
     expect(RBAC_USE_QUERY).toContain("or user.username like /^system:serviceaccount:/ or (ispresent(user.extra.arn.0)");
   });
@@ -277,7 +301,7 @@ describe("the self_admission query", () => {
       '(objectRef.resource = "serviceaccounts" and objectRef.subresource = "token" and verb = "create" and not (user.username like /^system:node:/))',
     );
     expect(SELF_ADMISSION_QUERY.split("\n").at(-2)).toMatch(
-      /, objectRef\.name, impersonatedUser\.username, jwt, client_cert, machinery$/,
+      /, jwt, client_cert, objectRef\.name, impersonatedUser\.username, machinery$/,
     );
     expect(SELF_ADMISSION_QUERY.split("\n").at(-1)).toBe("| sort impersonated desc, machinery asc, n desc");
     expect(SELF_ADMISSION_QUERY).not.toMatch(/\$\{|<|>/);

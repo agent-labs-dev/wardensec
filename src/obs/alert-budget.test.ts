@@ -28,6 +28,13 @@ const P = "<P>";
 const ACCOUNT = "<HUB_ACCT>";
 const REGION = "<REGION>";
 const role = (name: string) => `arn:${P}:iam::${ACCOUNT}:role/${name}`;
+// The deploy role's name ends in the suffix its generation gives it: every value the templates allow is replayed.
+const DEPLOY_ROLE_SUFFIXES = ["", "V2"] as const;
+type DeployRoleSuffix = (typeof DEPLOY_ROLE_SUFFIXES)[number];
+const SUFFIX = "<DEPLOY_ROLE_SUFFIX>";
+const DEPLOY_ROLE = `Wardensec-Deploy${SUFFIX}`;
+const withSuffix = (event: Ev, suffix: DeployRoleSuffix): Ev =>
+  JSON.parse(JSON.stringify(event).replaceAll(SUFFIX, suffix)) as Ev;
 
 // What each template's rules look like once rendered: the policy maps' own placeholders, every rule of every
 // condition (a page under any hosting counts), and the ECS install's edge, which has no load balancer controller.
@@ -44,14 +51,15 @@ interface Watcher {
   readonly text: string;
 }
 
-function watchers(): Watcher[] {
+function watchers(suffix: DeployRoleSuffix): Watcher[] {
   const out: Watcher[] = [];
   for (const t of TEMPLATES) {
     const resources = (loadTemplate(t) as CfnObject).Resources as Record<string, Obj>;
     const over = OVERRIDES[t.name] ?? {};
+    const refs: Record<string, string | string[]> = { ...t.map.refs, ...over.refs, DeployRoleSuffix: suffix };
     const map: NormaliseMap = {
       ...t.map,
-      refs: new Proxy({ ...t.map.refs, ...over.refs }, { get: (o, k: string) => o[k] ?? `<${k}>` }),
+      refs: new Proxy(refs, { get: (o, k: string) => o[k] ?? `<${k}>` }),
       getAtts: new Proxy({ ...t.map.getAtts }, { get: (o, k: string) => o[k] ?? `<${k}>` }),
       conditions: new Proxy({ ...t.map.conditions, ...over.conditions }, { get: (o, k: string) => o[k] ?? true }),
     };
@@ -75,8 +83,6 @@ function watchers(): Watcher[] {
   return out;
 }
 
-const WATCHERS = watchers();
-
 // A role session: the gate's, the setup's, CloudFormation's as the deploy role, ECS's own service role.
 const assumed = (arn: string, invokedBy?: string): Ev => ({
   type: "AssumedRole",
@@ -86,7 +92,7 @@ const assumed = (arn: string, invokedBy?: string): Ev => ({
   sessionContext: { sessionIssuer: { type: "Role", arn, accountId: ACCOUNT, userName: arn.split("/").pop() } },
   ...(invokedBy === undefined ? {} : { invokedBy }),
 });
-const DEPLOY = assumed(role("Wardensec-Deploy"), "cloudformation.amazonaws.com");
+const DEPLOY = assumed(role(DEPLOY_ROLE), "cloudformation.amazonaws.com");
 const INSTALLER = assumed(role("Wardensec-Installer"));
 const BOOTSTRAP = assumed(role("Wardensec-BootstrapDeployment"));
 const FUSE_CLOCK = assumed(role("Wardensec-Applier-Fuse"));
@@ -124,30 +130,42 @@ const iam = (eventName: string, rp: Ev, who: Ev) => call("iam", eventName, rp, w
 // it is never the one opening a window here.
 function window(stack: string): Ev[] {
   return [
-    iam(
-      "TagRole",
-      { roleName: "Wardensec-Deploy", tags: [LEASE, MARK].map((key) => ({ key, value: "1" })) },
-      BOOTSTRAP,
-    ),
+    iam("TagRole", { roleName: DEPLOY_ROLE, tags: [LEASE, MARK].map((key) => ({ key, value: "1" })) }, BOOTSTRAP),
     iam("CreatePolicyVersion", { policyArn: DEPLOY_FUSE, setAsDefault: true }, FUSE_CLOCK),
     iam("DeletePolicyVersion", { policyArn: DEPLOY_FUSE, versionId: "v1" }, FUSE_CLOCK),
-    iam("AttachRolePolicy", { roleName: "Wardensec-Deploy", policyArn: DEPLOY_FUSE }, BOOTSTRAP),
-    ...DEPLOY_POLICIES.map((policyArn) =>
-      iam("AttachRolePolicy", { roleName: "Wardensec-Deploy", policyArn }, BOOTSTRAP),
-    ),
+    iam("AttachRolePolicy", { roleName: DEPLOY_ROLE, policyArn: DEPLOY_FUSE }, BOOTSTRAP),
+    ...DEPLOY_POLICIES.map((policyArn) => iam("AttachRolePolicy", { roleName: DEPLOY_ROLE, policyArn }, BOOTSTRAP)),
     call("cloudformation", "CreateChangeSet", { stackName: stack, changeSetName: "wd-setup-1" }, BOOTSTRAP),
     call("cloudformation", "ExecuteChangeSet", { stackName: stack, changeSetName: "wd-setup-1" }, BOOTSTRAP),
-    ...DEPLOY_POLICIES.map((policyArn) =>
-      iam("DetachRolePolicy", { roleName: "Wardensec-Deploy", policyArn }, BOOTSTRAP),
-    ),
-    iam("DetachRolePolicy", { roleName: "Wardensec-Deploy", policyArn: DEPLOY_FUSE }, BOOTSTRAP),
-    iam("UntagRole", { roleName: "Wardensec-Deploy", tagKeys: [LEASE, MARK] }, BOOTSTRAP),
+    ...DEPLOY_POLICIES.map((policyArn) => iam("DetachRolePolicy", { roleName: DEPLOY_ROLE, policyArn }, BOOTSTRAP)),
+    iam("DetachRolePolicy", { roleName: DEPLOY_ROLE, policyArn: DEPLOY_FUSE }, BOOTSTRAP),
+    iam("UntagRole", { roleName: DEPLOY_ROLE, tagKeys: [LEASE, MARK] }, BOOTSTRAP),
   ];
 }
 
 const POOL = "<REGION>_<POOL_SUFFIX>";
 const TARGET_GROUP = `arn:${P}:elasticloadbalancing:${REGION}:${ACCOUNT}:targetgroup/wardensec-edge-console/0f0f`;
 const LOAD_BALANCER = `arn:${P}:elasticloadbalancing:${REGION}:${ACCOUNT}:loadbalancer/app/wardensec-<INSTALL_ID>-e999999999999/0f0f`;
+
+const behindConsole = (service: string, cluster: string): Ev => ({
+  serviceName: service,
+  cluster,
+  loadBalancers: [{ targetGroupArn: TARGET_GROUP, containerName: "container", containerPort: 8080 }],
+});
+const CONSOLE_SERVICE = behindConsole("wardensec-console", "wardensec");
+// A blue/green service that serves from its own group and names the console's as the one its next revision moves to.
+const alternateBehindConsole = (service: string, cluster: string): Ev => ({
+  serviceName: service,
+  cluster,
+  loadBalancers: [
+    {
+      targetGroupArn: `arn:${P}:elasticloadbalancing:${REGION}:${ACCOUNT}:targetgroup/shop-web/0f0f`,
+      containerName: "container",
+      containerPort: 8080,
+      advancedConfiguration: { alternateTargetGroupArn: TARGET_GROUP },
+    },
+  ],
+});
 
 // CloudFormation's own writes while it builds the hub, the edge and the global stack, as the deploy role.
 const STACK_WORK: Ev[] = [
@@ -190,6 +208,13 @@ const INSTALL_DAY: Ev[] = [
   ),
   ...["wardensec-hub", "wardensec-edge", "wardensec-hub-global"].flatMap(window),
   ...STACK_WORK,
+  call("ecs", "CreateService", CONSOLE_SERVICE, DEPLOY),
+  ...["RegisterTargets", "DeregisterTargets"].map((name) =>
+    call("elasticloadbalancing", name, { targetGroupArn: TARGET_GROUP }, ECS),
+  ),
+  ...["RegisterTargets", "DeregisterTargets"].map((name) =>
+    call("elasticloadbalancing", name, { targetGroupArn: TARGET_GROUP }, DEPLOY),
+  ),
   call(
     "cloudformation",
     "ExecuteChangeSet",
@@ -203,26 +228,23 @@ const INSTALL_DAY: Ev[] = [
 ];
 
 // What an install day still pages, on purpose: each stack's durable completion event, which no call
-// record can stand in for; ECS registering the console's targets, until a registration can be tied to Warden's own
-// service; and the install service's directory writes, which stay watched because nothing yet proves one approved.
+// record can stand in for; and the install service's directory writes, which stay watched because nothing yet proves
+// one approved. ECS or CloudFormation registering the console's targets pages nobody: the call that points a service
+// at them does.
 const STILL_PAGED: readonly (readonly [Ev, string])[] = [
   ...["wardensec-hub", "wardensec-edge", "wardensec-hub-global"].map(
     (stack) => [status(stack, "UPDATE_COMPLETE"), "wardensec-watch-stacks"] as const,
   ),
-  [
-    call("elasticloadbalancing", "RegisterTargets", { targetGroupArn: TARGET_GROUP }, ECS),
-    "wardensec-edge-w2-registrations",
-  ],
   [call("cognito-idp", "AdminCreateUser", { userPoolId: POOL }, GATE), "wardensec-edge-w3-user-pool"],
 ];
 
 // HIGH 1-3 of the review: the exemptions cover CloudFormation acting as the deploy role and nothing else.
 const WINDOW_BY_INSTALLER: Ev[] = [
-  iam("AttachRolePolicy", { roleName: "Wardensec-Deploy", policyArn: DEPLOY_POLICIES[0] }, INSTALLER),
-  iam("TagRole", { roleName: "Wardensec-Deploy", tags: [{ key: LEASE, value: "1" }] }, INSTALLER),
+  iam("AttachRolePolicy", { roleName: DEPLOY_ROLE, policyArn: DEPLOY_POLICIES[0] }, INSTALLER),
+  iam("TagRole", { roleName: DEPLOY_ROLE, tags: [{ key: LEASE, value: "1" }] }, INSTALLER),
 ];
-const DIRECT = assumed(role("Wardensec-Deploy"), "lambda.amazonaws.com");
-const BARE = assumed(role("Wardensec-Deploy"));
+const DIRECT = assumed(role(DEPLOY_ROLE), "lambda.amazonaws.com");
+const BARE = assumed(role(DEPLOY_ROLE));
 const DEPLOY_DIRECT: (readonly [string, Ev, string])[] = [
   [
     "console role policy",
@@ -262,10 +284,20 @@ const GATE_DIRECTORY: Ev[] = [
   "DeleteUserPool",
 ].map((name) => call("cognito-idp", name, { userPoolId: POOL }, GATE));
 
-const pagesFor = (event: Ev): Watcher[] => WATCHERS.filter((w) => matchesEvent(w.pattern, event));
 const isNotice = (w: Watcher) => w.text.startsWith("Notice:");
 
-describe("the install-day alert budget", () => {
+it("replays every deploy role suffix the templates allow", () => {
+  const declared = TEMPLATES.map((t) => ((loadTemplate(t) as CfnObject).Parameters as Obj | undefined) ?? {})
+    .map((parameters) => parameters.DeployRoleSuffix as Obj | undefined)
+    .filter((parameter) => parameter !== undefined);
+  expect(declared.length).toBeGreaterThan(0);
+  for (const parameter of declared) expect(parameter.AllowedValues).toEqual([...DEPLOY_ROLE_SUFFIXES]);
+});
+
+describe.each(DEPLOY_ROLE_SUFFIXES)("the install-day alert budget, deploy role suffix '%s'", (suffix) => {
+  const WATCHERS = watchers(suffix);
+  const pagesFor = (event: Ev): Watcher[] => WATCHERS.filter((w) => matchesEvent(w.pattern, withSuffix(event, suffix)));
+
   it("renders every shipped watcher that mails someone", () => {
     expect(WATCHERS.length).toBeGreaterThanOrEqual(40);
     expect(new Set(WATCHERS.map((w) => w.name))).toContain("wardensec-watch-iam-roles");
@@ -304,14 +336,14 @@ describe("the install-day alert budget", () => {
   it.each<readonly [string, Ev, string]>([
     [
       "an IAM user attaching a policy to the deploy role",
-      iam("AttachRolePolicy", { roleName: "Wardensec-Deploy", policyArn: DEPLOY_POLICIES[0] }, IAM_USER),
+      iam("AttachRolePolicy", { roleName: DEPLOY_ROLE, policyArn: DEPLOY_POLICIES[0] }, IAM_USER),
       "wardensec-watch-iam-roles",
     ],
     [
       "the setup's deployment session attaching a policy outside the deploy sets",
       iam(
         "AttachRolePolicy",
-        { roleName: "Wardensec-Deploy", policyArn: `arn:${P}:iam::aws:policy/AdministratorAccess` },
+        { roleName: DEPLOY_ROLE, policyArn: `arn:${P}:iam::aws:policy/AdministratorAccess` },
         BOOTSTRAP,
       ),
       "wardensec-watch-deploy-attachments",
@@ -335,9 +367,40 @@ describe("the install-day alert budget", () => {
           "wardensec-edge-w3-user-pool",
         ] as const,
     ),
+    ...["CreateService", "UpdateService", "CreateTaskSet"].map(
+      (name) =>
+        [
+          `another role pointing its own ECS service at the console's targets with ${name}`,
+          call("ecs", name, behindConsole("shop", "shop"), STRANGER),
+          "wardensec-edge-w2-registrations",
+        ] as const,
+    ),
+    ...["CreateService", "UpdateService", "CreateTaskSet"].map(
+      (name) =>
+        [
+          `another role naming the console's targets as its service's alternate group with ${name}`,
+          call("ecs", name, alternateBehindConsole("shop", "shop"), STRANGER),
+          "wardensec-edge-w2-registrations",
+        ] as const,
+    ),
+    ...["RegisterTargets", "DeregisterTargets"].flatMap((name) =>
+      (
+        [
+          ["on its own", BARE],
+          ["through another service", DIRECT],
+        ] as const
+      ).map(
+        ([how, who]) =>
+          [
+            `the deploy role's session making ${name} on the console's targets ${how}`,
+            call("elasticloadbalancing", name, { targetGroupArn: TARGET_GROUP }, who),
+            "wardensec-edge-w2-registrations",
+          ] as const,
+      ),
+    ),
     [
-      "ECS's own service role registering a target into a Warden target group",
-      call("elasticloadbalancing", "RegisterTargets", { targetGroupArn: TARGET_GROUP }, ECS),
+      "the deploy role's session pointing an ECS service at the console's targets without CloudFormation",
+      call("ecs", "CreateService", behindConsole("shop", "shop"), BARE),
       "wardensec-edge-w2-registrations",
     ],
     ["a stack completing an update", status("wardensec-hub", "UPDATE_COMPLETE"), "wardensec-watch-stacks"],
@@ -346,6 +409,24 @@ describe("the install-day alert budget", () => {
       iam("PutRolePolicy", { roleName: "Wardensec-Console", policyName: "x" }, STRANGER),
       "wardensec-watch-iam-roles",
     ],
+    ...["Wardensec-Gate", "Wardensec-Applier"].flatMap((roleName) =>
+      ["PutRolePolicy", "AttachRolePolicy", "DeleteRolePermissionsBoundary", "UpdateAssumeRolePolicy"].map(
+        (name) =>
+          [
+            `another role making ${name} on ${roleName}`,
+            iam(name, { roleName }, STRANGER),
+            "wardensec-watch-iam-service-roles",
+          ] as const,
+      ),
+    ),
+    ...["Wardensec-Boundary-Gate", "Wardensec-Applier-Grants"].map(
+      (policy) =>
+        [
+          `another role changing ${policy}`,
+          iam("CreatePolicyVersion", { policyArn: `arn:${P}:iam::${ACCOUNT}:policy/${policy}` }, STRANGER),
+          "wardensec-watch-iam-boundaries",
+        ] as const,
+    ),
     [
       "another role changing a Warden policy",
       iam("CreatePolicyVersion", { policyArn: `arn:${P}:iam::${ACCOUNT}:policy/Wardensec-ReadExtras` }, STRANGER),

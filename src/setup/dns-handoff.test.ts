@@ -19,6 +19,7 @@ import { bindCatalogue, CatalogueFile } from "./catalogue.js";
 import { setupDispatch } from "./dispatch.js";
 import {
   assertDnsAnswersMutableAfterA02,
+  extractProposedDnsAnswers,
   hasDnsAnswerChange,
   readA02DnsHandoff,
   readRegionalVpcQuota,
@@ -677,6 +678,35 @@ describe("DH4: refuse DNS answer mutation after A02", () => {
     });
     expect(lockedEdit.ok).toBe(false);
     if (!lockedEdit.ok) expect(lockedEdit.message).toContain("DNS_ANSWERS_LOCKED");
+  });
+
+  it("drops at most one trailing dot from a proposed zone and never matches it to the saved one twice over", () => {
+    for (const [typed, zone, changed] of [
+      [ZONE, ZONE, false],
+      [`${ZONE}.`, ZONE, false],
+      [ZONE.toUpperCase(), ZONE, false],
+      [`${ZONE}..`, `${ZONE}.`, true],
+    ] as const)
+      for (const proposed of [
+        extractProposedDnsAnswers({ zone: typed }, []),
+        extractProposedDnsAnswers({}, [{ key: "zone", value: typed }]),
+        extractProposedDnsAnswers({ zone: typed }, [
+          { key: "zone", value: typed },
+          { key: "zone", value: typed },
+        ]),
+      ]) {
+        expect(proposed.zone, typed).toBe(zone);
+        expect(hasDnsAnswerChange(BASE_ANSWERS, proposed), typed).toBe(changed);
+      }
+  });
+
+  it("proposes a malformed zone over a valid one typed before or after it, and the last of two valid ones", () => {
+    const sets = (...zones: string[]) => zones.map((value) => ({ key: "zone", value }));
+    for (const typed of [sets(`${ZONE}..`, ZONE), sets(ZONE, `${ZONE}..`), sets(ZONE, `${ZONE}..`, ZONE)])
+      expect(extractProposedDnsAnswers({}, typed).zone).toBe(`${ZONE}.`);
+    expect(extractProposedDnsAnswers({ zone: `${ZONE}..` }, sets(ZONE)).zone).toBe(`${ZONE}.`);
+    expect(extractProposedDnsAnswers({ zone: ZONE }, sets(`${ZONE}..`)).zone).toBe(`${ZONE}.`);
+    expect(extractProposedDnsAnswers({}, sets(`${ZONE}.`, "other.example.com.")).zone).toBe("other.example.com");
   });
 
   it("setup answers refuses DNS mutation after A02 on both EKS and ECS, while allowing non-DNS edits and pre-A02 DNS edits", async () => {

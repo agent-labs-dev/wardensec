@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GOOD, PRICES, WHEN_AND_SPEND } from "../__fixtures__/policy-samples.js";
 import {
@@ -13,7 +14,7 @@ import {
   KEEPER_B,
   warrantCases,
 } from "../__fixtures__/warrant.js";
-import { AUTHORITY_KINDS } from "./body.js";
+import { AUTHORITY_KINDS, KIND_CLASSES, linkKindFor } from "./body.js";
 import { canon } from "./canon.js";
 import { FLOORS } from "./classes.js";
 import {
@@ -29,6 +30,7 @@ import {
   type Warrant,
   type WarrantFacts,
 } from "./describe.js";
+import { MANAGED_TEMPLATES } from "./describe-templates.js";
 import { enrolChallenge } from "./enrol.js";
 import { FOLD_RULE_WORDS, FOLD_RULES_FORECLOSE } from "./fold-rule-words.js";
 import { MAX_PARAMS, MAX_SHOWN, readGenesis } from "./genesis.js";
@@ -227,6 +229,7 @@ describe("describeWarrant: the parts of a warrant", () => {
     ).toBe("It takes effect as soon as it has its approvals; past today's unlocked count it waits longer.");
     const restraintBody = canon({
       ...parsed,
+      link: { anchor: (parsed.link as { prev: Json }).prev },
       effect: { ...(parsed.effect as Record<string, unknown>), class: "restraint" },
     });
     expect(
@@ -289,10 +292,10 @@ describe("describeWarrant: the parts of a warrant", () => {
     expect(FLOORS.timing.freeze_lapse_s).toBe(259_200);
   });
 
-  it("says when the licence blocks", () => {
+  it("says when the license blocks", () => {
     const c = CASES.find((x) => x.kind === "license.install");
     expect(ok(c?.text ?? "", c?.facts).license_line).toBe(
-      "Your licence does not cover this. It will not take effect until a licence that does is installed.",
+      "Your license does not cover this. It will not take effect until a license that does is installed.",
     );
   });
 
@@ -361,6 +364,79 @@ describe("describeWarrant: the parts of a warrant", () => {
   });
 });
 
+describe("describeWarrant: the class is the console's word", () => {
+  const named = (name: string) => {
+    const c = CASES.find((x) => x.name === name);
+    if (c === undefined) throw new Error(`no case ${name}`);
+    return c;
+  };
+
+  it("refuses a class the signed link is not for", () => {
+    expect(refused(named("policy.change").text, facts("restraint"))).toBe("bad_facts");
+    expect(refused(named("defend.order_end").text, facts("loud"))).toBe("bad_facts");
+    for (const c of CASES) {
+      const link = (JSON.parse(c.text) as { link: Record<string, unknown> | null }).link;
+      const drawn = link === null ? "none" : "anchor" in link ? "anchor" : "prev";
+      for (const cls of KIND_CLASSES[c.kind]) {
+        if (linkKindFor(c.kind, cls) !== drawn)
+          expect(refused(c.text, { ...c.facts, class: cls }), c.name).toBe("bad_facts");
+      }
+    }
+  });
+
+  it("holds an approval to the class its signed record settles", () => {
+    const c = named("approve");
+    expect(ok(c.text, c.facts).class_signed).toBe(true);
+    expect(refused(c.text, facts("root", { quorum: 2, lock_row: "root" }))).toBe("bad_facts");
+  });
+
+  it("never lets an install change be weaker than its strongest signed effect", () => {
+    const text = named("install.params").text;
+    const root = facts("root", { quorum: 2, lock_row: "root" });
+    expect(ok(text, root).class_signed).toBe(true);
+    expect(refused(text, facts("quiet", { lock_row: "quiet" }))).toBe("bad_facts");
+    const body = JSON.parse(text) as { changes: Record<string, Json>[] };
+    const louder = canon({ ...body, changes: body.changes.map((x) => ({ ...x, effect: "louder" })) } as Json);
+    expect(ok(louder, facts("loud")).class_signed).toBe(false);
+    expect(ok(louder, root).class_signed).toBe(false);
+  });
+
+  it("says a class no signed word settles only as the console's", () => {
+    for (const c of CASES) {
+      const w = ok(c.text, c.facts);
+      if (KIND_CLASSES[c.kind].length === 1) expect(w.class_signed, c.name).toBe(true);
+    }
+    const w = ok(named("witness.channels loud").text, facts("loud"));
+    expect(w.class_signed).toBe(false);
+    expect(w.sentence).toBe("Set where the Watchdog sends alarms, notices and reports.");
+  });
+
+  it("says what a review and an end of a standing order do, not what their class does", () => {
+    const review = named("defend.order_review");
+    expect(ok(review.text, review.facts).class_words).toBe("This lets a signed order act without asking.");
+    const end = named("defend.order_end");
+    expect(ok(end.text, end.facts).class_words).toContain("This stops a signed order from acting");
+  });
+});
+
+it("holds the managed templates a signature page shows equal to the shipped registry", () => {
+  const shipped = JSON.parse(readFileSync(new URL("../../standing/registry.gen.json", import.meta.url), "utf8")) as {
+    templates: {
+      sha256: string;
+      template: { id: string; version: number; sentence: string; bind: { targets: { action: string }[] } };
+    }[];
+  };
+  expect(MANAGED_TEMPLATES).toEqual(
+    shipped.templates.map(({ sha256, template: t }) => ({
+      id: t.id,
+      version: t.version,
+      sha256,
+      sentence: t.sentence,
+      actions: [...new Set(t.bind.targets.map((b) => b.action))],
+    })),
+  );
+});
+
 describe("describeWarrant: refusals", () => {
   const parsed = JSON.parse(SUPPRESS) as Record<string, unknown>;
 
@@ -426,13 +502,13 @@ describe("describeWarrant: refusals", () => {
 });
 
 describe("describeWarrant: extended warrant kinds", () => {
-  it("shows first signature's every field, with an empty people list said in words and a null licence as none", () => {
+  it("shows first signature's every field, with an empty people list said in words and a null license as none", () => {
     const g = CASES.find((c) => c.kind === "genesis");
     const w = ok(g?.text ?? "", g?.facts);
     expect(w.class_words).toBe("This sets up who approves changes for this install.");
     expect(w.quorum_line).toBe("Approvals needed: none. This is your first signature.");
     expect(w.rows).toContainEqual({ label: "People who may read", value: "None" });
-    expect(w.rows).toContainEqual({ label: "Licence", value: "None" });
+    expect(w.rows).toContainEqual({ label: "License", value: "None" });
     expect(w.rows).toContainEqual({ label: "Signing origin", value: "https://sign.acme.example" });
     expect(w.rows).toContainEqual({ label: "Passkey 1: algorithm", value: "ES256 (P-256)" });
     // The install facts readGenesis reads (release sequence, settings, accepted gaps) are shown; `notify` is gone from

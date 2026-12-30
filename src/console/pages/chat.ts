@@ -34,7 +34,9 @@ import {
   W as RECORD_WORDS,
 } from "../words/code-chat.js";
 import { DETECT_TO_PLAN_PROMISE_S } from "../words/contain.js";
+import { PLAN_CHECK_WORDS } from "../words/plan-check.js";
 import { readFailures } from "../words/read-failures.js";
+import { START_WORDS } from "../words/start.js";
 import { advisoryChatAnswer, advisoryChatUnavailable, advisoryQuestionId } from "./vuln-advisory.js";
 
 // The chat: a panel docked on Now and the full /chat page, where a keeper asks in plain words and, when the answer is
@@ -307,9 +309,7 @@ export function planBlockHtml(
       const status: PlanStepStatus = run?.status ?? "pending";
       const w = stepWords(byN.get(step.n), step.n);
       const held =
-        step.tranche === "held"
-          ? `<span class="step-held" title="held waiting step">waits for a second approver</span>`
-          : "";
+        step.tranche === "held" ? `<span class="step-held">${escHtml(PLAN_CHECK_WORDS.held_tag)}</span>` : "";
       const result = run?.result === null || run?.result === undefined ? "" : sentenceHtml(run.result);
       const subs =
         w.subs.length === 0
@@ -332,7 +332,7 @@ export function planBlockHtml(
   const sign = state === "drafted" ? signControlHtml(ctx, p) : "";
   const done = p.execution.steps.filter((x) => x.status === "done").length;
   const progress = `<span class="plan-progress" data-plan-progress>${done} of ${p.plan.steps.length} done</span>`;
-  return `<section class="chat-plan" data-plan="${escHtml(p.plan_id)}" data-plan-case="${escHtml(p.case_id)}" data-plan-stage="${escHtml(p.stage)}" aria-live="polite"><header class="plan-head"><span class="label">${STAGE_WORDS[p.stage]}</span><span class="plan-state plan-${escHtml(state)}" data-plan-state>${PLAN_STATE_WORDS[state]}</span>${progress}${state === "drafted" ? `<span class="plan-expires">sign by ${escHtml(clock(p.plan.expires_at))}</span>` : ""}</header>${note === null ? "" : `<p class="plan-redraft">${escHtml(note)}</p>`}<p class="plan-title">${sentenceHtml(p.title)}</p><ol class="plan-steps">${steps}</ol>${follow}${tasks}<p class="plan-signed" data-plan-signed>${signed}</p>${sign}<p class="plan-note">Each step is tested first and can be undone. <a href="/c/${escHtml(p.case_id)}#response">See every step on the case</a></p><details class="chat-more"><summary>Details</summary><p class="plan-note">Every step was dry-run and is time-boxed. Plans come from the case, not from this chat: your words chose the plan, they did not write it. Plan <code>${escHtml(planLabel(p.plan_sha256))}</code>.</p></details></section>`;
+  return `<section class="chat-plan" data-plan="${escHtml(p.plan_id)}" data-plan-case="${escHtml(p.case_id)}" data-plan-stage="${escHtml(p.stage)}" aria-live="polite"><header class="plan-head"><span class="label">${STAGE_WORDS[p.stage]}</span><span class="plan-state plan-${escHtml(state)}" data-plan-state>${PLAN_STATE_WORDS[state]}</span>${progress}${state === "drafted" ? `<span class="plan-expires">sign by ${escHtml(clock(p.plan.expires_at))}</span>` : ""}</header>${note === null ? "" : `<p class="plan-redraft">${escHtml(note)}</p>`}<p class="plan-title">${sentenceHtml(p.title)}</p><ol class="plan-steps">${steps}</ol>${follow}${tasks}<p class="plan-signed" data-plan-signed>${signed}</p>${sign}<p class="plan-note">Each step re-checks its target live before acting and can be undone. <a href="/c/${escHtml(p.case_id)}#response">See every step on the case</a></p><details class="chat-more"><summary>Details</summary><p class="plan-note">Every step was checked against its live target and is time-boxed. Plans come from the case, not from this chat: your words chose the plan, they did not write it. Plan <code>${escHtml(planLabel(p.plan_sha256))}</code>.</p></details></section>`;
 }
 
 export function turnHtml(
@@ -522,7 +522,7 @@ export function chatPanelHtml(
   // The chat page before the first full scan has run: one line saying when it opens, and no box that cannot be used.
   const waiting =
     panel.kind === "page" && panel.waitWords !== undefined && panel.snapshot === null && panel.unread !== true
-      ? `<p class="chat-off-words" role="status">${escHtml(panel.waitWords)}</p>`
+      ? `<p class="chat-off-words" role="status">${escHtml(panel.waitWords)} <a href="/runs">${escHtml(START_WORDS.see_scan)}</a></p>`
       : "";
   if (waiting !== "" && !readOnly) {
     return `<section class="chat chat-page chat-off chat-wait" aria-label="Chat">${heading}${waiting}</section>`;

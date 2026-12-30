@@ -85,6 +85,7 @@ function fixture(
   if (!rendered.ok) throw new Error(rendered.notRead);
   const events: ModelInvocation[] = [];
   const pause = vi.fn();
+  const sleep = vi.fn((_ms: number) => Promise.resolve());
   const ports = {
     route: rendered.value,
     budget: new AgentBudget({
@@ -102,13 +103,15 @@ function fixture(
     now: () => now,
     runId: "test-run",
     pause,
+    sleep,
+    random: () => 0.5,
     record: (e: ModelInvocation) => {
       events.push(e);
       return Promise.resolve();
     },
   };
   const usage = () => signedLaneUsage(state.state, choice.ref, "2026-01-01");
-  return { choice, ports, events, pause, state, usage };
+  return { choice, ports, events, pause, sleep, state, usage };
 }
 
 const request: ConverseInput = {
@@ -304,7 +307,6 @@ describe("signed investigation lane requests", () => {
 
   it.each([
     ["denied", new AgentCallError("AGENT_DENIED_UNNAMED", "AccessDeniedException", 403, 1)],
-    ["unknown", new AgentCallError("AGENT_THROTTLED", "ThrottlingException", 429, 1)],
     ["unknown", new Error("connection ended before reading the answer")],
   ])("persists %s from the one probe attempt across redelivery", async (reason, error) => {
     const f = fixture();
@@ -482,18 +484,76 @@ describe("signed investigation lane requests", () => {
     expect(send.mock.calls.map(([r]) => r.purpose)).toEqual(["probe"]);
   });
 
-  it("reserves each same-model retry and pauses the lane after two definite throttles", async () => {
+  const throttle = () => new AgentCallError("AGENT_THROTTLED", "ThrottlingException", 429, 1);
+
+  it("reads one throttled access check as a wait, and settles the lane ready in the same run", async () => {
     const f = fixture();
+    const send = vi.fn((r: ConverseInput) => Promise.resolve(response(r.purpose === "probe")));
+    send.mockRejectedValueOnce(throttle());
+    const client = signedLaneClient({ ...f.ports, client: { converse: send } });
+    await expect(client.converse(request)).resolves.toMatchObject({ turn: { disposition: "open" } });
+    expect(f.pause).not.toHaveBeenCalled();
+    expect(f.sleep.mock.calls).toEqual([[1500]]);
+    expect(await f.ports.state.probe()).toMatchObject({ status: "ready" });
+    expect(f.events.map((e) => [e.purpose, e.attempt, e.outcome])).toEqual([
+      ["probe", 1, "attempted"],
+      ["probe", 1, "throttled"],
+      ["probe", 2, "attempted"],
+      ["probe", 2, "success"],
+      ["investigation", 1, "attempted"],
+      ["investigation", 1, "success"],
+    ]);
+    expect(new Set(f.events.map((e) => e.invocationId)).size).toBe(3);
+    // The throttled attempt is not counted: two calls of 20 tokens in and 4 out were answered.
+    expect(await f.usage()).toMatchObject({ input: 40, output: 8 });
+  });
+
+  it("keeps an access check throttled for a whole run retryable: a later scan checks again and runs", async () => {
+    const f = fixture();
+    let busy = true;
     const send = vi.fn((r: ConverseInput) =>
-      r.purpose === "probe"
-        ? Promise.resolve(response(true))
-        : Promise.reject(new AgentCallError("AGENT_THROTTLED", "ThrottlingException", 429, 1)),
+      busy ? Promise.reject(throttle()) : Promise.resolve(response(r.purpose === "probe")),
     );
-    const open = () => signedLaneClient({ ...f.ports, client: { converse: send } });
-    await expect(open().converse(request)).rejects.toMatchObject({ reason: "throttled" });
-    await expect(open().converse(request)).rejects.toMatchObject({ reason: "throttled" });
+    const open = (at: number) => signedLaneClient({ ...f.ports, now: () => at, client: { converse: send } });
+    await expect(open(now).probe()).rejects.toMatchObject({ reason: "transient" });
     expect(send).toHaveBeenCalledTimes(3);
+    expect(f.pause).toHaveBeenLastCalledWith("transient");
+    expect(await f.ports.state.probe()).toMatchObject({ status: "pending" });
+    expect(await f.usage()).toMatchObject({ input: 0, output: 0 });
+    busy = false;
+    await expect(open(now + PROBE_LEASE_MS).converse(request)).resolves.toMatchObject({
+      turn: { disposition: "open" },
+    });
+    expect(await f.ports.state.probe()).toMatchObject({ status: "ready" });
+  });
+
+  it("still ends the check on an unknown outcome that follows a throttle", async () => {
+    const f = fixture();
+    const send = vi.fn((_: ConverseInput) => Promise.reject<ConverseReply>(new Error("connection ended")));
+    send.mockRejectedValueOnce(throttle());
+    const open = (at: number) => signedLaneClient({ ...f.ports, now: () => at, client: { converse: send } });
+    await expect(open(now).probe()).rejects.toMatchObject({ reason: "unknown" });
+    await expect(open(now + PROBE_LEASE_MS).probe()).rejects.toMatchObject({ reason: "unknown" });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits longer between throttled investigation calls, then rests the lane for this run only", async () => {
+    const f = fixture();
+    let busy = true;
+    const send = vi.fn((r: ConverseInput) =>
+      r.purpose === "probe" || !busy ? Promise.resolve(response(r.purpose === "probe")) : Promise.reject(throttle()),
+    );
+    const client = signedLaneClient({ ...f.ports, client: { converse: send } });
+    await expect(client.converse(request)).rejects.toMatchObject({ reason: "transient" });
+    await expect(client.converse(request)).rejects.toMatchObject({ reason: "transient" });
+    expect(send).toHaveBeenCalledTimes(5);
     expect(send.mock.calls.every(([r]) => r.modelId === model)).toBe(true);
+    expect(f.sleep.mock.calls).toEqual([[1500], [3000], [6000]]);
+    expect(await f.usage()).toMatchObject({ input: 20, output: 4 });
+    // The next run, the same day, is not paused.
+    busy = false;
+    const next = signedLaneClient({ ...f.ports, runId: "next-run", client: { converse: send } });
+    await expect(next.converse(request)).resolves.toMatchObject({ turn: { disposition: "open" } });
   });
 });
 

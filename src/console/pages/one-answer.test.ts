@@ -87,8 +87,8 @@ describe("what the scan read: one sentence on every page", () => {
     const reads = partialReads();
     const sentence = boardReadSentence(board, reads);
     // The reads were all made; the one service AWS does not offer there is named with its Region, and the scopes say 395 of 396.
-    expect(sentence).toContain("MemoryDB was not read in 1 region (us-west-1): AWS does not offer it there");
-    expect(sentence).toContain("395 of 396 planned scopes completed");
+    expect(sentence).toContain("AWS does not offer MemoryDB in 1 region (us-west-1)");
+    expect(sentence).toContain("395 of 396 service checks completed");
     expect(sentence).not.toContain("Last fully read");
 
     const history = dashboardHistory();
@@ -136,7 +136,7 @@ describe("what the scan read: one sentence on every page", () => {
     expect(scanReadCounts(read)).toContain(unreadSentence(read.unread));
     // With no account reads stored the sentence still names the service, and claims no scope count.
     const alone = scanReadCounts(scanReadOf(board, null));
-    expect(alone).toContain("MemoryDB was not read in 1 region (us-west-1)");
+    expect(alone).toContain("AWS does not offer MemoryDB in 1 region (us-west-1)");
     expect(alone).not.toContain("planned scopes");
   });
 
@@ -145,7 +145,7 @@ describe("what the scan read: one sentence on every page", () => {
     const html = watching(board, partialReads())["w-unread"];
     expect(html).toMatch(/^<details class="fold" open>/);
     expect(html).toContain("Services not read");
-    expect(html).toContain("MemoryDB was not read in 1 region (us-west-1)");
+    expect(html).toContain("AWS does not offer MemoryDB in 1 region (us-west-1)");
   });
 });
 

@@ -161,6 +161,8 @@ export const CONTRACT = {
     "lane.investigate.failed",
     "lane.memory.ceiling",
     "lane.stopped",
+    // the lane and preview workers' health file (src/runtime/health-beat.ts).
+    "health.beat.unwritten",
     // the sweep's gap, stall and tamper checks of the lane (src/run/lane-checks.ts).
     "selfcheck.lane",
     "selfcheck.lane.unread",

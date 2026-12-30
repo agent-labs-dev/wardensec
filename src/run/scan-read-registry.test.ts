@@ -33,6 +33,7 @@ import { BUCKET, INSTANCE, ledgerFor, manifestFor, RUN_A, RUN_B, silentLog } fro
 import { StateError } from "../state/errors.js";
 import { Ledger } from "../state/ledger.js";
 import { objectsListBytes, sealRun } from "../state/rc.js";
+import { RunWrites } from "../state/run-writes.js";
 import { type ListedObject, StateStore } from "../state/s3.js";
 import { VERSION } from "../version.js";
 import {
@@ -619,6 +620,7 @@ async function buildStepHarness(
     home_region: HOME_REGION,
     salt: new Uint8Array(32).fill(1),
     canary_nonces: ["00", "01", "02", "03"],
+    state_writes: new RunWrites(),
     env: ENV,
     clock: estate.clock,
     paths,

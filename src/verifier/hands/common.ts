@@ -7,7 +7,8 @@
 // - `routeHands` joins the hands an action needs (isolation: EC2 and Auto Scaling) into one, by op.
 
 import type { Json } from "../../authority/kernel/strictjson.js";
-import type { CallAnswer, CallDraft } from "../reconcile.js";
+import type { DefendEntry } from "../ledger.js";
+import type { CallAnswer, CallDraft, HostState } from "../reconcile.js";
 
 export type Obj = { readonly [key: string]: Json };
 
@@ -17,6 +18,9 @@ const READ_BACK_PAUSE_MS = 2_000;
 const OUTCOME = /^[A-Za-z][A-Za-z0-9.]{1,63}$/;
 /** AWS error kinds that are an answer: the call did not happen. Anything else may have landed. */
 const ANSWERED = new Set(["denied", "not_found", "precondition", "conflict", "client"]);
+
+/** An isolated host is gone, and an interface it had is still isolated or could not be read. */
+export const RETAINED = "InterfaceRetained";
 
 /** A refusal the hand decided itself, before or instead of a write: the call's outcome. */
 export class Answer extends Error {
@@ -40,26 +44,30 @@ export interface Clock {
   readonly sleep: (ms: number) => Promise<void>;
 }
 
+/** Retry only the pending result. The caller decides whether a failed read counts as pending. */
+export async function retryRead<T>(clock: Clock, pending: T, read: () => Promise<T>): Promise<T> {
+  const start = clock.now();
+  for (;;) {
+    const result = await read();
+    if (result !== pending) return result;
+    const left = READ_BACK_MS - (clock.now() - start);
+    if (left <= 0) return result;
+    await clock.sleep(Math.min(READ_BACK_PAUSE_MS, left));
+  }
+}
+
 /** True once every forward call's effect reads as in place; false after READ_BACK_MS. A failed read is "not yet". */
-export async function readBackLoop(
+export function readBackLoop(
   clock: Clock,
   forward: readonly Obj[],
   effect: (call: Obj) => Promise<boolean>,
 ): Promise<boolean> {
-  const start = clock.now();
-  for (;;) {
-    let ok = true;
+  return retryRead(clock, false, async () => {
     for (const c of forward) {
-      if (!(await effect(c).catch(() => false))) {
-        ok = false;
-        break;
-      }
+      if (!(await effect(c).catch(() => false))) return false;
     }
-    if (ok) return true;
-    const left = READ_BACK_MS - (clock.now() - start);
-    if (left <= 0) return false;
-    await clock.sleep(Math.min(READ_BACK_PAUSE_MS, left));
-  }
+    return true;
+  });
 }
 
 /** What each hand offers reconciliation (reconcile.ts `Hands`, less the session and the trail). */
@@ -69,6 +77,10 @@ export interface Hand {
   observe(act_hash: string, call: Obj): Promise<"effect" | "none">;
   inverse(act_hash: string, forward: Obj): CallDraft | null;
   readBack(act_hash: string, forward: readonly Obj[]): Promise<boolean>;
+  /** reconcile.ts `Hands.isolation`, for the hand that isolates an instance. */
+  isolation?(act_hash: string, call: Obj): Promise<"held" | "added" | "lost">;
+  /** reconcile.ts `Hands.host`, over the ledger's entries: the restores to check are the item's own. */
+  host?(act_hash: string, item: number, entries: readonly DefendEntry[]): Promise<HostState | null>;
 }
 
 /** One hand over several, each serving the ops it names (forward and inverse); an op none names is refused. */

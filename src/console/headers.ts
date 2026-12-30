@@ -14,6 +14,8 @@ export interface HeaderOptions {
   referrerPolicy: ReferrerPolicy;
   // https://<cognito_domain> under alb-cognito: where the load balancer redirects a form whose session has ended.
   loginOrigin: string | null;
+  // Where POST /signout redirects first. Browsers hold the redirects after a form post to form-action too.
+  signOutOrigin?: string | null;
 }
 
 export function newNonce(): string {
@@ -23,7 +25,8 @@ export function newNonce(): string {
 // style-src is 'self' rather than the response's nonce because the stylesheet is not in the response: it is one
 // same-origin, content-addressed file at /a/<sha256>.css.
 export function securityHeaders(nonce: string, opts: HeaderOptions): Record<string, string> {
-  const formAction = opts.loginOrigin === null ? "form-action 'self'" : `form-action 'self' ${opts.loginOrigin}`;
+  const origins = [...new Set([opts.loginOrigin, opts.signOutOrigin ?? null])].filter((o) => o !== null);
+  const formAction = ["form-action 'self'", ...origins].join(" ");
   return {
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src data:; connect-src 'self'; ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
     "referrer-policy": opts.referrerPolicy,

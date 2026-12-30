@@ -1,6 +1,6 @@
 {
   "name": "wardensec-setup",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "The setup tree's own dependency set. Installed to /opt/wardensec/node_modules and resolvable only from /opt/wardensec/setup/*.js. The @aws-sdk/client-* list is exactly one package per service named in SETUP_ACTIONS (src/setup/actions.ts) and src/setup/mode.test.ts derives it from that constant rather than from this file.",
   "license": "FSL-1.1-ALv2",

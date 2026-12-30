@@ -31,10 +31,9 @@ import { type FootprintSize, footprintSizeOf } from "../install/footprint-size.j
 import type { AccountId, CollectorReceipt, Region } from "../model/index.js";
 import { errorInfo } from "../obs/errors.js";
 import { isStateError } from "../state/errors.js";
-import { StateStore } from "../state/s3.js";
 import { VERSION } from "../version.js";
 import { awsliteCredentialsFor } from "./awslite-creds.js";
-import { compositionOf, degrade } from "./composition.js";
+import { assertCollecting, compositionOf, degrade } from "./composition.js";
 import { worstState } from "./exit.js";
 import { footprintNodeGroups, footprintOwners } from "./footprint-owners.js";
 import type { Stage, StepContext } from "./lifecycle.js";
@@ -46,6 +45,7 @@ import {
   scanRead,
   scanReadPass,
 } from "./scan-read.js";
+import { runStateStore } from "./state-store.js";
 import type { StageDeps } from "./steps/common.js";
 
 // The install inventory, written by the full sweep: which Warden stacks exist in every account and region, what
@@ -95,6 +95,8 @@ export interface FootprintInput {
   signal: AbortSignal;
   remaining?: () => number;
   roleOf?: (account: string) => string | null;
+  // Asked right before the record is written: throws when the run went on without this read.
+  assertOpen?: () => void;
 }
 
 export interface FootprintResult {
@@ -397,6 +399,7 @@ export async function runFootprint(i: FootprintInput): Promise<FootprintResult> 
         : built.inventory.unread,
   };
   if (started === 0 && inventory.unread.length === 0) throw new Error("No inventory places were read");
+  i.assertOpen?.();
   const written = await writeInventory(i.sources.store, i.run_id, inventory);
   return { inventory, receipts, signals: driftSignals(inventory, null), written };
 }
@@ -444,11 +447,13 @@ export function footprintAfter(inner: Stage, deps: StageDeps): Stage {
           : {}),
         signal: stop.signal,
         remaining: () => ctx.deadline.remaining() - FOOTPRINT_MARGIN_MS,
+        assertOpen: () => assertCollecting(c),
         roleOf: (account) =>
           account === plan.hub_account
             ? (a.hub?.role_arn ?? null)
             : (ctx.broker.results().get(account)?.role_arn ?? null),
       });
+      assertCollecting(c);
       // The hub's own record keeps its account on the signals that belong to no place.
       const signals = driftSignals(result.inventory, plan.hub_account);
       c.inventory = result.inventory;
@@ -467,6 +472,7 @@ export function footprintAfter(inner: Stage, deps: StageDeps): Stage {
         return { state: worstState(outcome.state ?? "COMPLETE", "PARTIAL"), note: outcome.note ?? "COLLECT_PARTIAL" };
       }
     } catch (e) {
+      assertCollecting(c);
       // No record this sweep: the console keeps showing the last, with its own time, and nothing is claimed.
       ctx.log.warn("footprint.failed", { error: errorInfo(e) });
     } finally {
@@ -576,13 +582,7 @@ export function awsliteFootprint(
 ): FootprintSources | null {
   const hubScope = ctx.broker.scope(hub.account, hub.region);
   if (hubScope === null) return null;
-  const config = ctx.run.config.config;
-  const state = new StateStore({
-    s3: ctx.clients.client("s3", hubScope),
-    bucket: config.state.bucket,
-    instance_id: config.instance_id,
-    log: ctx.log,
-  });
+  const state = runStateStore(ctx, ctx.clients.client("s3", hubScope));
   const nodeGroup = footprintNodeGroups((place) => {
     const scope = ctx.broker.scope(place.account, place.region);
     if (!scope) throw new Error("no session for the account");

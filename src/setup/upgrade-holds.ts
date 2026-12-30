@@ -2,6 +2,7 @@ import type { AdoptionProof } from "../gate/adoption-proof.js";
 import { ExitCode, exitCodeForStopClass, STOP_CLASSES } from "../model/exit.js";
 import { releaseCommand } from "../release/command.js";
 import { formatSetupRefusal, raiseSetupRefusal } from "./refusal.js";
+import type { Described } from "./stack-reads.js";
 import { clean, MOVE_READ_CHECK, type UpgradeStatus } from "./upgrade.js";
 import { formatObserveFailure, isTransientDegradedCause, type ObserveRolloutFailure } from "./upgrade-observe.js";
 
@@ -21,6 +22,27 @@ export const baseUpdateFirst = (version: string): string =>
     "PREFLIGHT",
     `AWS refused the installer's alias read. An AWS administrator runs \`${releaseCommand("base-update", undefined, [], version)}\`, then you rerun \`${releaseCommand("upgrade", undefined, [], version)}\` (both with \`--bundle <file>\` if you used one).`,
   );
+
+/** The deployed applier carries the signed plan out. An earlier one refuses a change that it does not know. */
+export const applierUpdateFirst = (version: string): string =>
+  formatSetupRefusal(
+    "BASE_UPDATE_FIRST",
+    "PREFLIGHT",
+    `wardensec-applier still runs the code of another release, and it can refuse a change of this release after the signature. An AWS administrator runs \`${releaseCommand("base-update", undefined, [], version)}\`, then you rerun \`${releaseCommand("upgrade", undefined, [], version)}\` (both with \`--bundle <file>\` if you used one).`,
+  );
+
+/** The state of an applier stack that CloudFormation has not finished with, and what ends that state. */
+export function applierUnsettled(stack: Described, version: string): string {
+  const id = stack.StackId ?? "wardensec-applier";
+  const status = /^[A-Z_]{1,40}$/.test(stack.StackStatus ?? "") ? String(stack.StackStatus) : "in an unknown state";
+  const again = `then you rerun \`${releaseCommand("upgrade", undefined, [], version)}\` (with \`--bundle <file>\` if you used one).`;
+  const next = status.endsWith("_IN_PROGRESS")
+    ? `Wait until CloudFormation has finished, ${again}`
+    : status === "UPDATE_ROLLBACK_FAILED"
+      ? `Do not delete this stack. An AWS administrator fixes the cause that its events name and runs \`aws cloudformation continue-update-rollback --stack-name ${id} --region ${id.split(":")[3] ?? "<region>"}\`. When the stack is UPDATE_ROLLBACK_COMPLETE, ${again}`
+      : `An AWS administrator opens the events of this stack in CloudFormation and repairs it, ${again}`;
+  return `wardensec-applier is ${status}, so setup cannot tell what it runs, and it cannot carry a signed plan out. ${next}`;
+}
 
 /** What setup says when the live-alias proof did not prove: a mismatch is loud, a refusal names the base update. */
 export function aliasStopLine(proof: AdoptionProof, which: string, version: string): string {

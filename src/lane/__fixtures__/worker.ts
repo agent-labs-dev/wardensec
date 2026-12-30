@@ -200,6 +200,7 @@ export function world(
       every: (ms, f) => clock.every(ms, f),
       sleep: (ms) => Promise.resolve(clock.advance(ms)),
     },
+    healthBeat: () => () => undefined,
     stopping: () => false,
     log,
     budgetMs: 60_000,

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { AwsError } from "../awslite/http.js";
 import { collectPages } from "../awslite/protocol.js";
 import type { S3Client } from "../awslite/s3.js";
 import type { CloudFormationClient } from "../awslite/svc/cloudformation.js";
@@ -7,10 +8,12 @@ import type { IamClient } from "../awslite/svc/iam.js";
 import { STACK_NAMES } from "../install/contract.js";
 import {
   inProgress,
+  type MarkedStack,
   markerKey,
   markerRef,
   markerValue,
   SERIAL_DEPLOY_ROLE_NAME,
+  type StackRef,
   WINDOW_SETTLE_MS,
   WINDOW_TAG_PREFIX,
   WindowJournalHold,
@@ -31,6 +34,7 @@ import {
   type Closing,
   observeRecoveryClose,
   readRetainedManifest,
+  sealedRetainedManifest,
   sealRecoveryClose,
 } from "../install/window-close.js";
 import {
@@ -55,10 +59,20 @@ import {
   type CloseHead,
   closeWindowBlobs,
   closeWindowJournal,
+  type SerialHead,
   serialWindowJournal,
+  steadyWrite,
+  storePause,
   type WindowJournalStore,
 } from "../install/window-journal.js";
 
+import {
+  noSendProofApplies,
+  type StackOutcome,
+  type StackSendReads,
+  savedStackSend,
+  stackSendSettled,
+} from "../install/window-no-send.js";
 import { logId } from "../obs/fields.js";
 import { obsLine } from "../obs/line.js";
 
@@ -73,16 +87,25 @@ interface LambdaJournalInvocation {
   readonly credentials: Parameters<typeof lambdaCloseAuthority>[0]["credentials"];
 }
 
+const passingFault = (error: unknown) => error instanceof AwsError && error.status >= 500;
+
 async function startLambdaWindow(deps: LambdaJournalInvocation) {
   const { scope } = deps;
   const bucket = `wardensec-release-${scope.account}-${scope.install}`;
+  // Every write here carries its condition, so one S3 fault is sent again and a write that did land is read back.
   const store: WindowJournalStore = {
+    retryableRead: passingFault,
+    pause: storePause,
     async getObject(bucket, key, opts) {
       const object = await deps.s3.getObject(bucket, key, opts);
       return { ...object, date: object.date?.toUTCString() };
     },
-    putObjectIfAbsent: (bucket, key, body) => deps.s3.putObjectIfAbsent(bucket, key, body),
-    putObjectIfMatch: (bucket, key, body, etag) => deps.s3.putObjectIfMatch(bucket, key, body, etag),
+    putObjectIfAbsent: (bucket, key, bytes) =>
+      steadyWrite(store, { bucket, key, bytes }, passingFault, () => deps.s3.putObjectIfAbsent(bucket, key, bytes)),
+    putObjectIfMatch: (bucket, key, bytes, etag) =>
+      steadyWrite(store, { bucket, key, bytes }, passingFault, () =>
+        deps.s3.putObjectIfMatch(bucket, key, bytes, etag),
+      ),
   };
   const journal = closeWindowJournal(store, bucket);
   const startCredentialDigest = lambdaCloseCredentialDigest(deps.credentials);
@@ -113,11 +136,19 @@ export function withLambdaWindowInvocation<T>(deps: LambdaJournalInvocation, act
 export async function lambdaCloseWindow(
   deps: LambdaJournalInvocation & {
     readonly raw: WindowPort;
-    readonly cfn: Pick<CloudFormationClient, "describeStacks">;
+    readonly cfn: Pick<CloudFormationClient, "describeStacks"> &
+      Partial<Pick<CloudFormationClient, "describeStackEvents" | "describeChangeSet">>;
     readonly iam: Pick<IamClient, "getRole">;
     readonly invocation?: ReturnType<typeof prepareLambdaWindow>;
-    /** The ordinary entry point reloads its exact approval and revocation evidence. */
-    readonly verifyApproval: (binding: { run: string; plan: string }) => Promise<{ id: string; expires: number }>;
+    /**
+     * The ordinary entry point reloads its exact approval and revocation evidence. A `sealed` window has no grant left:
+     * its approval can only finish the close.
+     */
+    readonly verifyApproval: (binding: {
+      run: string;
+      plan: string;
+      sealed: boolean;
+    }) => Promise<{ id: string; expires: number }>;
     readonly nextRun?: { readonly run: string; readonly plan: string };
   },
 ) {
@@ -200,7 +231,9 @@ export async function lambdaCloseWindow(
       const current = await journal.read();
       if (!current || current.state.revision !== binding.revision || current.state.scope !== binding.scope)
         throw new WindowJournalHold("The Lambda deployment authority read a different journal revision.");
-      const [approval, role] = await Promise.all([deps.verifyApproval(binding), qualify(current)]);
+      const { run, plan } = binding;
+      const sealed = current.state.phase === "sample1" || current.state.phase === "finalizing";
+      const [approval, role] = await Promise.all([deps.verifyApproval({ run, plan, sealed }), qualify(current)]);
       return {
         ...(await authority.verify(current, approval.expires)),
         ...role,
@@ -274,6 +307,56 @@ export async function lambdaCloseWindow(
     }
     throw new WindowJournalHold("The stack is still updating. The gate will close its deployment window.");
   }
+  const { describeStackEvents, describeChangeSet } = deps.cfn;
+  const stackArnPrefix = (ref: StackRef) => `arn:aws:cloudformation:${ref.region}:${scope.account}:stack/${ref.stack}/`;
+  // A change set is read under its stack's ARN. A proposal names only the stack, so CloudFormation resolves it.
+  const stackArn = async (ref: StackRef) => {
+    if (ref.exact) return ref.exact.stackId;
+    const { items, next } = await deps.cfn.describeStacks(ref.stack, null);
+    const [stack] = items;
+    if (
+      !stack ||
+      items.length !== 1 ||
+      next !== null ||
+      stack.stackName !== ref.stack ||
+      !stack.stackId.startsWith(stackArnPrefix(ref))
+    )
+      throw new WindowJournalHold("The proposed stack's identity could not be read.");
+    return stack.stackId;
+  };
+  const sends: StackSendReads | undefined =
+    raw.stackSends ??
+    (describeStackEvents && describeChangeSet
+      ? {
+          async tokens(ref) {
+            const name = ref.exact?.stackId ?? ref.stack;
+            const events = await collectPages((token) => describeStackEvents.call(deps.cfn, name, token), {
+              maxPages: 100,
+              maxItems: 10_000,
+            });
+            if (ref.exact && (!events.length || events.some((event) => event.stackId !== ref.exact?.stackId)))
+              throw new WindowJournalHold("The marked stack's events could not be read under its identity.");
+            return events.map((event) => event.clientRequestToken);
+          },
+          async changeSet(ref, name) {
+            const stackId = await stackArn(ref);
+            try {
+              const changeSet = await describeChangeSet.call(
+                deps.cfn,
+                name,
+                null,
+                name.startsWith("arn:") ? undefined : stackId,
+              );
+              if (changeSet.stackId !== stackId)
+                throw new WindowJournalHold("The saved change set belongs to another stack.");
+              return changeSet;
+            } catch (error) {
+              if (error instanceof AwsError && /^ChangeSetNotFound(?:Exception)?$/.test(error.code)) return null;
+              throw error;
+            }
+          },
+        }
+      : undefined);
   // Only the applier's gate leases may be displaced here. Recovery holds a distinct
   // conditional fence, never resumes a grant and never borrows the old approval.
   async function recover(current: CloseHead, waitForClose = false) {
@@ -326,21 +409,38 @@ export async function lambdaCloseWindow(
       !lease?.key.startsWith("wardensec:window:gate:") ||
       !state.manifest ||
       !state.epoch ||
-      !["opening", "active", "reopening", "closing", "recovery"].includes(state.phase)
+      !["opening", "active", "reopening", "closing", "sample1", "finalizing", "recovery"].includes(state.phase)
     )
       return;
     const active = closeActiveJournal(port, true);
     const prior = await active.current(current);
     if (active.clock(prior).lower < recoveryDeadline(prior)) return;
     await verifyMaintenance(current);
-    const retained = await readRetainedManifest(
-      port.blobs,
-      state.manifest,
-      state.phase === "recovery" ? null : state.epoch,
-    );
+    const retained =
+      state.sample && !("kind" in state.sample)
+        ? await sealedRetainedManifest(port.blobs, state.sample)
+        : await readRetainedManifest(port.blobs, state.manifest, state.phase === "recovery" ? null : state.epoch);
     const sourceEpoch = retained.epochs.at(-1);
     if (!sourceEpoch) throw new WindowJournalHold("The displaced deployment has no verified epoch.");
     const writes = await retainedStackWrites(port, retained.requests);
+    // A request the displaced execution recorded and never sent leaves its marker with no operation to verify. Only a
+    // submitted request is in doubt, or one the journal says never left. After this recovery's fence reconciled the
+    // claim and removed its marker, the same reads are repeated from the retained inventory.
+    const neverStarted = async (
+      { state }: SerialHead,
+      claim: SerialHead["state"]["claims"][number],
+      tags: Readonly<Record<string, string>>,
+      ref?: MarkedStack,
+    ) => {
+      const fenced = state.phase === "recovery" && claim.state === "reconciled";
+      if (!sends || !(fenced || claim.state === "submitting" || claim.state === "granted")) return null;
+      const sent = savedStackSend(await port.blobs.get(claim.request), claim);
+      if (!sent || !noSendProofApplies(sent, retained.tags, tags, fenced)) return null;
+      // The home Region's own client answers for its stacks alone. A request to another Region is left unproved.
+      if (!raw.stackSends && sent.ref.region !== scope.region) return null;
+      if (ref && (markerKey(ref) !== markerKey(sent.ref) || ref.token !== sent.ref.token)) return null;
+      return stackSendSettled(sends, (stack) => raw.stackStatus(stack), sent);
+    };
     if (waitForClose && state.phase === "active") {
       // Poll only the retained, dispatched operations. Recovery still checks
       // their exact terminal tokens before and after taking its own fence.
@@ -380,24 +480,36 @@ export async function lambdaCloseWindow(
             )
               throw new WindowJournalHold("A deploy marker is outside the displaced inventory.");
           }
-          await closeTerminalBytes(port, raw, retained);
+          // A marker whose request never started is settled by that proof, not by a token of its own.
+          const unstarted = new Map<string, StackOutcome>();
+          await closeTerminalBytes(port, raw, retained, async (ref) => {
+            for (const claim of head.state.claims) {
+              const outcome = await neverStarted(head, claim, tags, ref);
+              if (outcome === null) continue;
+              unstarted.set(claim.id, outcome);
+              return true;
+            }
+            return false;
+          });
           for (const claim of head.state.claims) {
             if (claim.state === "granted" || claim.state === "reconciled") continue;
+            // The marker's own terminal token, verified above, settles the claim without a further read.
             const match = retained.pairs.some(([key, value]) => {
               const ref = markerRef(key, value);
               return (
                 tags[key] === value &&
                 ref?.exact?.owner === scope.install &&
                 ref.token &&
-                ref.exact.stackId.startsWith(
-                  `arn:aws:cloudformation:${ref.region}:${scope.account}:stack/${ref.stack}/`,
-                ) &&
+                ref.exact.stackId.startsWith(stackArnPrefix(ref)) &&
                 claim.target === serialDigest([ref.region, ref.stack]) &&
                 writes.newest(ref, claim)
               );
             });
-            if (!match) throw new WindowJournalHold("The abandoned stack request has no exact terminal proof.");
-            proven?.(claim.id);
+            const outcome =
+              unstarted.get(claim.id) ?? (match ? "a completed operation" : await neverStarted(head, claim, tags));
+            if (outcome === null)
+              throw new WindowJournalHold("The abandoned stack request has no exact terminal proof.");
+            proven?.(claim.id, outcome);
           }
         },
         receipt: () => Promise.reject(new WindowJournalHold("Recovery requires an independent inventory.")),
@@ -436,7 +548,10 @@ export async function lambdaCloseWindow(
   async function settle() {
     const current = await journal.read();
     if (!current) throw new WindowJournalHold("The Lambda deployment journal could not be read.");
-    if (current.state.phase === "sample1") await completeSealedClose(port, raw, current, authority.execution);
+    const { phase, lease } = current.state;
+    // Past its lease no approval can finish a seal. Recovery then takes it under a fence of its own.
+    if (phase === "sample1" && lease && journal.clock(current).lower < lease.until)
+      await completeSealedClose(port, raw, current, authority.execution);
     else await recover(current);
   }
   return {

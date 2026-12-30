@@ -237,7 +237,7 @@ export function doorStackOps(door: AdministratorDoor, act: AdminDoorAct): LocalS
             "ExecuteChangeSet",
             { ChangeSetName: input.changeSetId, StackName: input.stackId, ClientRequestToken: input.clientToken },
             z.unknown(),
-            { region: input.region },
+            { region: input.region, ...(input.onSend === undefined ? {} : { onSend: input.onSend }) },
           ),
         read: async () =>
           (await door.window.stackOperation({

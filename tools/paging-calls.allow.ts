@@ -93,6 +93,7 @@ export const PAGING_ALLOW: readonly PagingAllow[] = [
   ),
   ...each(
     [
+      "src/applier/continue-rollback.ts",
       "src/applier/handler.ts",
       "src/applier/rollback.ts",
       "src/applier/starting-state.ts",
@@ -106,6 +107,7 @@ export const PAGING_ALLOW: readonly PagingAllow[] = [
       "src/gate/retire/wiring.ts",
       "src/gate/stack-outputs.ts",
       "src/gate/value-reads.ts",
+      "src/gate/window-close-authority.ts",
       "src/gate/window-port.ts",
       "src/run/agents/ports.ts",
       "src/run/s3-path-check.ts",
@@ -401,13 +403,6 @@ export const PAGING_ALLOW: readonly PagingAllow[] = [
       "AlarmNames lists the 17 names of the telemetry's closed alarm set: at most 17 alarms, under DescribeAlarms' default page of 50",
     inputs: ["alarmNames"],
   },
-  {
-    file: "src/notary/store.ts",
-    op: "client:getLogEvents",
-    reason: "reads the first event of one log stream, for the run ledger's first fact",
-    bound: "limit 1 from the head of the stream: one event is the whole question",
-    inputs: ["arg0"],
-  },
 
   // Route 53 record-set reads bounded by exact name/type.
   {
@@ -534,6 +529,7 @@ export const NOT_PAGED: Readonly<Record<string, string>> = {
   "elasticloadbalancing:DescribeTargetHealth": "answers the targets of one target group; the API has no next page",
   "organizations:DescribeOrganization": "describes the one organization",
   "organizations:DescribePolicy": "describes one policy by its id",
+  "organizations:DescribeResourcePolicy": "describes the organization's one resource policy",
   "secretsmanager:DescribeSecret": "describes one secret by its id",
   "signer:DescribeSigningJob": "describes one signing job by its id",
 };

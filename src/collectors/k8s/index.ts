@@ -127,7 +127,9 @@ export async function collectK8s(o: K8sCollectorOptions): Promise<K8sCollectResu
     budget: new ByteBudget(budget.bytes),
     page_limit: budget.page_limit,
     signal,
+    remaining_ms: () => budget.wall_ms - (Date.now() - started),
     now: o.now ?? (() => new Date()),
+    ...(o.clock === undefined ? {} : { clock: o.clock }),
     emit: (item: K8sItem) => {
       items += 1;
       view.observe(item);
@@ -155,26 +157,26 @@ export async function collectK8s(o: K8sCollectorOptions): Promise<K8sCollectResu
     daemonFaults.set(`${node}/${fault.namespace}/${fault.name}/${fault.reason}`, { node, fault });
   });
 
+  // Who may do what, and what admission refuses, come before the lists that grow with the workloads.
   const independent: KindSpec<unknown>[] = [
     namespacesSpec,
     nodesSpec,
-    podsSpec,
-    serviceAccountsSpec,
-    configMapsSpec,
-    deploymentsSpec,
-    statefulSetsSpec,
-    daemonSetsSpec,
-    cronJobsSpec,
     clusterRoleBindingsSpec,
     roleBindingsSpec,
     clusterRolesSpec,
     rolesSpec,
-    networkPoliciesSpec,
-    ingressesSpec,
     vapsSpec,
     vapBindingsSpec,
     validatingWebhooksSpec,
     mutatingWebhooksSpec,
+    networkPoliciesSpec,
+    ingressesSpec,
+    podsSpec,
+    serviceAccountsSpec,
+    deploymentsSpec,
+    statefulSetsSpec,
+    daemonSetsSpec,
+    cronJobsSpec,
   ];
   const esVersion = discovery.result?.external_secrets_version;
   if (esVersion !== undefined) independent.push(externalSecretsSpecFor(esVersion));
@@ -200,6 +202,9 @@ export async function collectK8s(o: K8sCollectorOptions): Promise<K8sCollectResu
   tasks.push(() => collectMetrics(ctx));
 
   const stats = [discovery.stats, ...(await pool(tasks, CONCURRENCY))];
+  // ConfigMaps carry whole files, so they are listed last and on a budget of their own: they never take bytes from
+  // another read, and a large cluster's other lists never leave them short.
+  stats.push(await collectKind(configMapsSpec, { ...ctx, budget: new ByteBudget(budget.bytes) }));
   const nodesStats = stats.find((s) => s.api === nodesSpec.api);
   const podsStats = stats.find((s) => s.api === podsSpec.api);
   const c5 = controlC5(

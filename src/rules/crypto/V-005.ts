@@ -1,3 +1,4 @@
+import { baselinePrincipal, roleHistory } from "../../diff/aggregates.js";
 import type {
   AccountId,
   BehavioralAggregates,
@@ -280,12 +281,13 @@ export const V005: Rule = {
   },
   evaluate(ctx) {
     const events = [...ctx.events].filter(judged).sort(byTime);
+    const history = roleHistory(ctx.aggregates, events);
     const baselines = new Map<AccountId, Baseline>();
     const baseFor = (a: AccountId, region: string): Baseline => {
       const scope = historyKey(RULE_ID, a, region);
       let b = baselines.get(scope);
       if (b === undefined) {
-        b = baselineOf(ctx.aggregates, ctx.clock.now, a, region);
+        b = baselineOf(history, ctx.clock.now, a, region);
         baselines.set(scope, b);
       }
       return b;
@@ -301,11 +303,11 @@ export const V005: Rule = {
       isVerifiedTrue(ctx.facts.reach.callerEscalates([e])) ||
       isVerifiedTrue(ctx.facts.reach.isFundsKey(keyOf(e), e.account, e.region));
     const signs = events.filter((e) => e.event_name === "Sign");
-    // SIGN_PAIR_NEW, SIGN_VOLUME_SPIKE: per principal.
-    for (const [, es] of group(signs, (e) => `${e.account}|${e.region}|${e.principal.arn_h}`)) {
+    // SIGN_PAIR_NEW, SIGN_VOLUME_SPIKE: per principal, a role's sessions together.
+    for (const [, es] of group(signs, (e) => `${e.account}|${e.region}|${baselinePrincipal(e)}`)) {
       const head = es[0] as EventRecord;
       const base = baseFor(head.account, head.region);
-      const p = head.principal.arn_h;
+      const p = baselinePrincipal(head);
       const fresh = es.filter((e) => {
         const k = keyOf(e);
         return e.error_code === undefined && k !== undefined && !base.pairs.has(`${k}|${p}`);
@@ -324,10 +326,10 @@ export const V005: Rule = {
     for (const crossRegion of [false, true]) {
       const scope = (e: EventRecord) => (crossRegion ? e.account : `${e.account}|${e.region}`);
       const spansRegions = (events: readonly EventRecord[]) => new Set(events.map((e) => e.region)).size > 1;
-      for (const [, es] of group(signs, (e) => `${scope(e)}|${e.principal.arn_h}`)) {
+      for (const [, es] of group(signs, (e) => `${scope(e)}|${baselinePrincipal(e)}`)) {
         if (crossRegion && !spansRegions(es)) continue;
         const head = es[0] as EventRecord;
-        const p = head.principal.arn_h;
+        const p = baselinePrincipal(head);
         const bases = [...new Set(es.map((e) => e.region))].map((region) => baseFor(head.account, region));
         const histories = bases.flatMap((base) => {
           const history = base.daily.get(p);
@@ -366,8 +368,8 @@ export const V005: Rule = {
         if (strong.length < SPLIT_MIN_PRINCIPALS) continue;
         const sizes = strong.map(([, l]) => l.length);
         if (Math.max(...sizes) > SPLIT_EVENNESS * Math.min(...sizes)) continue;
-        const newcomers = strong.filter(([p, calls]) =>
-          calls.some((e) => !baseFor(e.account, e.region).pairs.has(`${key}|${p}`)),
+        const newcomers = strong.filter(([, calls]) =>
+          calls.some((e) => !baseFor(e.account, e.region).pairs.has(`${key}|${baselinePrincipal(e)}`)),
         ).length;
         if (newcomers < 2) continue;
         const events = strong.flatMap(([, l]) => l).sort(byTime);

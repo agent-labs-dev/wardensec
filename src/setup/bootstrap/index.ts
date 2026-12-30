@@ -8,7 +8,7 @@ import {
   packApprovedNetwork,
   storedNetwork,
 } from "../../install/approved-network.js";
-import { isAccessDenied } from "../../install/aws.js";
+import { isAccessDenied, isNotFound } from "../../install/aws.js";
 import { AwsCallError, type AwsCaller, callAllPages, explicitDenyIn, refusalIn } from "../../install/aws-call.js";
 import { guardedCloudFormationSend } from "../../install/cfn-guarded-send.js";
 import {
@@ -32,21 +32,26 @@ import {
   STACK_NAMES,
 } from "../../install/contract.js";
 import {
+  CLOCK_SKEW_SECONDS,
   inProgress,
   type OperationRef,
   readWindowHold,
+  WINDOW_CLOSURE_SETTLEMENT_MS,
   type WindowCode,
   WindowDiagnostic,
   WindowJournalHold,
   type WindowPort,
   type WindowRefusal,
+  WindowSettling,
   windowDeployRoleName,
 } from "../../install/deploy-window.js";
 import {
+  announceWindowSettling,
+  callerWindowPort,
   inCreateWindow,
   inOperationWindow,
+  proposalBudgetMs,
   requireSetupStackBudget,
-  SETUP_PROPOSAL_ESTIMATE_MS,
   WindowCleanupError,
 } from "../../install/deploy-window-caller.js";
 import {
@@ -63,7 +68,7 @@ import {
   sealAttemptOf,
 } from "../../install/eks-create-receipt.js";
 import { gateArchiveStore } from "../../install/gate-archive.js";
-import { journalWindowPort, recoveryDeadline } from "../../install/journal-window-port.js";
+import { journalWindowPort, recoveryDeadline, windowRecoverableAt } from "../../install/journal-window-port.js";
 import { removalArn } from "../../install/removal-target.js";
 import {
   deployRoleArnOf,
@@ -74,6 +79,8 @@ import {
 } from "../../install/serial-window-authority.js";
 import { requireWalkObject, type WalkStackOperation } from "../../install/setup-walk-proof.js";
 import { removalCompleted } from "../../install/stack-removal.js";
+import { VENDOR_CONTACT } from "../../install/vendor-contact.js";
+import { CLOSE_SIGNED_HORIZON_MS } from "../../install/window-close.js";
 import { enterCloseProtocol } from "../../install/window-close-writer.js";
 import { freshRoleAdmission } from "../../install/window-context.js";
 import type { SerialHead } from "../../install/window-journal.js";
@@ -107,9 +114,10 @@ import {
   templateResources,
 } from "../template-intent.js";
 import type { BootstrapWalk, WalkStackProof } from "../walk-proof.js";
+import { stuckRollbackLines } from "../watch.js";
 import { windowRefusalLines } from "../window.js";
 import { accountHeld } from "./account-held.js";
-import type { BootstrapReceipts } from "./change-set-receipts.js";
+import { type BootstrapReceipts, bootstrapProposalIntent, type SavedBootstrapProposal } from "./change-set-receipts.js";
 import {
   A02_STORE_UPDATE_ESTIMATE_MS,
   a02ExecutionMs,
@@ -239,6 +247,87 @@ function proposalRecovery(deps: BootstrapDeps, walk: BootstrapWalk, releaseOrPro
   };
 }
 
+/**
+ * Whether an earlier run of this approval saved exactly this CREATE request for the stack. An absent request reads as
+ * null. One that is kept and cannot be read, or does not match its approval, throws: it is never taken as absent.
+ */
+function proposalSaved(
+  deps: BootstrapDeps,
+  walk: BootstrapWalk,
+  stack: string,
+  release: string,
+  request: Readonly<Record<string, unknown>>,
+) {
+  const { approval } = proposalRecovery(deps, walk, release);
+  const scope = { stack, account: walk.account, region: deps.region, approval };
+  const saved = deps.receipts?.findProposal?.(bootstrapProposalIntent(scope, stack, request), undefined, stack);
+  return saved != null;
+}
+
+/** Whether CloudFormation holds nothing the request could have made: no stack for a CREATE, no change set for an UPDATE. */
+async function proposalAbsent(aws: AwsCaller, stack: string, request: Readonly<Record<string, unknown>>) {
+  if (request.ChangeSetType === "CREATE") return (await describe(aws, stack, true)) === null;
+  try {
+    const { ChangeSetName, StackName } = request;
+    await aws.call("cloudformation", "DescribeChangeSet", { ChangeSetName, StackName }, z.unknown());
+    return false;
+  } catch (error) {
+    if (isNotFound(error, "ChangeSetNotFound", "ChangeSetNotFoundException")) return true;
+    throw error;
+  }
+}
+
+/**
+ * One approved proposal. Setup can stop, or lose its connection, after it saves a request and before AWS has it. Once
+ * no signed copy of that request can still arrive and CloudFormation holds nothing it could have made, the request is
+ * marked spent, as a refused one is, and the same approval proposes again.
+ */
+async function submitProposal(...sent: Parameters<typeof submitBootstrapChange>) {
+  const [aws, scope, request, proof, recovery] = sent;
+  const journal = recovery?.journal;
+  const find = journal?.findProposal;
+  if (!recovery || recovery.recoverOnly || !journal || !find) return submitBootstrapChange(...sent);
+  let active: { intent: string; saved: SavedBootstrapProposal } | undefined;
+  // The request the door judged is the last one it found.
+  const findProposal: typeof find = (intent, ...rest) => {
+    const saved = find(intent, ...rest);
+    active = saved ? { intent, saved } : undefined;
+    return saved;
+  };
+  const submit = () =>
+    submitBootstrapChange(aws, scope, request, proof, { ...recovery, journal: { ...journal, findProposal } });
+  try {
+    return await submit();
+  } catch (error) {
+    if (!(error instanceof CloudFormationOutcomeUnknown) || !active || journal.findAcknowledged?.(active.intent))
+      throw error;
+    const { intent, saved } = active;
+    const until = saved.started + CLOSE_SIGNED_HORIZON_MS + CLOCK_SKEW_SECONDS * 1000;
+    // Timed before the read: a request can still arrive after a read that began too early, however late that read ends.
+    const expired = recovery.now() >= until;
+    if (!(await proposalAbsent(aws, scope.stack, saved.request))) throw error;
+    if (!expired)
+      throw raiseSetupRefusal(
+        "CFN_OUTCOME_UNKNOWN",
+        "APPROVED",
+        new CloudFormationOutcomeUnknown(
+          error.operation,
+          error.target,
+          new ProposalOutcomeDetail(
+            `CloudFormation has not received it. Setup can safely send it again at or after ${new Date(until).toISOString()}`,
+          ),
+        ),
+      );
+    journal.recordIntent?.({
+      operation: "CreateChangeSet",
+      intent,
+      request: saved.request,
+      preEffectRefusal: true,
+    });
+    return submit();
+  }
+}
+
 export interface BootstrapInput {
   readonly foundationCarrier?: Uint8Array;
   stack: string;
@@ -252,6 +341,8 @@ export interface BootstrapInput {
   /** The gate only: its template's object, at the version its put returned. */
   fromBucket?: { bucket: string; key: string; version: string };
   readonly eksReceipt?: { readonly account: string; readonly baseId: string };
+  /** The receipt of a first run this one resumes. Used only when that run saved its CREATE request for this stack. */
+  readonly firstRunReceipt?: { readonly account: string; readonly baseId: string };
   readonly walkSources?: Readonly<Record<string, string>>;
 }
 
@@ -857,8 +948,42 @@ function foreignDetail(
     : `${stack} exists (${shownStatus(e.status)}) and this release's bootstrap did not create it, so A02 will not adopt it; nothing was written`;
 }
 
+const UNINSTALL_IN_ORDER =
+  "`warden uninstall` checks that the stacks belong to one install and removes them in order. Then run warden setup go again.";
+
+/**
+ * Whether the release foundation stands. It holds the deploy journal the base names, and nothing removes it once the
+ * base is gone. An unreadable answer counts as standing.
+ */
+async function foundationStands(aws: AwsCaller, found: ReadonlyMap<BootstrapStack, Existing>): Promise<boolean> {
+  const base = found.get(STACK_NAMES.base);
+  if (
+    base !== undefined &&
+    base.kind !== "absent" &&
+    base.described.Parameters?.some((p) => p.ParameterKey === "DeployJournalVersion" && !!p.ParameterValue)
+  )
+    return true;
+  try {
+    const foundation = await describe(aws, RELEASE_FOUNDATION_STACK, true);
+    return foundation !== null && foundation.StackStatus !== "REVIEW_IN_PROGRESS";
+  } catch {
+    return true;
+  }
+}
+
+/** The base's own create failed while the foundation stands. `warden uninstall` needs a working base, so it is not named. */
+const failedBaseLines = (status: string): string[] => [
+  `The create of ${STACK_NAMES.base} failed (${shownStatus(status)}). Do not delete it by hand: the release foundation still stands and holds this install's deploy journal.`,
+  `Neither setup nor \`warden uninstall\` can continue from this state. Send the failure and the run record to ${VENDOR_CONTACT.support}.`,
+];
+
 /** The person's next step past stacks A02 cannot continue from; this release's own failed ones A02 deletes itself. */
-function clearLines(found: ReadonlyMap<BootstrapStack, Existing>, region: string, stopped: string | null): string[] {
+async function clearLines(
+  aws: AwsCaller,
+  found: ReadonlyMap<BootstrapStack, Existing>,
+  region: string,
+  stopped: string | null,
+): Promise<string[]> {
   if (stopped !== null) {
     return [
       `These stacks are install ${stopped}'s. An earlier release made them, and its setup stopped before the first signature.`,
@@ -866,6 +991,41 @@ function clearLines(found: ReadonlyMap<BootstrapStack, Existing>, region: string
       "Then run warden setup go again.",
     ];
   }
+  const stuck = [...found.values()].flatMap((e) =>
+    e.kind === "foreign" && e.status === "UPDATE_ROLLBACK_FAILED" && e.described.StackId ? [e.described.StackId] : [],
+  );
+  if (stuck.length > 0) return stuck.flatMap((id) => stuckRollbackLines(id, region));
+  const blocking = [...BOOTSTRAP_STACKS].reverse().flatMap((stack) => {
+    const e = found.get(stack);
+    return e?.kind === "foreign" ? [{ stack, e }] : [];
+  });
+  const putBack = blocking.find(({ e }) => e.status === "UPDATE_ROLLBACK_COMPLETE");
+  if (putBack !== undefined)
+    return [
+      `${putBack.stack} is ${putBack.e.status}: CloudFormation put its last update back, so it still holds what it held before. Do not delete it.`,
+      UNINSTALL_IN_ORDER,
+    ];
+  const stands = await foundationStands(aws, found);
+  const baseGone = (found.get(STACK_NAMES.base)?.kind ?? "absent") === "absent";
+  // A02 keeps the stacks that finished, so only this release's own failed creates go.
+  const failedCreate = ({ stack, e }: (typeof blocking)[number]) =>
+    e.own &&
+    DELETABLE.has(e.status) &&
+    e.described.RoleARN === undefined &&
+    (stack === RELEASE_FOUNDATION_STACK ? baseGone : stack !== STACK_NAMES.base || !stands);
+  if (blocking.every(failedCreate))
+    return [
+      "Only the create of these stacks failed. Remove only them, newest first:",
+      ...blocking.map(({ stack }) => `  aws cloudformation delete-stack --stack-name ${stack} --region ${region}`),
+      "then run warden setup again: A02 keeps the stacks that finished.",
+    ];
+  const failedBase = stands ? blocking.find((b) => b.stack === STACK_NAMES.base && b.e.own) : undefined;
+  if (failedBase !== undefined) return failedBaseLines(failedBase.e.status);
+  if (stands)
+    return [
+      "Do not delete these stacks by hand. The release foundation holds this install's deploy journal and cannot be removed once the base is gone.",
+      UNINSTALL_IN_ORDER,
+    ];
   const lines = [
     "These stacks are yours, left by an A02 that did not finish. This release continues only from stacks its own A02 made and that settled; to run A02 again, remove them, newest first:",
   ];
@@ -940,7 +1100,7 @@ async function survey(
         ok: false,
         code: raiseSetupRefusal("BOOTSTRAP_STACK_EXISTS", ["PREFLIGHT", "APPROVED"]),
         detail: foreignDetail(stack, e, stopped),
-        next: clearLines(found, region, stopped),
+        next: await clearLines(aws, found, region, stopped),
         ...(stopped === null ? {} : { command: shortCommand("uninstall") }),
       };
     }
@@ -1010,7 +1170,8 @@ export async function bootstrapBlocker(
       (head.state.lease || head.state.pending || head.state.phase === "recovery")
     ) {
       await estate.verify(head);
-      const deadline = recoveryDeadline(head);
+      const role = callerWindowPort({ aws, account, partition, roleGeneration: "2" });
+      const deadline = windowRecoverableAt(head, await role.roleTags());
       if (estate.journal.clock(await estate.journal.current(head)).lower < deadline)
         return {
           code: raiseSetupRefusal("GATE_DEPLOY_WINDOW_BUSY", "APPROVED"),
@@ -1278,7 +1439,8 @@ export async function bootstrapStack(deps: BootstrapDeps, input: BootstrapInput)
         `${stack}'s change set ${declined.changeSetId} was declined earlier and was not executed. If it should not run, an administrator deletes only it: aws cloudformation delete-change-set --change-set-name ${declined.changeSetId} --region ${deps.region}`,
       ],
     };
-  const request = {
+  const receiptText = `${EKS_CREATE_RECEIPT}${release.release_sha256} ${sha256(template)}`;
+  const requestAs = (Description: string) => ({
     StackName: stack,
     ChangeSetName: changeSetName,
     ChangeSetType: "CREATE",
@@ -1293,15 +1455,22 @@ export async function bootstrapStack(deps: BootstrapDeps, input: BootstrapInput)
           }),
         }),
     Capabilities: ["CAPABILITY_NAMED_IAM"],
-    Description:
-      input.eksReceipt === undefined
-        ? `wardensec bootstrap ${release.release_sha256.slice(0, 16)}`
-        : `${EKS_CREATE_RECEIPT}${release.release_sha256} ${sha256(template)}`,
+    Description,
     ...(input.roleArn === undefined ? {} : { RoleARN: input.roleArn }),
     Parameters: Object.keys(input.parameters)
       .sort()
       .map((k) => ({ ParameterKey: k, ParameterValue: input.parameters[k] ?? "" })),
-  };
+  });
+  // Only a run that finds every stack absent words its CREATE with the receipt. The run that resumes it finds some of
+  // them standing, and must continue the request the first one saved rather than propose a second.
+  const eksReceipt =
+    input.eksReceipt ??
+    (deps.walk && proposalSaved(deps, deps.walk, stack, release.release_sha256, requestAs(receiptText))
+      ? input.firstRunReceipt
+      : undefined);
+  const request = requestAs(
+    eksReceipt === undefined ? `wardensec bootstrap ${release.release_sha256.slice(0, 16)}` : receiptText,
+  );
   // The stack this approval's saved request made was deleted since (removed by its administrator after a stop): that
   // request is spent, and the same approval makes the stack afresh.
   if (useProposalJournal && deps.walk !== undefined && found.kind === "absent")
@@ -1314,7 +1483,7 @@ export async function bootstrapStack(deps: BootstrapDeps, input: BootstrapInput)
     );
   const make = async (recoverOnly = false) => {
     await input.beforeAdmissionSend?.();
-    if (!deploy) requireSetupStackBudget(0, SETUP_PROPOSAL_ESTIMATE_MS);
+    if (!deploy) requireSetupStackBudget(0, proposalBudgetMs());
     let proof: WalkStackProof | undefined;
     if (deps.walk) {
       const operation: WalkStackOperation =
@@ -1345,7 +1514,7 @@ export async function bootstrapStack(deps: BootstrapDeps, input: BootstrapInput)
     }
     let made: z.infer<typeof CreateChangeSetOut>;
     if (deps.walk && proof) {
-      made = await submitBootstrapChange(
+      made = await submitProposal(
         deps.aws,
         { stack, account: deps.walk.account, region: deps.region },
         request,
@@ -1510,14 +1679,14 @@ export async function bootstrapStack(deps: BootstrapDeps, input: BootstrapInput)
     );
   }
   // Executes only if what CloudFormation read is the verified file.
-  if (src !== undefined || input.eksReceipt !== undefined) {
+  if (src !== undefined || eksReceipt !== undefined) {
     const took = await deps.aws.call(
       "cloudformation",
       "GetTemplate",
       {
         ChangeSetName: changeSetId,
         TemplateStage: "Original",
-        ...(input.eksReceipt !== undefined ? { StackName: created.StackId } : {}),
+        ...(eksReceipt !== undefined ? { StackName: created.StackId } : {}),
       },
       TemplateOut,
     );
@@ -1531,7 +1700,7 @@ export async function bootstrapStack(deps: BootstrapDeps, input: BootstrapInput)
     }
   }
   const stackId = created.StackId ?? read.described.StackId ?? stack;
-  const receipt = input.eksReceipt;
+  const receipt = eksReceipt;
   const owner = input.parameters.InstallId ?? "";
   if (
     receipt !== undefined &&
@@ -1908,7 +2077,7 @@ async function installApplier(
       "The applier change set differed from the administrator approval.",
     );
   const submit = (StackName: string, ChangeSetType: "CREATE" | "UPDATE") => {
-    requireSetupStackBudget(0, SETUP_PROPOSAL_ESTIMATE_MS);
+    requireSetupStackBudget(0, proposalBudgetMs());
     const request = {
       StackName,
       ChangeSetName: name,
@@ -1934,7 +2103,7 @@ async function installApplier(
       const recovery = proposalRecovery(deps, deps.walk, release.release_sha256);
       const applierScope = { stack: APPLIER_STACK, account, region: deps.region };
       return retireDeletedCreate(deps.aws, deps.receipts, applierScope, request, recovery.approval).then(() =>
-        submitBootstrapChange(deps.aws, applierScope, request, proof, recovery),
+        submitProposal(deps.aws, applierScope, request, proof, recovery),
       );
     } else {
       return recordedBootstrapProposal(
@@ -2195,16 +2364,22 @@ export async function runA02(deps: BootstrapDeps, input: A02Input): Promise<A02R
         steps,
         next: [deps.resume ?? "warden setup go"],
       };
-    if (original instanceof CloudFormationOutcomeUnknown)
+    if (original instanceof CloudFormationOutcomeUnknown) {
+      const why = proposalOutcomeCause(original);
       return {
         state: "refused",
         code: raiseSetupRefusal("BOOTSTRAP_STACK_FAILED", "APPROVED"),
         detail: withCleanup(
-          formatSetupRefusal("CFN_OUTCOME_UNKNOWN", "APPROVED", "The outcome is unknown. Nothing is lost."),
+          formatSetupRefusal(
+            "CFN_OUTCOME_UNKNOWN",
+            "APPROVED",
+            `The outcome is unknown. Nothing is lost.${why === null ? "" : ` Why: ${safeStackFailureReason(why)}.`}`,
+          ),
         ),
         steps,
         next: [deps.resume ?? "warden setup go"],
       };
+    }
     const deny = eksBootstrapDenial(original);
     if (cleanup !== null) {
       const failedResult = z
@@ -2575,6 +2750,11 @@ async function runA02Body(source: BootstrapDeps, input: A02Input, steps: A02Step
   }
   const freshReceipt =
     deps.beforeGate !== undefined && BOOTSTRAP_STACKS.every((name) => found.get(name)?.kind === "absent");
+  const createReceipt = (baseId: string) => {
+    if (deps.beforeGate === undefined) return {};
+    const receipt = { account: input.account, baseId };
+    return freshReceipt ? { eksReceipt: receipt } : { firstRunReceipt: receipt };
+  };
   if (baseExisting?.kind === "absent") {
     const buckets = [`wardensec-signed-${input.account}-${installId}`];
     if ((freshReceipt || serial) && !journalOnly) buckets.push(`wardensec-release-${input.account}-${installId}`);
@@ -2662,7 +2842,7 @@ async function runA02Body(source: BootstrapDeps, input: A02Input, steps: A02Step
     release,
     template: baseTemplate,
     parameters: { ...input.base, Hosting: hosting, InstallId: installId },
-    ...(freshReceipt ? { eksReceipt: { account: input.account, baseId: "" } } : {}),
+    ...createReceipt(""),
   };
   const foundationTemplate = templates.get(RELEASE_FOUNDATION_STACK) ?? new Uint8Array();
   const foundationParameters = {
@@ -2735,67 +2915,80 @@ async function runA02Body(source: BootstrapDeps, input: A02Input, steps: A02Step
       stageStop = result;
       throw new WindowJournalHold("An admission stage stopped.");
     };
-    const admitted = await admitFreshSerialRole({
-      scope: journalScope,
-      journal,
-      async verifyApproval() {
-        await approval.verify();
-        if (
-          deps.walk?.installId !== journalScope.install ||
-          deps.walk.account !== journalScope.account ||
-          deps.walk.region !== journalScope.region
-        )
-          throw new WindowJournalHold("The admission does not match the approved setup plan.");
-        return {
-          run: approval.run,
-          plan: approval.plan,
-          owner,
-          bucket,
-          principal: input.principalArn,
-          roleArn: serialRoleArn(journalScope.account, journalScope.partition),
-          stack: STACK_NAMES.base,
-        };
-      },
-      async establishStore() {
-        const out = await createOne(deps, steps, {
-          stack: RELEASE_FOUNDATION_STACK,
-          release,
-          foundationCarrier,
-          template: foundationTemplate,
-          parameters: foundationParameters,
-          walkSources: { ReleaseCustodyStage: "admit", SetupCustodianArn: input.principalArn },
-        });
-        if ("result" in out) return stopAt(out.result);
-        if (out.outputs.ReleaseBucketName !== bucket || out.parameters.ReleaseCustodyStage !== "admit")
-          throw new WindowJournalHold("The release store's verified journal-only stage did not settle.");
-        const result = await deps.aws.call(
-          "s3",
-          "GetBucketVersioning",
-          { Bucket: bucket, ExpectedBucketOwner: journalScope.account },
-          z.object({ Status: z.literal("Enabled") }),
-          { region: journalScope.region },
-        );
-        return { bucket, versioned: result.Status === "Enabled" };
-      },
-      async establishRole(version, check) {
-        const out = await createOne(deps, steps, {
-          ...basePlan,
-          beforeAdmissionSend: check,
-          parameters: { ...basePlan.parameters, DeployJournalVersion: version },
-          walkSources: { DeployJournalVersion: version },
-        });
-        if ("result" in out) return stopAt(out.result);
-        return {
-          stack: STACK_NAMES.base,
-          roleArn: out.outputs.DeployRoleArn ?? "",
-          initialVersion: out.parameters.DeployJournalVersion ?? "",
-        };
-      },
-      readPhysicalRole: () => readSerialRoleDigest(deps.aws, journalScope.account, journalScope.partition),
-    }).catch((error: unknown) => {
-      if (stageStop !== null) return stageStop;
-      throw error;
-    });
+    const admit = () =>
+      admitFreshSerialRole({
+        scope: journalScope,
+        journal,
+        async verifyApproval() {
+          await approval.verify();
+          if (
+            deps.walk?.installId !== journalScope.install ||
+            deps.walk.account !== journalScope.account ||
+            deps.walk.region !== journalScope.region
+          )
+            throw new WindowJournalHold("The admission does not match the approved setup plan.");
+          return {
+            run: approval.run,
+            plan: approval.plan,
+            owner,
+            bucket,
+            principal: input.principalArn,
+            roleArn: serialRoleArn(journalScope.account, journalScope.partition),
+            stack: STACK_NAMES.base,
+          };
+        },
+        async establishStore() {
+          const out = await createOne(deps, steps, {
+            stack: RELEASE_FOUNDATION_STACK,
+            release,
+            foundationCarrier,
+            template: foundationTemplate,
+            parameters: foundationParameters,
+            walkSources: { ReleaseCustodyStage: "admit", SetupCustodianArn: input.principalArn },
+          });
+          if ("result" in out) return stopAt(out.result);
+          if (out.outputs.ReleaseBucketName !== bucket || out.parameters.ReleaseCustodyStage !== "admit")
+            throw new WindowJournalHold("The release store's verified journal-only stage did not settle.");
+          const result = await deps.aws.call(
+            "s3",
+            "GetBucketVersioning",
+            { Bucket: bucket, ExpectedBucketOwner: journalScope.account },
+            z.object({ Status: z.literal("Enabled") }),
+            { region: journalScope.region },
+          );
+          return { bucket, versioned: result.Status === "Enabled" };
+        },
+        async establishRole(version, check) {
+          const out = await createOne(deps, steps, {
+            ...basePlan,
+            beforeAdmissionSend: check,
+            parameters: { ...basePlan.parameters, DeployJournalVersion: version },
+            walkSources: { DeployJournalVersion: version },
+          });
+          if ("result" in out) return stopAt(out.result);
+          return {
+            stack: STACK_NAMES.base,
+            roleArn: out.outputs.DeployRoleArn ?? "",
+            initialVersion: out.parameters.DeployJournalVersion ?? "",
+          };
+        },
+        readPhysicalRole: () => readSerialRoleDigest(deps.aws, journalScope.account, journalScope.partition),
+      });
+    const before = steps.length;
+    const admitted = await admit()
+      .catch(async (error: unknown) => {
+        // An earlier run of this approval wrote the admission moments ago: wait out its settle, then take it over.
+        if (!(error instanceof WindowSettling)) throw error;
+        steps.length = before;
+        announceWindowSettling(deps.window, error.retryAt);
+        // The settle runs on AWS's clock, so this one cannot shorten it.
+        await deps.window.sleep(WINDOW_CLOSURE_SETTLEMENT_MS + 2_000);
+        return admit();
+      })
+      .catch((error: unknown) => {
+        if (stageStop !== null) return stageStop;
+        throw error;
+      });
     if ("steps" in admitted) return admitted;
     const bound = admitted;
     admissionVersion = bound.state.initialVersion;
@@ -2981,7 +3174,7 @@ async function runA02Body(source: BootstrapDeps, input: A02Input, steps: A02Step
       OwnVpcId: baseOut.outputs.OwnVpcId ?? "",
       ApprovedPublicZoneId: baseOut.outputs.ApprovedPublicZoneId ?? "",
     }),
-    ...(freshReceipt ? { eksReceipt: { account: input.account, baseId: baseOut.stackId } } : {}),
+    ...createReceipt(baseOut.stackId),
   });
   if ("result" in policiesOut) return policiesOut.result;
   if (deployKeys(want).some((k) => (policiesOut.parameters[k] ?? "") !== want[k])) {
@@ -3020,7 +3213,7 @@ async function runA02Body(source: BootstrapDeps, input: A02Input, steps: A02Step
       ...verifiedGeneration,
       NodeRoleArn: baseOut.parameters.NodeRoleArn ?? "",
     },
-    ...(freshReceipt ? { eksReceipt: { account: input.account, baseId: baseOut.stackId } } : {}),
+    ...createReceipt(baseOut.stackId),
     parameters: {
       ...deploymentValues,
       InstallId: id,
@@ -3295,6 +3488,8 @@ async function runA02Body(source: BootstrapDeps, input: A02Input, steps: A02Step
     const value = gateOut.outputs[output] ?? "";
     return { name, version: /^[1-9][0-9]{0,19}$/.test(value) ? value : null };
   });
+  // Every stack can stand while a stopped run's window is still open. A window this run holds is closed by its session.
+  if (serial && deps.heldSession?.active === false) await deps.window.recoverExpired?.(deps.window);
   const createdZoneId = o.CreatedPublicZoneId?.trim() || undefined;
   return {
     state: "done",
@@ -3550,7 +3745,7 @@ async function updateInPlace(
   const { stack, name } = u;
   const createUpdate = async () => {
     await u.authorize?.();
-    if (u.role === undefined) requireSetupStackBudget(0, SETUP_PROPOSAL_ESTIMATE_MS);
+    if (u.role === undefined) requireSetupStackBudget(0, proposalBudgetMs());
     let walkProof: WalkStackProof | undefined;
     let request = {
       StackName: stack as string,
@@ -3572,7 +3767,7 @@ async function updateInPlace(
     };
     const created =
       deps.walk && walkProof
-        ? await submitBootstrapChange(
+        ? await submitProposal(
             deps.aws,
             { stack, account: deps.walk.account, region: deps.region },
             input,
@@ -4187,6 +4382,8 @@ function createFailedNext(stack: BootstrapStack, status: string, made: readonly 
     lines.push(
       `${stack} ${status === "ROLLBACK_COMPLETE" ? "holds nothing now" : `is ${shownStatus(status)} and may hold what CloudFormation could not undo`}. Run warden setup again: A02 asks you, then deletes it as Wardensec-Deploy inside a deploy window, keeps what it made before ${stack} and makes it again.`,
     );
+  } else if (stack === STACK_NAMES.base && made.some((s) => "stack" in s && s.stack === RELEASE_FOUNDATION_STACK)) {
+    lines.push(...failedBaseLines(status));
   } else {
     lines.push(
       `${stack} is yours and ${status === "ROLLBACK_COMPLETE" ? "holds nothing now" : "may hold what CloudFormation could not undo"}. Delete it:`,

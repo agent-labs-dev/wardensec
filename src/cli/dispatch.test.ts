@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import fs, { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
@@ -89,7 +89,7 @@ describe("dispatch", () => {
     expect(await dispatch(["--help"], h.deps())).toBe(0);
     expect(h.out[0]).toContain("usage: warden");
     expect(await dispatch(["bogus"], h.deps())).toBe(64);
-    expect(h.err[0]).toContain("unknown command bogus");
+    expect(h.err[0]).toMatch(/unknown command "?bogus/i);
     expect(await dispatch(["--version"], h.deps())).toBe(0);
     expect(h.out[1]).toMatch(/^warden \d+\.\d+\.\d+\n$/);
   });
@@ -99,7 +99,7 @@ describe("dispatch", () => {
     expect(await dispatch(["help", "setup"], h.deps())).toBe(ExitCode.OK);
     expect(h.out).toEqual(["Setup uses the launcher. Run warden help setup on your machine.\n"]);
     expect(await dispatch(["defend", "off"], h.deps())).toBe(ExitCode.USAGE);
-    expect(h.err.join("")).toContain("sign defend.disable in Settings › Defend");
+    expect(h.err.join("")).toContain("Turn Defend off in the console under Settings › Defend.");
   });
 
   it.each([["show"], ["authority"], ["cluster"], ["selfplay"], ["license", "file"]])(
@@ -125,7 +125,7 @@ describe("dispatch", () => {
     expect(h.err).toHaveLength(1);
     expect(h.err[0]?.replace(/\s+/g, " ")).toContain("STATE_READ_REFUSED: AWS denied");
     expect(h.err[0]?.replace(/\s+/g, " ")).toMatch(target);
-    expect(h.err[0]?.replace(/\s+/g, " ")).toContain("Ask the hub account administrator");
+    expect(h.err[0]?.replace(/\s+/g, " ")).toContain("ask the hub account administrator to grant it");
     expect(h.records().filter((record) => record.level === "fatal")).toEqual([]);
   });
 
@@ -325,7 +325,9 @@ describe("dispatch", () => {
     const fromLedger = vi.fn(async () => null);
     expect(await dispatch(argv, { ...h.deps(), license: { fromLedger } })).toBe(ExitCode.FAILED);
     expect(h.err[0]).toContain(`Next:\n  warden ${argv.join(" ")}`);
-    expect(h.err[0]?.replace(/\s+/g, " ")).toContain("It needs s3:ListBucket and s3:GetObject on that bucket.");
+    expect(h.err[0]?.replace(/\s+/g, " ")).toContain(
+      "ask the hub account administrator to grant it s3:ListBucket and s3:GetObject on that bucket.",
+    );
     expect(h.err[0]?.replace(/\s+/g, " ")).toContain(READER_ROLE);
   });
 
@@ -419,6 +421,121 @@ describe("dispatch", () => {
     expect(fatal[0]).toMatchObject({ code: "NOT_FOUND", command: "run", msg: "process.failed" });
     expect(JSON.stringify(fatal[0])).not.toContain("secret detail");
     expect(h.err.at(-1)).toBe("NOT_FOUND: The requested record could not be found.\nNext:\n  warden help\n");
+  });
+
+  it.each([
+    [["show", "f/6Yt3Bn9Kq2"], "warden help show", 0],
+    [["run"], "warden help", 1],
+  ] as const)("says what is wrong with the configuration on %j", async (argv, next, fatals) => {
+    const h = harness();
+    const broken = makeEstate({ config: MINIMAL_CONFIG_YAML.replace(/^( *)bucket: .*$/m, "$1bucket: 7") });
+    expect(await dispatch(argv, h.deps(broken))).toBe(ExitCode.CONFIG_INVALID);
+    expect(h.out).toEqual([]);
+    const stop = h.err.at(-1) ?? "";
+    const lines = stop.split("\n");
+    expect(lines[0]).toBe("CONFIG_INVALID: The command could not use the current configuration.");
+    expect(lines).toContain(broken.configFile);
+    expect(stop).toMatch(/^ {2}state\.bucket: /m);
+    expect(stop.endsWith(`\nNext:\n  ${next}\n`)).toBe(true);
+    expect(h.records().filter((r) => r.msg === "process.failed")).toHaveLength(fatals);
+  });
+
+  it("names a missing configuration file", async () => {
+    const h = harness();
+    const paths = makeEstate();
+    paths.configFile = `${paths.configFile}.absent`;
+    expect(await dispatch(["verify", "--chain"], h.deps(paths))).toBe(ExitCode.CONFIG_INVALID);
+    expect(h.err.join("")).toMatch(/^CONFIG_MISSING: The command did not find its configuration\.\n/);
+    expect(h.err.join("")).toContain(`${paths.configFile}\n  top level: file not found\nNext:\n  warden help verify\n`);
+  });
+
+  it.each([["show", "f/6Yt3Bn9Kq2"], ["run"]])("prints nothing a broken file holds (%s)", async (...argv) => {
+    const secret = "hunter2-Correct-Horse";
+    const h = harness();
+    const paths = makeEstate({ config: `${MINIMAL_CONFIG_YAML}password: "${secret}\n  : [${secret}\n` });
+    expect(await dispatch(argv, h.deps(paths))).toBe(ExitCode.CONFIG_INVALID);
+    expect(h.err.join("")).toMatch(/^ {2}top level: not valid YAML \(line \d+, column \d+\)$/m);
+    const said = [...h.out, ...h.err, JSON.stringify(h.records())].join("");
+    expect(said).not.toContain("hunter2");
+    expect(said).not.toContain("password");
+  });
+
+  it("names neither namespace when they differ", async () => {
+    const h = harness();
+    const paths = makeEstate({ namespace: "somewhere-else" });
+    expect(await dispatch(["run"], h.deps(paths))).toBe(ExitCode.CONFIG_INVALID);
+    expect(h.err.at(-1)).toMatch(/^NAMESPACE_MISMATCH: /);
+    expect(h.err.at(-1)).toContain("Next:\n  warden help\n");
+    expect(h.err.join("")).not.toContain("somewhere-else");
+  });
+
+  it("says which record was not found, on stderr, with no log record", async () => {
+    const missing = new WardenError("NOT_FOUND", ExitCode.FAILED, "f/6Yt3Bn9Kq2: not found in runs/");
+    const h = harness({ show: () => Promise.reject(missing) });
+    expect(await dispatch(["show", "f/6Yt3Bn9Kq2"], h.deps())).toBe(1);
+    expect(h.out).toEqual([]);
+    expect(h.err.at(-1)).toBe("NOT_FOUND: f/6Yt3Bn9Kq2: not found in runs/.\nNext:\n  warden help show\n");
+    expect(h.records().filter((r) => r.level === "fatal")).toEqual([]);
+  });
+
+  it("keeps the fixed sentence and the record for a failure whose message may hold estate text", async () => {
+    const failed = new WardenError("STATE_WRITE_FAILED", ExitCode.FAILED, "secret detail");
+    const h = harness({ show: () => Promise.reject(failed) });
+    expect(await dispatch(["show", "f/6Yt3Bn9Kq2"], h.deps())).toBe(1);
+    expect(h.err.at(-1)).toBe("STATE_WRITE_FAILED: AWS did not confirm the state write.\nNext:\n  warden help show\n");
+    expect(h.records().filter((r) => r.msg === "process.failed")).toHaveLength(1);
+    expect(JSON.stringify([h.err, h.records()])).not.toContain("secret detail");
+  });
+});
+
+// The process logger writes to file descriptor 1, past every stream a test can hand in, so these watch that write.
+describe("log records and a command's own output", () => {
+  const report: CommandHandler = ({ stdout, log }) => {
+    log.info("cluster.preflight", {});
+    log.warn("preview.failed", {});
+    stdout?.('{"v":1}\n');
+    return Promise.resolve({ kind: "exit", code: 0 });
+  };
+  async function unlogged(argv: string[], overrides: Partial<CommandTable>, env: NodeJS.ProcessEnv = {}) {
+    const h = harness(overrides);
+    const { log: _log, ...deps } = h.deps();
+    const fd1: string[] = [];
+    const write = vi.spyOn(fs, "writeSync").mockImplementation((fd: number, data: unknown) => {
+      if (fd === 1) fd1.push(String(data));
+      return Buffer.byteLength(String(data));
+    });
+    try {
+      const code = await dispatch(argv, { ...deps, env });
+      return { code, out: h.out.join(""), err: h.err.join(""), fd1: fd1.join("") };
+    } finally {
+      write.mockRestore();
+    }
+  }
+
+  it("leaves stdout with the report alone, and stderr quiet, for a command a person runs", async () => {
+    const r = await unlogged(["show", "f/6Yt3Bn9Kq2"], { show: report });
+    expect(r).toEqual({ code: 0, out: '{"v":1}\n', err: "license: not read\n", fd1: "" });
+  });
+
+  it("writes the record of an unexpected failure to stderr, before the stop", async () => {
+    const r = await unlogged(["show", "f/6Yt3Bn9Kq2"], { show: () => Promise.reject(new Error("secret detail")) });
+    expect([r.code, r.out, r.fd1]).toEqual([1, "", ""]);
+    const [record = "", ...stop] = r.err.replace("license: not read\n", "").split("\n");
+    expect(JSON.parse(record)).toMatchObject({ level: "fatal", msg: "process.unhandled", command: "show" });
+    expect(stop[0]).toMatch(/^COMMAND_FAILED: /);
+    expect(r.err).not.toContain("secret detail");
+  });
+
+  it("writes more, still to stderr, when the level asks for it", async () => {
+    const r = await unlogged(["show", "f/6Yt3Bn9Kq2"], { show: report }, { WARDEN_LOG_LEVEL: "info" });
+    expect([r.out, r.fd1]).toEqual(['{"v":1}\n', ""]);
+    expect(r.err).toContain('"msg":"cluster.preflight"');
+  });
+
+  it("keeps the platform's own logger for a command the platform starts", async () => {
+    const r = await unlogged(["run"], { run: report });
+    expect(r.fd1).toContain('"msg":"preview.failed"');
+    expect(r.err).not.toContain("preview.failed");
   });
 });
 

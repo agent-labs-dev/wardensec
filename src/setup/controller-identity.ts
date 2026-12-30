@@ -34,9 +34,9 @@ export function controllerAccount(subject: string): ControllerAccount | undefine
 
 export const CONTROLLER_IDENTITY_SHA256 = "controller identity sha256";
 
-// The gate compares only the digest. The journal sweeps every evidence value, and its high-entropy detector rewrites an
-// ARN whose generated role name mixes case and digits (CloudFormation and eksctl names do), so the readable entries are
-// for the person reading the journal and are never parsed back. A lowercase hex digest passes the sweep unchanged.
+// The gate compares only the digest. The journal sweeps every evidence value: it keeps the role names AWS tools generate
+// and masks one that holds a random segment, so the readable entries are for the person reading the journal and are
+// never parsed back. A lowercase hex digest passes the sweep unchanged.
 export function controllerIdentityDigest(identity: ControllerIdentity): Sha256Hex {
   const { namespace, name, clusterArn, irsa, podIdentity } = identity;
   return canonicalHash({

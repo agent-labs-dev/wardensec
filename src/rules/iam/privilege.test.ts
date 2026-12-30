@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { EvidenceRecord } from "../../model/index.js";
-import { resourceEntry } from "../../normalise/evidence.js";
+import { normalisePolicyDocument, resourceEntry } from "../../normalise/evidence.js";
 import { ACCOUNT, baseInput, healthyReceipts, OTHER_ACCOUNT, receipt } from "../__fixtures__/estate.js";
 import { keyArn, keyPolicyGrant, principalRef, rootStatement, signingKeyRecord } from "../__fixtures__/privilege.js";
 import {
@@ -29,6 +29,8 @@ import {
 import { buildRuleCtx, type RuleCtxInput as Input, RuleCtxInput } from "../ctx.js";
 import {
   buildIamIndex,
+  grantsAdmin,
+  grantsFullAdmin,
   PRIVILEGE_TIERS,
   type Privilege,
   policyVersionPrivilege,
@@ -36,6 +38,7 @@ import {
   privilegeOf,
   profileOf,
   signingApiRefs,
+  statementsOf,
 } from "./privilege.js";
 
 const API = `arn:aws:execute-api:us-west-2:${ACCOUNT}:abcde12345`;
@@ -332,6 +335,213 @@ describe("privilegeOf", () => {
     expect(of(key)).toEqual({ tier: "unresolved", docs: [], unresolved: 0 });
   });
 
+  it("a saved list or boundary that is not one leaves the rest readable, and is never read as empty", () => {
+    const boundary = customerPolicyArn("cap");
+    const role = roleRecord("app", {
+      trust: EC2_TRUST,
+      inline: [doc(statement(["ec2:DescribeInstances"]))],
+      attached: [ADMIN_ARN],
+    });
+    const user = userRecord("dev", { inline: [WILDCARD_ADMIN_DOC], groups: ["ops"] });
+    const group = groupRecord("ops", {});
+    const edited = (r: EvidenceRecord, over: Record<string, unknown>) =>
+      ({ ...r, material: { ...r.material, ...over } }) as EvidenceRecord;
+    const read = (record: EvidenceRecord, ...others: EvidenceRecord[]) => {
+      const ctx = buildRuleCtx(RuleCtxInput.parse(baseInput({ evidence: [record, ...others] })));
+      const index = buildIamIndex(ctx);
+      const p = principalOf(ctx, index, record);
+      if (p === null) throw new Error("the record was refused");
+      return { p, tier: privilegeOf(ctx, index, record).tier };
+    };
+    for (const value of [null, {}, false, "unknown"]) {
+      const name = JSON.stringify(value);
+      // A grant that can be read still ranks; without one the tier says what was not read.
+      expect(read(edited(role, { RolePolicyList: value })), name).toMatchObject({
+        tier: "admin",
+        p: { unresolved: 1 },
+      });
+      expect(read(edited(role, { AttachedManagedPolicies: value })), name).toMatchObject({
+        tier: "unresolved",
+        p: { unresolved: 1 },
+      });
+      expect(read(edited(role, { InstanceProfileList: value })), name).toMatchObject({
+        tier: "admin",
+        p: { facts: { instance_profile: false } },
+      });
+      expect(read(edited(role, { PermissionsBoundary: value })).p.boundary, name).toBe("unresolved");
+      expect(
+        read(edited(role, { PermissionsBoundary: { PermissionsBoundaryArn: boundary, x: value } })).p.boundary,
+      ).toBe("unresolved");
+      expect(read(edited(user, { UserPolicyList: value }), group), name).toMatchObject({
+        tier: "unresolved",
+        p: { unresolved: 1 },
+      });
+      expect(read(edited(user, { AttachedManagedPolicies: value }), group).tier, name).toBe("admin");
+      expect(read(edited(user, { UserPolicyList: [], GroupList_h: value }), group), name).toMatchObject({
+        tier: "unobserved_groups",
+        p: { groupsUnobserved: 1 },
+      });
+      expect(read(edited(user, { MFADevices: value }), group), name).toMatchObject({
+        tier: "admin",
+        p: { facts: { mfa: false } },
+      });
+      for (const field of ["GroupPolicyList", "AttachedManagedPolicies"])
+        expect(
+          read(edited(user, { UserPolicyList: [] }), edited(group, { [field]: value })),
+          `${field} ${name}`,
+        ).toMatchObject({ tier: "unresolved", p: { unresolved: 1, groupsUnobserved: 0 } });
+    }
+    expect(read(edited(user, { UserPolicyList: [] }), group).tier).toBe("scoped");
+  });
+
+  it("an entry nothing was kept of is no device, profile or group, and an inline one leaves the role unread", () => {
+    const edited = (r: EvidenceRecord, material: Record<string, unknown>) =>
+      ({ ...r, material: { ...r.material, ...material } }) as EvidenceRecord;
+    const lists = doc(statement(["ec2:DescribeInstances"]));
+    const user = userRecord("svc", { inline: [lists] });
+    const role = roleRecord("app", { trust: HUMAN_TRUST, inline: [lists] });
+    const read = (record: EvidenceRecord, ...others: EvidenceRecord[]) => {
+      const ctx = buildRuleCtx(RuleCtxInput.parse(baseInput({ evidence: [record, ...others] })));
+      const index = buildIamIndex(ctx);
+      return { p: principalOf(ctx, index, record), tier: privilegeOf(ctx, index, record).tier };
+    };
+    const device = { SerialNumber_h: h("mfa/svc") };
+    const profile = { Arn_h: h("instance-profile/app") };
+    for (const entry of [null, {}, "unknown", { SerialNumber_h: 7, Arn_h: 7 }]) {
+      const name = JSON.stringify(entry);
+      expect(read(edited(user, { MFADevices: [entry] })), name).toMatchObject({
+        tier: "unresolved",
+        p: { shape: "service", facts: { mfa: false } },
+      });
+      expect(read(edited(user, { MFADevices: [entry, device] })).p, name).toMatchObject({
+        shape: "human",
+        facts: { mfa: true },
+      });
+      expect(read(edited(role, { InstanceProfileList: [entry] })).p, name).toMatchObject({
+        shape: "human",
+        facts: { instance_profile: false },
+      });
+      expect(read(edited(role, { InstanceProfileList: [entry, profile] })).p, name).toMatchObject({
+        shape: "service",
+        facts: { instance_profile: true },
+      });
+      expect(read(edited(user, { GroupList_h: [entry] })), name).toMatchObject({
+        tier: "unobserved_groups",
+        p: { facts: { groups: 0, groups_unobserved: 1 } },
+      });
+      expect(read(edited(role, { RolePolicyList: [entry] })), name).toMatchObject({
+        tier: "unresolved",
+        p: { unread: true },
+      });
+      expect(read(edited(role, { PermissionsBoundary: entry })).tier, name).toBe("unresolved");
+    }
+    expect(read(role)).toMatchObject({ tier: "scoped", p: { unread: false } });
+  });
+
+  it("scoped needs every attached and boundary policy marked whole, on a user, a role and a group", () => {
+    const arn = customerPolicyArn("lists");
+    const policy = managedPolicyRecord(arn, doc(statement(["ec2:DescribeInstances"])));
+    const group = groupRecord("ops", { attached: [arn] });
+    const holders: [string, EvidenceRecord][] = [
+      ["user", userRecord("u", { attached: [arn] })],
+      ["user boundary", userRecord("ub", { boundary: arn })],
+      ["group", userRecord("m", { groups: ["ops"] })],
+      ["role", roleRecord("r", { attached: [arn] })],
+      ["role boundary", roleRecord("rb", { boundary: arn })],
+    ];
+    const versions = policy.material.PolicyVersionList as Record<string, unknown>[];
+    const unread: [string, EvidenceRecord][] = [
+      ["no mark", { ...policy, volatile: {} }],
+      ["a false mark", { ...policy, volatile: { PolicyDocumentsComplete: false } }],
+      [
+        "an older version with no document",
+        {
+          ...policy,
+          material: { ...policy.material, PolicyVersionList: [...versions, { VersionId: "v0" }] },
+        } as EvidenceRecord,
+      ],
+      [
+        "two versions in force",
+        {
+          ...policy,
+          material: { ...policy.material, PolicyVersionList: [...versions, { ...versions[0], VersionId: "v2" }] },
+        } as EvidenceRecord,
+      ],
+    ];
+    for (const [name, holder] of holders) {
+      expect(classify([holder, group, policy])(holder).tier, name).toBe("scoped");
+      for (const [why, record] of unread)
+        expect(classify([holder, group, record])(holder).tier, `${name}, ${why}`).toBe("unresolved");
+    }
+  });
+
+  it("a managed policy known by its ARN alone still grants, and is never read whole", () => {
+    const cap = customerPolicyArn("cap");
+    const evidence = [
+      userRecord("free", { attached: [ADMIN_ARN] }),
+      userRecord("capped", { attached: [ADMIN_ARN], boundary: cap }),
+      userRecord("member", { groups: ["admins"], boundary: cap }),
+      roleRecord("app", { attached: [ADMIN_ARN], boundary: cap }),
+      groupRecord("admins", { attached: [ADMIN_ARN] }),
+      managedPolicyRecord(cap, doc(statement(["ec2:DescribeInstances"]))),
+    ];
+    const read = (...more: EvidenceRecord[]) => {
+      const all = [...evidence, ...more];
+      const ctx = buildRuleCtx(RuleCtxInput.parse(baseInput({ evidence: all })));
+      const index = buildIamIndex(ctx);
+      return evidence.slice(0, 4).map((r) => {
+        const p = principalOf(ctx, index, r);
+        return [privilegeOf(ctx, index, r).tier, p?.docs.some((d) => d.by_arn), p?.unread];
+      });
+    };
+    expect(read()).toEqual([
+      ["admin", true, true],
+      ["unresolved", true, true],
+      ["unresolved", true, true],
+      ["unresolved", true, true],
+    ]);
+    expect(read(managedPolicyRecord(ADMIN_ARN, WILDCARD_ADMIN_DOC))).toEqual([
+      ["admin", false, false],
+      ["scoped", false, false],
+      ["scoped", false, false],
+      ["scoped", false, false],
+    ]);
+  });
+
+  it("a Deny that names a principal takes nothing from an identity, wherever it holds the policy", () => {
+    const named = [{ Principal: { Any: true } }, { NotPrincipal: { Any: true } }, { Principal: null }];
+    const deny = (over: object) => ({ ...statement(["*"]), Effect: "Deny", ...over }) as ReturnType<typeof statement>;
+    const guard = customerPolicyArn("guard");
+    const admin = managedPolicyRecord(ADMIN_ARN, WILDCARD_ADMIN_DOC);
+    const tiers = (over: object) => {
+      const document = doc(deny(over));
+      const holders = [
+        roleRecord("inline-role", { attached: [ADMIN_ARN], inline: [document] }),
+        roleRecord("attached-role", { attached: [ADMIN_ARN, guard] }),
+        userRecord("inline-user", { attached: [ADMIN_ARN], inline: [document] }),
+        userRecord("member", { attached: [ADMIN_ARN], groups: ["guarded"] }),
+        roleRecord("bounded-role", { attached: [ADMIN_ARN], boundary: customerPolicyArn("cap") }),
+      ];
+      const cap = doc(statement(["*"]), deny(over));
+      const of = classify([
+        ...holders,
+        admin,
+        managedPolicyRecord(guard, document),
+        managedPolicyRecord(customerPolicyArn("cap"), cap),
+        groupRecord("guarded", { inline: [document] }),
+      ]);
+      return holders.map((r) => of(r).tier);
+    };
+    expect(tiers({})).toEqual(Array(5).fill("scoped"));
+    for (const over of named) expect(tiers(over), JSON.stringify(over)).toEqual(Array(5).fill("admin"));
+    // The grant such a statement may be is still counted, and the document is still not one that was read.
+    const r = roleRecord("granted", { inline: [doc({ ...statement(["*"]), Principal: { Any: true } })] });
+    const ctx = buildRuleCtx(RuleCtxInput.parse(baseInput({ evidence: [r] })));
+    const index = buildIamIndex(ctx);
+    expect(privilegeOf(ctx, index, r).tier).toBe("admin");
+    expect(principalOf(ctx, index, r)?.unread).toBe(true);
+  });
+
   it("policyVersionPrivilege: one policy version read as the only grant, so a broad non-default version ranks while the default does not", () => {
     const deploy = customerPolicyArn("deploy-scripts");
     const policy = managedPolicyRecord(
@@ -354,9 +564,94 @@ describe("privilegeOf", () => {
     expect(policyVersionPrivilege(index, signingKeyRecord("other"), 0).tier).toBe("unresolved");
   });
 
+  it("ranks what a NotResource leaves of a grant on everything, down to the signing keys", () => {
+    const read = (...Statement: Record<string, unknown>[]) => {
+      const parsed = normalisePolicyDocument({ Statement }, "Policy", h);
+      if (parsed === null) throw new Error("policy expected");
+      return parsed.policy;
+    };
+    const everything = { Effect: "Allow", Action: "*", Resource: "*" };
+    const but = (Effect: string, NotResource: string | string[]) => ({ Effect, Action: "*", NotResource });
+    const key = signingKeyRecord("app", { region: "us-west-2" });
+    const keys = (region: string) => `arn:aws:kms:${region}:${ACCOUNT}:key/*`;
+    const exact = keyArn("app", ACCOUNT, "us-west-2");
+    const cap = customerPolicyArn("cap");
+    const role = (grant: Record<string, unknown>[], boundary?: Record<string, unknown>[]) => {
+      const r = roleRecord("worker", { inline: [read(...grant)], ...(boundary && { boundary: cap }) });
+      return classify([key, r, ...(boundary ? [managedPolicyRecord(cap, read(...boundary))] : [])])(r).tier;
+    };
+    for (const [left, tier] of [
+      [`arn:aws:iam::${ACCOUNT}:*`, "admin"],
+      [keys("us-west-2"), "funds"],
+      [exact, "funds"],
+      [`arn:aws:kms:us-west-2:${ACCOUNT}:key/a*`, "funds"],
+      [keys("us-east-1"), "data"],
+      ["arn:aws:s3:::site/*", "scoped"],
+    ] as const) {
+      expect(role([everything, but("Deny", left)]), left).toBe(tier);
+      expect(role([everything], [everything, but("Deny", left)]), left).toBe(tier);
+    }
+    const sign = { ...everything, Action: "kms:Sign" };
+    expect(role([sign])).toBe("funds");
+    expect(role([{ ...sign, Resource: undefined, NotResource: exact }])).toBe("scoped");
+    expect(role([sign], [{ ...sign, Resource: undefined, NotResource: keys("us-*") }])).toBe("scoped");
+    // A Deny on the keys of another Region takes nothing from this one.
+    expect(role([sign, { ...sign, Effect: "Deny", Resource: keys("us-east-1") }])).toBe("funds");
+    expect(role([sign, { ...sign, Effect: "Deny", Resource: keys("us-west-2") }])).toBe("scoped");
+  });
+
+  it("reaches a signing key by an ARN that stops short, as by the one AWS completes it to", () => {
+    const key = signingKeyRecord("app", { region: "us-east-1" });
+    const tier = (Resource: string) => {
+      const Statement = { Effect: "Allow", Action: "kms:Sign", Resource };
+      const r = roleRecord("worker", { inline: [normalisePolicyDocument({ Statement }, "Policy", h)?.policy ?? {}] });
+      return classify([key, r])(r).tier;
+    };
+    for (const short of [`arn:aws:kms:us-east-1:${ACCOUNT}`, "arn:aws:kms:us-east-1", "arn:aws:kms"]) {
+      expect(tier(short), short).toBe("funds");
+      expect(tier(`${short}:*`), short).toBe("funds");
+    }
+    expect(tier(keyArn("other", ACCOUNT, "us-east-1"))).toBe("scoped");
+  });
+
+  it("ranks a short pattern a NotResource leaves out as the ARN AWS completes it to", () => {
+    const read = (...Statement: Record<string, unknown>[]) =>
+      normalisePolicyDocument({ Version: "2012-10-17", Statement }, "Policy", h)?.policy ?? {};
+    const cap = customerPolicyArn("cap");
+    const sign = { Effect: "Allow", Action: "kms:Sign", Resource: "*" };
+    const key = signingKeyRecord("app");
+    for (const left of ["arn:aws:iam::*", "arn:aws:iam::*:*"]) {
+      const deny = { Effect: "Deny", Action: "kms:Sign", NotResource: left };
+      const inline = roleRecord("worker", { inline: [read(sign, deny)] });
+      const under = roleRecord("worker", { inline: [read(sign)], boundary: cap });
+      expect(classify([key, inline])(inline).tier, left).toBe("scoped");
+      expect(classify([key, under, managedPolicyRecord(cap, read(sign, deny))])(under).tier, left).toBe("scoped");
+    }
+  });
+
+  it("reads an administrator policy by what a NotResource leaves out", () => {
+    const iam = (resource: string) => `arn:aws:iam::${ACCOUNT}:${resource}`;
+    const judge = (...Statement: Record<string, unknown>[]) => {
+      const stmts = statementsOf(normalisePolicyDocument({ Statement }, "Policy", h)?.policy);
+      return [grantsFullAdmin(stmts, ACCOUNT), grantsAdmin(stmts, ACCOUNT)];
+    };
+    const everything = { Effect: "Allow", Action: "*", Resource: "*" };
+    const but = (Effect: string, NotResource: string) => ({ Effect, Action: "*", NotResource });
+    expect(judge(everything)).toEqual([true, true]);
+    expect(judge(everything, but("Deny", iam("*")))).toEqual([true, true]);
+    expect(judge(everything, but("Deny", iam("role/*")))).toEqual([false, true]);
+    expect(judge(everything, but("Deny", "arn:aws:s3:::site/*"))).toEqual([false, false]);
+    expect(judge(but("Allow", iam("*")))).toEqual([false, false]);
+    expect(judge(but("Allow", iam("role/*")))).toEqual([false, true]);
+    expect(judge(but("Allow", iam("role/app")))).toEqual([true, true]);
+  });
+
   it("reads no side-table string (I5)", () => {
     const source = readFileSync(new URL("./privilege.ts", import.meta.url), "utf8");
-    expect(source).not.toMatch(/\.untrusted|STR#|\.handle\b(?!,)|ua_class|PolicyName|RoleName|UserName|Description/);
+    // The name of one KMS action ends in the word for a field nobody here may read.
+    expect(source).not.toMatch(
+      /\.untrusted|STR#|\.handle\b(?!,)|ua_class|PolicyName|RoleName|UserName|(?<!"UpdateKey)Description/,
+    );
   });
 });
 

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { S3_DETAIL_BUCKETS } from "../run/collect.js";
 import { SUPPORT_WINDOW_DAYS } from "../vulns/view.js";
 import { quantities, quantity } from "./__fixtures__/catalog-mutations.js";
 import { catalogClaimFields, catalogMismatches, loadCatalog } from "./catalog.js";
@@ -42,6 +43,7 @@ const expected: Record<string, number[]> = {
   "V-022.checks.LOGIN_PROFILE_EXISTING_USER": [NEW_USER_CHAIN_MS / 60_000],
   "V-011a.what": [GUARDED_ACTIONS.length],
   "V-013a.what": [HOP_LIMIT],
+  "V-015.what": [S3_DETAIL_BUCKETS],
   "V-041.what": [USER_IDLE_DAYS],
   "V-005.checks.SIGN_VOLUME_SPIKE": [sign.VOLUME_SIGMAS],
   "V-005.checks.SIGN_SPLIT": [1, sign.SPLIT_MIN_PRINCIPALS],

@@ -1,6 +1,15 @@
 import { z } from "zod";
 import type { AccountId, EvidenceRecord, Facts, FieldPath, IsoDateTime, KeyedHash } from "../../model/index.js";
 import { KeyedHash as KeyedHashSchema } from "../../model/index.js";
+import {
+  MINOR_KINDS,
+  NAMED_KINDS,
+  type ResourceKind,
+  regionless,
+  SPARED_KINDS,
+  type SparedKind,
+} from "../../normalise/every-resource.js";
+import { documentStated, ENTRIES_READ, policyDocumentsStated } from "../../normalise/iam-posture-fields.js";
 import { parseConditions, restrictingCondition, summariseConditions } from "../conditions.js";
 import {
   actionCovers,
@@ -9,7 +18,9 @@ import {
   coversService as coversAll,
   touchesService as touches,
 } from "../shared/glob.js";
+import { entryReaches, type PartitionRegion, placeOf, regionsToTry } from "../shared/regions.js";
 import type { RuleCtx, SigningApiRef } from "../types.js";
+import { IAM_ACTIONS, IAM_ACTIONS_ELSEWHERE } from "./iam-actions.js";
 
 // Shared IAM privilege reading.
 
@@ -17,10 +28,12 @@ import type { RuleCtx, SigningApiRef } from "../types.js";
 export const STALE_DAYS = 90;
 const DAY_MS = 24 * 3600 * 1000;
 const AWS_MANAGED_ARN = /^arn:[a-z-]+:iam::aws:policy\//;
-const ADMIN_BY_ARN: ReadonlyMap<string, readonly string[]> = new Map([
-  ["arn:aws:iam::aws:policy/AdministratorAccess", ["*"]],
-  ["arn:aws:iam::aws:policy/IAMFullAccess", ["iam:*"]],
-]);
+// The administrator policies AWS manages, under any partition, by what each grants.
+const ADMIN_ARN = /^arn:aws[a-z-]*:iam::aws:policy\/(AdministratorAccess|IAMFullAccess)$/;
+export function adminManagedActions(arn: string | undefined): readonly string[] | undefined {
+  const name = ADMIN_ARN.exec(arn ?? "")?.[1];
+  return name === undefined ? undefined : name === "AdministratorAccess" ? ["*"] : ["iam:*"];
+}
 
 export const PRIVILEGE_TIERS = [
   "admin",
@@ -42,7 +55,6 @@ const COMBOS = {
   attach_user_policy: "iam:AttachUserPolicy",
   put_user_policy: "iam:PutUserPolicy",
   update_assume_role_policy: "iam:UpdateAssumeRolePolicy",
-  // "on others": only a bare * resource says so; a self-scoped or pattern resource is a hash the rule cannot read.
   create_access_key: "iam:CreateAccessKey",
   add_user_to_group: "iam:AddUserToGroup",
   put_role_policy: "iam:PutRolePolicy",
@@ -56,9 +68,52 @@ const COMBOS = {
 const ESCALATION_ACTIONS = [PASS_ROLE, ...Object.values(COMBOS)];
 export type ComboKey = keyof typeof COMBOS;
 export const COMBO_KEYS = Object.keys(COMBOS) as ComboKey[];
-const SECRET_READS = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"] as const;
+// A batch read returns only the secrets this action is allowed on, so it grants nothing by itself.
+const SECRET_READ = "secretsmanager:GetSecretValue";
 const S3_GET = "s3:GetObject";
 const STS_ASSUME = "sts:AssumeRole";
+
+// What each action is written against. A resource is a hash here: beside a bare `*`, a grant is broad when the
+// normaliser says an entry names every one of that kind (normalise/every-resource.ts).
+const ACTS_ON: Readonly<Record<string, ResourceKind>> = {
+  [PASS_ROLE]: "iam:role",
+  [STS_ASSUME]: "iam:role",
+  [COMBOS.create_role]: "iam:role",
+  [COMBOS.put_role_policy]: "iam:role",
+  [COMBOS.attach_role_policy]: "iam:role",
+  [COMBOS.update_assume_role_policy]: "iam:role",
+  [COMBOS.create_access_key]: "iam:user",
+  [COMBOS.put_user_policy]: "iam:user",
+  [COMBOS.attach_user_policy]: "iam:user",
+  [COMBOS.create_login_profile]: "iam:user",
+  [COMBOS.update_login_profile]: "iam:user",
+  [COMBOS.add_user_to_group]: "iam:group",
+  [COMBOS.put_group_policy]: "iam:group",
+  [COMBOS.attach_group_policy]: "iam:group",
+  [COMBOS.create_policy_version]: "iam:policy",
+  [COMBOS.set_default_policy_version]: "iam:policy",
+  [SECRET_READ]: "secretsmanager:secret",
+};
+// With the actions whose resources only a NotResource says it leaves every one of.
+const LEFT_ON: Readonly<Record<string, SparedKind>> = {
+  ...ACTS_ON,
+  [CREATE_FUNCTION]: "lambda:function",
+  [RUN_INSTANCES]: "ec2:instance",
+  [S3_GET]: "s3:object",
+};
+// Writing its own policy raises the holder. A key or a password for itself does not: that is how people manage their own.
+const RAISES_ITSELF: Readonly<Record<string, Principal["kind"]>> = {
+  [COMBOS.put_role_policy]: "role",
+  [COMBOS.attach_role_policy]: "role",
+  [COMBOS.put_user_policy]: "user",
+  [COMBOS.attach_user_policy]: "user",
+};
+
+// What lifts or replaces the holder's own permissions boundary.
+const BOUNDARY_WRITES = {
+  role: ["iam:DeleteRolePermissionsBoundary", "iam:PutRolePermissionsBoundary"],
+  user: ["iam:DeleteUserPermissionsBoundary", "iam:PutUserPermissionsBoundary"],
+} as const;
 
 // Funds: kms:Sign moves value with a secp256k1 key directly, kms:PutKeyPolicy by granting Sign to whoever holds it, and
 // execute-api:Invoke through an API that signs on the caller's behalf.
@@ -76,17 +131,47 @@ const PrincipalTree = z.looseObject({
   Service: z.array(z.string()).optional(),
   Federated: z.array(z.looseObject({ h: KeyedHashSchema, kind: z.string().optional() })).optional(),
 });
+const EveryTree = z.array(
+  z.looseObject({
+    every_kind: z.enum(SPARED_KINDS),
+    every_partition: z.string().optional(),
+    every_account: z.string().optional(),
+    every_region: z.string().optional(),
+  }),
+);
+const SomeTree = z.array(
+  z.looseObject({
+    some_kind: z.enum(NAMED_KINDS),
+    some_partition: z.string().optional(),
+    some_account: z.string().optional(),
+    some_region: z.string().optional(),
+  }),
+);
+const SelfTree = z.array(
+  z.looseObject({
+    self_account: z.string().optional(),
+    self_path: z.enum(["any", "root"]).optional().catch(undefined),
+  }),
+);
+const ShapeTree = z.array(z.looseObject({ s3_entry: z.string() }));
 const StatementTree = z.looseObject({
   Effect: z.enum(["Allow", "Deny"]),
   incomplete: z.boolean().optional(),
   Action: z.array(z.string()).optional(),
   NotAction: z.array(z.string()).optional(),
   Resource: z.array(z.string()).optional(),
+  ResourceEvery: EveryTree.optional(),
+  ResourceSome: SomeTree.optional().catch(undefined),
+  ResourceSelf: SelfTree.optional(),
+  ResourceShape: ShapeTree.optional().catch(undefined),
   NotResource: z.array(z.string()).optional(),
+  NotResourceEvery: EveryTree.optional(),
+  NotResourceSome: SomeTree.optional(),
+  NotResourceSelf: SelfTree.optional(),
   Principal: PrincipalTree.optional(),
   Condition: z.array(z.unknown()).optional(),
 });
-const PolicyTree = z.looseObject({ Statement: z.array(z.unknown()).default([]) });
+const PolicyTree = z.looseObject({ Version: z.unknown().optional(), Statement: z.array(z.unknown()).default([]) });
 // A key policy's AWS principals with the kind normalise/evidence.principalEntry derives from the ARN's shape.
 const KeyPolicyPrincipal = z.looseObject({
   Principal: z
@@ -104,6 +189,9 @@ const KeyPolicyPrincipal = z.looseObject({
     })
     .optional(),
 });
+// A saved list, or null where the record holds something else in its place. The rest of the record is read all the same,
+// and null says there is a list nobody read, which an empty one would hide.
+export const listOf = <T extends z.ZodType>(entry: T) => z.array(entry).nullable().default([]).catch(null);
 const Attachment = z.looseObject({ PolicyArn: z.string().optional(), PolicyArn_h: KeyedHashSchema.optional() });
 const Inline = z.looseObject({ PolicyDocument: z.unknown().optional() });
 const Boundary = z.looseObject({
@@ -113,22 +201,23 @@ const Boundary = z.looseObject({
 const PrincipalMaterial = z.looseObject({
   Arn_h: KeyedHashSchema.optional(),
   CreateDate: z.string().optional(),
-  AttachedManagedPolicies: z.array(Attachment.catch({})).default([]),
-  PermissionsBoundary: Boundary.optional(),
+  AttachedManagedPolicies: listOf(Attachment.catch({})),
+  // One that cannot be read is still a boundary: it stays, naming no policy, and is unresolved.
+  PermissionsBoundary: Boundary.optional().catch({}),
   // roles
   AssumeRolePolicyDocument: z.unknown().optional(),
-  RolePolicyList: z.array(Inline).default([]),
-  InstanceProfileList: z.array(z.unknown()).default([]),
+  RolePolicyList: listOf(Inline.catch({})),
+  InstanceProfileList: listOf(z.unknown()),
   // users
-  UserPolicyList: z.array(Inline.catch({})).default([]),
-  GroupList_h: z.array(KeyedHashSchema.nullable().catch(null)).default([]),
-  MFADevices: z.array(z.unknown()).default([]),
+  UserPolicyList: listOf(Inline.catch({})),
+  GroupList_h: listOf(KeyedHashSchema.nullable().catch(null)),
+  MFADevices: listOf(z.unknown()),
   LoginProfile: z.unknown().optional(),
 });
 const GroupMaterial = z.looseObject({
   GroupName_h: KeyedHashSchema.optional(),
-  AttachedManagedPolicies: z.array(Attachment.catch({})).default([]),
-  GroupPolicyList: z.array(Inline.catch({})).default([]),
+  AttachedManagedPolicies: listOf(Attachment.catch({})),
+  GroupPolicyList: listOf(Inline.catch({})),
 });
 const PolicyMaterial = z.looseObject({
   Arn: z.string().optional(),
@@ -175,6 +264,55 @@ const KeyMaterial = z.looseObject({
 
 // ---- statements ----
 
+// A kind an entry names every one of, in the partition, the account and the Regions it names or in any.
+interface Every {
+  kind: SparedKind;
+  partition?: string;
+  account?: string;
+  region?: string;
+}
+const everyOf = (tree: z.infer<typeof EveryTree>): Every[] =>
+  tree.map((e) => ({
+    kind: e.every_kind,
+    ...(e.every_partition === undefined ? {} : { partition: e.every_partition }),
+    ...(e.every_account === undefined ? {} : { account: e.every_account }),
+    ...(e.every_region === undefined ? {} : { region: e.every_region }),
+  }));
+// The same of a kind an entry may name some of.
+const someOf = (tree: z.infer<typeof SomeTree>): Every[] =>
+  tree.map((e) => ({
+    kind: e.some_kind,
+    ...(e.some_partition === undefined ? {} : { partition: e.some_partition }),
+    ...(e.some_account === undefined ? {} : { account: e.some_account }),
+    ...(e.some_region === undefined ? {} : { region: e.some_region }),
+  }));
+// An entry for whichever user is calling: in the account it names or any, at the root or under any path. Where the record
+// does not say which, or how the policy reads a variable, it may name a user and may not.
+interface Caller {
+  account?: string;
+  path?: "any" | "root";
+}
+const VARIABLES = "2012-10-17";
+const LITERAL = "2008-10-17";
+// A policy that states no version, or the older one, takes `${aws:username}` for those very characters: no user's name.
+function callersOf(tree: z.infer<typeof SelfTree>, version: unknown): Caller[] {
+  if (version === undefined || version === LITERAL) return [];
+  return tree.map((e) => ({
+    ...(e.self_account === undefined ? {} : { account: e.self_account }),
+    ...(e.self_path === undefined || version !== VARIABLES ? {} : { path: e.self_path }),
+  }));
+}
+
+// What a NotResource leaves out.
+interface Spares {
+  entries: readonly string[];
+  // The kinds it leaves out every one of; absent where the record does not say.
+  every?: readonly Every[];
+  // The kinds a pattern in it may name some of.
+  some: readonly Every[];
+  callingUser: readonly Caller[];
+}
+
 export interface Stmt {
   allow: boolean;
   // Action form: patterns granted. NotAction form (notActions !== null): patterns excluded from everything.
@@ -183,13 +321,45 @@ export interface Stmt {
   targetsAll: boolean;
   // Resource entries as normalised ("*", "wild:<h>", "<h>"); empty for a NotResource or trust statement.
   resources: readonly string[];
+  every?: readonly Every[];
+  // The kinds a pattern of a grant may name some of; absent where the record does not say.
+  some?: readonly Every[];
+  // Present on a statement of a NotResource.
+  spares?: Spares;
+  callingUser?: readonly Caller[];
   // A restricting condition is present; `vacuous` counts the entries that restrict nothing.
   conditioned: boolean;
   requiresMfa?: boolean;
   vacuous: number;
 }
 
-function statementOf(raw: unknown): Stmt | null {
+function sparesOf(entries: readonly string[], d: z.infer<typeof StatementTree>, version: unknown): Spares {
+  return {
+    entries,
+    ...(d.NotResourceEvery === undefined ? {} : { every: everyOf(d.NotResourceEvery) }),
+    some: someOf(d.NotResourceSome ?? []),
+    callingUser: callersOf(d.NotResourceSelf ?? [], version),
+  };
+}
+
+// A grant of a record stored before the normaliser said what an entry names. A short ARN is there by the hash of what was
+// written, and so is the variable for the caller's name. An entry that is no resource known here is taken for either: for
+// the pattern AWS completes the ARN to, and for one that may name the user who calls. What is known of an entry is that a
+// record has that ARN, or that it is one of S3. A policy of the older version reads no variable; one that states none may
+// have lost it.
+function asSaved(s: Stmt, d: z.infer<typeof StatementTree>, version: unknown, known: () => ReadonlySet<string>): Stmt {
+  if (!s.allow || s.resources.length === 0) return s;
+  const buckets = new Set(d.ResourceShape?.map((shape) => shape.s3_entry));
+  const unread = new Set(s.resources.filter((r) => r !== "*" && !buckets.has(r) && !known().has(r)));
+  if (unread.size === 0) return s;
+  return {
+    ...s,
+    resources: s.resources.map((r) => (unread.has(r) && !r.startsWith("wild:") ? `wild:${r}` : r)),
+    ...(s.callingUser === undefined && version !== LITERAL ? { callingUser: [{}] } : {}),
+  };
+}
+
+function statementOf(raw: unknown, version: unknown, known?: () => ReadonlySet<string>): Stmt | null {
   const st = StatementTree.safeParse(raw);
   if (!st.success) return null;
   const d = st.data;
@@ -201,12 +371,16 @@ function statementOf(raw: unknown): Stmt | null {
   if ((d.NotAction ?? actions).length === 0) return null;
   const conditions = parseConditions(d.Condition);
   const restricting = conditions.filter(restrictingCondition);
-  return {
+  const s: Stmt = {
     allow: d.Effect === "Allow",
     actions,
     notActions: notForm ? (d.NotAction ?? []) : null,
     targetsAll: broadResources(d),
     resources: d.Resource ?? [],
+    ...(d.ResourceEvery === undefined ? {} : { every: everyOf(d.ResourceEvery) }),
+    ...(d.ResourceSome === undefined ? {} : { some: someOf(d.ResourceSome) }),
+    ...(d.NotResource === undefined ? {} : { spares: sparesOf(d.NotResource, d, version) }),
+    ...(d.ResourceSelf === undefined ? {} : { callingUser: callersOf(d.ResourceSelf, version) }),
     // A condition that fails to narrow an Allow still cannot prove that a Deny always applies.
     conditioned: d.Effect === "Deny" ? d.Condition !== undefined : restricting.length > 0,
     requiresMfa: restricting.some(
@@ -218,15 +392,22 @@ function statementOf(raw: unknown): Stmt | null {
     ),
     vacuous: conditions.length - restricting.length,
   };
+  return known === undefined ? s : asSaved(s, d, version, known);
 }
 
-export function statementsOf(tree: unknown): Stmt[] {
+// IAM accepts no principal in an identity policy, so a Deny that names one proves nothing is denied. An Allow that does
+// still counts as the grant it may be.
+const NamesNoPrincipal = z.looseObject({ Principal: z.undefined().optional(), NotPrincipal: z.undefined().optional() });
+
+// The statements of an identity policy or a permissions boundary. A key policy is read by keyPolicyStatementsOf. The ARNs
+// known are given where the record was stored before the normaliser said what an entry names.
+export function statementsOf(tree: unknown, known?: () => ReadonlySet<string>): Stmt[] {
   const parsed = PolicyTree.safeParse(tree);
   if (!parsed.success) return [];
   const out: Stmt[] = [];
   for (const raw of parsed.data.Statement) {
-    const s = statementOf(raw);
-    if (s !== null) out.push(s);
+    const s = statementOf(raw, parsed.data.Version, known);
+    if (s !== null && (s.allow || NamesNoPrincipal.safeParse(raw).success)) out.push(s);
   }
   return out;
 }
@@ -243,7 +424,7 @@ export function keyPolicyStatementsOf(tree: unknown): KeyPolicyStmt[] | null {
   if (!parsed.success) return null;
   const out: KeyPolicyStmt[] = [];
   for (const raw of parsed.data.Statement) {
-    const stmt = statementOf(raw);
+    const stmt = statementOf(raw, parsed.data.Version);
     const principal = KeyPolicyPrincipal.safeParse(raw);
     if (stmt === null || !principal.success) continue;
     const p = principal.data.Principal;
@@ -277,8 +458,15 @@ export function isNotActionAdmin(s: Stmt): boolean {
 function isSpecific(s: Stmt): boolean {
   return s.allow && !s.conditioned && s.targetsAll && !isWildcardAdmin(s) && !isNotActionAdmin(s);
 }
+// A grant that names its resources, which may still be every one of a kind or the holder itself.
+const partial = (s: Stmt): boolean => s.allow && !s.conditioned && !s.targetsAll;
 export function allows(s: Stmt, action: string): boolean {
   return s.notActions === null ? covers(s.actions, action) : !covers(s.notActions, action);
+}
+// Whether a grant allows every action on a key, or all but some of them: one that leaves out an action on no key allows
+// every one.
+function allowsKeys(s: Stmt): boolean {
+  return s.notActions === null ? coversService(s.actions, "kms") : KEY_ACTIONS.some((a) => allows(s, a));
 }
 function allowsAll(s: Stmt, service: string): boolean {
   return s.notActions === null ? coversService(s.actions, service) : !touchesService(s.notActions, service);
@@ -287,32 +475,71 @@ function allowsAll(s: Stmt, service: string): boolean {
 function explicitDeny(s: Stmt): boolean {
   return !s.allow && !s.conditioned && s.resources.includes("*");
 }
-function restrictsService(s: Stmt, service: string): boolean {
+const MINOR: ReadonlySet<SparedKind> = new Set(MINOR_KINDS);
+// With the lesser kinds of IAM: every one the service has here.
+const allKindsOf = (service: string): SparedKind[] => SPARED_KINDS.filter((kind) => kind.startsWith(`${service}:`));
+const kindsOf = (service: string): SparedKind[] => allKindsOf(service).filter((kind) => !MINOR.has(kind));
+// The services whose every action on a resource is on the one kind they have here.
+const ONE_KIND: ReadonlySet<string> = new Set(["kms", "secretsmanager"]);
+// Whether a Deny is of an action on a kind. Of a service with others, only the whole of it and the actions known here
+// are taken to be.
+function deniesOn(s: Stmt, kind: SparedKind, service: string): boolean {
+  if (service === "iam") return IAM_ACTIONS.get(kind)?.some((action) => allows(s, action)) === true;
   return (
-    explicitDeny(s) &&
-    (s.notActions === null ? touchesService(s.actions, service) : !coversService(s.notActions, service))
+    ONE_KIND.has(service) ||
+    s.notActions !== null ||
+    coversService(s.actions, service) ||
+    Object.keys(LEFT_ON).some((action) => LEFT_ON[action] === kind && allows(s, action))
   );
 }
-function deniesOf(p: Principal): Stmt[] {
-  const denies = p.docs.flatMap((d) => d.statements.filter(explicitDeny));
-  if (p.boundary === "resolved") denies.push(...p.boundaryStatements.filter(explicitDeny));
-  return denies;
+// Whether a Deny takes some of a service: some action on everything, or on every resource of a kind the action is for.
+// The lesser kinds of IAM count like the rest. An action on no resource is asked for on `*`, which no ARN matches: a
+// NotResource never leaves it out, and one that leaves out every role, user, group and policy still leaves an
+// administrator where that is all it takes.
+function restrictsService(s: Stmt, service: string, account: AccountId): boolean {
+  if (s.allow || s.conditioned) return false;
+  if (!(s.notActions === null ? touchesService(s.actions, service) : !coversService(s.notActions, service)))
+    return false;
+  if (s.resources.includes("*")) return true;
+  const takes = (kind: SparedKind): boolean => placesOf(kind, true, [s]).every((at) => covering(s, kind, at, account));
+  if (allKindsOf(service).some((kind) => deniesOn(s, kind, service) && takes(kind))) return true;
+  return (
+    service === "iam" &&
+    s.spares !== undefined &&
+    IAM_ACTIONS_ELSEWHERE.some((action) => allows(s, action)) &&
+    kindsOf(service).some(takes)
+  );
 }
 function adminGrant(s: Stmt): boolean {
   return s.allow && !s.conditioned && s.targetsAll && allowsAll(s, "iam");
 }
-export function grantsFullAdmin(statements: readonly Stmt[]): boolean {
-  return statements.some(adminGrant) && !statements.some((s) => restrictsService(s, "iam"));
+// Whether the grants are together on every kind of resource the service has, past what a NotResource leaves out. One
+// that leaves out a lesser kind of IAM is the same as one on everything beside a Deny on that kind.
+function onWhole(grants: readonly Stmt[], service: string, account: AccountId): boolean {
+  return (
+    grants.length > 0 &&
+    allKindsOf(service).every((kind) =>
+      placesOf(kind, true, grants).some((at) => grants.some((s) => covering(s, kind, at, account))),
+    )
+  );
+}
+export function grantsFullAdmin(statements: readonly Stmt[], account: AccountId): boolean {
+  return (
+    onWhole(statements.filter(adminGrant), "iam", account) &&
+    !statements.some((s) => restrictsService(s, "iam", account))
+  );
 }
 
 // A new user's privilege chain still matters when only part of IAM is available.
-export function grantsAdmin(statements: readonly Stmt[]): boolean {
+export function grantsAdmin(statements: readonly Stmt[], account: AccountId): boolean {
+  const on = (s: Stmt, action: string): boolean =>
+    !s.conditioned && allows(s, action) && covering(s, ACTS_ON[action] as ResourceKind, HERE, account);
   return (
-    grantsFullAdmin(statements) ||
+    grantsFullAdmin(statements, account) ||
     ESCALATION_ACTIONS.some(
       (action) =>
-        statements.some((s) => s.allow && !s.conditioned && s.targetsAll && allows(s, action)) &&
-        !statements.some((s) => explicitDeny(s) && allows(s, action)),
+        statements.some((s) => s.allow && s.targetsAll && on(s, action)) &&
+        !statements.some((s) => !s.allow && on(s, action)),
     )
   );
 }
@@ -324,11 +551,9 @@ export function permits(stmts: readonly Stmt[], action: string): boolean {
     !stmts.some((s) => explicitDeny(s) && allows(s, action))
   );
 }
-function permitsAll(stmts: readonly Stmt[], service: string): boolean {
-  return (
-    stmts.some((s) => s.allow && s.targetsAll && allowsAll(s, service)) &&
-    !stmts.some((s) => restrictsService(s, service))
-  );
+function permitsAll(stmts: readonly Stmt[], service: string, account: AccountId): boolean {
+  const grants = stmts.filter((s) => s.allow && s.targetsAll && allowsAll(s, service));
+  return onWhole(grants, service, account) && !stmts.some((s) => restrictsService(s, service, account));
 }
 function grantsAny(s: Stmt, actions: readonly string[]): boolean {
   return s.allow && !s.conditioned && actions.some((a) => allows(s, a));
@@ -357,6 +582,7 @@ export interface Doc {
 
 interface SigningKey {
   record: EvidenceRecord;
+  one: Named;
   account: AccountId;
   // Accounts whose IAM grants the key policy lets decide; null when the policy was not read (the key's own account, as
   // the default key policy has it).
@@ -378,13 +604,15 @@ export interface IamIndex {
   // iam.instance_profile records by the keyed ARN of each role they carry.
   profilesByRole: Map<KeyedHash, EvidenceRecord[]>;
   eksObserved: Map<AccountId, boolean>;
-  // Funds tier: secp256k1 SIGN_VERIFY keys in eid order and by ARN hash; the key policies naming a principal, by the
-  // principal's ARN hash; the listed signing APIs as policy resource entries, and the accounts that host them.
+  // Funds tier: secp256k1 SIGN_VERIFY keys in eid order; the key policies naming a principal, by the principal's ARN
+  // hash; the listed signing APIs as policy resource entries, and the accounts that host them.
   signingKeys: SigningKey[];
-  signingKeyByArnH: Map<KeyedHash, SigningKey>;
   keyPolicyGrants: Map<KeyedHash, Doc[]>;
   signingApis: Set<string>;
   signingApiAccounts: Set<AccountId>;
+  // The ARN hash of every record of the snapshot and every listed signing API, collected when a record of an earlier
+  // version is first read.
+  knownArns: () => ReadonlySet<string>;
 }
 
 const USABLE: ReadonlySet<string> = new Set(["OK", "PARTIAL", "SUSPECT_ZERO"]);
@@ -424,9 +652,10 @@ function indexSigningKeys(ctx: RuleCtx, index: IamIndex): void {
     if (!m.success || m.data.KeyUsage !== SIGNING_KEY_USAGE || m.data.KeySpec !== SIGNING_KEY_SPEC) continue;
     const account = r.source.account;
     const policy = m.data.Policy === undefined ? null : keyPolicyStatementsOf(m.data.Policy);
-    const key: SigningKey = { record: r, account, delegates: policy === null ? null : delegatesOf(policy, account) };
+    const one: Named = { kind: "kms:key", h: m.data.Arn_h, account, in: placeOf(r.source.region) };
+    const delegates = policy === null ? null : delegatesOf(policy, account);
+    const key: SigningKey = { record: r, one, account, delegates };
     index.signingKeys.push(key);
-    if (m.data.Arn_h !== undefined) index.signingKeyByArnH.set(m.data.Arn_h, key);
     if (policy === null) continue;
     // A key policy that names a role or user grants on its own. Root and account entries are delegation, above.
     const named = new Set<KeyedHash>();
@@ -446,7 +675,17 @@ function indexSigningKeys(ctx: RuleCtx, index: IamIndex): void {
   }
 }
 
+function arnsOf(records: readonly EvidenceRecord[]): Set<string> {
+  const out = new Set<string>();
+  for (const r of records)
+    for (const h of [r.material.Arn_h, r.resource.stable_id_h]) if (typeof h === "string") out.add(h);
+  return out;
+}
+const heldStatements = (record: EvidenceRecord, tree: unknown, index: IamIndex): Stmt[] =>
+  statementsOf(tree, record.volatile[ENTRIES_READ] === true ? undefined : index.knownArns);
+
 export function buildIamIndex(ctx: RuleCtx): IamIndex {
+  let arns: ReadonlySet<string> | undefined;
   const index: IamIndex = {
     policyByArn: new Map(),
     policyByArnH: new Map(),
@@ -460,10 +699,13 @@ export function buildIamIndex(ctx: RuleCtx): IamIndex {
     profilesByRole: new Map(),
     eksObserved: new Map(),
     signingKeys: [],
-    signingKeyByArnH: new Map(),
     keyPolicyGrants: new Map(),
     signingApis: new Set(),
     signingApiAccounts: new Set(),
+    knownArns: () => {
+      arns ??= new Set([...arnsOf(ctx.snapshot.evidence), ...index.signingApis]);
+      return arns;
+    },
   };
   for (const r of ctx.snapshot.byKind("iam.policy")) {
     const m = PolicyMaterial.safeParse(r.material);
@@ -574,9 +816,12 @@ export interface Principal {
   kind: "user" | "role";
   record: EvidenceRecord;
   docs: Doc[];
+  // Attachments whose document is not in the snapshot, and policy lists that were saved as something else.
   unresolved: number;
   // Users: memberships whose iam.group record this run does not hold, so what they grant is unread.
   groupsUnobserved: number;
+  // Something else on the principal, its groups or its policies was not read whole, so nothing shows it can do little.
+  unread: boolean;
   boundary: "none" | "unresolved" | "resolved";
   boundaryStatements: readonly Stmt[];
   boundaryRecord?: EvidenceRecord;
@@ -615,9 +860,10 @@ function classifyUse(
 
 function resolveAttachments(
   principal: EvidenceRecord,
-  attachments: readonly z.infer<typeof Attachment>[],
+  attachments: readonly z.infer<typeof Attachment>[] | null,
   index: IamIndex,
 ): { docs: Doc[]; unresolved: number } {
+  if (attachments === null) return { docs: [], unresolved: 1 };
   const docs: Doc[] = [];
   let unresolved = 0;
   for (const [i, a] of attachments.entries()) {
@@ -637,13 +883,13 @@ function resolveAttachments(
         record,
         attachmentField: `material.AttachedManagedPolicies[${i}].${literal === undefined ? "PolicyArn_h" : "PolicyArn"}`,
         fields: found.fields,
-        statements: statementsOf(found.tree),
+        statements: heldStatements(record, found.tree, index),
         tree: found.tree,
         by_arn: false,
       });
       continue;
     }
-    const byArn = literal === undefined ? undefined : ADMIN_BY_ARN.get(literal);
+    const byArn = adminManagedActions(literal);
     if (byArn !== undefined) {
       const stmt: Stmt = {
         allow: true,
@@ -668,7 +914,13 @@ function resolveAttachments(
   return { docs, unresolved };
 }
 
-function inlineDocs(record: EvidenceRecord, list: readonly z.infer<typeof Inline>[], key: string): Doc[] {
+function inlineDocs(
+  record: EvidenceRecord,
+  list: readonly z.infer<typeof Inline>[] | null,
+  key: string,
+  index: IamIndex,
+): { docs: Doc[]; unresolved: number } {
+  if (list === null) return { docs: [], unresolved: 1 };
   const docs: Doc[] = [];
   list.forEach((entry, i) => {
     if (entry.PolicyDocument === undefined) return;
@@ -676,24 +928,62 @@ function inlineDocs(record: EvidenceRecord, list: readonly z.infer<typeof Inline
       origin: "inline",
       record,
       fields: [`material.${key}[${i}].PolicyDocument`],
-      statements: statementsOf(entry.PolicyDocument),
+      statements: heldStatements(record, entry.PolicyDocument, index),
       tree: entry.PolicyDocument,
       by_arn: false,
     });
   });
-  return docs;
+  return { docs, unresolved: 0 };
 }
+
+const inlineUnread = (list: readonly z.infer<typeof Inline>[] | null): boolean =>
+  list?.some((entry) => entry.PolicyDocument === undefined) === true;
+
+// The normaliser said this part of the record is not whole. A record without the mark at all says nothing.
+const marked = (record: EvidenceRecord, mark: string): boolean =>
+  record.volatile[mark] !== undefined && record.volatile[mark] !== true;
+const USER_MARKS = ["BoundaryAttachmentComplete", "PolicyInventoryComplete", "GroupMembershipComplete"] as const;
+// What a list entry must hold to be a device or a profile: one that could not be read is kept as null.
+const Device = z.looseObject({ SerialNumber_h: KeyedHashSchema });
+const HeldProfile = z.looseObject({ Arn_h: KeyedHashSchema });
+const holdsOne = (list: readonly unknown[] | null, entry: z.ZodType): boolean =>
+  list?.some((held) => entry.safeParse(held).success) === true;
+
+// Whether a policy the principal holds, or the boundary that caps it, was not read whole. A policy known by its ARN
+// alone still grants what its name says, and nobody has read its document. The attachments and memberships that name
+// nothing known are counted apart.
+function grantsUnread(
+  inline: readonly z.infer<typeof Inline>[] | null,
+  docs: readonly Doc[],
+  boundary: Pick<Principal, "boundary" | "boundaryRecord">,
+): boolean {
+  return (
+    inlineUnread(inline) ||
+    boundary.boundary === "unresolved" ||
+    (boundary.boundaryRecord !== undefined && !recordReadWhole(boundary.boundaryRecord)) ||
+    docs.some(
+      (d) =>
+        d.by_arn || (d.record.kind === "iam.policy" ? !recordReadWhole(d.record) : !documentStated(d.tree, "identity")),
+    )
+  );
+}
+
+const userUnread = (record: EvidenceRecord, devices: readonly unknown[] | null): boolean =>
+  USER_MARKS.some((mark) => marked(record, mark)) ||
+  devices?.every((device) => Device.safeParse(device).success) !== true;
 
 // What a user holds through its groups: every readable group's inline and attached documents, each marked with the
 // group, and the memberships no iam.group record answers for.
 function groupGrants(
   user: EvidenceRecord,
-  memberships: readonly (KeyedHash | null)[],
+  memberships: readonly (KeyedHash | null)[] | null,
   index: IamIndex,
-): { docs: Doc[]; unresolved: number; unobserved: number } {
+): { docs: Doc[]; unresolved: number; unobserved: number; unread: boolean } {
+  if (memberships === null) return { docs: [], unresolved: 0, unobserved: 1, unread: false };
   const docs: Doc[] = [];
   let unresolved = 0;
   let unobserved = 0;
+  let unread = false;
   for (const nameH of memberships) {
     const group = nameH === null ? undefined : index.groupByName.get(groupKey(user.source.account, nameH));
     const m = group === undefined ? undefined : GroupMaterial.safeParse(group.material);
@@ -701,16 +991,18 @@ function groupGrants(
       unobserved += 1;
       continue;
     }
-    for (const d of inlineDocs(group, m.data.GroupPolicyList, "GroupPolicyList")) {
+    const inline = inlineDocs(group, m.data.GroupPolicyList, "GroupPolicyList", index);
+    for (const d of inline.docs) {
       docs.push({ ...d, via: { record: group, fields: ["material.GroupName_h"] } });
     }
     const attached = resolveAttachments(group, m.data.AttachedManagedPolicies, index);
     for (const d of attached.docs) {
       docs.push({ ...d, via: { record: group, fields: ["material.AttachedManagedPolicies", "material.GroupName_h"] } });
     }
-    unresolved += attached.unresolved;
+    unresolved += inline.unresolved + attached.unresolved;
+    unread ||= marked(group, "PolicyInventoryComplete") || inlineUnread(m.data.GroupPolicyList);
   }
-  return { docs, unresolved, unobserved };
+  return { docs, unresolved, unobserved, unread };
 }
 
 function resolveBoundary(
@@ -729,7 +1021,11 @@ function resolveBoundary(
         : undefined;
   const found = record === undefined ? null : defaultDocument(record);
   if (record === undefined || found === null) return { boundary: "unresolved", boundaryStatements: [] };
-  return { boundary: "resolved", boundaryStatements: statementsOf(found.tree), boundaryRecord: record };
+  return {
+    boundary: "resolved",
+    boundaryStatements: heldStatements(record, found.tree, index),
+    boundaryRecord: record,
+  };
 }
 
 function trustFacts(
@@ -763,7 +1059,8 @@ export function principalOf(ctx: RuleCtx, index: IamIndex, record: EvidenceRecor
   const kind = record.kind === "iam.role" ? "role" : "user";
   const inlineList = kind === "role" ? m.data.RolePolicyList : m.data.UserPolicyList;
   const inlineKey = kind === "role" ? "RolePolicyList" : "UserPolicyList";
-  const docs: Doc[] = inlineDocs(record, inlineList, inlineKey);
+  const inline = inlineDocs(record, inlineList, inlineKey, index);
+  const docs: Doc[] = [...inline.docs];
   const attached = resolveAttachments(record, m.data.AttachedManagedPolicies, index);
   docs.push(...attached.docs);
   const inherited = kind === "user" ? groupGrants(record, m.data.GroupList_h, index) : null;
@@ -785,7 +1082,7 @@ export function principalOf(ctx: RuleCtx, index: IamIndex, record: EvidenceRecor
     const podIdentities = arnH === undefined ? [] : (index.podIdentitiesByRole.get(arnH) ?? []);
     // A role record that lists no profile may be one the tick read (GetRole names none): a profile record naming the
     // role says so, and is cited.
-    const listed = m.data.InstanceProfileList.length > 0;
+    const listed = holdsOne(m.data.InstanceProfileList, HeldProfile);
     const profiles = listed || arnH === undefined ? [] : (index.profilesByRole.get(arnH) ?? []);
     const instanceProfile = listed || profiles.length > 0;
     for (const r of profiles) joins.push({ record: r, fields: ["material.Roles"] });
@@ -830,7 +1127,7 @@ export function principalOf(ctx: RuleCtx, index: IamIndex, record: EvidenceRecor
     // A user with no console password is not a workload by definition: that would make a service principal of an
     // engineer who works from the CLI: keys, an MFA device, and a policy that denies everything until the device
     // answers.
-    const hasMfa = m.data.MFADevices.length > 0;
+    const hasMfa = holdsOne(m.data.MFADevices, Device);
     if (hasMfa && !hasConsole) fields.push("material.MFADevices");
     shape = hasConsole || hasMfa ? "human" : "service";
     const lastUsed: string[] = [];
@@ -852,9 +1149,10 @@ export function principalOf(ctx: RuleCtx, index: IamIndex, record: EvidenceRecor
       }
     }
     use = classifyUse(ctx.clock.now, lastUsed, m.data.CreateDate);
-    if (m.data.GroupList_h.length > 0) fields.push("material.GroupList_h");
+    const groups = m.data.GroupList_h?.filter((name) => name !== null).length ?? 0;
+    if (groups > 0) fields.push("material.GroupList_h");
     Object.assign(facts, {
-      groups: m.data.GroupList_h.length,
+      groups,
       groups_unobserved: inherited?.unobserved ?? 0,
       active_keys: active.length,
       console: hasConsole,
@@ -874,8 +1172,13 @@ export function principalOf(ctx: RuleCtx, index: IamIndex, record: EvidenceRecor
     kind,
     record,
     docs,
-    unresolved: attached.unresolved + (inherited?.unresolved ?? 0),
+    unresolved: inline.unresolved + attached.unresolved + (inherited?.unresolved ?? 0),
     groupsUnobserved: inherited?.unobserved ?? 0,
+    unread:
+      grantsUnread(inlineList, docs, boundary) ||
+      (inherited === null
+        ? marked(record, "PolicyInventoryComplete")
+        : inherited.unread || userUnread(record, m.data.MFADevices)),
     ...boundary,
     shape,
     lastUse: use.lastUse,
@@ -889,7 +1192,139 @@ export function principalOf(ctx: RuleCtx, index: IamIndex, record: EvidenceRecor
   return out;
 }
 
+// Something the principal holds, or the boundary that caps it, was not read. The tier says so only where no grant that
+// was read outranks the gap, so a rule that lowers a grade asks here.
+export function policiesUnread(p: Principal): boolean {
+  return p.unresolved > 0 || p.groupsUnobserved > 0 || p.unread;
+}
+
+// Every policy document that lets someone into the role, grants to it or caps it was read whole. The normaliser says so
+// on each record (PolicyDocumentsComplete): material omits an empty list, so a missing one there proves nothing. A
+// record without the mark, a listed policy with no document and a statement that did not parse each leave a grant
+// nobody has seen, and so does a policy known by its ARN alone. Only role and policy records carry the mark, so a user
+// is never proven here.
+export function roleGrantsReadWhole(p: Principal): boolean {
+  if (p.kind !== "role" || p.unresolved > 0 || p.boundary === "unresolved" || !recordReadWhole(p.record)) return false;
+  if (p.boundaryRecord !== undefined && !recordReadWhole(p.boundaryRecord)) return false;
+  return p.docs.every((d) => !d.by_arn && (d.record === p.record || recordReadWhole(d.record)));
+}
+
+// The mark alone does not say the stored documents can be judged, nor which version of a policy is in force.
+function recordReadWhole(r: EvidenceRecord): boolean {
+  return (
+    r.volatile.PolicyDocumentsComplete === true &&
+    policyDocumentsStated(r.kind, r.material) &&
+    (r.kind !== "iam.policy" || defaultDocument(r, true) !== null)
+  );
+}
+
 // ---- clauses ----
+
+// How far a grant reaches: every resource, every one of the kind its action is for, or the holder's own record alone.
+export type Reach = "all" | "kind" | "self";
+const REACHES: readonly Reach[] = ["self", "kind", "all"];
+const wider = (a: Reach | undefined, b: Reach): Reach =>
+  a !== undefined && REACHES.indexOf(a) > REACHES.indexOf(b) ? a : b;
+const narrower = (a: Reach, b: Reach): Reach => (REACHES.indexOf(a) < REACHES.indexOf(b) ? a : b);
+
+// Where a resource may be: the principal's own account or another, and a Region of its partition. IAM has none.
+interface Place {
+  own: boolean;
+  in?: PartitionRegion;
+}
+const HERE: Place = { own: true };
+
+function placesOf(kind: SparedKind, ownOnly: boolean, statements: readonly Stmt[]): Place[] {
+  const accounts = ownOnly ? [true] : [true, false];
+  if (regionless(kind)) return accounts.map((own) => ({ own }));
+  const named = statements.flatMap((s) => [...(s.every ?? []), ...(s.spares?.every ?? [])]);
+  const regions = regionsToTry(named.filter((e) => !regionless(e.kind)));
+  return accounts.flatMap((own) => regions.map((region) => ({ own, in: region })));
+}
+// Whether an entry names every one of the kind that is at the place.
+function namesEvery(entries: readonly Every[] | undefined, kind: SparedKind, at: Place, account: AccountId): boolean {
+  return (
+    entries?.some(
+      (e) =>
+        e.kind === kind &&
+        (e.account === undefined || (at.own && e.account === account)) &&
+        (at.in === undefined || entryReaches(e, at.in)),
+    ) === true
+  );
+}
+const everyAt = (s: Stmt, kind: SparedKind, at: Place, account: AccountId): boolean =>
+  namesEvery(s.every, kind, at, account);
+// Whether a statement is on the kind as a whole at the place. One of a NotResource is, but where what it leaves out is
+// every one there; a Deny that spares fewer leaves no more than a grant on those few would. Where the record does not
+// say what is left out, an Allow may still grant and a Deny proves nothing.
+function covering(s: Stmt, kind: SparedKind, at: Place, account: AccountId): boolean {
+  if (!s.targetsAll) return everyAt(s, kind, at, account);
+  if (s.resources.includes("*")) return true;
+  const every = s.spares?.every;
+  return every === undefined ? s.allow : !namesEvery(every, kind, at, account);
+}
+// Every one of the kind in the principal's own account, in some Region at least.
+function everyOne(s: Stmt, kind: ResourceKind, account: AccountId): boolean {
+  return s.every !== undefined && placesOf(kind, true, [s]).some((at) => everyAt(s, kind, at, account));
+}
+
+function reachOf(s: Stmt, action: string, account: AccountId): Reach | undefined {
+  if (s.targetsAll) return "all";
+  const kind = ACTS_ON[action];
+  return kind !== undefined && everyOne(s, kind, account) ? "kind" : undefined;
+}
+
+// One resource of a kind, by the hash of its ARN: the principal itself, a group or a key.
+interface Named {
+  kind: (typeof NAMED_KINDS)[number];
+  h: KeyedHash | undefined;
+  account: AccountId;
+  in?: PartitionRegion;
+  // Of a user, whether its ARN has no path; absent where the record does not say.
+  atRoot?: boolean;
+}
+function named(record: EvidenceRecord, kind: Named["kind"]): Named {
+  const h = record.kind === kind.replace(":", ".") ? ArnMaterial.safeParse(record.material).data?.Arn_h : undefined;
+  const atRoot = record.volatile.AtRootPath;
+  return { kind, h, account: record.source.account, ...(typeof atRoot === "boolean" ? { atRoot } : {}) };
+}
+const placeAt = (one: Named): Place => (one.in === undefined ? HERE : { own: true, in: one.in });
+// Whether a pattern of the entries may name it.
+const mayName = (some: readonly Every[], one: Named): boolean => namesEvery(some, one.kind, placeAt(one), one.account);
+// Whether the entries name it by its own ARN, or as whichever user is calling; undefined where the record cannot say.
+function namesOnly(
+  entries: readonly string[],
+  callingUser: readonly Caller[] | undefined,
+  one: Named,
+): boolean | undefined {
+  if (one.h !== undefined && entries.includes(one.h)) return true;
+  if (one.kind !== "iam:user") return false;
+  const named = (callingUser ?? [])
+    .filter((c) => c.account === undefined || c.account === one.account)
+    .map((c) => (c.path === "root" ? one.atRoot : c.path === "any" ? true : undefined));
+  return named.includes(true) || (named.includes(undefined) ? undefined : false);
+}
+// Whether a NotResource leaves it out; undefined where the record cannot say, as of a pattern that may name it.
+function leavesOut(s: Stmt, one: Named): boolean | undefined {
+  const { spares } = s;
+  if (spares === undefined) return false;
+  const own = namesOnly(spares.entries, spares.callingUser, one);
+  if (spares.entries.includes("*") || own === true) return true;
+  if (namesEvery(spares.every, one.kind, placeAt(one), one.account)) return true;
+  const unsure = own === undefined || spares.every === undefined || one.h === undefined || mayName(spares.some, one);
+  return unsure ? undefined : false;
+}
+// Whether a statement is on it. An Allow that may be stands, and a Deny that may be proves nothing.
+function isOn(s: Stmt, one: Named): boolean | undefined {
+  if (s.resources.includes("*")) return true;
+  if (s.spares === undefined)
+    return everyAt(s, one.kind, placeAt(one), one.account) || namesOnly(s.resources, s.callingUser, one);
+  const out = leavesOut(s, one);
+  return out === undefined ? undefined : !out;
+}
+// Whether the Allows given leave an action on it, past the Denies given.
+const leftOn = (one: Named, allowing: readonly Stmt[] | undefined, denying: readonly Stmt[]): boolean =>
+  allowing?.some((s) => isOn(s, one) !== false) !== false && !denying.some((s) => isOn(s, one) === true);
 
 export interface Profile {
   wildcard_admin: Doc[];
@@ -908,7 +1343,63 @@ export interface Profile {
   sts_assume: Doc[];
   // Escalation actions granted only under a restricting condition, excluding MFA-gated break-glass access.
   conditioned_privesc: Doc[];
+  // How far each surviving action reaches, under the name it was judged by.
+  reach: ReadonlyMap<string, Reach>;
 }
+
+// The widest reach of the clause's surviving actions. A clause that names none of them was judged on every resource.
+export function widestReach(pr: Profile, actions: readonly string[]): Reach {
+  let out: Reach | undefined;
+  for (const a of actions) {
+    const r = pr.reach.get(a);
+    if (r !== undefined) out = wider(out, r);
+  }
+  return out ?? "all";
+}
+export const ESCALATION_REACH: readonly string[] = ESCALATION_ACTIONS;
+const KMS_ALL = "kms:*";
+// What changes a key or uses it. An action on no key, such as kms:ListKeys, is not here: denying it leaves every key.
+const KEY_ACTIONS = [
+  "CancelKeyDeletion",
+  "CreateAlias",
+  "CreateGrant",
+  "Decapsulate",
+  "Decrypt",
+  "DeleteAlias",
+  "DeleteImportedKeyMaterial",
+  "DeriveSharedSecret",
+  "DisableKey",
+  "DisableKeyRotation",
+  "EnableKey",
+  "EnableKeyRotation",
+  "Encapsulate",
+  "Encrypt",
+  "GenerateDataKey",
+  "GenerateDataKeyPair",
+  "GenerateDataKeyPairWithoutPlaintext",
+  "GenerateDataKeyWithoutPlaintext",
+  "GenerateMac",
+  "ImportKeyMaterial",
+  "PutKeyPolicy",
+  "ReEncryptFrom",
+  "ReEncryptTo",
+  "ReplicateKey",
+  "RetireGrant",
+  "RevokeGrant",
+  "RotateKeyOnDemand",
+  "ScheduleKeyDeletion",
+  "Sign",
+  "SynchronizeMultiRegionKey",
+  "TagResource",
+  "UntagResource",
+  "UpdateAlias",
+  "UpdateKeyDescription",
+  "UpdatePrimaryRegion",
+  "Verify",
+  "VerifyMac",
+].map((name) => `kms:${name}`);
+export const KMS_REACH: readonly string[] = [KMS_ALL];
+export const READ_REACH: readonly string[] = [SECRET_READ, S3_GET, STS_ASSUME];
 
 function granting(docs: readonly Doc[], pred: (s: Stmt) => boolean): Doc[] {
   return docs.filter((d) => d.statements.some(pred));
@@ -925,7 +1416,9 @@ function broadGrant(s: Stmt): boolean {
 }
 
 export function administratorGrants(pr: Profile): Doc[] {
-  const surviving = new Set(escalationGrants(pr));
+  // A boundary that leaves only named resources, or one kind of them, leaves no administrator.
+  const whole = widestReach(pr, ESCALATION_REACH) === "all";
+  const surviving = new Set(whole ? escalationGrants(pr) : pr.guard_removal);
   return [
     ...pr.wildcard_admin,
     ...pr.notaction_admin,
@@ -936,23 +1429,25 @@ export function administratorGrants(pr: Profile): Doc[] {
 
 // Match the removal action to the policy that actually limits this principal. A user cannot remove a group
 // policy by deleting a user policy, and a boundary can itself forbid its removal.
-function canRemoveGuard(p: Principal, grant: Doc, can: (action: string) => boolean): boolean {
+function canRemoveGuard(p: Principal, grant: Doc, can: (action: string, on: Named) => boolean): boolean {
   const role = p.kind === "role";
+  const self = named(p.record, `iam:${p.kind}`);
   if (
     p.boundary === "resolved" &&
-    !permitsAll(p.boundaryStatements, "iam") &&
-    can(role ? "iam:DeleteRolePermissionsBoundary" : "iam:DeleteUserPermissionsBoundary")
+    !permitsAll(p.boundaryStatements, "iam", self.account) &&
+    can(role ? "iam:DeleteRolePermissionsBoundary" : "iam:DeleteUserPermissionsBoundary", self)
   )
     return true;
   return p.docs.some((d) => {
-    if (d === grant || !d.statements.some((s) => restrictsService(s, "iam"))) return false;
+    if (d === grant || !d.statements.some((s) => restrictsService(s, "iam", self.account))) return false;
     if (d.via !== undefined) {
-      if (can(d.origin === "inline" ? "iam:DeleteGroupPolicy" : "iam:DetachGroupPolicy")) return true;
+      const group = named(d.via.record, "iam:group");
+      if (can(d.origin === "inline" ? "iam:DeleteGroupPolicy" : "iam:DetachGroupPolicy", group)) return true;
       // Leaving this group must preserve the broad grant.
-      return grant.via?.record.eid !== d.via.record.eid && can("iam:RemoveUserFromGroup");
+      return grant.via?.record.eid !== d.via.record.eid && can("iam:RemoveUserFromGroup", group);
     }
-    if (d.origin === "inline") return can(role ? "iam:DeleteRolePolicy" : "iam:DeleteUserPolicy");
-    return can(role ? "iam:DetachRolePolicy" : "iam:DetachUserPolicy");
+    if (d.origin === "inline") return can(role ? "iam:DeleteRolePolicy" : "iam:DeleteUserPolicy", self);
+    return can(role ? "iam:DetachRolePolicy" : "iam:DetachUserPolicy", self);
   });
 }
 
@@ -966,44 +1461,165 @@ export function profileOf(p: Principal, aws: "curated" | "all" = "curated"): Pro
     (d) => d.origin === "aws" && (curated || (keyedUser && d.via !== undefined && d.statements.some(adminGrant))),
   );
   const specificDocs = [...hand, ...managed];
-  const denies = deniesOf(p);
   const boundary = p.boundary === "resolved" ? p.boundaryStatements : undefined;
-  const open = (action: string): boolean =>
-    !denies.some((s) => allows(s, action)) && (boundary === undefined || permits(boundary, action));
-  // A NotAction grant may itself exclude the removal action, even in the absence of a Deny.
-  const canRemove = (action: string): boolean =>
-    open(action) &&
-    p.docs.some((d) => d.statements.some((s) => s.allow && !s.conditioned && s.targetsAll && allows(s, action)));
-  const full = (service: string): boolean =>
-    !denies.some((s) => restrictsService(s, service)) && (boundary === undefined || permitsAll(boundary, service));
-  const iam = full("iam");
-  const kms = full("kms");
-  const escalation = ESCALATION_ACTIONS.filter(open);
-  // A boundary Allow can limit IAM just as a Deny can. Judge the remaining escalation grants individually.
-  const limited = denies.some((s) => restrictsService(s, "iam")) || (!iam && escalation.length > 0);
-  const specificGrant = (s: Stmt): boolean => isSpecific(s) || (limited && (isWildcardAdmin(s) || isNotActionAdmin(s)));
-  const specific = (action: string): Doc[] =>
-    open(action) ? granting(specificDocs, (s) => specificGrant(s) && allows(s, action)) : [];
+  const account = p.record.source.account;
+  const statements = [...p.docs.flatMap((d) => d.statements), ...(boundary ?? [])];
+  const everyDeny = statements.filter((s) => !s.allow && !s.conditioned);
+  // The boundary caps how far an action reaches as well as whether it is allowed.
+  const cap = (action: string): Reach | undefined => {
+    if (boundary === undefined) return "all";
+    let out: Reach | undefined;
+    for (const s of boundary) {
+      const r = s.allow && allows(s, action) ? reachOf(s, action, account) : undefined;
+      if (r !== undefined) out = wider(out, r);
+    }
+    return out;
+  };
+  // A NotAction or a NotResource grant may itself exclude the removal, even in the absence of a Deny.
+  const canRemove = (action: string, one: Named): boolean => {
+    const { caps, cuts } = limitsOf(action);
+    const grants = p.docs.flatMap((d) =>
+      d.statements.filter((s) => s.allow && !s.conditioned && s.targetsAll && allows(s, action)),
+    );
+    return leftOn(one, grants, cuts) && leftOn(one, caps, []);
+  };
+  const iam =
+    !everyDeny.some((s) => restrictsService(s, "iam", account)) &&
+    (boundary === undefined || permitsAll(boundary, "iam", account));
+  // The grants of all of IAM, where together they leave none of it out.
+  const iamGrants = specificDocs.flatMap((d) => d.statements.filter(adminGrant));
+  const onSome = (s: Stmt): boolean => kindsOf("iam").some((kind) => covering(s, kind, HERE, account));
+  const full = new Set(iam && onWhole(iamGrants, "iam", account) ? iamGrants.filter(onSome) : []);
+  // Where a Deny, the boundary or an exclusion takes administrator access away, what is left of the grant is judged
+  // action by action.
+  const specificGrant = (s: Stmt): boolean =>
+    isSpecific(s) || (!full.has(s) && (isWildcardAdmin(s) || isNotActionAdmin(s)));
+  const partsOf = (action: string): readonly string[] => (action === KMS_ALL ? KEY_ACTIONS : [action]);
+  const placesFor = (kind: SparedKind, action: string): Place[] =>
+    placesOf(kind, action.startsWith("iam:"), statements);
+  // The boundary's Allows and the Denies that name an action, found once for each.
+  const limited = new Map<string, { caps: Stmt[] | undefined; cuts: Stmt[] }>();
+  const limitsOf = (part: string): { caps: Stmt[] | undefined; cuts: Stmt[] } => {
+    const known = limited.get(part);
+    if (known !== undefined) return known;
+    const limits = {
+      caps: boundary?.filter((s) => s.allow && allows(s, part)),
+      cuts: everyDeny.filter((s) => allows(s, part)),
+    };
+    limited.set(part, limits);
+    return limits;
+  };
+  // The places where the grants keep an action on every one of a kind, past the boundary and the Denies. Without a grant,
+  // where the boundary would keep it for any. With `whole`, only a grant and a boundary that name no resources count.
+  const kept = (
+    kind: SparedKind,
+    part: string,
+    places: readonly Place[],
+    grants?: readonly Stmt[],
+    whole = false,
+  ): Place[] => {
+    const { caps: capping, cuts } = limitsOf(part);
+    const caps = capping?.filter((s) => !whole || s.targetsAll);
+    const given = grants?.filter((s) => (!whole || s.targetsAll) && allows(s, part));
+    if (given?.length === 0 || caps?.length === 0) return [];
+    const some = (list: readonly Stmt[], at: Place): boolean => list.some((s) => covering(s, kind, at, account));
+    return places.filter(
+      (at) => (given === undefined || some(given, at)) && (caps === undefined || some(caps, at)) && !some(cuts, at),
+    );
+  };
+  // What is left of a grant on every one of a kind, or on everything: somewhere, and for every key one same action, that
+  // the grant, the boundary and the Denies all leave. IAM writes stay in the caller's own account.
+  const survives = (kind: SparedKind, action: string, grant?: Stmt): boolean => {
+    const places = placesFor(kind, action);
+    return partsOf(action).some((part) => kept(kind, part, places, grant && [grant]).length > 0);
+  };
+  // Whether the grants together leave one same action on everything: in every Region of a partition, in this account and
+  // in others. An account is in one partition.
+  const unrestricted = (kind: SparedKind, action: string, grants: readonly Stmt[]): boolean => {
+    const places = placesFor(kind, action);
+    return partsOf(action).some((part) => {
+      const left = new Set(kept(kind, part, places, grants, true));
+      return places.some(({ in: one }) => places.every((at) => at.in?.partition !== one?.partition || left.has(at)));
+    });
+  };
+  const self = named(p.record, `iam:${p.kind}`);
+  const everyKey = (s: Stmt): boolean => everyOne(s, "kms:key", account);
+  // Writing its own policies raises a principal no further than its boundary: that counts where the boundary and the
+  // Denies leave open what is reported when a principal holds it, or the way out of the boundary.
+  const leaves = (action: string, grant?: Stmt): boolean => survives(LEFT_ON[action] as SparedKind, action, grant);
+  const escapes =
+    boundary === undefined ||
+    survives("kms:key", KMS_ALL) ||
+    [SECRET_READ, S3_GET, STS_ASSUME, ...ESCALATION_ACTIONS].some((a) => leaves(a)) ||
+    BOUNDARY_WRITES[p.kind].some((a) => leftOn(self, limitsOf(a).caps, limitsOf(a).cuts));
+  // Whether a statement singles the principal out, or may: an Allow that names it, or a Deny that leaves it out by name.
+  const singles = (s: Stmt): boolean =>
+    s.allow
+      ? namesOnly(s.resources, s.callingUser, self) !== false
+      : s.spares !== undefined && namesOnly(s.spares.entries, s.spares.callingUser, self) !== false;
+  // Whether a grant leaves the principal to write its own policies, where one of what decides it singles it out. Short
+  // of that, a grant on some roles by a pattern says nothing of this one.
+  const raisesItself = (action: string, grant: Stmt): boolean => {
+    if (RAISES_ITSELF[action] !== p.kind || !escapes) return false;
+    const { caps, cuts } = limitsOf(action);
+    return [grant, ...(caps ?? []), ...cuts].some(singles) && leftOn(self, [grant], cuts) && leftOn(self, caps, []);
+  };
+  const reach = new Map<string, Reach>();
+  const specific = (action: string): Doc[] => {
+    const limit = cap(action);
+    const wide: Stmt[] = [];
+    const found = new Set<Reach>();
+    const docs = specificDocs.filter((d) => {
+      let granted = false;
+      for (const s of d.statements) {
+        if (!allows(s, action) || !(specificGrant(s) || partial(s))) continue;
+        const own = reachOf(s, action, account);
+        let r: Reach;
+        if (own !== undefined && limit !== undefined && leaves(action, s)) r = narrower(own, limit);
+        else if (raisesItself(action, s)) r = "self";
+        else continue;
+        if (r === "all") wide.push(s);
+        found.add(r);
+        granted = true;
+      }
+      return granted;
+    });
+    // One Region left proves the grant, and not that it is on everything.
+    if (wide.length > 0 && !unrestricted(LEFT_ON[action] as SparedKind, action, wide)) {
+      found.delete("all");
+      found.add("kind");
+    }
+    for (const r of found) reach.set(action, wider(reach.get(action), r));
+    return docs;
+  };
+  const everyKeyAction = (s: Stmt): boolean => {
+    if (!allowsKeys(s)) return false;
+    if (!specificGrant(s) && !(partial(s) && everyKey(s))) return false;
+    return survives("kms:key", KMS_ALL, s);
+  };
+  const kmsStar = specificDocs.filter((d) => d.statements.some(everyKeyAction));
+  // Every statement is judged, so the reach is the widest whatever their order.
+  const keyGrants = kmsStar.flatMap((d) => d.statements.filter(everyKeyAction));
+  if (keyGrants.length > 0) reach.set(KMS_ALL, unrestricted("kms:key", KMS_ALL, keyGrants) ? "all" : "kind");
   const combos = Object.fromEntries(COMBO_KEYS.map((k) => [k, specific(COMBOS[k])])) as Record<ComboKey, Doc[]>;
-  const reads = SECRET_READS.filter(open);
-  const adminManaged = iam ? granting(managed, adminGrant) : [];
+  const adminManaged = granting(managed, (s) => full.has(s));
   return {
-    wildcard_admin: iam ? granting(hand, isWildcardAdmin) : [],
-    notaction_admin: iam ? granting(hand, isNotActionAdmin) : [],
+    wildcard_admin: granting(hand, (s) => full.has(s) && isWildcardAdmin(s)),
+    notaction_admin: granting(hand, (s) => full.has(s) && isNotActionAdmin(s)),
     admin_managed: adminManaged,
     admin_by_arn: adminManaged.some((d) => d.by_arn),
     pass_role: specific(PASS_ROLE),
     create_function: specific(CREATE_FUNCTION),
     run_instances: specific(RUN_INSTANCES),
     combos,
-    iam_all: iam ? granting(hand, (s) => isSpecific(s) && allowsAll(s, "iam")) : [],
+    iam_all: granting(hand, (s) => full.has(s) && isSpecific(s)),
     guard_removal: iam
       ? []
       : granting(specificDocs, (s) => s.targetsAll && grantsAny(s, ESCALATION_ACTIONS)).filter((d) =>
           canRemoveGuard(p, d, canRemove),
         ),
-    kms_star: kms ? granting(specificDocs, (s) => specificGrant(s) && allowsAll(s, "kms")) : [],
-    secret_read: granting(specificDocs, (s) => specificGrant(s) && reads.some((a) => allows(s, a))),
+    kms_star: kmsStar,
+    secret_read: specific(SECRET_READ),
     s3_get: specific(S3_GET),
     sts_assume: specific(STS_ASSUME),
     conditioned_privesc: granting(
@@ -1013,8 +1629,9 @@ export function profileOf(p: Principal, aws: "curated" | "all" = "curated"): Pro
         s.conditioned &&
         s.targetsAll &&
         ((s.notActions === null && !s.actions.some(allActions)) || (!s.requiresMfa && allowsAll(s, "iam"))) &&
-        escalation.some((a) => allows(s, a)),
+        ESCALATION_ACTIONS.some((a) => allows(s, a) && leaves(a, s)),
     ),
+    reach,
   };
 }
 
@@ -1038,7 +1655,9 @@ export function sameAccountRootTrust(p: Principal): "unconditioned" | "condition
 }
 
 export function unscopedServiceGrants(p: Principal): Doc[] {
-  const denies = deniesOf(p);
+  const account = p.record.source.account;
+  const capped = p.boundary === "resolved" ? p.boundaryStatements : [];
+  const statements = [...p.docs.flatMap((d) => d.statements), ...capped];
   return p.docs.filter((doc) =>
     doc.statements.some(
       (s) =>
@@ -1049,8 +1668,8 @@ export function unscopedServiceGrants(p: Principal): Doc[] {
           const service = /^([a-z0-9-]+):\*$/i.exec(action)?.[1];
           return (
             service !== undefined &&
-            !denies.some((d) => restrictsService(d, service.toLowerCase())) &&
-            (p.boundary === "none" || permitsAll(p.boundaryStatements, service.toLowerCase()))
+            !statements.some((d) => restrictsService(d, service.toLowerCase(), account)) &&
+            (p.boundary === "none" || permitsAll(p.boundaryStatements, service.toLowerCase(), account))
           );
         }),
     ),
@@ -1066,12 +1685,18 @@ function reachable(key: SigningKey, account: AccountId): boolean {
   return key.delegates === null ? key.account === account : key.delegates.has(account);
 }
 
-// A pattern resource is a keyed hash the rule cannot read, so it is taken to reach every signing key the account's
-// grants reach, as Resource * does; an exact entry reaches the key whose ARN hash it is.
+// Whether an Allow may be on the key. An exact entry is on the key whose ARN hash it is. A pattern is a hash the rule
+// cannot read: what is said beside the entries tells which keys it may name. Where the record does not say, it is taken
+// to be on every key, but for one that names every key of some place, said once for each of those.
+function mayBeOn(s: Stmt, key: Named): boolean {
+  if (s.targetsAll) return leavesOut(s, key) !== true;
+  if (isOn(s, key) !== false) return true;
+  if (s.some !== undefined) return mayName(s.some, key);
+  const placed = s.every?.filter((e) => e.kind === key.kind).length ?? 0;
+  return s.resources.filter((r) => r.startsWith("wild:")).length > placed;
+}
 function keysReached(s: Stmt, account: AccountId, index: IamIndex): SigningKey[] {
-  const broad = s.targetsAll || s.resources.some((r) => r.startsWith("wild:"));
-  const named = s.resources.map((r) => index.signingKeyByArnH.get(r)).filter((k): k is SigningKey => k !== undefined);
-  return (broad ? index.signingKeys : named).filter((k) => reachable(k, account));
+  return index.signingKeys.filter((k) => reachable(k, account) && mayBeOn(s, k.one));
 }
 
 // A listed API matches by its resource entry.
@@ -1090,23 +1715,28 @@ const ArnMaterial = z.looseObject({ Arn_h: KeyedHashSchema.optional() });
 
 function fundsDocs(p: Principal, index: IamIndex): Doc[] {
   const account = p.record.source.account;
-  // A resolved boundary caps an IAM grant when it permits the action on no resource at all; one scoped to the key
-  // still permits it.
-  const denies = deniesOf(p);
-  const open = (actions: readonly string[]): string[] =>
-    actions.filter(
+  // A resolved boundary caps an IAM grant when it permits the action on no resource the grant is for; one scoped to the
+  // key still permits it.
+  const capped = p.boundary === "resolved" ? p.boundaryStatements : undefined;
+  const limits = [...p.docs.flatMap((d) => d.statements), ...(capped ?? [])].filter((s) => !s.allow && !s.conditioned);
+  const apiActions = SIGNING_API_ACTIONS.filter(
+    (a) =>
+      !limits.some((s) => explicitDeny(s) && allows(s, a)) && capped?.some((s) => s.allow && allows(s, a)) !== false,
+  );
+  const signs = (s: Stmt, k: SigningKey): boolean =>
+    SIGNING_KEY_ACTIONS.some(
       (a) =>
-        !denies.some((s) => allows(s, a)) &&
-        (p.boundary !== "resolved" || p.boundaryStatements.some((s) => s.allow && allows(s, a))),
+        allows(s, a) &&
+        !limits.some((d) => allows(d, a) && isOn(d, k.one) === true) &&
+        capped?.some((c) => c.allow && allows(c, a) && mayBeOn(c, k.one)) !== false,
     );
-  const keyActions = open(SIGNING_KEY_ACTIONS);
-  const apiActions = open(SIGNING_API_ACTIONS);
   const out: Doc[] = [];
   for (const d of p.docs) {
     const keys = new Map<string, SigningKey>();
     let api = false;
     for (const s of d.statements) {
-      if (grantsAny(s, keyActions)) for (const k of keysReached(s, account, index)) keys.set(k.record.eid, k);
+      if (grantsAny(s, SIGNING_KEY_ACTIONS))
+        for (const k of keysReached(s, account, index)) if (signs(s, k)) keys.set(k.record.eid, k);
       if (grantsAny(s, apiActions) && reachesSigningApi(s, account, index)) api = true;
     }
     if (keys.size > 0) {
@@ -1135,7 +1765,7 @@ export interface Privilege {
   // The documents that decide the tier: the granting ones for admin, funds, privesc and data; every resolved document
   // the principal holds for scoped, unresolved and unobserved_groups.
   docs: Doc[];
-  // Attachments whose document is not in the snapshot.
+  // As the principal counts them.
   unresolved: number;
 }
 
@@ -1155,7 +1785,7 @@ export function policyVersionPrivilege(index: IamIndex, record: EvidenceRecord, 
     origin,
     record,
     fields: [`material.PolicyVersionList[${version}].Document`],
-    statements: statementsOf(tree),
+    statements: heldStatements(record, tree, index),
     by_arn: false,
   };
   // The policy record stands in for the holder: its account decides which signing keys and APIs Resource * reaches, and
@@ -1167,6 +1797,7 @@ export function policyVersionPrivilege(index: IamIndex, record: EvidenceRecord, 
       docs: [doc],
       unresolved: 0,
       groupsUnobserved: 0,
+      unread: false,
       boundary: "none",
       boundaryStatements: [],
       shape: "unknown",
@@ -1196,6 +1827,6 @@ export function tierOf(p: Principal, index: IamIndex): Privilege {
   }
   const docs = [...p.docs];
   if (p.groupsUnobserved > 0) return { tier: "unobserved_groups", docs, unresolved: p.unresolved };
-  if (p.unresolved > 0) return { tier: "unresolved", docs, unresolved: p.unresolved };
+  if (p.unresolved > 0 || p.unread) return { tier: "unresolved", docs, unresolved: p.unresolved };
   return { tier: "scoped", docs, unresolved: 0 };
 }

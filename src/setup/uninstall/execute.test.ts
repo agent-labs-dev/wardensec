@@ -88,6 +88,35 @@ const run = (p: UninstallPorts, plan = planOf(), o: { decommission?: boolean; ap
   });
 
 describe("the uninstall executor", () => {
+  it("reads the approved stacks' states before anything goes, and deletes nothing when one stops its removal", async () => {
+    const { ports: recording, log } = ports();
+    const line = "wardensec-ecs in us-east-1 is in UPDATE_IN_PROGRESS.";
+    const retired = vi.fn();
+    const stopped = await run({
+      ...recording,
+      blockedStacks: () => Promise.resolve([line]),
+      signedReaderRetirement: { remove: retired, survivors: () => Promise.resolve([]) },
+    });
+    expect(stopped).toMatchObject({ ok: false, code: "UNINSTALL_STEP_FAILED" });
+    expect(stopped.lines[0]).toBe(line);
+    expect(stopped.lines).toContain("This run deleted nothing.");
+    expect(log.events).toEqual([]);
+    expect(retired).not.toHaveBeenCalled();
+    const clean = ports({ left: [] });
+    expect(await run({ ...clean.ports, blockedStacks: () => Promise.resolve([]) })).toMatchObject({ ok: true });
+  });
+
+  it("says the session is over, not that the stacks could not be read, when that is why", async () => {
+    const { ports: recording, log } = ports();
+    const stopped = await run({
+      ...recording,
+      blockedStacks: () => Promise.resolve(["The state of wardensec-hub could not be read."]),
+      sessionEnded: () => Promise.resolve("The session is over."),
+    });
+    expect(stopped).toMatchObject({ ok: false, code: "UNINSTALL_SESSION_EXPIRED", lines: ["The session is over."] });
+    expect(log.events).toEqual([]);
+  });
+
   it("executes stack deletions in the order previewed from the verified release foundation", async () => {
     const inventorySnapshot = inventory({ members: false });
     const stackTargets = {
@@ -561,7 +590,11 @@ describe("the uninstall executor", () => {
     const r1 = await run(stray.ports);
     expect(r1).toMatchObject({ ok: false, code: "UNINSTALL_PROOF_FAILED" });
     expect(stray.log.writes.at(-1)).toMatchObject({ state: "proof_failed", proof: { left: 2, stray: 1 } });
-    expect(r1.lines.at(-1)).toContain("wardensec-left");
+    expect(r1.lines.filter((line) => line.startsWith("Left: "))).toEqual([expect.stringContaining("wardensec-left")]);
+    // The count says which account and Regions it stands for, and names the accounts it does not.
+    const said = r1.lines.join("\n");
+    expect(said).toContain("carry this install's tag in account 111111111111, Region us-east-1");
+    expect(said).toContain("Not searched: accounts where another administrator removes Warden's stacks.");
     const unread = ports({ left: { not: "a list" } });
     const r2 = await run(unread.ports);
     expect(r2).toMatchObject({ ok: false, code: "UNINSTALL_PROOF_NOT_READ" });
@@ -1421,6 +1454,27 @@ it("reads back surviving signed EKS reader entries before declaring removal comp
   expect(result.code).toBe("UNINSTALL_PROOF_FAILED");
   expect(log.events[0]).toBe("retire signed EKS readers");
   expect(result.search?.stray).toContainEqual(leftover);
+});
+
+it("names a search that finished apart from a final check that did not, even when the record is not written", async () => {
+  const { ports: p } = ports();
+  const unread = { ...p, organizationState: () => Promise.resolve({ state: "unread" as const }) };
+  const lost: typeof p = {
+    ...unread,
+    writeProgress: (key, json, begin) =>
+      json.includes('"proof_not_read"') ? Promise.reject(new Error("lost")) : p.writeProgress(key, json, begin),
+  };
+  for (const [from, code] of [
+    [unread, "UNINSTALL_PROOF_NOT_READ"],
+    [lost, "UNINSTALL_PROGRESS_UNWRITTEN"],
+  ] as const) {
+    const { code: stopped, lines } = await run(from);
+    expect(stopped).toBe(code);
+    expect(lines.filter((l) => /^(Final check|After uninstall):/.test(l))).toEqual([
+      "Final check: not complete. The uninstall is not finished until it is.",
+    ]);
+    expect(lines.filter((l) => l.startsWith("Tag search:"))).toHaveLength(1);
+  }
 });
 
 it("records a deterministic AWS stop and resumes the same removal with the fixed sender", async () => {

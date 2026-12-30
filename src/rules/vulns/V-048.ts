@@ -5,7 +5,7 @@ import { CHECK_SOURCES as SOURCES_OF, SUPPORT_WINDOW_DAYS, type VulnLifeFact } f
 import { checkCoverage } from "../engine.js";
 import { type AnyVerifiedFact, verifiedValue } from "../facts/index.js";
 import type { CheckDecl, Rule, RuleCtx } from "../types.js";
-import { absentChecks, byEid, emitVuln, sourceGaps, usableRecord } from "./shared.js";
+import { byEid, emitVuln, listGaps, usableRecord } from "./shared.js";
 
 // V-048 End of support and out-of-date platforms.
 const RULE_ID = "V-048";
@@ -226,12 +226,8 @@ export const V048: Rule = {
     }
     return out;
   },
-  // No lifecycle facts this run (no producer built them): every check is unobserved, whatever the platform receipts
-  // say.
-  unobserved: (ctx) =>
-    ctx.vulns?.lifecycle === undefined
-      ? absentChecks(RULE_ID, CHECKS)
-      : CHECKS.flatMap((c) => sourceGaps(ctx, RULE_ID, c, SOURCES_OF[c.id as Code])),
+  // A check whose lifecycle facts no producer built is unobserved, whatever the platform receipts say.
+  unobserved: (ctx) => listGaps(ctx, RULE_ID, CHECKS, ctx.vulns?.lifecycle, (id) => SOURCES_OF[id as Code]),
   fingerprint(f): Sha256Hex {
     return fingerprintFor(RULE_ID, ruleMajor(VERSION), [
       String(f.facts.check),

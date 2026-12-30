@@ -189,6 +189,13 @@ describe("the reconcile trigger's request and answer", () => {
       { ok: true, op: "reconcile", seq: 5, notices: [{ code: "GATE_BASE_ADMIN_ACT", detail: "1 signed" }] },
     ];
     for (const r of ok) expect(GateResponse.safeParse(r).success).toBe(true);
+    // The identities a Turn on leaves out are carried whole, or the answer is not read at all.
+    const plan = { state: "draft", fields: "{}", review: "{}" };
+    const left = { ok: true, op: "defend.plan", plan: { ...plan, omitted_protections: ["AROAEXAMPLEGONE00001"] } };
+    expect(GateResponse.parse(left)).toEqual(left);
+    expect(GateResponse.parse({ ...left, plan })).toEqual({ ...left, plan });
+    for (const omitted_protections of ["AROAEXAMPLEGONE00001", [1], null])
+      expect(GateResponse.safeParse({ ...left, plan: { ...plan, omitted_protections } }).success).toBe(false);
     const bad = [
       { ok: true, op: "reconcile", seq: 0, notices: [] },
       { ok: true, op: "reconcile", seq: 1.5, notices: [] },

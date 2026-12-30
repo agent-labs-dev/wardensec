@@ -4,10 +4,11 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ExitCode } from "../model/exit.js";
-import { productionArtifacts, productionManifest } from "./artifacts.js";
-import { dockerCapture, recoverDockerCapture } from "./capture-docker.js";
+import { hasCloudFront, productionArtifacts, productionManifest, regionPartition } from "./artifacts.js";
+import { dockerCapture, localDocker, recoverDockerCapture } from "./capture-docker.js";
 import { capturePorts } from "./capture-runtime.js";
 import { ChannelRefused, privateSocketDirectory } from "./channel.js";
 import type { ReleaseBinding, WorkerBinding } from "./contract.js";
@@ -15,25 +16,38 @@ import { installHandoverCommand } from "./handover.js";
 import {
   CLEAR_SNAPSHOT_HINT,
   clearTrial,
+  endedByInterrupt,
+  HostInterrupted,
   type HostPorts,
   HostRefused,
   holdViewer,
+  INTERRUPTED_EXIT,
   otherAccount,
   runTrial,
+  type StopSignal,
   type ViewerChild,
   type ViewerEnd,
 } from "./host.js";
 import { trialSigner } from "./host-seal.js";
-import { TRY_READ_ACTIONS } from "./operations.js";
 import {
   exportArgv,
   exportEnvironment,
   exportRemedy,
   parseProcessCredentials,
   readSourceStream,
+  SessionError,
   selectSource,
 } from "./session.js";
-import { readWorkerBinding } from "./worker-schema.js";
+import {
+  beforeRerun,
+  caveats,
+  countThings,
+  isPartial,
+  quietVerdict,
+  recovery,
+  sortFindings,
+} from "./viewer-verdict.js";
+import { readWorkerBinding, type readWorkerReport } from "./worker-schema.js";
 
 // The local look's host entry: `node trial-host.mjs [--keep | --clear] --directory=<dir> --helper=<file>
 // --release=<name>`. The release build compiles the viewer helper's SHA-256 into this file; a copy built without it
@@ -108,13 +122,21 @@ export async function resolveTrialSource(
   const stderr = err.status === "fulfilled" ? err.value : Buffer.alloc(0);
   try {
     if (exit.status === "rejected") throw exit.reason;
-    if (out.status === "rejected" || err.status === "rejected" || exit.value[0] !== 0)
-      throw new Error("Credential export failed");
+    if (endedByInterrupt({ code: exit.value[0], signal: exit.value[1] })) throw new HostInterrupted();
+    if (out.status === "rejected" || err.status === "rejected") throw new SessionError("SOURCE_TOO_LARGE");
+    // Only a signal this host sent marks the child killed, and here that is its own time limit.
+    if (child.killed) throw new SessionError("SOURCE_TIMEOUT");
+    if (exit.value[1] !== null)
+      throw new HostRefused("TRIAL_CAPTURE", [
+        `The AWS CLI was stopped before it answered (${exit.value[1]}). Run the same command again.`,
+      ]);
+    if (exit.value[0] !== 0) throw new Error("Credential export failed");
     requireExpectedAccount(parseProcessCredentials(out.value, new Date()).accountId, expectedAccount);
     signal.throwIfAborted();
     return out.value;
   } catch (failure) {
     if (out.status === "fulfilled") out.value.fill(0);
+    signal.throwIfAborted();
     if (failure instanceof HostRefused) throw failure;
     throw new HostRefused("TRIAL_CAPTURE", [exportRemedy(source.profile, stderr, failure)]);
   } finally {
@@ -122,36 +144,54 @@ export async function resolveTrialSource(
   }
 }
 
-export function productionPorts(binding?: WorkerBinding, image?: string, source?: { profile?: string }): HostPorts {
+export function productionPorts(
+  directory: string,
+  binding?: WorkerBinding,
+  image?: string,
+  source?: { profile?: string },
+): HostPorts {
+  const run = localDocker(directory);
+  const recover = (id: string, clear: boolean) => recoverDockerCapture(id, clear, run);
   if (binding && image && process.getuid) {
+    let signedIn: (() => void) | undefined;
+    const readSession = async (signal: AbortSignal): Promise<Buffer> => {
+      signal.throwIfAborted();
+      if (source) return resolveTrialSource(source.profile, signal, binding.scope.account);
+      const stop = () => process.stdin.destroy();
+      const timer = setTimeout(stop, productionManifest.limits.sourceMs).unref();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        const bytes = await readSourceStream(process.stdin);
+        try {
+          requireExpectedAccount(parseProcessCredentials(bytes, new Date()).accountId, binding.scope.account);
+          signal.throwIfAborted();
+          return bytes;
+        } catch (error) {
+          bytes.fill(0);
+          throw error;
+        }
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", stop);
+      }
+    };
+    const runtime = capturePorts(
+      dockerCapture(image, binding, run),
+      async (signal) => {
+        const session = await readSession(signal);
+        signedIn?.();
+        return session;
+      },
+      process.getuid(),
+    );
     return {
       signer: trialSigner,
-      ...capturePorts(
-        dockerCapture(image, binding),
-        async (signal) => {
-          signal.throwIfAborted();
-          if (source) return resolveTrialSource(source.profile, signal, binding.scope.account);
-          const stop = () => process.stdin.destroy();
-          const timer = setTimeout(stop, productionManifest.limits.sourceMs).unref();
-          signal.addEventListener("abort", stop, { once: true });
-          try {
-            const bytes = await readSourceStream(process.stdin);
-            try {
-              requireExpectedAccount(parseProcessCredentials(bytes, new Date()).accountId, binding.scope.account);
-              signal.throwIfAborted();
-              return bytes;
-            } catch (error) {
-              bytes.fill(0);
-              throw error;
-            }
-          } finally {
-            clearTimeout(timer);
-            signal.removeEventListener("abort", stop);
-          }
-        },
-        process.getuid(),
-      ),
-      recover: recoverDockerCapture,
+      ...runtime,
+      capture: (plan, signal, done) => {
+        signedIn = done;
+        return runtime.capture(plan, signal);
+      },
+      recover,
       startViewer: viewerStarter(),
       signals: process,
     };
@@ -163,19 +203,29 @@ export function productionPorts(binding?: WorkerBinding, image?: string, source?
     capture: none,
     teardown: () => Promise.resolve(),
     readback: () => Promise.resolve({ containers: [], channels: [], credentials: "unread" }),
-    recover: recoverDockerCapture,
+    recover,
     startViewer: viewerStarter(),
     signals: process,
   };
 }
 
+interface Input {
+  readonly isTTY: boolean;
+  on(event: "data", listener: (data: Buffer | string) => void): unknown;
+  on(event: "end", listener: () => void): unknown;
+  off(event: "data", listener: (data: Buffer | string) => void): unknown;
+  off(event: "end", listener: () => void): unknown;
+  pause(): unknown;
+}
+
+interface Terminal {
+  write(text: string): unknown;
+}
+
 interface Io {
-  readonly input?: {
-    readonly isTTY: boolean;
-    on(event: "data", listener: (data: Buffer | string) => void): unknown;
-    off(event: "data", listener: (data: Buffer | string) => void): unknown;
-    pause(): unknown;
-  };
+  readonly input?: Input;
+  /** Present only when the output is a terminal, where a line can be redrawn and a question can end without a break. */
+  readonly terminal?: Terminal | undefined;
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
   /** The caller's environment, read only for whether this is an SSH session. */
@@ -202,11 +252,157 @@ export function trialHandover(binding: WorkerBinding, argv: readonly string[]): 
   });
 }
 
+const ERASE_LINE = "\r\x1b[2K";
+
+/** One redrawn line that says a step is still running. A pipe cannot be redrawn, so it gets nothing. */
+export function progressLine(terminal: Terminal | undefined, now: () => number = Date.now) {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const clear = () => {
+    if (timer === undefined) return;
+    clearInterval(timer);
+    timer = undefined;
+    terminal?.write(ERASE_LINE);
+  };
+  return {
+    show(step: string): void {
+      if (terminal === undefined) return;
+      clear();
+      const start = now();
+      const draw = () => terminal.write(`${ERASE_LINE}${step}... ${Math.floor((now() - start) / 1000)}s`);
+      draw();
+      timer = setInterval(draw, 1000);
+      timer.unref();
+    },
+    clear,
+  };
+}
+
+/**
+ * Enter closes the report only after a yes. The terminal keeps what a person types during the read and hands it over
+ * as soon as anyone listens, so `ready` drops those keys first: none of them can answer a link not yet on screen.
+ * Ctrl+D ends the input for good, so once the link is on screen it closes the report. Before that it closes nothing,
+ * and `ready` says whether Enter can still answer.
+ */
+export function closeOnEnter(input: Input, io: Pick<Io, "out" | "terminal">, question: string, close: () => void) {
+  let state: "early" | "open" | "asked" | "closing" = "early";
+  let dropped = 0;
+  let ended = false;
+  let answer = "";
+  const listen = (data: Buffer | string) => {
+    const text = String(data);
+    if (state === "early") dropped++;
+    else if (state === "open" && /[\r\n]/.test(text)) {
+      // The rest of this text was typed before the question was on screen, so it does not answer it.
+      state = "asked";
+      answer = "";
+      if (io.terminal) io.terminal.write(`${question} `);
+      else io.out(question);
+    } else if (state === "asked") {
+      answer += text;
+      const end = answer.search(/[\r\n]/);
+      if (end < 0) return;
+      if (/^\s*y(?:es)?\s*$/i.test(answer.slice(0, end))) {
+        state = "closing";
+        close();
+      } else {
+        state = "open";
+        io.out("The report is still open. Press Enter when you are done.");
+      }
+    }
+  };
+  const onEnd = () => {
+    ended = true;
+    if (state === "early" || state === "closing") return;
+    if (state === "asked") io.terminal?.write("\n");
+    state = "closing";
+    close();
+  };
+  input.on("data", listen);
+  input.on("end", onEnd);
+  return {
+    async ready(): Promise<boolean> {
+      // A terminal hands over one line at a time. A key held down never goes quiet, so the wait has an end.
+      for (let round = 0, seen = -1; seen !== dropped && round < 10; round++) {
+        seen = dropped;
+        await pause(50);
+      }
+      state = "open";
+      return !ended;
+    },
+    stop(): void {
+      input.off("data", listen);
+      input.off("end", onEnd);
+      input.pause();
+      if (state === "asked") io.terminal?.write("\n");
+      state = "closing";
+    },
+  };
+}
+
+const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
+
+/**
+ * What the report found, for the terminal. It holds only counts of closed kinds: no name or text from the worker
+ * reaches a terminal. The counts are the ones the report itself leads with.
+ */
+export function verdictLine(report: ReturnType<typeof readWorkerReport>): string {
+  const { review } = sortFindings(report);
+  const plain = review.filter(({ detailKind }) => detailKind === "plainListener" || detailKind === "plainViewer");
+  const later = review.filter((row) => !plain.includes(row));
+  const said: string[] = [];
+  if (plain.length)
+    said.push(`${countThings(plain)} ${plural(plain.length, "accepts", "accept")} unencrypted traffic.`);
+  if (later.length) {
+    const more = plain.length > 0 && review.every(({ edge }) => !edge);
+    said.push(
+      `${more ? `${later.length} more` : countThings(later)} ${plural(later.length, "is", "are")} not ready for post-quantum encryption.`,
+    );
+  }
+  const quiet = review.length ? undefined : quietVerdict(report);
+  if (quiet)
+    said.push(`${quiet.headline}.`, ...(quiet.detail ? [quiet.detail] : []), ...(quiet.command ? [quiet.command] : []));
+  said.push(...caveats(report));
+  if (isPartial(report))
+    said.push(
+      quiet?.kind === "unknown" || quiet?.kind === "unread"
+        ? "The report lists each read."
+        : "Some reads did not finish. The report lists them.",
+    );
+  return said.join(" ");
+}
+
+/** What to do about reads that failed, for the terminal, where it outlives the report. No text comes from the worker. */
+export function recoveryLines(report: ReturnType<typeof readWorkerReport>, retained = false): string[] {
+  const fix = recovery(report);
+  // The verdict on an account with nothing in it names a command too.
+  if (!fix) return quietVerdict(report).command ? [beforeRerun(retained)] : [];
+  return [
+    `${fix.advice} ${fix.command} again${fix.permissions.length ? ":" : "."}`,
+    ...fix.permissions.map((name) => `  ${name}`),
+    ...(fix.elsewhere ? ["Meant another sign-in or Region? Run:", `  ${fix.elsewhere}`] : []),
+    beforeRerun(retained),
+  ];
+}
+
 // After the viewer: a close or a clear it reported is the only clean end. A viewer that stopped without reporting
 // either (killed, crashed) fails the command, and an ephemeral snapshot it left is named with the command that removes
 // it.
 export async function afterViewer(end: ViewerEnd, root: string, retain: boolean, io: Io): Promise<number> {
-  if (end === "closed" || end === "cleared") return ExitCode.OK;
+  if (end === "closed" || end === "cleared") {
+    io.out(
+      end === "closed" && retain ? "Report closed. It is still saved on this machine." : "Report closed and deleted.",
+    );
+    return ExitCode.OK;
+  }
+  if (end === "idle" || end === "expired") {
+    const why = end === "idle" ? "after 15 minutes without a reload" : "at its time limit";
+    io.out(
+      retain
+        ? `The viewer closed ${why}. The kept snapshot remains on disk. Run warden try --clear before starting a new look.`
+        : `The viewer closed ${why} and the local snapshot was removed. Run the same command again for a new look.`,
+    );
+    return ExitCode.OK;
+  }
   if (end === "unopened") {
     // Nothing failed: the link's two minutes passed unused. Say so, and what became of the snapshot.
     io.out(
@@ -268,10 +464,8 @@ export async function main(
         io.out("There is no local snapshot to remove.");
         return ExitCode.OK;
       }
-      const result = await clearTrial(
-        await privateSocketDirectory(resolve(directory)),
-        ports === undefined ? recoverDockerCapture : ports.recover,
-      );
+      const root = await privateSocketDirectory(resolve(directory));
+      const result = await clearTrial(root, (ports ?? productionPorts(root)).recover);
       io.out(result === "cleared" ? "Removed the local snapshot." : "There is no local snapshot to remove.");
       return ExitCode.OK;
     }
@@ -306,6 +500,18 @@ export async function main(
             region: option(argv, "region"),
           },
         });
+        const { region, partition } = binding.scope;
+        const knownPartition = regionPartition(region);
+        if (!knownPartition) {
+          io.err(
+            `Warden ${name} does not know the AWS Region ${region}. Check the spelling, for example --region us-east-1.`,
+          );
+          return ExitCode.USAGE;
+        }
+        if (knownPartition !== partition) {
+          io.err(`AWS Region ${region} belongs to ${knownPartition}. Check --region and --expect-partition.`);
+          return ExitCode.USAGE;
+        }
         handover = trialHandover(binding, argv);
       } catch {
         io.err(usage);
@@ -322,91 +528,121 @@ export async function main(
     const root = await privateSocketDirectory(resolve(directory));
     const disclose = () => {
       if (!binding) return;
+      const cloudFront = hasCloudFront(binding.scope.partition);
+      const account = binding.scope.account.replace(/^(\d{4})(\d{4})(\d{4})$/, "$1-$2-$3");
+      const signIn = !argv.includes("--resolve-source")
+        ? ""
+        : selected.profile
+          ? `, with profile ${selected.profile}`
+          : ", with your default AWS sign-in";
+      io.out(
+        `Reading load balancers in ${binding.scope.region}${cloudFront ? " and CloudFront across" : ","} account ${account}${signIn}.`,
+      );
+      io.out("Warden makes no AWS writes and sends us no findings or inventory.");
       if (argv.includes("--resolve-source"))
-        io.out(
-          `AWS sign-in: ${selected.profile ?? "default chain"}. The AWS CLI may run a configured provider or refresh its cache.`,
-        );
-      io.out(
-        `This look checks TLS and post-quantum settings on load balancers and CloudFront in ${binding.scope.account}, ${binding.scope.region}. Warden makes no AWS writes.`,
-      );
-      io.out(
-        `Broker reads: ${TRY_READ_ACTIONS.filter((row) => row.phase !== "mfa")
-          .map((row) =>
-            row.id.endsWith(".load-balancers")
-              ? `${row.action} (${row.id.startsWith("pq.classic.") ? "Classic" : "Application/Network"})`
-              : row.action,
-          )
-          .join(", ")}.`,
-      );
-      io.out(`Read list SHA-256: ${manifest.sha256}. Up to ${productionManifest.limits.attemptStarts} attempts.`);
-      io.out("No findings or inventory are sent to us. The viewer opens only after capture stops.");
-      io.out(`Reading AWS account ${binding.scope.account} in ${binding.scope.region}...`);
+        io.out("The AWS CLI may run your configured sign-in helper or ask for an MFA code.");
+      io.out("For the exact AWS reads, see warden help try.");
     };
     const activePorts =
       ports ??
       productionPorts(
+        root,
         binding,
         image,
         argv.includes("--resolve-source") ? { profile: option(argv, "profile-name") } : undefined,
       );
+    const retain = argv.includes("--keep");
+    const progress = progressLine(io.terminal);
     const result = await runTrial(
       {
         directory: root,
         disclose,
         progress: io.out,
-        retain: argv.includes("--keep"),
+        retain,
         release,
         manifest: productionManifest,
         helper: { file: resolve(helper), sha256: signed },
         // Inside the private trial directory, under a name no one can know before this run makes it.
         staging: join(root, `helper-${randomBytes(16).toString("hex")}`),
       },
-      activePorts,
-    );
+      {
+        ...activePorts,
+        capture: async (plan, signal) => {
+          try {
+            const captured = await activePorts.capture(plan, signal, () => progress.show("Reading"));
+            progress.show("Preparing the report");
+            return captured;
+          } catch (error) {
+            progress.clear();
+            throw error;
+          }
+        },
+      },
+    ).finally(progress.clear);
     if (result.kind === "refused") {
       io.err(result.error.message);
-      return ExitCode.FAILED;
+      return result.error instanceof HostInterrupted && result.error.signal === "SIGINT"
+        ? INTERRUPTED_EXIT
+        : ExitCode.FAILED;
     }
-    io.out(`Local snapshot: ${result.file}`);
-    io.out("Viewer ready.");
     const input = io.input ?? process.stdin;
-    let interrupted = false;
-    const interrupt = () => {
-      interrupted = true;
+    const stopped: { by?: StopSignal } = {};
+    const halt = (signal: StopSignal) => () => {
+      stopped.by ??= signal;
+      void result.viewer.close();
     };
-    const enter = (data: Buffer | string) => {
-      if (/[\r\n]/.test(String(data))) {
-        input.off("data", enter);
-        void result.viewer.close();
-      }
-    };
+    const interrupt = halt("SIGINT");
+    const terminate = halt("SIGTERM");
     const { signals } = activePorts;
     signals.on("SIGINT", interrupt);
-    signals.on("SIGTERM", interrupt);
-    if (input.isTTY) input.on("data", enter);
+    signals.on("SIGTERM", terminate);
+    const enter = input.isTTY
+      ? closeOnEnter(
+          input,
+          io,
+          retain ? "Close the report? It stays saved on this machine. [y/N]" : "Close the report and delete it? [y/N]",
+          () => void result.viewer.close(),
+        )
+      : undefined;
     try {
-      // The viewer listens on this machine's loopback only. Over SSH the person's browser is on another machine.
-      const port = /^http:\/\/127\.0\.0\.1:(\d{1,5})\//.exec(result.viewer.url)?.[1];
-      if ((io.env ?? process.env).SSH_CONNECTION && port !== undefined) {
-        // The host is a word a shell takes as it stands, never text from this machine's environment: the person
-        // replaces it with what they connected to.
-        io.out(
-          `This link opens only on this machine. You are connected over SSH: from your own computer, run this in another window with ${SSH_HOST_PLACEHOLDER} replaced by the SSH host you connected to, then open the link there. Both ports must match. If the local port is busy, close the viewer and rerun the same command for a new port.`,
-        );
-        io.out(`  ssh -L ${port}:127.0.0.1:${port} ${SSH_HOST_PLACEHOLDER}`);
+      const answers = await enter?.ready();
+      if (!stopped.by) {
+        io.out("");
+        io.out(verdictLine(result.report));
+        for (const line of recoveryLines(result.report, retain)) io.out(line);
+        io.out("");
+        // The viewer listens on this machine's loopback only. Over SSH the person's browser is on another machine.
+        const port = /^http:\/\/127\.0\.0\.1:(\d{1,5})\//.exec(result.viewer.url)?.[1];
+        if ((io.env ?? process.env).SSH_CONNECTION && port !== undefined) {
+          // The host is a word a shell takes as it stands, never text from this machine's environment: the person
+          // replaces it with what they connected to.
+          io.out("You are connected over SSH, so the link below opens only on this server.");
+          io.out(`On your own computer, run this first. Replace ${SSH_HOST_PLACEHOLDER} with the host you use:`);
+          io.out(`  ssh -L ${port}:127.0.0.1:${port} ${SSH_HOST_PLACEHOLDER}`);
+          io.out(
+            `Keep both ports the same. If that port is busy, close this report${retain ? ", run warden try --clear" : ""} and run warden try again.`,
+          );
+          io.out("");
+        }
+        io.out("Open the report (works once, for 2 minutes):");
+        io.out(`  ${result.viewer.url}`);
+        io.out("");
+        if (retain) io.out(`Saved at ${result.file}. To delete it, run warden try --clear.`);
+        io.out(`When you are done, click Finish in the report${answers ? " or press Enter here" : ""}.`);
       }
-      io.out(`Open this link once within 2 minutes: ${result.viewer.url}`);
-      io.out(
-        input.isTTY
-          ? "When finished, click Finish in the viewer or press Enter here to close the viewer and print the setup command."
-          : "When finished, click Finish in the viewer to close it and print the setup command.",
-      );
       const end = await holdViewer(result.viewer, signals);
-      const code = await afterViewer(end, root, argv.includes("--keep"), io);
-      if (interrupted) return ExitCode.FAILED;
+      enter?.stop();
+      const code = await afterViewer(end, root, retain, io);
+      // A snapshot that could not be removed still fails the command, however the viewer was closed.
+      if (stopped.by) return stopped.by === "SIGINT" && code === ExitCode.OK ? INTERRUPTED_EXIT : ExitCode.FAILED;
       // The setup command follows a look that was seen. A link nobody opened ends with how to get a new one.
       if (code === ExitCode.OK && end !== "unopened" && handover) {
-        io.out("Start setup:");
+        io.out("");
+        io.out(
+          quietVerdict(result.report).kind === "unread"
+            ? "Nothing was read. Fix that and look again, or start setup:"
+            : "Start setup:",
+        );
         io.out(`  ${handover}`);
         if (!argv.some((arg) => arg.startsWith("--hosting=")))
           io.out("Setup installs on ECS Fargate by default. To install on an EKS cluster you run, add --hosting eks.");
@@ -414,11 +650,8 @@ export async function main(
       return code;
     } finally {
       signals.off("SIGINT", interrupt);
-      signals.off("SIGTERM", interrupt);
-      if (input.isTTY) {
-        input.off("data", enter);
-        input.pause();
-      }
+      signals.off("SIGTERM", terminate);
+      enter?.stop();
     }
   } catch (error) {
     if (error instanceof ChannelRefused && error.problem === "directory") {
@@ -434,5 +667,6 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   process.exitCode = await main(process.argv.slice(2), {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
+    terminal: process.stdout.isTTY && process.env.TERM !== "dumb" ? process.stdout : undefined,
   });
 }

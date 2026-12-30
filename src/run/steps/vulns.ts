@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { AccountId } from "../../model/index.js";
+import type { AccountId, RunId } from "../../model/index.js";
 import { stateKeys } from "../../model/manifest.js";
+import { observe } from "../../obs/capture.js";
 import { errorInfo } from "../../obs/errors.js";
 import { logId } from "../../obs/fields.js";
 import { readTrusted, type TrustedAnchor } from "../../state/trusted.js";
@@ -12,12 +13,21 @@ import { buildReceipts } from "../../vulns/receipts.js";
 import { blindRowOfKnowledge, cellViews } from "../../vulns/view-build.js";
 import { STEP_WALL_MS } from "../budgets.js";
 import { notePlatforms, noteSoftware } from "../collect.js";
-import { type Composition, compositionOf, hasComposition } from "../composition.js";
-import type { Stage } from "../lifecycle.js";
+import {
+  assertRecording,
+  type Composition,
+  closeCollectors,
+  compositionOf,
+  degrade,
+  hasComposition,
+  recordingSignal,
+} from "../composition.js";
+import type { Stage, StageOutcome } from "../lifecycle.js";
+import { floorOf, type ListFloor, readListFloor } from "../list-floor.js";
 import { scanReadPass } from "../scan-read.js";
 import type { ScopePlan } from "../scope.js";
 import { hitKey, readTickVulnHits, type TickVulnHitsRead } from "../tick-vuln-hits.js";
-import { KnowledgeState, runVulnChain } from "../vuln-chain.js";
+import { inventoryOf, KnowledgeState, runVulnChain } from "../vuln-chain.js";
 import { dataReceipts, podDigests, sweepVulnSources, type VulnSweep } from "../vuln-sources.js";
 import type { InspectorSeen } from "../vulns-reach.js";
 import { readSelfList, runSelf } from "../vulns-self.js";
@@ -28,8 +38,10 @@ import type { StageDeps } from "./common.js";
 // software its collectors reported against the newest verified advisory knowledge, and records the knowledge watermark
 // its manifest and ledger carry (src/run/vuln-chain.ts).
 
-// The sources' share of the step's wall; the rest is the shards' read and the match (budgets.ts STEP_WALL_MS.vulns).
-const SOURCES_WALL_MS = STEP_WALL_MS.vulns - 60_000;
+// The step's last minute is the shards' read and the match. The sources read for what is left before it, however long
+// the prior state took (budgets.ts STEP_WALL_MS.vulns).
+const MATCH_WALL_MS = 60_000;
+const SOURCES_WALL_MS = STEP_WALL_MS.vulns - MATCH_WALL_MS;
 
 /**
  * vulns/knowledge.json as the trusted read finds it: at the version the newest chained run bound, never at whatever the
@@ -38,10 +50,10 @@ const SOURCES_WALL_MS = STEP_WALL_MS.vulns - 60_000;
 async function readPrior(
   ctx: Parameters<Stage>[0],
   c: Composition,
+  store: Composition["store"],
   key: string,
   hub: AccountId,
 ): Promise<KnowledgeState | null> {
-  const store = c.store;
   if (store === null) return null;
   const anchor: TrustedAnchor = c.trustedAnchor ?? { kind: "none" };
   try {
@@ -49,7 +61,7 @@ async function readPrior(
       return await scanReadPass("vulns_state", () => store.getJson(KnowledgeState, key));
     }
     const read = await readTrusted(store, anchor, "vuln_knowledge", key, KnowledgeState);
-    if (read.rewrite !== null) {
+    if (read.rewrite !== null && !c.collectionClosed) {
       c.signals.push({
         code: "STATE_OBJECT_REWRITTEN",
         account: hub,
@@ -59,17 +71,37 @@ async function readPrior(
     }
     return read.value;
   } catch (e) {
-    // A state object that does not read is a first run's: the sealed manifest's floor still holds.
+    // A state object that does not read is a first run's: the floor the runs recorded still holds.
     ctx.log.warn("vulns.state.unread", { error: errorInfo(e) });
     return null;
   }
 }
 
+/** The lists the runs before this one and the checks between them accepted; null when one of them does not read. */
+async function readFloor(
+  ctx: Parameters<Stage>[0],
+  c: Composition,
+  store: Composition["store"],
+): Promise<ListFloor | null> {
+  if (store === null) return { sealed: null, checked: [] };
+  const anchor = c.trustedAnchor ?? { kind: "none" };
+  const floor = await readListFloor(
+    store,
+    anchor.kind === "none" ? (c.baseline?.run_id ?? null) : (anchor.run_id as RunId),
+  );
+  if (floor === null) ctx.log.warn("vulns.state.unread", { error: errorInfo(new Error("an earlier list is unread")) });
+  return floor;
+}
+
 /** The ticks' new-match objects since the run before this one finished; none before a first run. */
-async function readTicks(ctx: Parameters<Stage>[0], c: Composition): Promise<TickVulnHitsRead> {
+async function readTicks(
+  ctx: Parameters<Stage>[0],
+  c: Composition,
+  store: Composition["store"],
+): Promise<TickVulnHitsRead> {
   const since = c.baseline?.manifest?.finished;
-  if (c.store === null || since === undefined) return { objects: 0, first_seen: new Map(), unread: false };
-  return await readTickVulnHits(c.store.withProfile("full"), Date.parse(since), ctx.run.clock.now());
+  if (store === null || since === undefined) return { objects: 0, first_seen: new Map(), unread: false };
+  return await readTickVulnHits(store.withProfile("full"), Date.parse(since), ctx.run.clock.now());
 }
 
 function adoptedRelease(c: Composition): string | null {
@@ -212,16 +244,22 @@ function inspectorSeen(sweep: VulnSweep): InspectorSeen[] {
 }
 
 export function stage(deps: StageDeps): Stage {
-  return async (ctx, a) => {
+  return async (step, a) => {
     if (!hasComposition(a) || deps.advisories === undefined) return {};
-    const config = ctx.run.config;
+    const config = step.run.config;
     if (config.config.scan.profile !== "full") return {};
     const hub = a.hub?.account ?? a.plan?.hub_account;
     if (hub === undefined) return {};
     const c = compositionOf(a);
+    // This step reads the platforms, evidence and receipts the collectors left: one still out there adds none.
+    closeCollectors(c);
+    // Every read and write of this step ends with its wall, and at the latest where recording closes.
+    const ctx = { ...step, signal: recordingSignal(c, step.signal) };
+    const store = c.store?.until(ctx.signal) ?? null;
     const now = new Date(ctx.run.clock.now());
     let packageScopes: VulnSweep["packages"] = [];
     let receiptEntries: VulnSweep["receipts"] | null = null;
+    let outcome: StageOutcome = {};
     // Until the chain returns, a step deadline leaves this record, not a silent gap.
     c.knowledge = {
       record: {
@@ -237,9 +275,9 @@ export function stage(deps: StageDeps): Stage {
       matches: [],
     };
     const key = stateKeys.knowledgeState(config.config.instance_id);
-    const prior = await readPrior(ctx, c, key, hub);
-    const w = c.baseline?.manifest?.knowledge?.watermark ?? null;
+    const prior = await readPrior(ctx, c, store, key, hub);
     try {
+      assertRecording(c);
       const home = a.plan?.home_region ?? ctx.run.home_region;
       let leftOut = 0;
       // the scanner's own sources, every planned account and region, before the chain matches anything.
@@ -247,9 +285,18 @@ export function stage(deps: StageDeps): Stage {
       if (plan !== undefined) {
         const started = ctx.run.clock.now();
         const sweep = await sweepVulnSources(ctx, c, plan, {
-          deadline_ms: started + SOURCES_WALL_MS,
-          pods: podDigests(c.evidence),
+          deadline_ms: started + Math.max(0, Math.min(SOURCES_WALL_MS, ctx.deadline.remaining() - MATCH_WALL_MS)),
+          pods: podDigests(c.evidence, c.handles),
         });
+        assertRecording(c);
+        // A Region a limit cut is a read this run did not finish: its receipt joins the run's, so coverage counts it,
+        // SCAN_BUDGET_TRUNCATED names it (collectors/budget.ts), and the run is not COMPLETE.
+        if (sweep.cut.length > 0) {
+          a.receipts.push(...sweep.cut);
+          for (const r of sweep.cut) observe(ctx.capture, (cap) => cap.receipt(r, started));
+          degrade(c, "PARTIAL", "COLLECT_PARTIAL");
+          outcome = { state: "PARTIAL", note: "COLLECT_PARTIAL" };
+        }
         for (const p of sweep.platforms) {
           c.platforms.push(...p.rows);
           notePlatforms(ctx, c, plan, { account: p.account }, p.region, p.api, p.rows);
@@ -270,21 +317,41 @@ export function stage(deps: StageDeps): Stage {
       }
       // the release the ledger adopted, never one a file in the pod names.
       c.vulnRelease = adoptedRelease(c);
+      // Kept before the match: when the match is cut, the 5-minute checks still match this inventory in their own time.
+      c.vulnInventory = inventoryOf(c.platforms, c.packages);
+      ctx.signal.throwIfAborted();
       const sources = await deps.advisories(ctx, { account: hub, region: home }, c.vulnRelease);
       const selfList = await readSelfList(sources?.release);
-      const r = await runVulnChain({
-        sources,
-        platforms: c.platforms,
-        packages: c.packages,
-        now,
-        hub,
-        mode: config.policy.intel.advisories.fetch,
-        prior,
-        sealed: w,
-        ...(selfList === null ? {} : { also_wanted: selfList.identities }),
-      });
+      const inventory = c.vulnInventory;
+      const sealed = c.baseline?.manifest?.knowledge?.watermark ?? null;
+      const boundNow = async () => {
+        const floor = await readFloor(ctx, c, store);
+        return floor === null ? "unread" : await floorOf({ sealed, floor, prior, sources, now });
+      };
+      const matchAt = (bound: Awaited<ReturnType<typeof boundNow>>) =>
+        runVulnChain({
+          sources,
+          platforms: [],
+          inventory,
+          now,
+          hub,
+          mode: config.policy.intel.advisories.fetch,
+          prior,
+          sealed: bound === "unread" ? null : bound,
+          floor_unread: bound === "unread",
+          ...(selfList === null ? {} : { also_wanted: selfList.identities }),
+        });
+      const bound = await boundNow();
+      let r = await matchAt(bound);
+      if (bound !== "unread" && r.record.source === "feed") {
+        // A 5-minute check may have accepted a newer list while this one was read: this run is held to that one too.
+        const live = await boundNow();
+        const held = Math.max(bound?.feed_seq ?? 0, r.record.watermark?.feed_seq ?? 0);
+        if (live === "unread" || (live?.feed_seq ?? 0) > held) r = await matchAt(live);
+      }
+      // A list an ended read cut short is no list: the record stays `unread`.
+      ctx.signal.throwIfAborted();
       c.knowledge = { record: r.record, matches: r.matches };
-      c.vulnInventory = r.inventory;
       c.vulnAdvisories = r.advisories;
       if (receiptEntries !== null) {
         // 4.7: the sources' receipts with the knowledge watermark they were matched under.
@@ -322,12 +389,13 @@ export function stage(deps: StageDeps): Stage {
         c.knowledge.record = { ...r.record, matches_sha256: matchesDigest(r.matches) };
         const instance = config.config.instance_id;
         const openKey = stateKeys.vulnsOpen(instance);
-        const priorOpen = await c.store?.readVersionedJsonForMerge(OpenState, openKey).catch((error) => {
+        const priorOpen = await store?.readVersionedJsonForMerge(OpenState, openKey).catch((error) => {
           ctx.log.warn("vulns.state.unread", { error: errorInfo(error) });
           return undefined;
         });
         // what the ticks since the last run saw first.
-        const ticks = await readTicks(ctx, c);
+        const ticks = await readTicks(ctx, c, store);
+        assertRecording(c);
         const affectedNow = r.matches.filter((m) => m.status === "affected");
         const dated = new Map<string, string>();
         for (const m of affectedNow) {
@@ -350,15 +418,16 @@ export function stage(deps: StageDeps): Stage {
           unread: ticks.unread,
         });
         if (ticks.unread) ctx.log.warn("vulns.tick.unread", {});
-        if (c.store !== null && priorOpen !== undefined) {
+        if (store !== null && priorOpen !== undefined) {
           try {
-            await c.store.putVersionedJsonForMerge(OpenState, openKey, c.vulnsOpen, priorOpen.etag);
+            await store.putVersionedJsonForMerge(OpenState, openKey, c.vulnsOpen, priorOpen.etag);
           } catch (e) {
             // The next run then sees these matches as new; nothing closes on a lost object.
             ctx.log.warn("vulns.state.unwritten", { error: errorInfo(e) });
           }
         }
       }
+      assertRecording(c);
       // Source visibility stands on the sweep even when advisory verification fails.
       if (receiptEntries !== null || r.record.source !== "none") {
         const priorPackages = new Map(
@@ -377,18 +446,19 @@ export function stage(deps: StageDeps): Stage {
         c.vulns = built.view;
         leftOut = built.left_out;
       }
-      if (r.next !== null && c.store !== null) {
+      if (r.next !== null && store !== null) {
         try {
           // bound in this run's manifest by the version S3 assigned, so the next run reads exactly this one.
-          const put = await c.store.putJsonVersioned(KnowledgeState, key, r.next);
+          const put = await store.putJsonVersioned(KnowledgeState, key, r.next);
           if (put.version_id === null) {
             ctx.log.error("state.trusted.unversioned", {
               step: "vuln_knowledge",
               run_id: logId("run_id", ctx.run.run_id),
             });
-          } else c.vulnKnowledgeBinding = { key: put.key, version_id: put.version_id, sha256: put.sha256 };
+          } else if (!c.collectionClosed)
+            c.vulnKnowledgeBinding = { key: put.key, version_id: put.version_id, sha256: put.sha256 };
         } catch (e) {
-          // The next run then re-checks against the sealed manifest's floor alone.
+          // The next run goes on from the state before this one; the floor stands on the runs' records (list-floor.ts).
           ctx.log.warn("vulns.state.unwritten", { error: errorInfo(e) });
         }
       }
@@ -403,6 +473,6 @@ export function stage(deps: StageDeps): Stage {
     } catch (e) {
       ctx.log.warn("vulns.knowledge.unread", { error: errorInfo(e) });
     }
-    return {};
+    return outcome;
   };
 }

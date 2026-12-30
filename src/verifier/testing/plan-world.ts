@@ -38,6 +38,8 @@ export interface StepSpec {
   readonly actor?: `a/${string}`;
   /** When an actor created the target (`facts.created.at`). */
   readonly created_at?: string;
+  /** The step's time box, seconds (default an hour). */
+  readonly box_s?: number;
 }
 
 /** A plan with one step per spec, each a role target with one or two bound calls. Only the fields execution reads. */
@@ -78,7 +80,7 @@ export function makePlan(specs: readonly StepSpec[], o: { expires_at?: string; d
         inverse_rule: "detach_denyall",
         class_inputs_sha256: "e".repeat(64),
       },
-      time_box_s: 3600,
+      time_box_s: s.box_s ?? 3600,
       class: s.class ?? "standard",
       dry_run: { method: "live_reread", outcome: "would_succeed", at: "2026-10-21T11:59:00Z" },
       undo: { inverse_rule: "detach_denyall", preview: "" },
@@ -114,7 +116,12 @@ export const hashOf = (plan: ResponsePlan): string => planHash(canon(plan as unk
 const sha = (t: string): string => createHash("sha256").update(t, "utf8").digest("hex");
 
 export class PlanWorld {
+  /** The time that has really passed; the wall clock reads `t + skew`. */
   t = T0;
+  /** How far the wall clock has been moved, milliseconds: negative once it was set back. */
+  skew = 0;
+  /** Whether the ports have a monotonic clock, which reads `t`. */
+  monotonic = true;
   readonly bucket = new Bucket("wd-state");
   /** `item/step` → on. */
   readonly effects = new Map<string, boolean>();
@@ -187,7 +194,7 @@ export class PlanWorld {
       echo,
       verifier_build: "b".repeat(64),
       authority_anchor: { head: "c".repeat(64), hash: "d".repeat(64), count: 7, seq: 6 },
-      now: () => this.t,
+      now: () => this.t + this.skew,
     });
   }
 
@@ -282,6 +289,7 @@ export class PlanWorld {
         return Promise.resolve();
       },
       random: () => this.random(),
+      ...(this.monotonic ? { monotonic: () => this.t } : {}),
       stop: () => {
         const s = this.stopAfter;
         if (s === null) return null;
@@ -298,7 +306,7 @@ export class PlanWorld {
     return {
       ledger,
       hands: this.hands(),
-      now: () => this.t,
+      now: () => this.t + this.skew,
       mayStartEffect: gate,
       ports: this.ports(ledger),
       renewalPending: () => Promise.resolve(false),

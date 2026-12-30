@@ -277,8 +277,8 @@
     "evidence": [
       {
         "eid": "e/GKBpxmemLztS",
-        "ahash": "c12ab4c8249b70022e46a8e676797b7c20a81e442be89ba6868e4281e9b87823",
-        "vhash": "244b7d0aaafd4ff64aa94e0a949a6dfc222e31db097ee5b6e26f6a8432646aad",
+        "ahash": "4761d8ccf02ebd83b655e14f116e8162d2cdeb555425b7db7c92b5296da7e611",
+        "vhash": "b067cad6cc586541d909c7b5e6b8c0334e53fa774b6033fe5b2487242ae28408",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -291,7 +291,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "d017610e690378b582c4a72cf875c402",
-          "handle": "res-102"
+          "handle": "res-103"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -318,7 +318,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -337,11 +336,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-05T06:00:00.000Z",
             "Region": "us-east-1"

@@ -4,12 +4,14 @@
 // https://git-scm.com/docs/git-log/2.53.0
 // ! means required, + means a list of one or more values, ? means a switch.
 const AWS: Readonly<Record<string, string>> = {
+  "account enable-region": "!region-name",
   "account list-regions": "region-opt-status-contains+",
   "acm delete-certificate": "!certificate-arn",
   "acm describe-certificate": "!certificate-arn",
   "acm list-certificates": "",
   "autoscaling describe-auto-scaling-groups": "auto-scaling-group-names+",
   "autoscaling exit-standby": "!auto-scaling-group-name !instance-ids+",
+  "cloudformation continue-update-rollback": "!stack-name",
   "cloudformation delete-change-set": "!change-set-name stack-name",
   "cloudformation delete-stack": "!stack-name",
   "cloudformation describe-events": "!change-set-name stack-name",
@@ -17,8 +19,9 @@ const AWS: Readonly<Record<string, string>> = {
   "cloudformation describe-stack-resources": "!stack-name logical-resource-id",
   "cloudformation describe-stack-set": "!stack-set-name",
   "cloudformation describe-stacks": "stack-name",
-  "cloudformation list-stack-instances": "!stack-set-name",
+  "cloudformation list-stack-instances": "!stack-set-name call-as filters+",
   "cloudformation list-stack-resources": "!stack-name",
+  "cloudformation list-stack-sets": "status call-as",
   "cloudformation list-stacks": "stack-status-filter+",
   "cloudformation update-stack": "!stack-name !use-previous-template? capabilities+ parameters+",
   "cloudformation update-termination-protection": "!no-enable-termination-protection? !stack-name",
@@ -34,6 +37,10 @@ const AWS: Readonly<Record<string, string>> = {
   "cognito-idp describe-user-pool": "!user-pool-id",
   "cognito-idp update-user-pool": "!cli-input-json",
   "configure export-credentials": "format",
+  "configure list-profiles": "",
+  "ec2 create-vpc-endpoint":
+    "!vpc-id !service-name vpc-endpoint-type subnet-ids+ security-group-ids+ private-dns-enabled?",
+  "ec2 delete-security-group": "!group-id",
   "ec2 delete-tags": "!resources+ tags+",
   "ec2 delete-vpc-endpoints": "!vpc-endpoint-ids+",
   "ec2 describe-client-vpn-endpoints": "client-vpn-endpoint-ids+",
@@ -43,6 +50,7 @@ const AWS: Readonly<Record<string, string>> = {
   "ec2 describe-launch-templates": "launch-template-ids+",
   "ec2 describe-network-interfaces": "network-interface-ids+ filters+",
   "ec2 describe-route-tables": "route-table-ids+ filters+",
+  "ec2 describe-security-groups": "filters+",
   "ec2 describe-vpc-endpoints": "vpc-endpoint-ids+ filters+",
   "ec2 modify-image-attribute": "!image-id launch-permission",
   "ec2 modify-instance-metadata-options": "!instance-id http-endpoint http-tokens",
@@ -64,7 +72,7 @@ const AWS: Readonly<Record<string, string>> = {
   "eks list-access-entries": "!cluster-name",
   "eks list-nodegroups": "!cluster-name",
   "eks update-addon": "!cluster-name !addon-name resolve-conflicts configuration-values",
-  "eks update-cluster-config": "!name access-config resources-vpc-config",
+  "eks update-cluster-config": "!name access-config logging resources-vpc-config",
   "eks update-cluster-version": "!name !kubernetes-version",
   "elbv2 describe-load-balancer-attributes": "!load-balancer-arn",
   "elbv2 describe-target-health": "!target-group-arn",
@@ -104,6 +112,7 @@ const AWS: Readonly<Record<string, string>> = {
   "lambda get-account-settings": "",
   "lambda get-alias": "!function-name !name",
   "lambda get-function-configuration": "!function-name",
+  login: "",
   "logs delete-log-group": "!log-group-name",
   "logs describe-metric-filters": "log-group-name filter-name-prefix",
   "logs get-log-events": "!log-group-name !log-stream-name start-from-head?",
@@ -128,18 +137,21 @@ const AWS: Readonly<Record<string, string>> = {
   "s3api put-public-access-block": "!bucket !public-access-block-configuration",
   "scheduler get-schedule": "group-name !name",
   "secretsmanager delete-secret": "!secret-id force-delete-without-recovery?",
+  "secretsmanager put-secret-value": "!secret-id !secret-string !client-request-token",
+  "secretsmanager restore-secret": "!secret-id",
   "service-quotas get-service-quota": "!service-code !quota-code",
   "sns list-subscriptions-by-topic": "!topic-arn",
   "sqs get-queue-attributes": "!queue-url attribute-names+",
   "sqs get-queue-url": "!queue-name queue-owner-aws-account-id",
   "sso login": "",
+  "sso logout": "",
   "sts get-caller-identity": "",
 };
 
 const AWS_GLOBAL = "region profile query output";
 const KUBE_GLOBAL = "n namespace";
 const KUBE: Readonly<Record<string, readonly [string, number, number]>> = {
-  get: ["A? o output l selector sort-by", 1, 2],
+  get: ["A? o output l selector sort-by raw", 0, 2],
   describe: ["A?", 1, 2],
   logs: ["previous? p? c container", 1, 2],
   create: ["from image", 2, 2],
@@ -207,7 +219,8 @@ export function externalError(tool: string, argv: readonly string[]): string | u
       const [leading, [service, ...serviceArgs]] = leadingOptions(argv, AWS_GLOBAL);
       const [beforeVerb, [verb, ...args]] = leadingOptions(serviceArgs, AWS_GLOBAL);
       const waiter = service === "cloudformation" && verb === "wait";
-      const key = [service, verb, ...(waiter ? args.splice(0, 1) : [])].join(" ");
+      // `aws login` is a command of its own, with no operation after it.
+      const key = [service, verb, ...(waiter ? args.splice(0, 1) : [])].filter(Boolean).join(" ");
       const rule = AWS[key];
       if (rule === undefined) return "AWS operation has no pinned syntax rule";
       const { plain, values } = options([...leading, ...beforeVerb, ...args], `${AWS_GLOBAL} ${rule}`);
@@ -226,6 +239,7 @@ export function externalError(tool: string, argv: readonly string[]): string | u
       if (rule === undefined) return "no pinned kubectl operation";
       const { plain, values } = options([...leading, ...args], `${KUBE_GLOBAL} ${rule[0]}`);
       if (plain.length < rule[1] || plain.length > rule[2]) return "wrong number of kubectl arguments";
+      if (verb === "get" && values.has("raw") === plain.length > 0) return "get takes either --raw or a resource";
       if (verb === "create") {
         if (plain[0] !== "job") return "only the printed create job form is pinned";
         if (values.has("from") === values.has("image")) return "create job needs exactly one of --from or --image";

@@ -88,14 +88,13 @@ export const LOG_EVENTS = Object.freeze([
   // the previous run's case index that could not be read, this run's index and the console's live snapshot.
   "cases.prior_unread",
   "cases.index_failed",
-  // a run whose cases were not published after its ledger write, with the reason; and a later run that published
-  // the case pointer such a run held.
+  // Cases publication held or later recovered.
   "cases.publication_held",
   "cases.publication_recovered",
   "cases.readback_failed",
-  // a blast-radius simulator call or the sweep cache that could not be read or written.
+  // Blast-radius simulator or sweep cache failure.
   "cases.blast_unread",
-  // an access-entry target a V-012 finding could not pin, by the closed check that refused it and its count.
+  // V-012 access-entry target refusal (closed check and count).
   "cases.entry_refused",
   "live.snapshot.written",
   "live.snapshot.refused",
@@ -260,25 +259,15 @@ export const LOG_EVENTS = Object.freeze([
   "console.download",
   "console.edge.read",
   "console.intent_key",
-  "console.decision.recorded",
-  "console.decision.unrecorded",
+  "console.write.failed",
   "console.passkey.recorded",
   "console.passkey.unrecorded",
   "console.run_request.recorded",
   "console.run_request.unrecorded",
   "console.defend.plan_refused",
-  "console.secret.pending",
-  "console.secret.replaced",
-  "console.secret.unwritten",
-  "console.secret.value_unwritten",
-  "suppress.drafted",
-  "suppress.renewed",
   "genesis.draft.refused",
   "genesis.draft.unchecked",
   "authority.decide.unreached",
-  "setup.request",
-  "setup.request.cross_site",
-  "setup.request.failed",
 
   // The egress proxy. The signer is a function that logs nothing.
   "egress.allowed",
@@ -316,7 +305,11 @@ export const LOG_EVENTS = Object.freeze([
   // a GATE_FOLD_DEGRADED over a fold that answered: its closed cause and the commitment sha256 prints.
   "install_gate.fold_degraded",
 
-  // The event lane worker: one replica holding the lease, a line per cycle, counts only.
+  // Applier Lambda invocations and errors (closed AWS code and HTTP status).
+  "applier.answered",
+  "applier.failed",
+
+  // Event lane worker: one replica holding the lease, counts only.
   "lane.baseline.unreadable",
   "lane.started",
   "lane.lease.waiting",
@@ -351,6 +344,8 @@ export const LOG_EVENTS = Object.freeze([
   "lane.investigate.failed",
   "lane.memory.ceiling",
   "lane.stopped",
+  // a worker could not touch its health file.
+  "health.beat.unwritten",
 
   // Defend: the verifier. One line per wake, through obsLine.
   "defend.sweep.finished",
@@ -372,6 +367,8 @@ export const LOG_EVENTS = Object.freeze([
   "defend.follow.contradicted",
   "defend.hold.undone",
   "defend.confirm.finding",
+  // attaches and detaches of a fence policy that the fence writer did not make (a count; nothing pauses).
+  "defend.fence.outside",
   // The verifier's intake: one line per run, counts and closed outcomes; `suppressed` when the lane never kept an event
   // AWS delivered (LANE_SUPPRESSED).
   "defend.intake.finished",

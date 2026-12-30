@@ -12,6 +12,7 @@ import {
   WEBHOOK_TIMEOUT_MS,
   type WebhookNetwork,
   webhookRoute,
+  within,
 } from "../witness/courier/webhook.js";
 import type { DeliverOptions } from "./deliver.js";
 import { gateMail } from "./deliver.js";
@@ -19,6 +20,8 @@ import { WITHHELD_WORDS } from "./words.js";
 
 export const SLACK_WEBHOOK_HOST = "hooks.slack.com";
 const SLACK_PATH = /^\/services\/T[A-Z0-9]{6,15}\/B[A-Z0-9]{6,15}\/[A-Za-z0-9]{20,40}$/;
+/** Workflow Builder's addresses, on the same host: they start a workflow and take none of Warden's notices. */
+const SLACK_WORKFLOW_PATH = /^\/(?:workflows|triggers)\//;
 /** Slack refuses a text past 40,000 characters; ours is a short notice, so a far lower cap keeps it one. */
 export const SLACK_TEXT_MAX_CHARS = 3_000;
 
@@ -30,6 +33,7 @@ export function checkSlackWebhookUrl(raw: string): SlackUrlCheck {
   if (!base.ok) return base;
   const url = base.url;
   if (url.hostname !== SLACK_WEBHOOK_HOST) return { ok: false, why: "host" };
+  if (SLACK_WORKFLOW_PATH.test(url.pathname)) return { ok: false, why: "workflow" };
   if (url.port !== "") return { ok: false, why: "port" };
   if (url.search !== "" || url.hash !== "" || raw.includes("?") || raw.includes("#")) {
     return { ok: false, why: "query" };
@@ -146,6 +150,10 @@ export interface SlackSendDeps extends WebhookNetwork {
   readonly release: string;
   readonly timeoutMs?: number;
   readonly singleAttempt?: true;
+  /** Adds the account, the console's host and the install id (mail.ts chatFrame) before the gate reads the text. */
+  readonly frame?: (d: MailDraft) => MailDraft;
+  /** The fixed text sent in place of a refused one; slackWithheldDraft for the message's kind when absent. */
+  readonly withheldDraft?: (code: string) => MailDraft;
   readonly newId?: () => string;
   /**
    * The instant (epoch ms, by `now`) past which no attempt starts and no retry waits: Slack is optional and never holds
@@ -183,18 +191,24 @@ export async function sendSlackWebhook(
     withheld,
     reason,
   });
-  let body = draft;
+  const frame = deps.frame ?? ((d: MailDraft) => d);
+  let body = frame(draft);
   let withheld = false;
-  const verdict = gateMail(draft, kind, deps.gate);
+  const verdict = gateMail(body, kind, deps.gate);
   if (!verdict.ok) {
-    if (deps.singleAttempt === true) return refused("withheld", true);
     withheld = true;
-    body = slackWithheldDraft(kind, (verdict.codes[0] ?? "").split(" ", 1)[0] ?? "");
+    const code = (verdict.codes[0] ?? "").split(" ", 1)[0] ?? "";
+    body = frame(deps.withheldDraft?.(code) ?? slackWithheldDraft(kind, code));
     if (!gateMail(body, kind, deps.gate).ok) return refused("withheld", true);
   }
   const checked = checkSlackWebhookUrl(target.url);
   if (!checked.ok) return refused("url", withheld);
-  const route = await webhookRoute(checked.url, deps);
+  const clock = deps.now ?? Date.now;
+  // A lookup that never answers ends at the deadline, like a post that never answers.
+  const left = deps.deadline === undefined ? null : deps.deadline - clock();
+  const route = await within(webhookRoute(checked.url, deps), left, deps.signal).catch(
+    () => ({ ok: false, reason: "resolve" }) as const,
+  );
   if (!route.ok) {
     const { reason } = route;
     return reason === "address" || reason === "url"
@@ -203,26 +217,30 @@ export async function sendSlackWebhook(
   }
   const payload = slackBody(body);
   let last: DeliveryStatement = { ...base, outcome: "failed", attempts: 0, withheld, reason: "network" };
-  const clock = deps.now ?? Date.now;
   const timeout = deps.timeoutMs ?? WEBHOOK_TIMEOUT_MS;
   const delays = deps.singleAttempt === true ? [0] : WEBHOOK_RETRY_DELAYS_MS;
   for (const [index, delay] of delays.entries()) {
     // Past the deadline, or a wait that would cross it: stop with what the last attempt said (skipped when none ran).
-    if (deps.deadline !== undefined && clock() + delay >= deps.deadline) {
-      return index === 0 ? { ...base, outcome: "skipped", attempts: 0, withheld } : last;
+    const passed = (wait: number) =>
+      deps.signal?.aborted === true || (deps.deadline !== undefined && clock() + wait >= deps.deadline);
+    if (passed(delay)) return index === 0 ? { ...base, outcome: "skipped", attempts: 0, withheld } : last;
+    if (delay > 0) {
+      await within(deps.sleep(delay), null, deps.signal).catch(() => undefined);
+      if (passed(0)) return last;
     }
-    if (delay > 0) await deps.sleep(delay);
     const attempts = index + 1;
     let status: number;
     try {
-      ({ status } = await deps.transport({
+      const post = deps.transport({
         url: checked.url,
         hostname: SLACK_WEBHOOK_HOST,
         ...route.pin,
         headers: { "content-type": "application/json", "user-agent": `wardensec/${deps.release}` },
         body: payload,
         timeoutMs: deps.deadline === undefined ? timeout : Math.max(1, Math.min(timeout, deps.deadline - clock())),
-      }));
+        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+      });
+      ({ status } = await within(post, null, deps.signal));
     } catch (error) {
       if (proxyRefusalStatus(error) !== undefined)
         return { ...base, outcome: "refused", attempts, withheld, reason: "proxy_refused" };

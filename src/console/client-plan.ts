@@ -107,6 +107,7 @@ export const PLAN_JS = String.raw`(function () {
     for (var i = 0; i < data.cases.length; i++) {
       if (data.cases[i].case_id !== caseId) continue;
       var r = data.cases[i].response;
+      if (!r) continue;
       next = section.getAttribute('data-stage') === 'secure' ? r.secure_plan_id : r.plan_id;
     }
     if (!next || !ULID.test(next)) return;
@@ -147,7 +148,7 @@ export const PLAN_JS = String.raw`(function () {
         var kase = data.cases[c];
         if (kase.case_id !== caseId) continue;
         var offer = q(responses[k], '[data-secure-offer]');
-        var sec = kase.response.secure_plan_id;
+        var sec = kase.response ? kase.response.secure_plan_id : null;
         if (offer && sec && ULID.test(sec) && !shown[sec]) {
           var link = q(offer, '[data-secure-link]');
           if (link) link.setAttribute('href', '/defend/plans/' + sec);
@@ -198,7 +199,8 @@ export const PLAN_JS = String.raw`(function () {
       draw(data);
       // The shell's poller (client.ts) hears this and skips its own fetch: one /live.json poll per page.
       try { doc.dispatchEvent(new CustomEvent('wardensec:live', { detail: data })); } catch (e) {}
-    }, function () {
+    }).catch(function () {
+      // An answer that cannot be drawn counts as a failure too: the next poll is still scheduled.
       failures++;
       if (failures >= 3) show(doc.querySelector('[data-live-off]'), true);
     }).then(function () { setTimeout(poll, doc.hidden ? 5000 : 2000); });
@@ -233,6 +235,7 @@ export const HANDOFF_JS = `(function () {
       for (var j = 0; j < data.cases.length; j++) {
         if (data.cases[j].case_id !== caseId) continue;
         var r = data.cases[j].response;
+        if (!r) continue;
         next = r.plan_id || r.contain_plan_id || r.secure_plan_id;
       }
       var stale = section.querySelector('[data-plan-field="sign"]');
@@ -243,7 +246,7 @@ export const HANDOFF_JS = `(function () {
         var link = gone.querySelector('[data-superseded-link]');
         if (link) link.setAttribute('href', '/defend/plans/' + next);
       }
-    }, function () {}).then(function () { setTimeout(poll, doc.hidden ? 5000 : 2000); });
+    }).catch(function () {}).then(function () { setTimeout(poll, doc.hidden ? 5000 : 2000); });
   }
   poll();
 })();`;

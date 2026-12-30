@@ -475,6 +475,7 @@ function setupScenario(scenario: Scenario) {
   };
 }
 
+// The operation itself is in ./continue-rollback.js.
 describe("continue-rollback through the installed deploy window", () => {
   function rollback(evidence: "stable" | "missing" | "changed" = "stable") {
     const { world, initialStackId: stackId } = setupScenario({ serial: true, changeRows: [] });
@@ -482,6 +483,7 @@ describe("continue-rollback through the installed deploy window", () => {
     const before = "b".repeat(64);
     const plan = serialDigest(["continue-rollback", stackId, token, before]);
     const roleArn = `${DEPLOY_ROLE}V2`;
+    const live = { status: "UPDATE_ROLLBACK_FAILED" };
     const attempt = rollbackAttemptKey(stackId, token);
     const config = signedConfigurationKey(stackId, before);
     mocks.s3Objects.set(attempt, attemptProof(stackId, before));
@@ -491,7 +493,7 @@ describe("continue-rollback through the installed deploy window", () => {
       name === STACK_NAME
         ? Promise.resolve({
             next: null,
-            items: [{ ...makeStack(name, stackId, APPROVED_PARAMS, "UPDATE_ROLLBACK_FAILED"), roleArn }],
+            items: [{ ...makeStack(name, stackId, APPROVED_PARAMS, live.status), roleArn }],
           })
         : describe?.(region, name),
     );
@@ -513,7 +515,7 @@ describe("continue-rollback through the installed deploy window", () => {
       settle: noop,
       async writer() {
         if (evidence === "changed") mocks.s3Objects.delete(config);
-        await deps.verifyApproval({ run: serialRunId(plan), plan });
+        await deps.verifyApproval({ run: serialRunId(plan), plan, sealed: false });
         return {
           ...deps.raw,
           serialWindow: {
@@ -537,7 +539,7 @@ describe("continue-rollback through the installed deploy window", () => {
       },
     }));
     const run = () => handler({ op: "continue-rollback", region: TARGET, stack: STACK_NAME });
-    return { run, world, stackId, plan, before, roleArn, finish, dispatched };
+    return { run, world, stackId, plan, before, roleArn, finish, dispatched, live };
   }
 
   it.each(["stable", "missing", "changed"] as const)(
@@ -575,6 +577,16 @@ describe("continue-rollback through the installed deploy window", () => {
       ]);
     },
   );
+  it("settles a lost reply by reading the stack, with one send", async () => {
+    const { run, world, live } = rollback();
+    mocks.continueRollback.mockImplementation(() => {
+      live.status = "UPDATE_ROLLBACK_IN_PROGRESS";
+      world.stack(TARGET, STACK_NAME, live.status);
+      return Promise.reject(new TransportError("network", "connection reset"));
+    });
+    expect(await run()).toEqual({ ok: true });
+    expect(mocks.continueRollback).toHaveBeenCalledOnce();
+  });
   it.each(["UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS", null])(
     "retains the deploy grant and exact marker while rollback is unresolved (%s)",
     async (status) => {

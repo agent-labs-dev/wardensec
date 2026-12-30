@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { canon } from "../authority/kernel/canon.js";
 import { fold } from "../authority/kernel/fold.js";
 import type { Json } from "../authority/kernel/strictjson.js";
-import { KEY_HOLD_WORDS } from "../defend/words.js";
+import { KEY_HOLD_WORDS, UPGRADE_GAP_WORDS } from "../defend/words.js";
 import { createAccessKey, event, OTHER_ACCT, type Raw, user, uuid } from "../rules/clauses/__fixtures__/trail.js";
 import { ADOPTED_KERNEL, actKey, body, K1 } from "../testing/defend-authority.js";
 import { INSTALL_ID } from "../testing/verifier-world.js";
@@ -15,6 +15,7 @@ import { readFiringBody } from "./parse.js";
 import { installationParams, scan } from "./standing/__fixtures__/inventory.js";
 import { envelope } from "./standing/__fixtures__/night.js";
 import { requestHours } from "./steps-acts.js";
+import { pauseAs } from "./testing/__fixtures__/pause.js";
 import { VerifierWorld } from "./testing/__fixtures__/world.js";
 import { signAct } from "./testing/judge.js";
 import { answerOf, confirmAs, fileRequest } from "./testing/requests.js";
@@ -432,6 +433,314 @@ describe("night watch contains from the verifier's tick", () => {
       acted.map((e) => ({ act_hash: e.act_hash, call: { outcome: "NoMutation" } })),
     );
     expect(ledger(w).filter((e) => e.kind === "intent" || e.kind === "revert_intent")).toEqual([]);
+  });
+
+  it.each(["the verifier's own", "a signed"] as const)(
+    "under %s pause, makes no first call of a firing recorded before it",
+    async (whose) => {
+      const { w, night } = await fired({ aws: withoutWriteSessions });
+      expect(ledger(w).filter((e) => e.kind === "standing_fired")).toHaveLength(3);
+      await pauseAs(w, whose, night + 190_000);
+      for (const min of [4, 8, 14]) {
+        w.at = night + min * 60_000;
+        await verifierWake(w.wiring());
+      }
+      expect(ledger(w).filter((e) => e.kind === "intent")).toEqual([]);
+      expect(w.fake.users.get("svcalpha")?.attached).toEqual([]);
+      expect(w.fake.users.get("svcbravo")?.keys.get(KEY)).toBe("Active");
+      expect(ledger(w).filter((e) => e.kind === "compensated")).toHaveLength(3);
+    },
+  );
+
+  it("replays no recorded decision once a signed pause lands while the orders function waits on its queue", async () => {
+    const { w, night, trigger } = await fired({ aws: withoutWriteSessions });
+    const queue = w.env.WD_ORDER_QUEUE as string;
+    w.at = night + 240_000;
+    w.send(queue, envelope(trigger));
+    const aws = w.aws();
+    let polls = 0;
+    const receiveMessage: typeof aws.sqs.receiveMessage = async (...args) => {
+      if (polls++ === 0) {
+        await pauseAs(w, "a signed", w.at + 1000);
+        w.at += 8000;
+      }
+      return aws.sqs.receiveMessage(...args);
+    };
+    await verifierWake({ ...w.wiring(), aws: () => ({ ...aws, sqs: { ...aws.sqs, receiveMessage } }), orders: true });
+    expect(polls).toBeGreaterThan(0);
+    expect(ledger(w).filter((e) => e.kind === "intent")).toEqual([]);
+    expect(w.fake.users.get("svcalpha")?.attached).toEqual([]);
+    expect(w.fake.users.get("svcbravo")?.keys.get(KEY)).toBe("Active");
+  });
+
+  it("records and pages once what a signed pause discarded, though the first publish fails", async () => {
+    const { w, night, trigger } = await fired();
+    await pauseAs(w, "a signed", night + 190_000);
+    const again = (n: number) => ({ ...trigger, eventID: `20000000-0000-4000-8000-00000000000${n}` });
+    const pages = () =>
+      w.published.filter((p) => p.subject.includes("DEFEND_PAUSED") && p.message.includes("discarded"));
+    for (const n of [1, 2]) w.send(w.env.WD_ORDER_QUEUE as string, envelope(again(n)));
+    const sweep = (min: number, publishes = true) => {
+      w.at = night + min * 60_000;
+      const aws = w.aws();
+      const down = { ...aws, sns: { ...aws.sns, publish: () => Promise.reject(new Error("no publish")) } };
+      return verifierWake({ ...w.wiring(), aws: () => (publishes ? aws : down) });
+    };
+    await sweep(4, false);
+    expect(pages()).toEqual([]);
+    for (const min of [20, 21]) await sweep(min);
+    expect(pages().map((p) => p.message)).toEqual([expect.stringContaining("it discarded 2 events")]);
+  });
+
+  it.each([
+    ["fills each discarded event's slot, for a rollback to v0.1.0", 2, 2],
+    ["fills one more slot at 9,999 held", 9_999, 1],
+    ["fills none at 10,000, so a flood under a pause never outgrows the listing undo needs", 10_000, 0],
+  ] as const)("%s", async (_, held, filled) => {
+    const { w, night, trigger } = await fired();
+    const slots = () => w.state.objects.filter((o) => o.key.startsWith(`${ROOT}defend/slots/`));
+    const of = (id: string) => slots().filter((o) => o.key.endsWith(`/event/${id}.json`));
+    for (let n = slots().length; n < held; n++) w.state.put(`${ROOT}defend/slots/event/${uuid()}.json`, "{}");
+    await pauseAs(w, "a signed", night + 190_000);
+    const ids = [1, 2].map((n) => `20000000-0000-4000-8000-00000000000${n}`);
+    for (const eventID of ids) w.send(w.env.WD_ORDER_QUEUE as string, envelope({ ...trigger, eventID }));
+    w.at = night + 4 * 60_000;
+    await verifierWake(w.wiring());
+    const discards = w.state.objects.filter((o) => o.key.includes("/defend/notices/discards/event/"));
+    expect(discards).toHaveLength(2);
+    expect(ids.flatMap(of).map((o) => o.body.toString("utf8"))).toEqual(
+      Array.from({ length: filled }, () => '{"by":"discarded","kind":"slot","v":1}'),
+    );
+    expect(w.onQueue(w.env.WD_ORDER_QUEUE as string)).toBe(0);
+  });
+
+  it.each([
+    [9_999, 2],
+    [9_998, 3],
+    [10_000, 2],
+  ])("from %i slots held, %i wakes discarding at once never fill past 10,000", async (held, wakes) => {
+    const { w, night, trigger } = await fired();
+    const slots = () => w.state.objects.filter((o) => o.key.startsWith(`${ROOT}defend/slots/`));
+    for (let n = slots().length; n < held; n++) w.state.put(`${ROOT}defend/slots/event/${uuid()}.json`, "{}");
+    await pauseAs(w, "a signed", night + 190_000);
+    const queue = w.env.WD_ORDER_QUEUE as string;
+    for (let n = 1; n <= wakes; n++)
+      w.send(queue, envelope({ ...trigger, eventID: `20000000-0000-4000-8000-00000000000${n}` }));
+    w.at = night + 4 * 60_000;
+    // No wake receives before every wake has listed the slots, and each then takes one event.
+    let waiting = 0;
+    let open: () => void = () => undefined;
+    const listed = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const wake = () => {
+      const aws = w.aws();
+      let taken = false;
+      const receiveMessage: typeof aws.sqs.receiveMessage = async (url, o) => {
+        if (taken) return [];
+        taken = true;
+        if (++waiting === wakes) open();
+        await listed;
+        return aws.sqs.receiveMessage(url, { ...o, maxNumberOfMessages: 1 });
+      };
+      return verifierWake({ ...w.wiring(), aws: () => ({ ...aws, sqs: { ...aws.sqs, receiveMessage } }) });
+    };
+    await Promise.all(Array.from({ length: wakes }, wake));
+    expect(waiting).toBe(wakes);
+    expect(slots()).toHaveLength(10_000);
+    expect(w.state.objects.filter((o) => o.key.includes("/defend/notices/discards/event/"))).toHaveLength(wakes);
+    expect(w.onQueue(queue)).toBe(0);
+  });
+
+  it.each(["recorded", "lost"])(
+    "keeps an event whose slot write failed until it is filled, its count %s, so v0.1.0 finds it claimed",
+    async (count) => {
+      const { w, night, trigger } = await fired();
+      const id = "20000000-0000-4000-8000-000000000004";
+      const slot = `${ROOT}defend/slots/event/${id}.json`;
+      const slots = () => w.state.objects.filter((o) => o.key.startsWith(`${ROOT}defend/slots/`));
+      const pages = () =>
+        w.published.filter((p) => p.subject.includes("DEFEND_PAUSED") && p.message.includes("discarded"));
+      // One slot below the cap, so the place the failed write took is the last one.
+      for (let n = slots().length; n < 9_999; n++) w.state.put(`${ROOT}defend/slots/event/${uuid()}.json`, "{}");
+      await pauseAs(w, "a signed", night + 190_000);
+      const queue = w.env.WD_ORDER_QUEUE as string;
+      w.send(queue, envelope({ ...trigger, eventID: id }));
+      w.at = night + 4 * 60_000;
+      const aws = w.aws();
+      const putObjectIfAbsent: typeof aws.s3.putObjectIfAbsent = (bucket, key, bytes, options) =>
+        key === slot || (count === "lost" && key.includes("/defend/notices/discarded/") && key.endsWith("/1.json"))
+          ? Promise.reject(new Error("write unavailable"))
+          : aws.s3.putObjectIfAbsent(bucket, key, bytes, options);
+      const failed = await verifierWake({
+        ...w.wiring(),
+        aws: () => ({ ...aws, s3: { ...aws.s3, putObjectIfAbsent } }),
+      });
+      expect("outcomes" in failed.result && failed.result.outcomes.standing_orders).toBe("failed");
+      expect(w.lines.map((l) => JSON.parse(l))).toContainEqual(
+        expect.objectContaining({ msg: "defend.standing.drained", discarded: 1, failed: 1 }),
+      );
+      expect(w.state.objects.filter((o) => o.key.includes("/defend/notices/discards/event/"))).toHaveLength(1);
+      expect([w.onQueue(queue), slots().length]).toEqual([1, 9_999]);
+      w.redeliver();
+      for (const min of [5, 8, 9]) {
+        w.at = night + min * 60_000;
+        await verifierWake(w.wiring());
+        expect([w.onQueue(queue), slots().length]).toEqual([0, 10_000]);
+      }
+      expect(pages().map((p) => p.message)).toEqual([expect.stringContaining("it discarded 1 event")]);
+      // v0.1.0 claims an event by this put alone, and acts only when it writes.
+      expect(await w.aws().s3.putObjectIfAbsent(w.state.name, slot, Buffer.from("{}"))).toMatchObject({ ok: false });
+    },
+  );
+
+  it.each([
+    ["discard", "/defend/notices/discards/event/"],
+    ["place", "/defend/notices/discards/places/"],
+    ["slot", "/defend/slots/event/"],
+  ])(
+    "an event whose %s write failed is still filled after another event took the next slot, and is counted once",
+    async (failure, prefix) => {
+      const { w, night, trigger } = await fired();
+      const slots = () => w.state.objects.filter((o) => o.key.startsWith(`${ROOT}defend/slots/`));
+      for (let n = slots().length; n < 9_998; n++) w.state.put(`${ROOT}defend/slots/event/${uuid()}.json`, "{}");
+      await pauseAs(w, "a signed", night + 190_000);
+      const queue = w.env.WD_ORDER_QUEUE as string;
+      const idOf = (n: number) => `20000000-0000-4000-8000-00000000000${n}`;
+      const send = (n: number) => w.send(queue, envelope({ ...trigger, eventID: idOf(n) }));
+      const wake = async (min: number, wiring = w.wiring()) => {
+        w.at = night + min * 60_000;
+        await verifierWake(wiring);
+        return [w.onQueue(queue), slots().length];
+      };
+      const aws = w.aws();
+      const putObjectIfAbsent: typeof aws.s3.putObjectIfAbsent = async (bucket, key, bytes, options) => {
+        if (!key.includes(prefix)) return aws.s3.putObjectIfAbsent(bucket, key, bytes, options);
+        // The place is written and only its answer is lost.
+        if (failure === "place") await aws.s3.putObjectIfAbsent(bucket, key, bytes, options);
+        throw new Error("write unavailable");
+      };
+      send(1);
+      const failing = { ...w.wiring(), aws: () => ({ ...aws, s3: { ...aws.s3, putObjectIfAbsent } }) };
+      expect(await wake(4, failing)).toEqual([1, 9_998]);
+      send(2);
+      expect(await wake(5)).toEqual([1, 9_999]);
+      w.redeliver();
+      expect(await wake(6)).toEqual([0, 10_000]);
+      send(3);
+      for (const min of [7, 11, 12]) expect(await wake(min)).toEqual([0, 10_000]);
+      const counted = w.published
+        .filter((p) => p.subject.includes("DEFEND_PAUSED"))
+        .map((p) => Number(/discarded ([0-9]+) event/.exec(p.message)?.[1] ?? 0));
+      expect(counted.reduce((n, c) => n + c, 0)).toBe(3);
+      // v0.1.0 claims an event by this put alone, and acts only when it writes.
+      const claim = async (n: number) =>
+        (
+          await w
+            .aws()
+            .s3.putObjectIfAbsent(w.state.name, `${ROOT}defend/slots/event/${idOf(n)}.json`, Buffer.from("{}"))
+        ).ok;
+      expect([await claim(1), await claim(2), await claim(3)]).toEqual([false, false, true]);
+    },
+  );
+
+  it.each([
+    ["a claim that landed first, and pages nothing", true, []],
+    ["its own discard, and pages it with the rest", false, [expect.stringContaining("it discarded 2 events")]],
+  ] as const)("leaves a discard it cannot read back to the index: %s", async (_, claimed, paged) => {
+    const { w, night, trigger } = await fired();
+    await pauseAs(w, "a signed", night + 190_000);
+    const queue = w.env.WD_ORDER_QUEUE as string;
+    const id = "20000000-0000-4000-8000-000000000005";
+    const slot = `${ROOT}defend/slots/event/${id}.json`;
+    w.send(queue, envelope({ ...trigger, eventID: id }));
+    if (!claimed) w.send(queue, envelope({ ...trigger, eventID: id.replace(/5$/, "6") }));
+    w.at = night + 4 * 60_000;
+    const aws = w.aws();
+    let raced = false;
+    let unread = 0;
+    const s3: typeof aws.s3 = {
+      ...aws.s3,
+      putObjectIfAbsent: (bucket, key, bytes, options) => {
+        if (key.endsWith(`/defend/notices/discards/event/${id}.json`)) {
+          if (claimed) w.state.put(slot, canon({ v: 1, kind: "slot", by: `${"a".repeat(64)}.${id}` }));
+          raced = true;
+        }
+        return aws.s3.putObjectIfAbsent(bucket, key, bytes, options);
+      },
+      versionsOfKey: (bucket, key, bounds) => {
+        if (!raced || key !== slot) return aws.s3.versionsOfKey(bucket, key, bounds);
+        unread++;
+        return Promise.reject(new Error("read unavailable"));
+      },
+    };
+    await verifierWake({ ...w.wiring(), aws: () => ({ ...aws, s3 }) });
+    expect(unread).toBe(1);
+    expect(w.onQueue(queue)).toBe(1);
+    const counts = () => w.state.objects.filter((o) => /\/defend\/notices\/discarded\/.*\/[0-9]+\.json$/.test(o.key));
+    expect(counts()).toEqual([]);
+    w.redeliver();
+    for (const min of [5, 8, 9]) {
+      w.at = night + min * 60_000;
+      await verifierWake(w.wiring());
+    }
+    expect(w.onQueue(queue)).toBe(0);
+    const pages = w.published.filter((p) => p.subject.includes("DEFEND_PAUSED") && p.message.includes("discarded"));
+    expect(pages.map((p) => p.message)).toEqual(paged);
+    expect(
+      ledger(w)
+        .filter((e) => (e.event as Entry | undefined)?.event_id === id)
+        .map((e) => e.kind),
+    ).toEqual(claimed ? ["held_firing"] : []);
+  });
+
+  it.each(["index", "count"])(
+    "recovers a failed pause %s write without losing or repeating a page",
+    async (failure) => {
+      const { w, night, trigger } = await fired();
+      await pauseAs(w, "a signed", night + 190_000);
+      const queue = w.env.WD_ORDER_QUEUE as string;
+      const body = envelope({ ...trigger, eventID: "20000000-0000-4000-8000-000000000003" });
+      w.send(queue, body);
+      const pages = () =>
+        w.published.filter((p) => p.subject.includes("DEFEND_PAUSED") && p.message.includes("discarded"));
+      w.at = night + 4 * 60_000;
+      const aws = w.aws();
+      let refused = 0;
+      const putObjectIfAbsent: typeof aws.s3.putObjectIfAbsent = (bucket, key, bytes, options) => {
+        if (key.includes("/defend/notices/discarded/") && (failure === "index" || key.endsWith("/1.json"))) {
+          refused++;
+          return Promise.reject(new Error("count unavailable"));
+        }
+        return aws.s3.putObjectIfAbsent(bucket, key, bytes, options);
+      };
+      await verifierWake({ ...w.wiring(), aws: () => ({ ...aws, s3: { ...aws.s3, putObjectIfAbsent } }) });
+      expect(refused).toBe(1);
+      expect(pages()).toEqual([]);
+      expect(w.onQueue(queue)).toBe(failure === "index" ? 1 : 0);
+      expect(w.state.objects.some((o) => o.key.includes("/defend/notices/discards/event/"))).toBe(failure === "count");
+      w.redeliver();
+      if (failure === "count") w.send(queue, body);
+      for (const min of [5, 8, 9]) {
+        w.at = night + min * 60_000;
+        await verifierWake(w.wiring());
+      }
+      expect(w.onQueue(queue)).toBe(0);
+      expect(pages().map((p) => p.message)).toEqual([expect.stringContaining("it discarded 1 event")]);
+    },
+  );
+
+  it("pages once when an unfinished upgrade keeps an order in force from judging", async () => {
+    const { w, night } = await fired();
+    const pages = () => w.published.filter((m) => m.message.includes(UPGRADE_GAP_WORDS.orders_waiting));
+    w.at = night + 4 * 60_000;
+    await verifierWake(w.wiring());
+    expect(pages()).toEqual([]);
+    for (const min of [5, 6]) {
+      w.at = night + min * 60_000;
+      await verifierWake({ ...w.wiring(), env: () => ({ ...w.env, WD_RELEASE: "v9.9.9" }) });
+    }
+    expect(pages()).toHaveLength(1);
   });
 
   it("H7 retries a failed publish and reports only observed firing states", async () => {

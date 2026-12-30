@@ -9,7 +9,23 @@ const DERIVED_LEAF_KEYS: ReadonlySet<string> = new Set([
   "s3_entry",
   "s3_bucket_h",
   "s3_key",
+  "s3_log_account",
+  "every_kind",
+  "every_partition",
+  "every_account",
+  "every_region",
+  "some_kind",
+  "some_partition",
+  "some_account",
+  "some_region",
+  "self_kind",
+  "self_account",
+  "self_path",
+  "sub_scope",
   "role_name_h",
+  // Leaves only where the list is empty.
+  "ResourceSome",
+  "NotResourceEvery",
 ]);
 
 // A leaf path ("material.AssumeRolePolicyDocument.Statement[0].Principal.Federated[0].host_kind") whose last key

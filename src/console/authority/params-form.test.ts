@@ -75,6 +75,8 @@ const PARAMS = new Uint8Array(
 );
 
 const stacks = inventory({ members: false });
+/** What the console's launcher says that it runs: here the release of the ledger. */
+const RUNNING = { version: "1.0.0", release_sha256: RELEASE, kernel_sha256: "b".repeat(64) };
 
 async function setup(
   extra: readonly { stack: string; name: string; value_sha256: string; shown: string | null }[] = [],
@@ -161,6 +163,50 @@ const change = (over: Record<string, string> = {}) => ({
   before: sha("ops@example.com"),
   note: "Pages go to the pager team.",
   ...over,
+});
+
+// The upgrade moves the console last. A setting signed for the adopted release before that cannot be read by the older
+// console, which then degrades and can sign nothing, not even the repair.
+describe("the install parameter form on a console of another release", () => {
+  const withRunning = async (release: object | undefined, plans: boolean) => {
+    const t = await setup();
+    const authority = t.h.deps.authority;
+    if (authority === undefined) throw new Error("missing parameter fixture");
+    if (release !== undefined) Object.assign(authority, { release });
+    if (plans) authority.reviewDeploymentSetting = async () => "legacy";
+    return t;
+  };
+  const OLDER = { version: "0.9.0", release_sha256: "9".repeat(64), kernel_sha256: "8".repeat(64) };
+
+  it.each([
+    ["runs an older release", OLDER, false, PARAMS_FORM_WORDS.console_behind],
+    ["runs an older release and plans deployments", OLDER, true, PARAMS_FORM_WORDS.console_behind],
+    ["does not know its release and plans deployments", undefined, true, PARAMS_FORM_WORDS.console_unknown],
+  ])("keeps the values and offers no change when the console %s", async (_what, release, plans, words) => {
+    const t = await withRunning(release, plans);
+    const { body, status } = await t.h.get(ALICE, "/install/reference/parameters");
+    expect(status).toBe(200);
+    expect(body).toContain("data-params-held");
+    expect(body).toContain(escHtml(words));
+    expect(rowOf(body, "hub", "PagerEndpoint")).toContain("<code>ops@example.com</code>");
+    expect(rowOf(body, "hub", "PagerEndpoint")).toContain(escHtml(PARAMS_WORDS.held));
+    expect(body).not.toContain(`action="${PARAMS_DRAFT_ACTION}"`);
+    // A form from before the adoption, or fields posted by hand.
+    const res = await t.h.post(ALICE, PARAMS_DRAFT_ACTION, change(), AUTHORITY_DRAFT_FORM);
+    expect(res.status).toBe(409);
+    expect(res.body).toContain(escHtml(words));
+    expect(res.body).not.toContain("/warrant#");
+  });
+
+  it("offers and drafts a change when only the trust files or the kernel line differ", async () => {
+    const t = await withRunning({ ...RUNNING, kernel_sha256: "8".repeat(64) }, true);
+    const { body } = await t.h.get(ALICE, "/install/reference/parameters");
+    expect(body).not.toContain("data-params-held");
+    expect(rowOf(body, "hub", "PagerEndpoint")).toContain(`action="${PARAMS_DRAFT_ACTION}"`);
+    const res = await t.h.post(ALICE, PARAMS_DRAFT_ACTION, change(), AUTHORITY_DRAFT_FORM);
+    expect(res.status).toBe(200);
+    expect(linkOf(res.body).body).toContain("install.params");
+  });
 });
 
 describe("the install parameter form", () => {
@@ -371,6 +417,7 @@ describe("the install parameter form", () => {
       ];
       const authority = t.h.deps.authority;
       if (authority === undefined) throw new Error("missing parameter fixture");
+      Object.assign(authority, { release: RUNNING });
       authority.reviewDeploymentSetting = async () => (variant === "legacy" ? "legacy" : paired ? pair : single);
       const page = await t.h.get(ALICE, "/install/reference/parameters");
       expect(page.status).toBe(200);
@@ -824,7 +871,7 @@ describe("Install › Parameters, read at a glance", () => {
     expect(fold.split(escHtml(PARAMS_WORDS.genesis))).toHaveLength(2);
     expect(fold.indexOf(escHtml(PARAMS_WORDS.genesis))).toBeLessThan(fold.indexOf('data-param="'));
     const row = rowOf(fold, "hub", "PagerEndpoint");
-    expect(row).toContain('<td data-label="Value signed last"><code>ops@example.com</code></td>');
+    expect(row).toContain('<td data-label="Value"><code>ops@example.com</code></td>');
     expect(row).not.toContain('class="muted"></span>');
     const full = (await (await setup()).h.get(ALICE, "/install/reference/parameters")).body;
     expect(full.split(escHtml(PARAMS_WORDS.genesis))).toHaveLength(2);
@@ -842,7 +889,7 @@ describe("Install › Parameters, read at a glance", () => {
     const body = (await t.h.get(ALICE, "/install/reference/parameters")).body;
     const valueCell = (name: string) => {
       const row = rowOf(body, "hub", name);
-      const cells = [...row.matchAll(/<td data-label="Value signed last">([\s\S]*?)<\/td>/g)];
+      const cells = [...row.matchAll(/<td data-label="Value">([\s\S]*?)<\/td>/g)];
       expect(cells, name).toHaveLength(1);
       return cells[0]?.[1] ?? "";
     };
@@ -926,7 +973,8 @@ describe("Install › Parameters, read at a glance", () => {
     const genesisFold = await t.h.deps.authority?.fold();
     if (genesisFold === undefined || genesisFold.install?.genesis_lm === undefined) throw new Error("no genesis");
     const genesisDay = dateTimeWords(genesisFold.install.genesis_lm);
-    const genesisBody = (await t.h.get(ALICE, "/settings")).body;
+    // Settings opens as an index, so this is read on its section page.
+    const genesisBody = (await t.h.get(ALICE, "/settings?tab=watching")).body;
     expect(genesisBody).toContain(
       `<p class="setting-value">No, signed at the first signature by AB on ${genesisDay}.</p>`,
     );
@@ -961,7 +1009,7 @@ describe("Install › Parameters, read at a glance", () => {
     if (signedFold === undefined || decision === undefined) throw new Error("no applied decision");
     const signedDay = dateTimeWords(decision.lm);
     expect(signedDay).not.toBe(genesisDay);
-    const signedBody = (await t.h.get(ALICE, "/settings")).body;
+    const signedBody = (await t.h.get(ALICE, "/settings?tab=watching")).body;
     expect(signedBody).toContain(
       `<p class="setting-value">Yes, signed in record ${record.body_sha256.slice(0, 12)} by AB on ${signedDay}.</p>`,
     );
@@ -976,7 +1024,7 @@ describe("Install › Parameters, read at a glance", () => {
           decisions: signedFold.decisions.filter((d) => d.body_sha256 !== record.body_sha256),
         }),
     };
-    const missingBody = (await t.h.get(ALICE, "/settings")).body;
+    const missingBody = (await t.h.get(ALICE, "/settings?tab=watching")).body;
     expect(missingBody).toContain(
       `<p class="setting-value" aria-describedby="read-guidance-ledger">Yes, signed in record ${record.body_sha256.slice(0, 12)}; signer and signing time unavailable. The signature details are unconfirmed. Check the signed record.</p>`,
     );
@@ -987,7 +1035,7 @@ describe("Install › Parameters, read at a glance", () => {
     t.h.deps.authority = authority;
     t.L.wait(4 * 24 * 3600 * 1000);
     t.h.clock.now = new Date(t.L.t);
-    const lapsedBody = (await t.h.get(ALICE, "/settings")).body;
+    const lapsedBody = (await t.h.get(ALICE, "/settings?tab=watching")).body;
     expect(lapsedBody).toContain(
       `<p class="setting-value">No, returned to its earlier value when the change lapsed on ${dateTimeWords(lapseMs)}.</p>`,
     );
@@ -1000,7 +1048,7 @@ describe("Install › Parameters, read at a glance", () => {
     const genesisFold = await t.h.deps.authority?.fold();
     if (genesisFold === undefined || genesisFold.install?.genesis_lm === undefined) throw new Error("no genesis");
     const genesisDay = dateTimeWords(genesisFold.install.genesis_lm);
-    const settingsBody = (await t.h.get(ALICE, "/settings")).body;
+    const settingsBody = (await t.h.get(ALICE, "/settings?tab=watching")).body;
     expect(settingsBody).toContain(
       `<p class="setting-value">Signed by its hash only at the first signature by AB on ${genesisDay}.</p>`,
     );
@@ -1010,7 +1058,7 @@ describe("Install › Parameters, read at a glance", () => {
 
     // With no ReconEnabled parameter signed at all, Settings still says no choice is signed.
     const unsigned = await setup();
-    expect((await unsigned.h.get(ALICE, "/settings")).body).toContain(
+    expect((await unsigned.h.get(ALICE, "/settings?tab=watching")).body).toContain(
       '<p class="setting-value">No choice is signed: it keeps the value it was installed with.</p>',
     );
   });
@@ -1448,6 +1496,16 @@ it.each(["ecs", "eks"] as const)(
         effect: "widens",
       },
     ]);
+
+    // During an upgrade the console is still on the earlier release: the values stay, without a form.
+    const authority = h.deps.authority;
+    h.deps.authority = { ...authority, release: { ...RUNNING, release_sha256: "9".repeat(64) } } as typeof authority;
+    const held = await h.get(ALICE, "/settings?tab=people");
+    const heldPanel = /<section aria-labelledby="console-admission">.*?<\/section>/s.exec(held.body)?.[0] ?? "";
+    expect(heldPanel).toContain(live);
+    expect(heldPanel).toContain(escHtml(PARAMS_FORM_WORDS.console_behind));
+    expect(heldPanel).not.toContain("<form");
+    h.deps.authority = authority;
 
     h.deps.hubParameterStack = async () => ({
       retryAt: L.t + 30_000,

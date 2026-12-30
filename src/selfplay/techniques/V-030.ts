@@ -48,7 +48,7 @@ export const technique: Technique = {
           rows: [write(at, { username: "kubernetes-admin", resource: "cronjobs", apiGroup: "batch" })],
         });
       },
-      expect: [{ rule: "V-030", title: "Scheduled job written outside the GitOps identity" }],
+      expect: [{ rule: "V-030", title: "Scheduled job written outside the GitOps identity", min: "high" }],
     },
     {
       id: "V-030.webhook-and-daemonset-by-other-account",
@@ -71,8 +71,8 @@ export const technique: Technique = {
         });
       },
       expect: [
-        { rule: "V-030", title: "Admission webhook written outside the GitOps identity" },
-        { rule: "V-030", title: "Workload written outside the GitOps identity" },
+        { rule: "V-030", title: "Admission webhook written outside the GitOps identity", min: "high" },
+        { rule: "V-030", title: "Workload written outside the GitOps identity", min: "high" },
       ],
     },
   ],

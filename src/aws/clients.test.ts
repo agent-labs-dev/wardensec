@@ -186,6 +186,10 @@ describe("middleware", () => {
     expect(counter.calls).toBe(2);
     await expect(mw(next)({})).rejects.toBeInstanceOf(BudgetExhaustedError);
     expect(counter.calls).toBe(2);
+    // The call that ends a query still being billed goes out with the budget spent.
+    for (const commandName of ["StopQueryCommand", "StopQueryExecutionCommand"]) await mw(next, { commandName })({});
+    await expect(mw(next, { commandName: "GetQueryResultsCommand" })({})).rejects.toBeInstanceOf(BudgetExhaustedError);
+    expect(counter.calls).toBe(4);
     const attempts = attemptCounterMiddleware(counter);
     await attempts(next)({});
     await attempts(next)({});

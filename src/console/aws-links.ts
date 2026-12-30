@@ -1,6 +1,8 @@
 import { markerReason } from "../fieldpolicy/finding-value.js";
 import type { DashboardInput } from "../render/dashboard-types.js";
 import { projectScope } from "../rules/evidence-view.js";
+import { kindWords } from "./words/finding.js";
+import { aboutOf } from "./words/row.js";
 
 type BoardFinding = DashboardInput["findings"][number];
 
@@ -56,15 +58,6 @@ function enc(s: string): string {
   return encodeURIComponent(s);
 }
 
-function tailSegment(value: string): string {
-  return (
-    value
-      .split("/")
-      .filter((p) => p !== "")
-      .at(-1) ?? value
-  );
-}
-
 function normalizedService(resourceType: string, arnService: string | null): string {
   if (arnService !== null && arnService !== "") return arnService.toLowerCase();
   const norm = resourceType
@@ -103,215 +96,191 @@ function normalizedService(resourceType: string, arnService: string | null): str
   return "";
 }
 
-/** Deterministic AWS Console deep-link builder by partition, Region, resourceType, and resourceId/ARN. */
-export function awsConsoleLink(input: AwsConsoleLinkInput): string {
-  const rawArn =
-    cleanId(input.arn) ?? (cleanId(input.resourceId)?.startsWith("arn:") ? cleanId(input.resourceId) : null);
-  const parsed = parseArn(rawArn);
-  const partKey = parsed?.partition ?? input.partition ?? "aws";
-  const defaultPart = { suffix: "console.aws.amazon.com", defaultRegion: "us-east-1" };
-  const part = PARTITION_HOST[partKey] ?? PARTITION_HOST.aws ?? defaultPart;
-  const rawRegion =
-    parsed?.region && REGION_RE.test(parsed.region)
-      ? parsed.region
-      : input.region && REGION_RE.test(input.region)
-        ? input.region
-        : part.defaultRegion;
-  const globalOrigin = `https://${part.defaultRegion}.${part.suffix}`;
-  const regOrigin = `https://${rawRegion}.${part.suffix}`;
-  const id = cleanId(input.resourceId);
-  const typeLower = input.resourceType.toLowerCase();
-  const service = normalizedService(input.resourceType, parsed?.service ?? null);
+/** The EC2 and VPC pages that open one thing, by the letters its id starts with. */
+const EC2_PAGES: Readonly<Record<string, readonly [string, string, string]>> = {
+  ami: ["ec2", "ImageDetails:imageId", "image"],
+  i: ["ec2", "InstanceDetails:instanceId", "server"],
+  lt: ["ec2", "LaunchTemplateDetails:launchTemplateId", "launch template"],
+  sg: ["ec2", "SecurityGroup:groupId", "security group"],
+  snap: ["ec2", "SnapshotDetails:snapshotId", "snapshot"],
+  subnet: ["vpcconsole", "SubnetDetails:subnetId", "subnet"],
+  vol: ["ec2", "VolumeDetails:volumeId", "volume"],
+  vpc: ["vpcconsole", "VpcDetails:VpcId", "VPC"],
+};
 
-  switch (service) {
+/** How a scan names the account's root user, which is no IAM user and has no page among them. */
+const ROOT_USER: ReadonlySet<string> = new Set(["root", "<root_account>"]);
+
+interface Page {
+  readonly href: string;
+  // What the page shows, as a person says it: a role session opens its role, a node group its cluster.
+  readonly kind: string;
+}
+
+/**
+ * One thing's own page in the AWS console, with its id in the address. Null for a hidden name, for a name that is not
+ * the id AWS wants, and for a service with no such page here: a link never opens a start page or the wrong Region.
+ */
+function pageOf(input: AwsConsoleLinkInput): Page | null {
+  const id = cleanId(input.resourceId);
+  const arn = parseArn(cleanId(input.arn) ?? id);
+  const name = id === null || id.startsWith("arn:") ? "" : id;
+  const type = (input.resourceType.split(/[:/]+/).at(-1) ?? "").replace(/[_\s.]/g, "").toLowerCase();
+  const part = PARTITION_HOST[arn?.partition ?? input.partition ?? "aws"];
+  if (part === undefined) return null;
+  const region = [arn?.region, input.region].find((r) => r != null && REGION_RE.test(r));
+  const anywhere = (path: string, kind: string): Page => ({
+    href: `https://${part.defaultRegion}.${part.suffix}/${path}`,
+    kind,
+  });
+  const regional = (path: (region: string) => string, kind: string): Page | null =>
+    region == null ? null : { href: `https://${region}.${part.suffix}/${path(enc(region))}`, kind };
+  const [section = "", ...rest] = arn?.resource.split("/") ?? [];
+  const last = rest.at(-1) ?? "";
+
+  switch (normalizedService(input.resourceType, arn?.service ?? null)) {
     case "iam":
     case "sts": {
-      const iamDetail = (kind: "roles" | "users" | "groups" | "policies", name: string) =>
-        `${globalOrigin}/iam/home#/${kind}/details/${enc(name)}`;
-      if (parsed !== null) {
-        if (parsed.resource.startsWith("role/")) {
-          return iamDetail("roles", tailSegment(parsed.resource.slice(5)));
-        }
-        if (parsed.resource.startsWith("assumed-role/")) {
-          const role = parsed.resource.slice("assumed-role/".length).split("/")[0] ?? "";
-          if (role !== "") return iamDetail("roles", role);
-        }
-        if (parsed.resource.startsWith("user/")) {
-          return iamDetail("users", tailSegment(parsed.resource.slice(5)));
-        }
-        if (parsed.resource.startsWith("group/")) {
-          return iamDetail("groups", tailSegment(parsed.resource.slice(6)));
-        }
-        if (parsed.resource.startsWith("policy/")) {
-          return iamDetail("policies", parsed.arn);
-        }
-        if (parsed.resource.startsWith("oidc-provider/")) {
-          return `${globalOrigin}/iam/home#/identity_providers`;
-        }
-      }
-      if (id !== null && !id.startsWith("arn:")) {
-        if (typeLower.includes("role") || typeLower.includes("session")) {
-          const role = id.split("/")[0] ?? id;
-          return iamDetail("roles", role);
-        }
-        if (typeLower.includes("user")) {
-          return iamDetail("users", tailSegment(id));
-        }
-        if (typeLower.includes("group")) {
-          return iamDetail("groups", tailSegment(id));
-        }
-      }
-      if (typeLower.includes("oidc")) return `${globalOrigin}/iam/home#/identity_providers`;
-      return `${globalOrigin}/iam/home#/home`;
+      const iam = (list: string, of: string, kind: string) =>
+        of === "" ? null : anywhere(`iam/home#/${list}/details/${enc(of)}`, kind);
+      if (section === "role" || (name !== "" && /role$/.test(type) && type !== "assumedrole"))
+        return iam("roles", arn === null ? (name.split("/").at(-1) ?? "") : last, "role");
+      if (section === "assumed-role" || (name !== "" && /assumedrole$|session$/.test(type)))
+        return iam("roles", arn === null ? (name.split("/")[0] ?? "") : (rest[0] ?? ""), "role");
+      if (ROOT_USER.has(name)) return null;
+      if (section === "user" || (name !== "" && /user$/.test(type)))
+        return iam("users", arn === null ? (name.split("/").at(-1) ?? "") : last, "user");
+      if (section === "group" || (name !== "" && /group$/.test(type)))
+        return iam("groups", arn === null ? (name.split("/").at(-1) ?? "") : last, "group");
+      return section === "policy" && arn !== null ? iam("policies", arn.arn, "policy") : null;
     }
     case "s3": {
-      const bucket =
-        parsed !== null
-          ? parsed.resource.split("/")[0]
-          : id !== null && !id.startsWith("arn:")
-            ? id.split("/")[0]
-            : null;
-      return bucket
-        ? `${globalOrigin}/s3/buckets/${enc(bucket)}?region=${enc(rawRegion)}`
-        : `${globalOrigin}/s3/home?region=${enc(rawRegion)}`;
+      // An access point's ARN names its account. A bucket's names neither account nor Region.
+      const bucket = arn === null ? (name.split("/")[0] ?? "") : arn.account === "" ? section : "";
+      return bucket === ""
+        ? null
+        : anywhere(`s3/buckets/${enc(bucket)}?region=${enc(region ?? part.defaultRegion)}`, "bucket");
     }
     case "ec2": {
-      const resId = parsed !== null ? tailSegment(parsed.resource) : id;
-      if (resId !== null) {
-        if (resId.startsWith("sg-") || typeLower.includes("security_group") || typeLower.includes("securitygroup")) {
-          return `${regOrigin}/ec2/home?region=${enc(rawRegion)}#SecurityGroup:groupId=${enc(resId)}`;
-        }
-        if (resId.startsWith("i-") || typeLower.includes("instance")) {
-          return `${regOrigin}/ec2/home?region=${enc(rawRegion)}#InstanceDetails:instanceId=${enc(resId)}`;
-        }
-        if (resId.startsWith("vol-") || typeLower.includes("volume")) {
-          return `${regOrigin}/ec2/home?region=${enc(rawRegion)}#VolumeDetails:volumeId=${enc(resId)}`;
-        }
-        if (resId.startsWith("vpc-") || typeLower.includes("vpc")) {
-          return `${regOrigin}/vpcconsole/home?region=${enc(rawRegion)}#VpcDetails:VpcId=${enc(resId)}`;
-        }
-        if (resId.startsWith("subnet-") || typeLower.includes("subnet")) {
-          return `${regOrigin}/vpcconsole/home?region=${enc(rawRegion)}#SubnetDetails:subnetId=${enc(resId)}`;
-        }
-        if (resId.startsWith("lt-") || typeLower.includes("launch_template")) {
-          return `${regOrigin}/ec2/home?region=${enc(rawRegion)}#LaunchTemplateDetails:launchTemplateId=${enc(resId)}`;
-        }
-      }
-      return `${regOrigin}/ec2/home?region=${enc(rawRegion)}#Home:`;
+      const own = arn === null ? name : last;
+      const page = EC2_PAGES[/^([a-z]+)-[0-9a-z]+$/.exec(own)?.[1] ?? ""];
+      if (page === undefined) return null;
+      return regional((at) => `${page[0]}/home?region=${at}#${page[1]}=${enc(own)}`, page[2]);
     }
     case "rds": {
-      const dbId = parsed !== null ? (parsed.resource.split(":").at(-1) ?? null) : id;
-      if (dbId !== null && dbId !== "") {
-        const isCluster = typeLower.includes("cluster") || parsed?.resource.startsWith("cluster:") === true;
-        return `${regOrigin}/rds/home?region=${enc(rawRegion)}#database:id=${enc(dbId)};is-cluster=${isCluster ? "true" : "false"}`;
-      }
-      return `${regOrigin}/rds/home?region=${enc(rawRegion)}#databases:`;
+      const [kind = "", db = ""] =
+        arn === null ? [/cluster$/.test(type) ? "cluster" : "db", name] : arn.resource.split(":");
+      if (db === "" || !["db", "cluster"].includes(kind) || /snapshot|group/.test(type)) return null;
+      return regional(
+        (at) => `rds/home?region=${at}#database:id=${enc(db)};is-cluster=${kind === "cluster"}`,
+        kind === "cluster" ? "database cluster" : "database",
+      );
     }
     case "kms": {
-      const keyId = parsed !== null ? tailSegment(parsed.resource) : id;
-      if (keyId !== null && !keyId.startsWith("alias/")) {
-        return `${regOrigin}/kms/home?region=${enc(rawRegion)}#/kms/keys/${enc(keyId)}`;
-      }
-      return `${regOrigin}/kms/home?region=${enc(rawRegion)}#/kms/keys`;
+      const key = arn === null ? name : section === "key" ? last : "";
+      if (key === "" || key.startsWith("alias/")) return null;
+      return regional((at) => `kms/home?region=${at}#/kms/keys/${enc(key)}`, "KMS key");
     }
-    case "cloudtrail": {
-      const trail = parsed?.arn ?? id;
-      return trail !== null
-        ? `${regOrigin}/cloudtrailv2/home?region=${enc(rawRegion)}#/trails/${enc(trail)}`
-        : `${regOrigin}/cloudtrailv2/home?region=${enc(rawRegion)}#/trails`;
-    }
+    case "cloudtrail":
+      if (arn === null || section !== "trail") return null;
+      return regional((at) => `cloudtrailv2/home?region=${at}#/trails/${enc(arn.arn)}`, "trail");
     case "lambda": {
-      const fnName = parsed !== null ? (parsed.resource.split(":").at(-1) ?? null) : id;
-      return fnName !== null && fnName !== ""
-        ? `${regOrigin}/lambda/home?region=${enc(rawRegion)}#/functions/${enc(fnName)}`
-        : `${regOrigin}/lambda/home?region=${enc(rawRegion)}#/functions`;
+      const [kind = "", fn = ""] = arn === null ? ["function", name.split(":")[0]] : arn.resource.split(":");
+      if (kind !== "function" || fn === "") return null;
+      return regional((at) => `lambda/home?region=${at}#/functions/${enc(fn)}`, "Lambda function");
     }
     case "eks": {
-      const cluster =
-        parsed !== null
-          ? parsed.resource.startsWith("cluster/")
-            ? parsed.resource.slice("cluster/".length).split("/")[0]
-            : parsed.resource.startsWith("access-entry/")
-              ? parsed.resource.slice("access-entry/".length).split("/")[0]
-              : tailSegment(parsed.resource)
-          : id !== null
-            ? id.split("/")[0]
-            : null;
-      return cluster
-        ? `${regOrigin}/eks/home?region=${enc(rawRegion)}#/clusters/${enc(cluster)}`
-        : `${regOrigin}/eks/home?region=${enc(rawRegion)}#/clusters`;
+      // The ARN of a node group, an add-on or an access entry names its cluster first.
+      const cluster = arn === null ? (/cluster$/.test(type) || name.includes("/") ? name.split("/")[0] : "") : rest[0];
+      if (!cluster) return null;
+      return regional((at) => `eks/home?region=${at}#/clusters/${enc(cluster)}`, "cluster");
     }
     case "ecs": {
-      if (parsed !== null && parsed.resource.startsWith("service/")) {
-        const parts = parsed.resource.slice("service/".length).split("/");
-        if (parts.length >= 2 && parts[0] && parts[1]) {
-          return `${regOrigin}/ecs/v2/clusters/${enc(parts[0])}/services/${enc(parts[1])}/health?region=${enc(rawRegion)}`;
-        }
-      }
-      const cluster =
-        parsed !== null && parsed.resource.startsWith("cluster/")
-          ? parsed.resource.slice("cluster/".length)
-          : id !== null && !id.startsWith("arn:")
-            ? id.split("/")[0]
-            : null;
-      return cluster
-        ? `${regOrigin}/ecs/v2/clusters/${enc(cluster)}/services?region=${enc(rawRegion)}`
-        : `${regOrigin}/ecs/v2/clusters?region=${enc(rawRegion)}`;
+      const [cluster = "", service = ""] =
+        arn === null ? (/cluster$/.test(type) || name.includes("/") ? name.split("/") : []) : rest;
+      if (cluster === "" || (arn !== null && !["cluster", "service"].includes(section))) return null;
+      if (service !== "")
+        return regional(
+          (at) => `ecs/v2/clusters/${enc(cluster)}/services/${enc(service)}/health?region=${at}`,
+          "ECS service",
+        );
+      // An older service ARN holds the service alone, so its cluster is not known.
+      if (section === "service") return null;
+      return regional((at) => `ecs/v2/clusters/${enc(cluster)}/services?region=${at}`, "cluster");
     }
     case "cognito-idp": {
-      const poolId = parsed !== null ? tailSegment(parsed.resource) : id;
-      return poolId !== null && !poolId.startsWith("arn:")
-        ? `${regOrigin}/cognito/v2/idp/user-pools/${enc(poolId)}/users?region=${enc(rawRegion)}`
-        : `${regOrigin}/cognito/v2/idp/user-pools?region=${enc(rawRegion)}`;
+      const pool = arn === null ? name : last;
+      if (!/^[a-z0-9-]+_[0-9A-Za-z]+$/.test(pool)) return null;
+      return regional((at) => `cognito/v2/idp/user-pools/${enc(pool)}/users?region=${at}`, "user pool");
     }
-    case "guardduty":
-      return `${regOrigin}/guardduty/home?region=${enc(rawRegion)}#/findings`;
+    case "guardduty": {
+      const alert = arn === null ? name : /^detector\/[^/]+\/finding\/([^/]+)$/.exec(arn.resource)?.[1];
+      if (!alert || !/finding$/.test(type)) return null;
+      return regional((at) => `guardduty/home?region=${at}#/findings?search=${enc(`id=${alert}`)}`, "alert");
+    }
     case "secretsmanager": {
-      const name = parsed !== null ? parsed.resource.replace(/^secret:/, "") : id;
-      return name !== null && !name.startsWith("arn:")
-        ? `${regOrigin}/secretsmanager/secret?name=${enc(name)}&region=${enc(rawRegion)}`
-        : `${regOrigin}/secretsmanager/listsecrets?region=${enc(rawRegion)}`;
+      // The six characters AWS adds at the end of a secret's ARN are no part of its name.
+      const secret = arn === null ? name : arn.resource.replace(/^secret:/, "").replace(/-[0-9A-Za-z]{6}$/, "");
+      if (secret === "") return null;
+      return regional((at) => `secretsmanager/secret?name=${enc(secret)}&region=${at}`, "secret");
     }
     case "ecr": {
-      const repo = parsed !== null ? parsed.resource.replace(/^repository\//, "") : id;
-      return parsed?.account && repo
-        ? `${regOrigin}/ecr/repositories/private/${enc(parsed.account)}/${enc(repo)}?region=${enc(rawRegion)}`
-        : `${regOrigin}/ecr/repositories?region=${enc(rawRegion)}`;
+      if (arn === null || section !== "repository" || rest.length === 0) return null;
+      const repo = enc(rest.join("/"));
+      return regional((at) => `ecr/repositories/private/${enc(arn.account)}/${repo}?region=${at}`, "image repository");
     }
-    case "cloudfront":
-      return `${globalOrigin}/cloudfront/v4/home`;
-    case "sns":
-      return `${regOrigin}/sns/v3/home?region=${enc(rawRegion)}#/topics`;
-    case "sqs":
-      return `${regOrigin}/sqs/v3/home?region=${enc(rawRegion)}#/queues`;
-    case "dynamodb":
-      return `${regOrigin}/dynamodbv2/home?region=${enc(rawRegion)}#tables`;
-    case "ssm":
-      return `${regOrigin}/systems-manager/home?region=${enc(rawRegion)}`;
-    case "elbv2":
-      return `${regOrigin}/ec2/home?region=${enc(rawRegion)}#LoadBalancers:`;
     default:
-      return `${regOrigin}/console/home?region=${enc(rawRegion)}`;
+      return null;
   }
 }
 
-/** Build the primary AWS Console deep link for a board finding. */
-export function findingAwsConsoleLink(f: BoardFinding, partition = "aws"): string {
-  const scope = projectScope(f);
-  const region = scope.region ?? null;
-  const first = f.resources[0];
-  if (first !== undefined) {
-    const rawName = cleanId(first.name);
-    return awsConsoleLink({
-      partition,
-      region,
-      resourceType: first.type,
-      resourceId: rawName,
-      arn: rawName?.startsWith("arn:") ? rawName : null,
-    });
-  }
-  if (f.rule_id === "V-019" || f.rule_id === "V-002") {
-    return awsConsoleLink({ partition, region, resourceType: "guardduty" });
-  }
-  return awsConsoleLink({ partition, region, resourceType: "" });
+/** The AWS console address of one thing, by partition, Region, type and id or ARN; null when no page shows it. */
+export function awsConsoleLink(input: AwsConsoleLinkInput): string | null {
+  return pageOf(input)?.href ?? null;
+}
+
+/** An AWS page and the words of the button that opens it: they promise what the page shows, and no more. */
+export interface AwsPage {
+  readonly href: string;
+  readonly label: string;
+}
+
+type Thing = BoardFinding["resources"][number];
+
+/** The page of one thing a finding names. */
+export function thingAwsPage(r: Thing, region: string | null, partition = "aws"): AwsPage | null {
+  const page = pageOf({ partition, region, resourceType: r.type, resourceId: r.name ?? null });
+  if (page === null) return null;
+  return {
+    href: page.href,
+    label: page.kind === "alert" ? "Open the alert in GuardDuty" : `Open the ${page.kind} in AWS`,
+  };
+}
+
+/** The page of the one thing a finding is about: the alert in GuardDuty, the thing itself, or GuardDuty in its Region. */
+export function findingAwsPage(f: BoardFinding, partition = "aws"): AwsPage | null {
+  const { region } = projectScope(f);
+  const at = (r: Thing | undefined) => (r === undefined ? null : thingAwsPage(r, region, partition));
+  // An alert opens in GuardDuty, whatever server or cluster it names first.
+  if (f.rule_id === "V-019") return at(f.resources.find((r) => r.type === "AWS::GuardDuty::Finding"));
+  // The root user's own page is the one it sees when it is signed in.
+  const own = PARTITION_HOST[partition];
+  if (f.rule_id === "V-022" && f.title.startsWith("Root account ") && own !== undefined)
+    return {
+      href: `https://${own.defaultRegion}.${own.suffix}/iam/home#/security_credentials`,
+      label: "Open Security credentials in AWS",
+    };
+  const { things, total } = aboutOf(f);
+  const only = (rows: readonly Thing[], n = rows.length) => at(n === 1 ? rows[0] : undefined);
+  const all = (kind: string) => f.resources.filter((r) => kindWords(r.type)[0] === kind);
+  // An access key has no page of its own. It is managed on the page of its user.
+  const page =
+    things[0] !== undefined && all("access key").includes(things[0]) ? only(all("user")) : only(things, total);
+  const inGuardDuty = f.rule_id === "V-002" && f.title.startsWith("GuardDuty ");
+  if (page !== null || !inGuardDuty || region === null || !REGION_RE.test(region)) return page;
+  const { suffix } = PARTITION_HOST[partition] ?? { suffix: "console.aws.amazon.com" };
+  return {
+    href: `https://${region}.${suffix}/guardduty/home?region=${enc(region)}`,
+    label: `Open GuardDuty in ${region}`,
+  };
 }

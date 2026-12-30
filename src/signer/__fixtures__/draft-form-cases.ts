@@ -29,12 +29,18 @@ export const NIGHT_WATCH_DRAFT_VALUES = {
 };
 export const DEFEND_DRAFT_CASES = [
   { kind: "defend.enable", variant: "initial choice", values: { defend_class: ["identity", "contain"] } },
+  {
+    kind: "defend.enable",
+    variant: "turn on again",
+    values: { defend_class: ["identity", "contain"], protect_remove: PROTECTED[0] ?? "" },
+  },
   { kind: "defend.enable", variant: "member deployment", values: { defend_class: "identity" }, member },
   { kind: "defend.disable", variant: "legacy", values: {} },
   { kind: "defend.disable", variant: "local deployment", values: {}, local: [local] },
   { kind: "defend.disable", variant: "member deployment", values: {}, member },
   { kind: "defend.disable", variant: "local and member deployment", values: {}, member, local: [local] },
   { kind: "defend.pause", variant: "pause", values: {} },
+  { kind: "defend.pause", variant: "pause again", values: {} },
   { kind: "defend.resume", variant: "resume", values: {} },
   { kind: "defend.settings", variant: "limit", field: "limits", values: { cap_live_acts: "9" } },
   {

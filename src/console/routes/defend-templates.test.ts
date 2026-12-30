@@ -103,7 +103,7 @@ it("shares refused deployment and holds its controls", async () => {
     "/install",
     "/needs",
     "/defend",
-    "/settings",
+    "/settings?tab=defend",
     "/ledger",
     "/defend/orders",
     "/defend/orders/template/T1-fresh-key",
@@ -120,6 +120,9 @@ it("shares refused deployment and holds its controls", async () => {
       path,
     ).toBeNull();
   }
+  // The index of Settings has one line for Defend, and that line does not say "On" alone.
+  const index = screenText((await h.get(ALICE, "/settings")).body);
+  expect(index).toMatch(/Defend On, (?:but not ready in AWS|state in AWS not known)/);
   const recovery = await h.get(ALICE, "/defend");
   expect(recovery.body).toContain('href="/install#health"');
   expect(recovery.body).toContain('href="/defend/test-run"');
@@ -142,7 +145,7 @@ describe("GET /defend/orders/template/:id", () => {
     const page = await w.h.get(ALICE, "/defend/orders/template/T1-fresh-key");
     expect(page.body).toMatch(/name="order_regions"[^>]*>ap-southeast-1<\/textarea>/);
     expect(shownFields(page.body).scope).toMatchObject({ regions: ["ap-southeast-1"] });
-    const settings = await w.h.get(ALICE, "/settings");
+    const settings = await w.h.get(ALICE, "/settings?tab=defend");
     expect(settings.body).toMatch(/name="order_regions"[^>]*>ap-southeast-1<\/textarea>/);
   });
 
@@ -154,7 +157,7 @@ describe("GET /defend/orders/template/:id", () => {
     expect(text).toContain("Fresh access key, version 1");
     expect(text).toContain("AWS event history. No time is confirmed yet. Still loading.");
     expect(text).toContain("The first read takes minutes for a quiet account and longer for a busy one.");
-    const settings = await w.h.get(ALICE, "/settings");
+    const settings = await w.h.get(ALICE, "/settings?tab=defend");
     expect(settings.status).toBe(200);
     expect(screenText(settings.body)).toContain("AWS event history. No time is confirmed yet. Still loading.");
     expect(k.body).toContain('action="/authority/defend.order/draft"');
@@ -171,7 +174,7 @@ describe("GET /defend/orders/template/:id", () => {
 
   it("offers each caller template, drafts it and never offers caller containment on T2", async () => {
     const w = await world();
-    const lists = await Promise.all(["/settings", "/defend/orders"].map((path) => w.h.get(ALICE, path)));
+    const lists = await Promise.all(["/settings?tab=defend", "/defend/orders"].map((path) => w.h.get(ALICE, path)));
     const before = w.h.bucket.objects.size;
     for (const id of ["T3-escalation", "T4-console-door", "T6-trail-tamper"]) {
       const path = `/defend/orders/template/${id}`;
@@ -405,7 +408,7 @@ describe("the orders page and Settings list the release's templates", () => {
   it("shows a failed Defend create in Settings and Install", async () => {
     const { h } = await world();
     h.deps.defendCreateFailure = async () => ({ stack: "wardensec-defend", reason: "AWS refused the resource." });
-    for (const path of ["/settings", "/install"]) {
+    for (const path of ["/settings?tab=defend", "/install"]) {
       const html = (await h.get(ALICE, path)).body;
       expect(screenText(html)).toContain(
         "wardensec-defend failed to deploy: AWS refused the resource. Watch keeps running.",
@@ -416,7 +419,7 @@ describe("the orders page and Settings list the release's templates", () => {
 
   it("lists them in Settings › Defend", async () => {
     const w = await world();
-    const res = await w.h.get(ALICE, "/settings");
+    const res = await w.h.get(ALICE, "/settings?tab=defend");
     expect(res.status, res.body).toBe(200);
     for (const { template: t } of bundledTemplates()) {
       expect(res.body).toContain(`href="/defend/orders/template/${t.id}"`);

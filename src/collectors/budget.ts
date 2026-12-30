@@ -46,7 +46,14 @@ export function eksAuditGbPerRun(limits: ScanLimits): number {
   return Math.min(limits.eks_audit_gb_per_run, limits.insights_gb_per_run);
 }
 
+/**
+ * The code on a receipt whose software or image read stopped at that read's own time or call limit (run/budgets.ts
+ * SOFTWARE_READ). Neither is a signed setting, so raising a budget is not the fix and the signal names it apart.
+ */
+export const SOFTWARE_READ_LIMIT = "SoftwareReadLimit";
+
 type BudgetKey =
+  | "scan.software_read"
   | "budget.api_calls_per_account"
   | "budget.bytes_per_collector"
   | "budget.insights_gb_per_run"
@@ -65,6 +72,7 @@ function budgetOf(r: CollectorReceipt, limits: ScanLimits | undefined): BudgetKe
       ? "budget.insights_gb_per_run"
       : "sensors.eks_audit_gb_per_run";
   }
+  if (r.errors.some((e) => e.code === SOFTWARE_READ_LIMIT)) return "scan.software_read";
   const direct = r.reason === undefined ? undefined : BY_REASON[r.reason];
   if (direct !== undefined) return direct;
   for (const e of r.errors) {

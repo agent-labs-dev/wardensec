@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { defendConfig, defendOn } from "../../authority/kernel/defend-on.js";
-import { fold } from "../../authority/kernel/fold.js";
+import { type FoldState, fold } from "../../authority/kernel/fold.js";
 import { signedDeployAssumers } from "../../authority/kernel/kinds/defend.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
 import { bodyChallenge } from "../../authority/kernel/webauthn.js";
@@ -10,7 +10,15 @@ import { bytesOf, credentialsOfDevices, openPage, testAuthenticator } from "../.
 import { checkDraft, fillDraftForm } from "../../signer/__fixtures__/draft-roundtrip.js";
 import { signerPage } from "../../signer/page.js";
 import { ACCOUNT, DAY, HOUR, Ledger, newKey, RP_ID } from "../../testing/authority-ledger.js";
-import { estate, foldNow, K1, PROTECTED, SIGNED_LIMITS } from "../../testing/defend-authority.js";
+import {
+  estate,
+  foldNow,
+  K1,
+  offAfterSettings,
+  PROTECTED,
+  SIGNED_LATER,
+  SIGNED_LIMITS,
+} from "../../testing/defend-authority.js";
 import { defendTestLicense } from "../../testing/license-keys.js";
 import { pauseStands } from "../../verifier/authority.js";
 import { readPlanRequest } from "../../verifier/parse.js";
@@ -207,6 +215,78 @@ describe("Turn on", () => {
   });
 });
 
+describe("Turn on again after Turn off", () => {
+  const enable = (entries: [string, string][] = []) => form([["defend_class", "contain"], ...entries]);
+  const turnOn = (f: URLSearchParams, state: FoldState, standing: Parameters<typeof defendForm>[8]) =>
+    defendForm("defend.enable", f, state, "x", undefined, null, false, undefined, standing);
+
+  it("carries every identity, limit and role signed after the first signature, and the kernel applies them", () => {
+    const e = offAfterSettings();
+    const before = defendConfig(e.standing);
+    if (before === null) throw new Error("Defend was not on");
+    expect(before.protected).toEqual([...PROTECTED, ...SIGNED_LATER.protected_add]);
+    const off = foldNow(e.L);
+    expect(defendOn(off)).toBe(false);
+    const out = turnOn(enable(), off, before);
+    if (!out.ok) throw new Error(out.refusal);
+    expect(fieldsOf(out)).toMatchObject({
+      classes: ["contain"],
+      settings: { ...SIGNED_LATER, protected_add: before.protected },
+    });
+    e.put("defend.enable", JSON.parse(out.fields) as Record<string, Json>);
+    const again = defendConfig(foldNow(e.L));
+    expect(again).toMatchObject({
+      classes: ["contain"],
+      protected: before.protected,
+      breakglass: before.breakglass,
+      settings: before.settings,
+      hold: before.hold,
+      signed_scope: before.signed_scope,
+    });
+  });
+
+  it("stops protecting only the identities ticked, and refuses one that was not protected", () => {
+    const e = offAfterSettings();
+    const draft = (id: string) => turnOn(enable([["protect_remove", id]]), foldNow(e.L), defendConfig(e.standing));
+    expect(fieldsOf(draft(PROTECTED[0] as string)).settings).toMatchObject({
+      protected_add: SIGNED_LATER.protected_add,
+      breakglass: SIGNED_LATER.breakglass,
+    });
+    expect(draft("AROAEXAMPLENOTPROT01")).toEqual({ ok: false, refusal: "bad_identity" });
+  });
+
+  it.each([undefined, "unread"] as const)("drafts nothing when the settings before Turn off are %s", (standing) => {
+    const off = foldNow(offAfterSettings().L);
+    expect(turnOn(enable(), off, standing)).toEqual({
+      ok: false,
+      refusal: "prior_unread",
+    });
+  });
+
+  it("refuses a carried list the stack cannot hold, and names every identity that would be lost", () => {
+    const e = offAfterSettings();
+    const before = defendConfig(e.standing);
+    if (before === null) throw new Error("Defend was not on");
+    const many = Array.from({ length: 65 }, (_, n) => `AROAEXAMPLEMANY${String(n).padStart(5, "0")}`);
+    const draft = (extra: [string, string][]) =>
+      turnOn(enable(extra), foldNow(e.L), {
+        ...before,
+        protected: many,
+      });
+    // The break-glass role and the deploy role take two of the 64 places.
+    expect(draft([])).toEqual({ ok: false, refusal: "protected_full", names: many.slice(62) });
+    expect(draft(many.slice(0, 3).map((id) => ["protect_remove", id]))).toMatchObject({ ok: true });
+    // An activation signs its preparation's list, so this longer one does not hold it back.
+    const stage = (retained: "prepare" | "activate") =>
+      defendForm("defend.enable", enable(), foldNow(e.L), "x", undefined, null, retained, undefined, {
+        ...before,
+        protected: many,
+      });
+    expect(stage("prepare")).toMatchObject({ ok: false, refusal: "protected_full" });
+    expect(stage("activate")).toMatchObject({ ok: true });
+  });
+});
+
 describe("Turn off, Pause now and Resume", () => {
   it("drafts each only where it means something, in the kernel's class", () => {
     const on = foldNow(estate(true).L);
@@ -259,13 +339,14 @@ describe("Turn off, Pause now and Resume", () => {
 
 describe("Limits", () => {
   it("shows and signs all the values the limits form drafts, including long identity lists", async () => {
+    // 24 protected identities, 24 deploy roles and 3 break-glass roles: a long list the stack still holds.
     const identityIds = (prefix: string) =>
-      Array.from({ length: 40 }, (_, index) => `AROA${prefix}${"A".repeat(60)}${String(index)}`);
+      Array.from({ length: 24 }, (_, index) => `AROA${prefix}${"A".repeat(60)}${String(index)}`);
     const protectedIds = identityIds("NEW");
     const priorIds = identityIds("OLD");
     const { L, a } = estate(true, { protected_add: priorIds });
     const state = foldNow(L);
-    const roles = Array.from({ length: 32 }, (_, index) => ({
+    const roles = Array.from({ length: 24 }, (_, index) => ({
       arn: `arn:aws:iam::${ACCOUNT}:role/deployment-role-${index}`,
       unique_id: `AROADEPLOYROLE${String(index).padStart(10, "0")}`,
     }));
@@ -427,6 +508,54 @@ describe("Limits", () => {
     const cfg = defendConfig(foldNow(L));
     expect(cfg?.settings.limits).toEqual({ ...SIGNED_LIMITS, live_acts: 9 });
     expect(cfg?.protected).toEqual([...PROTECTED]);
+  });
+
+  it("refuses to draft more than 64 protected identities, naming the ones without room", () => {
+    const s = foldNow(estate(true).L);
+    const ids = Array.from({ length: 64 }, (_, n) => `AROAEXAMPLEMANY${String(n).padStart(5, "0")}`);
+    const draft = (add: string[]) => defendForm("defend.settings", form([["protect_add", add.join("\n")]]), s, "x");
+    // One identity is protected already.
+    expect(draft(ids)).toEqual({ ok: false, refusal: "protected_full", names: ids.slice(63) });
+    expect(draft(ids.slice(0, 63))).toMatchObject({ ok: true });
+  });
+
+  it("refuses to draft a protected list over 4,096 bytes, though it names fewer than 64 identities", () => {
+    const s = foldNow(estate(true).L);
+    const roles = Array.from({ length: 32 }, (_, n) => ({
+      arn: `arn:aws:iam::${ACCOUNT}:role/${"operations/".repeat(9)}deployer-${String(n).padStart(2, "0")}`,
+      unique_id: `AROAEXAMPLEDEPLOY${String(n).padStart(3, "0")}`,
+    }));
+    const draft = (count: number) =>
+      defendForm(
+        "defend.settings",
+        form([
+          [
+            "deploy_assumers",
+            roles
+              .slice(0, count)
+              .map((r) => `${r.arn} ${r.unique_id}`)
+              .join("\n"),
+          ],
+        ]),
+        s,
+        "x",
+      );
+    const refused = draft(32);
+    expect(refused).toMatchObject({ ok: false, refusal: "protected_full" });
+    const names = refused.ok ? [] : (refused.names ?? []);
+    expect(names.length).toBeGreaterThan(0);
+    // The deploy roles come first, so the last of them and the identity protected before are the ones without room.
+    expect([...roles.map((r) => r.unique_id), ...PROTECTED]).toEqual(expect.arrayContaining([...names]));
+    expect(draft(20)).toMatchObject({ ok: true });
+  });
+
+  it("still shortens a protected list that is already too long", () => {
+    const ids = Array.from({ length: 70 }, (_, n) => `AROAEXAMPLEMANY${String(n).padStart(5, "0")}`);
+    const s = foldNow(estate(true, { protected_add: ids }).L);
+    const draft = (entries: [string, string][]) => defendForm("defend.settings", form(entries), s, "x");
+    expect(draft([["protect_remove", ids[0] as string]])).toMatchObject({ ok: true });
+    expect(draft([["cap_live_acts", "9"]])).toMatchObject({ ok: true });
+    expect(draft([["protect_add", "AROAEXAMPLENEWPROT01"]])).toMatchObject({ ok: false, refusal: "protected_full" });
   });
 
   it("refuses a cap outside its bounds, an unreadable identity, a form that changes nothing, and Defend off", () => {

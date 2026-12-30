@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { TrailEvent } from "../collectors/aws/trail-event.js";
 import { consoleHarness, VIEWER } from "../console/__fixtures__/signing.js";
 import { liveSourceOf } from "../console/live-source.js";
-import { readSnapshot } from "../console/model/cases.js";
-import { isoDateTimeWords } from "../console/words/when.js";
+import { readSnapshot, sentenceHtml } from "../console/model/cases.js";
+import { screenText } from "../console/words/plain.js";
+import { rowSentence } from "../console/words/row.js";
 import { read } from "../model/estate-read.js";
 import { stateKeys } from "../model/manifest.js";
 import { copyFor } from "../render/templates.js";
 import * as build from "../rules/build.js";
+import { PASS_THROUGH } from "../rules/pass-through.js";
 import { type Estate, HOME_REGION, HUB, makeOfflineEstate, PLANT } from "./__fixtures__/estate.js";
 import { LIVE_INSTANCE, liveRun } from "./__fixtures__/live-runs.js";
 import { compositionOf } from "./composition.js";
@@ -18,6 +20,9 @@ import { casesOf } from "./steps/common.js";
 const KEY = stateKeys.liveSnapshot(LIVE_INSTANCE);
 const ids = (html: string) =>
   [...html.matchAll(/class="story" id="[^"]+" data-key="p\/([^"]+)"/gu)].map((hit) => `f/${hit[1]}`);
+/** The findings that Home puts first, in the order of its list. */
+const fixesOf = (html: string) =>
+  [...html.matchAll(/<li class="item fix" data-key="([^"]+)"/gu)].map((hit) => hit[1] as string);
 const AI_UNAVAILABLE = "The installed scanner cannot reach the model endpoint in this release.";
 const text = (html: string) => html.replace(/<[^>]*>/gu, " ").replace(/\s+/gu, " ");
 
@@ -103,28 +108,34 @@ describe("the scan-backed Risks ranking", () => {
     }
     for (const path of ["/", "/now/live?page=now"]) {
       const home = (await ui.get(VIEWER, path)).body;
-      const topRisks = /<ol class="home-risks">.*?<\/ol>/su.exec(home)?.[0] ?? "";
-      // A first scan with published ranks links to the same cards as Risks.
-      const links = [...topRisks.matchAll(/href="\/posture#p-([^"]+)"/gu)].map(([, id]) => `f/${id}`);
-      expect(links).toEqual(order.slice(0, 3));
+      // Home lists the critical problems themselves, each with a way to its finding. The top risk is one of them.
+      const fixes = fixesOf(home);
+      expect(fixes).toContain(order[0]);
+      for (const id of fixes)
+        expect(saved?.findings.find((f) => f.finding_id === id)?.severity.assigned, id).toBe("critical");
       expect(text(home)).not.toContain(orderWords);
     }
-    expect(text(page.body)).toMatch(/Severity High[^.]*internet exposure/);
+    const cardOf = (id: string) => page.body.split(`data-key="p/${id.slice(2)}"`)[1]?.split("</article>")[0] ?? "";
+    expect(order.some((id) => / High · .* · internet exposure/.test(text(cardOf(id))))).toBe(true);
     expect(text(page.body)).not.toContain("ranks here because");
     // Every card names the inputs that fired: its grade at least, never only that the finding is open.
     expect(text(page.body)).not.toMatch(/ is open, first seen/);
-    expect(text(page.body)).toContain("First seen");
     expect(text(page.body)).toContain(AI_UNAVAILABLE);
     expect(text(page.body)).toContain("IAM users, roles and policies");
     expect(text(page.body)).toContain("Warden&#39;s role was refused");
     expect(page.body).not.toContain(PLANT.ACCESS_KEY_ID);
     expect(JSON.stringify(snapshot(off).posture)).not.toContain(PLANT.ACCESS_KEY_ID);
     if (top === undefined) throw new Error("top finding was not persisted");
+    const board = await ui.deps.store.dashboard();
     for (const id of order) {
       const row = saved?.findings.find((f) => f.finding_id === id);
-      if (!row) throw new Error("missing ranked finding");
-      const card = page.body.split(`data-key="p/${id.slice(2)}"`)[1]?.split("</article>")[0];
-      expect(card).toContain(isoDateTimeWords(row.first_seen));
+      const shown = board?.findings.find((f) => f.fid === id);
+      if (!row || !shown) throw new Error("missing ranked finding");
+      const card = cardOf(id);
+      // One finding says the sentence it has on every page. Several say it together, about the same check.
+      if (!card.includes("/findings?story="))
+        expect(card).toContain(sentenceHtml(rowSentence(shown, board?.accounts.length)));
+      expect(screenText(card)).not.toMatch(/withheld|Account-wide|\+\d|\bf\/|\bres-\d/);
       expect(card).not.toContain(row.first_seen);
       expect(card).not.toContain([...row.evidence].map((e) => e.ref).sort()[0]);
     }
@@ -137,7 +148,7 @@ describe("the scan-backed Risks ranking", () => {
     expect(page.body).toContain(
       firstStory && firstStory.closes.findings > 1
         ? `href="/findings?story=${encodeURIComponent(firstStory.story_id)}"`
-        : `href="/${top.finding_id}">Finding, evidence and full fix`,
+        : `href="/${top.finding_id}">Open the finding`,
     );
     const finding = await ui.get(VIEWER, `/${top.finding_id}`);
     expect(finding.status).toBe(200);
@@ -165,6 +176,62 @@ describe("the scan-backed Risks ranking", () => {
     expect(ids(refused.body)).toEqual(order);
     expect(snapshot(blocked).posture).toEqual(snapshot(off).posture);
     expect(text(refused.body)).toContain(AI_UNAVAILABLE);
+  }, 120_000);
+
+  it("ranks a critical alert among the critical findings, one row for each kind of alert", async () => {
+    const estate = riskEstate();
+    const { run_id, artifacts } = await liveRun(estate, 1);
+    const proved = artifacts.findings.find((f) => f.evidence.length > 0 && f.rule_id === "V-014a");
+    const cases = casesOf(compositionOf(artifacts));
+    const manifest = artifacts.manifest;
+    const alert = PASS_THROUGH[0];
+    if (!proved || !cases || !manifest || !alert) throw new Error("missing scan evidence");
+    const graded = (n: number, assigned: "critical" | "high", type?: string) => ({
+      ...proved,
+      finding_id: `f/az1111111${n}`,
+      severity: { ...proved.severity, floor: "high", ceiling: "critical", assigned } as const,
+      ...(type === undefined
+        ? {}
+        : {
+            rule_id: alert.rule,
+            title: alert.title,
+            facts: { check: alert.check, gd_type: type, native_open: true },
+            resources: [
+              { handle: "res-1", type: "AWS::EC2::Instance", asset_class: "none" as const },
+              { handle: "res-2", type: "AWS::GuardDuty::Finding", asset_class: "none" as const },
+            ],
+          }),
+    });
+    const findings = [
+      graded(1, "high", "Recon:EC2/PortProbeUnprotectedPort"),
+      graded(2, "critical", "CryptoCurrency:EC2/BitcoinTool.B"),
+      graded(3, "high"),
+      graded(4, "high", "Recon:EC2/PortProbeUnprotectedPort"),
+      graded(5, "critical"),
+      graded(6, "critical", "Backdoor:EC2/C&CActivity.B"),
+    ];
+    const ranking = recordRiskRanking(
+      { ...artifacts, findings, extra: new Map(artifacts.extra) },
+      cases,
+      caseIndexOf(run_id, manifest.started, cases),
+      artifacts.evidence,
+    );
+    // Both critical alerts stand before the first high finding, and Warden's own come first in each severity. The two
+    // high alerts of one type are one row.
+    expect(ranking?.posture.map((p) => [p.severity.word, p.finding_ids.map((id) => id.slice(-1)).join("")])).toEqual([
+      ["critical", "53"],
+      ["critical", "2"],
+      ["critical", "6"],
+      ["high", "14"],
+    ]);
+    expect(ranking?.posture.map((p) => p.sentence.join(""))).toEqual([
+      expect.stringMatching(/^[A-Z].*\.$/),
+      "GuardDuty says it may be mining cryptocurrency.",
+      "GuardDuty says it talks to an address known for attacks.",
+      "GuardDuty says someone probed it from outside.",
+    ]);
+    // GuardDuty's own record of an alert is not a thing the fix applies to.
+    expect(JSON.stringify(ranking?.posture[1]?.why)).not.toContain("This fix applies to");
   }, 120_000);
 
   it("groups fixes and ranks critical exposure above older medium exposure", async () => {
@@ -209,14 +276,14 @@ describe("the scan-backed Risks ranking", () => {
     const ui = await consoleOf(estate);
     const risks = await ui.get(VIEWER, "/posture");
     expect(ids(risks.body)).toEqual([proved.finding_id, "f/az11111111"]);
-    expect(risks.body).toContain("See findings");
-    expect(risks.body).toContain("Affected 2 resources");
+    expect(risks.body).toContain("See the 2 findings");
+    expect(text(risks.body)).toMatch(/Medium · 2 resources · first seen 1 Jan 2026/);
     expect(text(risks.body)).toContain(
       "Excluded 1 open finding outside the ranked risk themes. It remains on Findings.",
     );
     expect(risks.body).toContain('<a href="/findings">Every open finding, ranked or not, is on Findings</a>');
-    const home = (await ui.get(VIEWER, "/")).body.split('<ol class="home-risks">')[1]?.split("</ol>")[0];
-    expect(home?.match(/href="\/posture#p-([^"]+)"/u)?.[1]).toBe(proved.finding_id.slice(2));
+    // Home takes its list from the scan's own findings, so an order that only the ranking holds is not on it.
+    expect(fixesOf((await ui.get(VIEWER, "/")).body)).not.toContain("f/az11111111");
 
     const sameRemedy = Array.from({ length: 201 }, (_, i) => ({
       ...publicAddress,
@@ -250,11 +317,20 @@ describe("the scan-backed Risks ranking", () => {
     const rest = differentFixes.slice(20).map(({ finding_id }) => finding_id);
     expect(extra?.risk_ranking?.remaining).toEqual(rest);
     estate.bucket.putJson(KEY, { ...saved, ...extra });
+    const board = await ui.deps.store.dashboard();
+    const shown = board?.findings.find((f) => f.fid === proved.finding_id);
+    if (!board || !shown) throw new Error("missing board");
+    ui.deps.store.dashboard = () =>
+      Promise.resolve({ ...board, findings: rest.map((fid, i) => ({ ...shown, fid, title: `Check host ${i}` })) });
     const remaining = await ui.get(VIEWER, "/posture/ranking");
     expect(remaining.status).toBe(200);
     expect(remaining.body).toContain('<ol start="21">');
-    const links = [...remaining.body.matchAll(/<li><a href="\/(f\/[^"]+)"/g)].map((m) => m[1]);
-    expect(links).toEqual(rest);
+    const links = [...remaining.body.matchAll(/<li><a href="\/(f\/[^"]+)">(.*?)<\/a>/gsu)];
+    expect(links.map((m) => m[1])).toEqual(rest);
+    for (const [i, m] of links.entries()) {
+      expect(screenText(m[2] ?? "")).toMatch(new RegExp(`: check host ${i}\\.$`));
+      expect(screenText(m[2] ?? "")).not.toContain("f/");
+    }
   }, 120_000);
 
   it("shows the ranking before an enabled agent runs and preserves exactly those cards after it runs", async () => {
@@ -310,7 +386,7 @@ describe("the scan-backed Risks ranking", () => {
     }
     for (const path of ["/", "/now/live?page=now"]) {
       const { body } = await ui.get(VIEWER, path);
-      expect(body).toContain('class="home-risks"');
+      expect(fixesOf(body).length).toBeGreaterThan(0);
       expect(body).not.toContain(marker);
       expect(body).not.toContain(PLANT.ACCESS_KEY_ID);
       expect(body).not.toContain('class="story"');

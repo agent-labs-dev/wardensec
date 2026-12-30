@@ -17,6 +17,7 @@ import {
   EXPLOITED_WORD,
   KIND_WORD,
   SOURCE_WORD,
+  VERSION_UNREAD,
   VULN_PAGE_WORDS,
 } from "../words/vulns.js";
 import { refWords } from "./findings.js";
@@ -69,9 +70,9 @@ function exposureSection(m: ResourcePageModel): string {
   }
   const lines: string[] = [];
   if (m.exposure !== null) {
-    lines.push(
-      `<li>${escHtml(W.exposure_kind[m.exposure.kind])}${m.exposure.reason === null ? "" : ` ${escHtml(W.exposure_reason[m.exposure.reason])}`}</li>`,
-    );
+    const { kind, reason } = m.exposure;
+    const why = reason === null ? "" : ` ${escHtml(kind === "internet" ? VERSION_UNREAD : W.exposure_reason[reason])}`;
+    lines.push(`<li>${escHtml(W.exposure_kind[kind])}${why}</li>`);
   }
   if (m.power !== null) lines.push(`<li>${escHtml(W.power[m.power])}</li>`);
   const graph =

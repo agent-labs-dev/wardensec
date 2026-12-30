@@ -9,7 +9,8 @@ import { z } from "zod";
 //   2. the key is in the restrictive vocabulary — a principal, source, MFA, resource-tag, STS/KMS or web-identity
 //      key; `aws:SecureTransport`, `aws:CurrentTime`, `aws:RequestedRegion` and an unknown key narrow nothing a
 //      grant's holder cares about;
-//   3. no value is a wildcard.
+//   3. no value is a wildcard, and a yes-or-no key asks for "yes": `aws:MultiFactorAuthPresent` = false admits the
+//      callers it was meant to keep out.
 // Anything else is VACUOUS: the statement counts as unconditioned, and the rule says so in a fact. Nothing here reads
 // a value's content; a hostile operator or key is a token that fails the vocabulary, never text.
 
@@ -100,6 +101,13 @@ export function restrictiveKey(key: string): boolean {
   return hostOfKey(k) !== undefined && WEB_IDENTITY_SUFFIXES.some((s) => k.endsWith(s));
 }
 
+// Keys that say something about the caller only when true.
+const TRUE_ONLY: ReadonlySet<string> = new Set([
+  "aws:viaawsservice",
+  "aws:principalisawsservice",
+  "aws:multifactorauthpresent",
+]);
+
 export function positiveOperator(op: string): boolean {
   return POSITIVE_OP.test(op);
 }
@@ -109,6 +117,7 @@ export function restrictingCondition(c: ConditionEntry): boolean {
   if (!restrictiveKey(c.key)) return false;
   if (c.values.length === 0) return false;
   if (!positiveOperator(c.op)) return false;
+  if (TRUE_ONLY.has(conditionKey(c))) return c.values.every((v) => v === true || v === "true");
   return !c.values.some(wildcardValue);
 }
 

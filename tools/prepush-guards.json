@@ -1,0 +1,11 @@
+[
+  "src/console/display-reads.test.ts",
+  "src/setup/go.test.ts",
+  "src/signer/authority-fields.test.ts",
+  "src/standing/template-reader.test.ts",
+  "tools/layers.test.ts",
+  "tools/open-core.test.ts",
+  "tools/store-schemas.test.ts",
+  "tools/test-budgets.test.ts",
+  "tools/verifier-size.test.ts"
+]

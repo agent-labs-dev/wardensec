@@ -356,6 +356,8 @@ async function replay() {
       log: silentLog,
     }),
   );
+  // The change check waits on no timer, so no later tick may start beside it.
+  expect(clock.now()).toBe(tickAt);
   expect(requests).toMatchObject([{ mark: tickAt, fresh: 2, customOnly: true }]);
   expect((await cadenceStore.read())?.last_triggered_mark).toBe(tickAt);
   const scan = scans[0];

@@ -37,7 +37,7 @@ export const technique: Technique = {
           },
         });
       },
-      expect: [{ rule: "V-014b", title: "Admin port open to the internet on a public instance" }],
+      expect: [{ rule: "V-014b", title: "Admin port open to the internet on a public instance", min: "high" }],
     },
   ],
 };

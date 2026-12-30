@@ -33,6 +33,31 @@ function str(v: JsonValue | undefined): string | undefined {
   return typeof v === "string" && v !== "" ? v : undefined;
 }
 
+function statementsOf(text: string): JsonValue[] | undefined {
+  try {
+    const statement = obj(JSON.parse(text) as JsonValue)?.Statement;
+    return statement === undefined ? undefined : Array.isArray(statement) ? statement : [statement];
+  } catch {
+    return undefined;
+  }
+}
+
+// A function's record with what its aliases grant: whoever may call an alias runs the function. Only the grants are
+// added, because a deny on one alias does not close the function's other ways in. A function whose own policy was not
+// read stays unread.
+function withAliases(own: Obj | undefined, aliases: ReadonlyMap<string, string> | undefined): Obj | undefined {
+  if (own === undefined || aliases === undefined) return own;
+  const text = str(own.Policy);
+  const base = text === undefined ? [] : statementsOf(text);
+  if (base === undefined) return own;
+  const granted = [...aliases]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .flatMap(([, policy]) => statementsOf(policy) ?? [])
+    .filter((s) => obj(s)?.Effect === "Allow");
+  if (granted.length === 0) return own;
+  return { Policy: JSON.stringify({ Version: "2012-10-17", Statement: [...base, ...granted] }), PolicyRead: "present" };
+}
+
 interface Buffered {
   raw: Obj;
   source: EvidenceSource;
@@ -44,6 +69,8 @@ export class ResourcePolicyJoin {
   private readonly spec: (typeof RESOURCE_POLICY_KINDS)[ResourcePolicyCollector];
   private readonly listed = new Map<string, Buffered>();
   private readonly policies = new Map<string, Obj>();
+  // By function ARN, then alias: the policy text of each alias a function URL answers on.
+  private readonly aliases = new Map<string, Map<string, string>>();
 
   constructor(collector: ResourcePolicyCollector) {
     this.spec = RESOURCE_POLICY_KINDS[collector];
@@ -67,6 +94,12 @@ export class ResourcePolicyJoin {
       const arn = str(body.Arn);
       if (arn === undefined) return [];
       const policy = str(body.Policy);
+      const alias = str(body.Alias);
+      if (alias !== undefined) {
+        const of = this.aliases.get(arn) ?? new Map<string, string>();
+        if (policy !== undefined) this.aliases.set(arn, of.set(alias, policy));
+        return [];
+      }
       if (policy !== undefined) this.policies.set(arn, { Policy: policy, PolicyRead: "present" });
       else if (body.PolicyAbsent === true) this.policies.set(arn, { PolicyRead: "absent" });
       return [];
@@ -80,13 +113,14 @@ export class ResourcePolicyJoin {
     for (const [arn, r] of this.listed) {
       out.push({
         kind: this.spec.kind,
-        raw: { ...r.raw, ...this.policies.get(arn) },
+        raw: { ...r.raw, ...withAliases(this.policies.get(arn), this.aliases.get(arn)) },
         source: r.source,
         observed_at: r.observed_at,
       });
     }
     this.listed.clear();
     this.policies.clear();
+    this.aliases.clear();
     return out;
   }
 }

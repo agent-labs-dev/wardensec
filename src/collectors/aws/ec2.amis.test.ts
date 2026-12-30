@@ -99,9 +99,18 @@ function mocks(images: Image[] = IMAGES, running: [string, string][] = RUNNING) 
   });
   ec2.on(DescribeImagesCommand).callsFake((input: DescribeImagesCommandInput) => {
     const wanted = input.Filters?.find((f) => f.Name === "image-id")?.Values;
+    // As EC2 answers: another owner's deprecated image is left out unless the caller asks for deprecated images.
+    const hidden = (i: Image) =>
+      input.IncludeDeprecated !== true &&
+      i.OwnerId !== ACCOUNT &&
+      i.DeprecationTime !== undefined &&
+      Date.parse(i.DeprecationTime) < NOW;
     // Self-owned read: nothing. By image-id: the images that exist (a deregistered id is simply absent).
     return {
-      Images: wanted === undefined ? [] : images.filter((i) => i.ImageId !== undefined && wanted.includes(i.ImageId)),
+      Images:
+        wanted === undefined
+          ? []
+          : images.filter((i) => i.ImageId !== undefined && wanted.includes(i.ImageId) && !hidden(i)),
     };
   });
 }
@@ -128,6 +137,7 @@ describe("ec2 machine images in use", () => {
     expect(byId).toHaveLength(1);
     expect(byId[0]).toEqual({
       Filters: [{ Name: "image-id", Values: [...new Set(RUNNING.map(([, a]) => a))].sort() }],
+      IncludeDeprecated: true,
       MaxResults: EC2_PAGE_SIZE,
       NextToken: undefined,
     });

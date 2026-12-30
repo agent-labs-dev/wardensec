@@ -1,7 +1,13 @@
 import { DescribeRepositoriesCommand, type ECRClient, GetRepositoryPolicyCommand } from "@aws-sdk/client-ecr";
-import { GetPolicyCommand, type LambdaClient, ListFunctionsCommand } from "@aws-sdk/client-lambda";
+import {
+  GetPolicyCommand,
+  type LambdaClient,
+  ListFunctionsCommand,
+  ListFunctionUrlConfigsCommand,
+} from "@aws-sdk/client-lambda";
 import { GetTopicAttributesCommand, ListTopicsCommand, type SNSClient } from "@aws-sdk/client-sns";
 import { z } from "zod";
+import { parseUnknown } from "../../json/parse.js";
 import type { CollectorId } from "../../model/index.js";
 import {
   type AccountId,
@@ -19,6 +25,7 @@ import { knownCause } from "./errors.js";
 import { jsonReady, pageBytes, pageDigest } from "./json.js";
 import {
   absorb,
+  absorbSingle,
   callOnce,
   FANOUT_HALTING,
   outsideAllowSet,
@@ -51,6 +58,11 @@ export const LIST_LIMIT: Readonly<Record<PolicyService, number>> = {
 export interface ResourcePolicyReads {
   list(token: string | undefined): Promise<unknown>;
   policy(target: string): Promise<unknown>;
+  // Lambda alone: a function URL stands on the function or on one of its aliases, and an alias has a policy of its own.
+  qualified?: {
+    urls(target: string, marker: string | undefined): Promise<unknown>;
+    policy(target: string, qualifier: string): Promise<unknown>;
+  };
 }
 
 // The SDK-backed reads of the three services whose clients the run already binds.
@@ -58,6 +70,13 @@ export function lambdaPolicyReadsFrom(client: LambdaClient): ResourcePolicyReads
   return {
     list: (token) => client.send(new ListFunctionsCommand({ MaxItems: LIST_LIMIT.lambda, Marker: token })),
     policy: (arn) => client.send(new GetPolicyCommand({ FunctionName: arn })),
+    qualified: {
+      urls: (arn, marker) =>
+        client.send(
+          new ListFunctionUrlConfigsCommand({ FunctionName: arn, MaxItems: LIST_LIMIT.lambda, Marker: marker }),
+        ),
+      policy: (arn, qualifier) => client.send(new GetPolicyCommand({ FunctionName: arn, Qualifier: qualifier })),
+    },
   };
 }
 
@@ -139,6 +158,10 @@ const Vaults = loose({
   NextToken: opt,
 });
 const PolicyText = loose({ Policy: opt });
+const FunctionUrls = loose({
+  FunctionUrlConfigs: z.array(loose({ FunctionArn: z.string().min(1) })).optional(),
+  NextMarker: opt,
+});
 const Attributes = loose({ Attributes: z.record(z.string(), z.string()).optional() });
 
 const nonEmpty = (v: string | undefined): v is string => typeof v === "string" && v !== "";
@@ -250,6 +273,103 @@ export function collectorOf(service: PolicyService): CollectorId {
 // The listing page's body: each resource's ARN, name and closed fields; nothing else of the answer.
 function listBody(items: readonly Listed[]): JsonValue {
   return { Resources: items.map((i) => ({ Arn: i.arn, Name: i.name, ...i.fields })) };
+}
+
+const URLS_API: ApiName = "lambda:ListFunctionUrlConfigs";
+const ALIAS = /^[A-Za-z0-9_-]{1,128}$/;
+// Lambda's front door refuses an operation it does not know before any policy is read. Function URLs are not offered in
+// every Region, and where they are not no function has one.
+const NO_SUCH_OPERATION = /unable to determine service\/operation name to be authorized/i;
+
+function readablePolicy(text: string): boolean {
+  try {
+    const v: unknown = parseUnknown(text);
+    return typeof v === "object" && v !== null && "Statement" in v;
+  } catch {
+    return false;
+  }
+}
+
+// The policy of each alias a function URL answers on: the function's own policy never shows it, so a URL open to
+// everyone through its alias would pass unseen. Whatever could not be read leaves the receipt PARTIAL.
+async function collectAliasPolicies(
+  ctx: ScopeContext & { region: Region },
+  receipt: ReceiptBuilder,
+  reads: NonNullable<ResourcePolicyReads["qualified"]>,
+  functions: readonly Listed[],
+  bucket: string,
+  emit: (api: ApiName, request: RequestParams, env: PageEnvelope<unknown>) => Promise<void>,
+): Promise<void> {
+  const { api, action, request } = SPECS.lambda.policy;
+  let offered = true;
+  for (const [i, fn] of functions.entries()) {
+    const aliases = new Set<string>();
+    const urls = await paginate<z.infer<typeof FunctionUrls>>(
+      ctx,
+      receipt,
+      {
+        api: URLS_API,
+        bucket,
+        request: {},
+        send: async (marker) => {
+          try {
+            return FunctionUrls.parse(await reads.urls(fn.target, marker));
+          } catch (e) {
+            if (!(e instanceof Error) || !NO_SUCH_OPERATION.test(e.message)) throw e;
+            offered = false;
+            return {};
+          }
+        },
+        nextToken: (o) => o.NextMarker,
+        rejectRepeatedTokens: true,
+        expectNotFound: true,
+        items: () => 0,
+        body: (o) => ({ items: o.FunctionUrlConfigs?.length ?? 0 }),
+      },
+      (env) => {
+        for (const { FunctionArn: arn } of env.out.FunctionUrlConfigs ?? []) {
+          if (arn === fn.arn) continue;
+          const alias = arn.startsWith(`${fn.arn}:`) ? arn.slice(fn.arn.length + 1) : "";
+          if (ALIAS.test(alias)) aliases.add(alias);
+          else receipt.rejectedRow(URLS_API);
+        }
+      },
+    );
+    if (!offered) return;
+    // A function deleted since the listing has no URL left to judge.
+    if (urls.stop === "NotFound") receipt.error(URLS_API, urls.code ?? "NotFoundException");
+    else absorb(receipt, urls, { action: URLS_API as IamAction });
+    let stop = urls.stop;
+    let own = stop === "AccessDenied" && !outsideAllowSet(urls);
+    for (const alias of [...aliases].sort()) {
+      if (own || (stop !== undefined && FANOUT_HALTING.has(stop))) break;
+      const outcome = await callOnce(ctx, receipt, {
+        api,
+        bucket,
+        request,
+        send: async () => PolicyText.parse(await reads.policy(fn.target, alias)),
+        items: () => 0,
+        expectNotFound: true,
+        body: (o) => ({ Arn: fn.arn, Alias: alias, ...(o.Policy === undefined ? {} : { Policy: o.Policy }) }),
+      });
+      if (outcome.ok) {
+        const text = outcome.env.out.Policy;
+        if (text === undefined) continue;
+        if (readablePolicy(text)) await emit(api, request, outcome.env);
+        else receipt.rejectedRow(api);
+        continue;
+      }
+      // No policy on the alias: nobody is granted anything there.
+      if (outcome.stop === "NotFound") continue;
+      absorbSingle(receipt, outcome, { action });
+      stop = outcome.stop;
+      own = stop === "AccessDenied" && !outsideAllowSet(outcome);
+    }
+    if (own || (stop !== undefined && FANOUT_HALTING.has(stop))) {
+      receipt.pagesSkipped(functions.length - i - 1);
+      return;
+    }
+  }
 }
 
 async function collectService(
@@ -367,6 +487,8 @@ async function collectService(
     if (FANOUT_HALTING.has(outcome.stop)) halted = outcome.stop;
     if (outcome.stop === "AccessDenied") ownDenied = true;
   }
+  if (reads.qualified !== undefined && halted === undefined && !ownDenied)
+    await collectAliasPolicies(ctx, receipt, reads.qualified, listed, bucket, emit);
   if (refused.length > 0) {
     const ids = [...refused].sort();
     receipt.declared({

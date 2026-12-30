@@ -1,5 +1,9 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+// biome-ignore lint/style/noRestrictedImports: the test starts the entry in a process of its own.
+import { spawnSync } from "node:child_process";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { type Vector, vectorBytes } from "../proof/wdp2/__fixtures__/vectors.js";
 import { verifyWdproof2 } from "../proof/wdp2/verify.js";
@@ -42,6 +46,52 @@ describe("release evidence for the offline Proof result", () => {
       rmSync(directory, { recursive: true });
     }
   });
+
+  // A Node that does not say which module it was started on leaves import.meta.main undefined.
+  it.each([
+    { says: true, flags: [] },
+    { says: true, flags: ["--preserve-symlinks", "--preserve-symlinks-main"] },
+    { says: false, flags: [] },
+    { says: false, flags: ["--preserve-symlinks", "--preserve-symlinks-main"] },
+  ])(
+    "answers when a process is started on it, by its own name or a symlink's, and never when imported (%o)",
+    async ({ says, flags }) => {
+      const directory = makeTempDir("proof-process-");
+      try {
+        const entry = join(directory, "proof-release.mjs");
+        await build({
+          entryPoints: [fileURLToPath(new URL("./proof-release.ts", import.meta.url))],
+          outfile: entry,
+          bundle: true,
+          format: "esm",
+          platform: "node",
+          target: "node22",
+          logLevel: "silent",
+          ...(says ? {} : { define: { "import.meta.main": "undefined" } }),
+        });
+        const file = join(directory, "statement.wdproof");
+        writeFileSync(file, "not a proof");
+        const link = join(directory, "linked.mjs");
+        symlinkSync(entry, link);
+        const importer = join(directory, "importer.mjs");
+        writeFileSync(importer, 'await import("./linked.mjs");\n');
+        const start = (path: string) => {
+          const { status, stdout } = spawnSync(process.execPath, [...flags, path, file, "--json"], {
+            encoding: "utf8",
+            env: { PATH: process.env.PATH },
+          });
+          return { status, stdout };
+        };
+        const direct = start(entry);
+        expect(direct.status).toBe(1);
+        expect(JSON.parse(direct.stdout)).toMatchObject({ ok: false });
+        expect(start(link)).toEqual(direct);
+        expect(start(importer)).toEqual({ status: 0, stdout: "" });
+      } finally {
+        rmSync(directory, { recursive: true });
+      }
+    },
+  );
 
   it("refuses a test root before treating the named release as verified", () => {
     const at = Date.parse(valid.at);

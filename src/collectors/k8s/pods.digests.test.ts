@@ -215,6 +215,23 @@ describe("k8s.pod running_digests", () => {
     expect(K8sItem.safeParse(api).success).toBe(true);
   });
 
+  it("names an image pulled by digest by the reference it was pulled with, not by its id", async () => {
+    const ref = `123456789012.dkr.ecr.us-east-1.amazonaws.com/team/app@${D("a")}`;
+    for (const scheme of ["", "docker-pullable://"]) {
+      const g = await groups([
+        pod({
+          name: "api-1",
+          owner: { kind: "ReplicaSet", name: "api-aaaa" },
+          hash: "aaaa",
+          statuses: [{ image: D("b"), imageID: `${scheme}${ref}` }],
+        }),
+      ]);
+      const api = g.get("Pod:Deployment/payments/api");
+      expect(api?.untrusted["volatile.running_digests[0].image"]).toBe(ref);
+      expect(api?.material.running_digest_ids).toEqual([D("a")]);
+    }
+  });
+
   it("is bounded and says so", async () => {
     const o = { kind: "ReplicaSet", name: "big-5555" };
     const many = Array.from({ length: MAX_RUNNING_DIGESTS + 3 }, (_, n) => ({

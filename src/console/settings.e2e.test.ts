@@ -27,12 +27,14 @@ import { DAY, HOUR, iso, keeperId, Ledger, MIN, newKey, ORIGIN, RP_ID } from "..
 import { TEST_LICENSE_KEY_FILE, TEST_LICENSE_KEYS, testLicense } from "../testing/authority-run.js";
 import { licensedLedger, signPolicy } from "../testing/policy-change.js";
 import { suppressionRow, tighten, withHarden } from "./__fixtures__/harden.js";
+import { everySection } from "./__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, HIGH } from "./__fixtures__/signing.js";
 import { SignOutcomes } from "./authority/decide.js";
 import { AUTHORITY_DRAFT_FORM } from "./authority/draft.js";
 import {
   type FieldUnit,
   fieldUnit,
+  opensOnOwnPage,
   policyForm,
   proposalForm,
   readPolicyForm,
@@ -43,7 +45,7 @@ import {
 import { readLive } from "./live-read.js";
 import { installCheckForm } from "./pages/install.js";
 import { AGENTS_CHECK_FORM } from "./pages/settings/agents.js";
-import { rowId } from "./pages/settings/row.js";
+import { changeHref, rowId } from "./pages/settings/row.js";
 import { RELEASE_READERS } from "./pages/settings/state.js";
 import { accountsPicker } from "./pages/settings/watching.js";
 import { RULE_WORDS } from "./words/rules.js";
@@ -239,7 +241,16 @@ function settingsControls(html: string, expected: Record<string, string>) {
   if (key === "agents.models") edited.v = JSON.parse(edited.v ?? '""') as string;
   if (key === "scan.paused") edited.v = (JSON.parse(edited.v ?? "{}") as { until: string }).until.slice(0, 16);
   if (key === "assurance.away_until") edited.v = (JSON.parse(edited.v ?? '""') as string).slice(0, 16);
-  return fillDraftForm(form, "policy.change", edited);
+  // A closed list is ticked box by box, so its items post as one value each.
+  const ticked = Object.fromEntries(
+    Object.entries(edited).map(([name, v]) => [
+      name,
+      [...form.matchAll(/<input type="checkbox"[^>]* name="([^"]+)"/g)].some(([, box]) => box === name)
+        ? v.split("\n").map((item) => String(JSON.parse(item)))
+        : v,
+    ]),
+  );
+  return fillDraftForm(form, "policy.change", ticked);
 }
 
 const BASIS = { run_id: "run-2026-10-05", report_hash: "e".repeat(64), quiets: [], quiets_total: 0 };
@@ -402,8 +413,9 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
     h.deps.checks = probe;
     h.deps.authority = { ...authority, invoke, fold: async () => state };
 
+    // Settings opens as an index now; the agents' settings stand on their section page.
     for (const path of [
-      "/settings",
+      "/settings?tab=agents",
       "/settings/change/agents.models",
       "/agents",
       "/now/live?page=agents",
@@ -549,7 +561,7 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
             html.includes('id="w-pause-note"') &&
             html.includes('name="v" value="null"') === resume,
         );
-    const first = scopeForm((await t.h.get(ALICE, "/settings")).body, false);
+    const first = scopeForm((await everySection(t.h, ALICE)).body, false);
     if (!first) throw new Error("missing Watching pause form");
     const option = /<option value="([^"]+)">3 days<\/option>/.exec(first)?.[1];
     if (!option) throw new Error("missing three-day pause choice");
@@ -562,7 +574,7 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
     expect(pause.change).toMatchObject({ key: "scan.paused", value: { until: iso(t.L.t + 3 * DAY - MIN) } });
     t.L.wait(DAY);
     t.h.clock.now = new Date(t.L.t);
-    const next = scopeForm((await t.h.get(ALICE, "/settings")).body, true);
+    const next = scopeForm((await everySection(t.h, ALICE)).body, true);
     if (!next) throw new Error("missing Watching resume form");
     const restored = await checkDraft(
       { ...t, a: t.k },
@@ -602,6 +614,15 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
       expect(agents.body, path).toContain('href="/settings/change/agents.model_target"');
       expect(agents.body, path).toContain("Choose a model");
     }
+    /** What the index says of the models, with each of its links standing on the section's page. */
+    const indexed = async () => {
+      const { body } = await h.get(ALICE, "/settings");
+      const tab = (await h.get(ALICE, "/settings?tab=agents")).body;
+      const lines = [...body.matchAll(/<a href="\/settings\?tab=agents#([^"]+)">([^<]+)<\/a> <span>([^<]*)/g)];
+      for (const [, id] of lines) expect(tab, id).toContain(`id="${id}"`);
+      return Object.fromEntries(lines.map(([, , name, value]) => [name, value]));
+    };
+    expect(await indexed()).toMatchObject({ "AI agents": "Off", "AI models": "None chosen" });
     const probe = vi.fn();
     h.deps.checks = probe;
     for (const [path, id] of [
@@ -659,6 +680,7 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
     const state = fold(L.input({ trust: modelTrust }), L.now());
     expect(currentSignedModelRoute(state, "triage", scope)).toMatchObject({ ok: true, value: { choice: target } });
     h.clock.now = new Date(L.t);
+    expect(await indexed()).toMatchObject({ "AI agents": "On", "AI models": expect.stringMatching(/^1 chosen/) });
     expect((await h.get(ALICE, `/rules/new?draft=${"a".repeat(64)}`)).status).toBe(404);
     for (const path of ["/agents", "/now/live?page=agents"]) {
       const page = await h.get(ALICE, path);
@@ -811,7 +833,7 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
     }
 
     // The row and its Change form are on the Settings page.
-    const page = await t.h.get(ALICE, "/settings");
+    const page = await everySection(t.h, ALICE);
     expect(page.status).toBe(200);
     expect(page.body).toContain(`id="${rowId(key)}"`);
     const picked = changeFor(row, t.L.t);
@@ -826,11 +848,17 @@ describe("every Settings row a shipped reader reads: Change, draft, sign, fold, 
       expect(res.status).toBe(422);
       return;
     }
-    expect(page.body).toContain(scan === null ? `id="${rowId(key)}-change"` : "Review registration");
+    // Waiting periods and approval limits are lists of folded forms, so their Change opens the setting's own page.
+    const own = opensOnOwnPage(key);
+    expect(page.body).toContain(
+      own ? `href="${changeHref(key)}"` : scan === null ? `id="${rowId(key)}-change"` : "Review registration",
+    );
+    const formPage = own ? await t.h.get(ALICE, changeHref(key)) : page;
+    expect(formPage.status).toBe(200);
 
     // The form's fields read back into exactly this change.
     const fields = settingsControls(
-      page.body,
+      formPage.body,
       scan === null
         ? formFields(row, picked.change)
         : { key, op: "set", ember_action: "activate", ember_scan: scan.run_id, note: "Register the verified decoys." },

@@ -293,7 +293,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#268",
@@ -307,7 +308,7 @@
       {
         "eid": "e/AMRgXxj9FZCe",
         "ahash": "8bb205bfa8a6377bfc60c30d9c32434b272a2ba29a158cc869cf6c7c2a551a85",
-        "vhash": "2394dd1672dfdf960d69485f046decf27a9100ebe74c88cffca1a39539df478a",
+        "vhash": "5742de65d317c924479d4f781d7ade794f172b863040fa56b6cb34c54074e215",
         "kind": "iam.user",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -338,7 +339,10 @@
           "MFADevices": [],
           "AgentClass": "coding_agent"
         },
-        "volatile": {},
+        "volatile": {
+          "AtRootPath": true,
+          "PolicyEntriesRead": true
+        },
         "untrusted": {
           "material.UserName": "STR#271",
           "material.Path": "STR#272"

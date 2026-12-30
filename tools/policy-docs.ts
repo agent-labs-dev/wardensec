@@ -463,11 +463,21 @@ export const ORG_TEMPLATE_MAP: NormaliseMap = {
     ReuseEndpointIds: ["<VPCE_IDS>"],
     NatEgressCidrs: ["<NAT_EIP>/32"],
     TargetOus: ["<TARGET_OU_IDS>"],
+    MemberRegions: ["none"],
+    ExistingResourcePolicy: "no",
+    HubGuards: "attached",
     FlowLogBucket: "<FLOWLOG_BUCKET>",
     AdminDoorUntil: "<ADMIN_DOOR_UNTIL>",
   },
   getAtts: {},
-  conditions: { OneRegion: false, HasFlowLogBucket: true },
+  conditions: {
+    OneRegion: false,
+    HasFlowLogBucket: true,
+    MemberRegionsNone: true,
+    CreateResourcePolicy: true,
+    MergeResourcePolicy: false,
+    HubGuardsAttached: true,
+  },
 };
 
 export const INSTALL_VALUES: PlaceholderValues = {

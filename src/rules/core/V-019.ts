@@ -112,7 +112,12 @@ const GdVolatile = z.looseObject({
 const DetectorMaterial = z.looseObject({
   Status: z.enum(["ENABLED", "DISABLED"]),
   Filters: z.array(z.looseObject({ Action: z.string().optional() })).default([]),
+  Administrator: z
+    .looseObject({ AccountId: z.string().optional(), RelationshipStatus: z.string().optional() })
+    .optional(),
 });
+const ADMINISTRATOR_UNREAD =
+  "The GuardDuty administrator account was not read, so its suppression rules could not be checked.";
 
 function byEid(a: EvidenceRecord, b: EvidenceRecord): number {
   return a.eid < b.eid ? -1 : a.eid > b.eid ? 1 : 0;
@@ -253,16 +258,39 @@ function finding(
   });
 }
 
+interface Detector {
+  record: EvidenceRecord;
+  archive: boolean;
+  // The other account whose suppression rules apply to this enabled detector.
+  administrator: string | undefined;
+}
+
 // Match the detector within its account and region. Only an enabled detector can actively suppress findings.
-function archiveFilters(ctx: RuleCtx): Map<string, { record: EvidenceRecord; archive: boolean }> {
-  const out = new Map<string, { record: EvidenceRecord; archive: boolean }>();
+function archiveFilters(ctx: RuleCtx): Map<string, Detector> {
+  const out = new Map<string, Detector>();
   for (const record of ctx.snapshot.byKind("guardduty.detector")) {
     const m = DetectorMaterial.safeParse(record.material);
     if (!m.success) continue;
     const k = `${scope(record.source.account, record.source.region)}/${record.resource.stable_id_h}`;
-    out.set(k, { record, archive: m.data.Status === "ENABLED" && m.data.Filters.some((f) => f.Action === "ARCHIVE") });
+    const enabled = m.data.Status === "ENABLED";
+    const admin = m.data.Administrator;
+    const administered =
+      enabled && admin?.RelationshipStatus === "Enabled" && admin.AccountId !== record.source.account;
+    out.set(k, {
+      record,
+      archive: enabled && m.data.Filters.some((f) => f.Action === "ARCHIVE"),
+      administrator: administered ? admin.AccountId : undefined,
+    });
   }
   return out;
+}
+
+// Whether the account suppresses findings in the region; undefined when its detector there was not read.
+function archivesIn(detectors: Map<string, Detector>, account: string, region: string): boolean | undefined {
+  const held = [...detectors.values()].filter(
+    ({ record }) => record.source.account === account && record.source.region === region,
+  );
+  return held.length === 0 ? undefined : held.some((d) => d.archive);
 }
 
 // Index each successful call once per distinct keyed target, even if the request repeated an ID.
@@ -306,6 +334,11 @@ function evaluate(rule: Rule, ctx: RuleCtx): Finding[] {
       // The criteria are digested. A standing suppression rule can explain an archive but cannot attribute it.
       // A successful manual call naming this finding still warrants review, even with suppression enabled.
       if (detector?.archive && byCall.length === 0) continue;
+      // Only the administrator account can create suppression rules, so a member's own detector lists none.
+      const administrator = byCall.length === 0 ? detector?.administrator : undefined;
+      const suppressed =
+        administrator === undefined ? false : archivesIn(filters, administrator, s.record.source.region);
+      if (suppressed) continue;
       const principals = new Set(byCall.map((e) => e.principal.arn_h));
       const facts: Facts = {
         check: V019_CHECKS.archived,
@@ -320,6 +353,7 @@ function evaluate(rule: Rule, ctx: RuleCtx): Finding[] {
       out.push(
         finding(rule, ctx, s, V019_CHECKS.archived, {
           facts,
+          ...(suppressed === undefined ? { coverage_note: ADMINISTRATOR_UNREAD } : {}),
           evidence: [
             cite(s.record, s.fields),
             ...(detector === undefined ? [] : [cite(detector.record, [...DETECTOR_FIELDS])]),

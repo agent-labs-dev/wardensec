@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { rec } from "../diff/__fixtures__/records.js";
+import { DailyAggregate, emptyDailyAggregate } from "../model/aggregates.js";
 import { EvidenceRecord } from "../model/index.js";
 import { baseInput, receipt } from "./__fixtures__/estate.js";
+import { objectDataRead } from "./__fixtures__/V-027.js";
 import { parseRuleCtxInput, RuleCtxInput } from "./ctx.js";
 import { repoRoot } from "./fixtures.js";
 import { RULES, runDetection } from "./index.js";
@@ -72,6 +74,45 @@ describe("parseRuleCtxInput", () => {
     expect(data.evidence[1]).toBe(parsed);
     expect(counts.evidence).toEqual({ shared: 1, copied: 1 });
     expect(JSON.stringify(data)).toBe(JSON.stringify(RuleCtxInput.parse(input)));
+  });
+
+  it("shares the history and the event reads down to the values the schema would rewrite", () => {
+    const { principal_event, ...later } = DailyAggregate.parse({
+      ...emptyDailyAggregate(),
+      drained: { "123456789012|us-east-1|key": 1 },
+    });
+    const { role_secret_pairs: _added, ...older } = later;
+    const history = (day: object) => ({
+      fingerprint_key_id: "0".repeat(16),
+      warm_days: 1,
+      daily: { "2026-09-08": day },
+    });
+    const scoped_history = {
+      "123456789012|eu-west-1": history({ principal_event, ...later }),
+      // The same day with its keys in another order, and one stored before a counter existed, which the schema adds.
+      "123456789012|us-east-1": history({ ...later, principal_event }),
+      "123456789012|us-east-2": history({ principal_event, ...older }),
+    };
+    const event_families = objectDataRead();
+    const input = { ...baseInput({ receipts: [receipt("iam")], event_families }), scoped_history };
+    const expected = RuleCtxInput.parse(input);
+    const { data } = parseRuleCtxInput(input);
+    expect(data.scoped_history).not.toBe(scoped_history);
+    expect(data.scoped_history?.["123456789012|eu-west-1"]).toBe(scoped_history["123456789012|eu-west-1"]);
+    for (const scope of ["123456789012|us-east-1", "123456789012|us-east-2"] as const) {
+      const day = data.scoped_history?.[scope]?.daily["2026-09-08"];
+      expect(day, scope).not.toBe(scoped_history[scope].daily["2026-09-08"]);
+      expect(day?.drained, scope).toBe(later.drained);
+      expect(day?.role_secret_pairs, scope).toEqual({});
+    }
+    expect(data.event_families).not.toBe(event_families);
+    expect(data.event_families?.length).toBeGreaterThan(0);
+    data.event_families?.forEach((read, i) => {
+      expect(read).toBe(event_families[i]);
+    });
+    // Sharing changes neither a value nor the key order a rule reads.
+    expect(data).toStrictEqual(expected);
+    expect(JSON.stringify(data)).toBe(JSON.stringify(expected));
   });
 
   it("refuses an invalid record with the error RuleCtxInput.parse raises", () => {

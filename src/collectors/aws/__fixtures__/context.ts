@@ -12,6 +12,7 @@ import { RDSClient } from "@aws-sdk/client-rds";
 import { S3Client } from "@aws-sdk/client-s3";
 import { createObsLogger } from "../../../log.js";
 import { type AccountId, GLOBAL_REGION, type Region, type RegionOrGlobal } from "../../../model/primitives.js";
+import { systemClock } from "../clock.js";
 import { RateLimiters, type RetryPolicy } from "../ratelimit.js";
 import {
   ApiCallBudget,
@@ -96,6 +97,66 @@ export function makeCtx(opts: CtxOptions = {}): TestCtx {
   };
   return { ctx, clock, pages, sink: (p) => pages.push(p) };
 }
+
+/** A signal that aborts at the clock's first wait: a run ended while a query is being polled. */
+export function abortingOnSleep(clock: ScopeContext["clock"]): AbortSignal {
+  const stop = new AbortController();
+  const sleep = clock.sleep.bind(clock);
+  clock.sleep = async (ms) => {
+    stop.abort();
+    await sleep(ms);
+  };
+  return stop.signal;
+}
+
+/** A signal that aborts at the clock's nth wait, and a wait that ends with it, as the system clock's does. */
+export function abortingOnWait(clock: ScopeContext["clock"], nth: number): AbortSignal {
+  const stop = new AbortController();
+  const sleep = clock.sleep.bind(clock);
+  let waits = 0;
+  clock.sleep = async (ms, signal) => {
+    waits += 1;
+    if (waits === nth) stop.abort();
+    signal?.throwIfAborted();
+    await sleep(ms);
+  };
+  return stop.signal;
+}
+
+/** A call still out when its signal aborts. `fail` ends it afterwards, and `unhandled` lists what nobody caught. */
+export function hungCall() {
+  const stop = new AbortController();
+  let reject: (e: Error) => void = () => undefined;
+  const answer = new Promise<never>((_, r) => {
+    reject = r;
+  });
+  return {
+    signal: stop.signal,
+    send: () => {
+      setImmediate(() => stop.abort(new Error("wall")));
+      return answer;
+    },
+    fail: async (): Promise<unknown[]> => {
+      const unhandled: unknown[] = [];
+      const note = (e: unknown) => unhandled.push(e);
+      process.on("unhandledRejection", note);
+      reject(new Error("socket hang up"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      process.off("unhandledRejection", note);
+      return unhandled;
+    },
+  };
+}
+
+/** Puts the context on the process's own time, which a test drives with fake timers. */
+export function onTimers(ctx: ScopeContext): ScopeContext {
+  ctx.clock = systemClock;
+  ctx.limiters = new RateLimiters(systemClock);
+  return ctx;
+}
+
+/** A call that never answers and ignores its signal. */
+export const neverAnswers = (): Promise<never> => new Promise(() => undefined);
 
 // The message matters: AWS names the policy layer that refused there and nowhere else, and `denialCause()`
 // reads it. The default says nothing, which is the `Unknown` case.

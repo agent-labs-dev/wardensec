@@ -83,4 +83,15 @@ describe("withRekey", () => {
     expect(rekey.get(prev("arn:aws:iam::123456789012:role/x"))).toBe(h);
     expect(rekey.size).toBe(1);
   });
+
+  it("detaches a map that keeps what was recorded and takes nothing more from the hasher it came from", () => {
+    const [current, prev] = [keyedHasher("new"), keyedHasher("old")];
+    const before = withRekey(current, prev);
+    before.keyed("early");
+    const after = before.detach();
+    expect(before.keyed("late")).toBe(current("late"));
+    after.keyed("later step");
+    expect([...after.rekey.keys()]).toEqual([prev("early"), prev("later step")]);
+    expect([...before.rekey.keys()]).toEqual([prev("early"), prev("late")]);
+  });
 });

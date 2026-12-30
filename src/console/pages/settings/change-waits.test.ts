@@ -15,7 +15,7 @@ import {
 } from "../../../authority/kernel/policykeys.js";
 import { census } from "../../../authority/kernel/quorum.js";
 import type { Json } from "../../../authority/kernel/strictjson.js";
-import { openPage } from "../../../signer/__fixtures__/browser.js";
+import { draftedAt, openPage } from "../../../signer/__fixtures__/browser.js";
 import { signerPage } from "../../../signer/page.js";
 import {
   ACCOUNT,
@@ -971,7 +971,7 @@ describe("the waits a Change form states before Review", () => {
       instanceId: parsedBody.instance_id || INSTANCE,
       signingHostname: SIGN_HOST,
     });
-    const tab = openPage(pageHtml, { hash: match[1], hostname: SIGN_HOST });
+    const tab = openPage(pageHtml, { hash: match[1], hostname: SIGN_HOST, now: draftedAt(link.body) });
     await tab.until("warrant rendered", () => tab.root.all("section").some((x) => x.className.includes("warrant")));
     const quorumText = tab.root.all("p").find((x) => x.className.split(" ").includes("quorum"))?.textContent ?? "";
     const lockText = tab.root.all("p").find((x) => x.className.split(" ").includes("lock"))?.textContent ?? "";

@@ -5,6 +5,7 @@ import { runPreviewJob } from "../preview/job.js";
 import { stateSource } from "../preview/source.js";
 import { ESTATE_CONFIG_YAML } from "../run/__fixtures__/estate.js";
 import { hubStackIn } from "../run/agents/ports.js";
+import { startHealthBeat } from "../runtime/health-beat.js";
 import { makePreviewCommand, previewCommand } from "./preview.js";
 
 const destroy = vi.hoisted(() => vi.fn());
@@ -31,6 +32,8 @@ vi.mock("../run/agents/ports.js", async (original) => ({
   ...(await original<typeof import("../run/agents/ports.js")>()),
   hubStackIn: vi.fn(),
 }));
+const stopBeat = vi.hoisted(() => vi.fn());
+vi.mock("../runtime/health-beat.js", () => ({ startHealthBeat: vi.fn(() => stopBeat) }));
 vi.mock("../preview/source.js", () => ({ stateSource: vi.fn() }));
 vi.mock("../preview/job.js", () => ({ runPreviewJob: vi.fn(async () => ({ kind: "idle" })) }));
 
@@ -89,4 +92,19 @@ it.each(["build", "job"])("closes the poll clients after a %s error", async (sta
   else vi.mocked(runPreviewJob).mockRejectedValueOnce(failure);
   await expect(previewCommand({ command: { name: "preview" }, ...context() })).rejects.toBe(failure);
   expect(destroy).toHaveBeenCalledOnce();
+});
+
+it("shows a sign of life from before the first poll until the worker returns or fails", async () => {
+  vi.mocked(runPreviewJob).mockImplementationOnce(() => {
+    expect(startHealthBeat).toHaveBeenCalledOnce();
+    expect(stopBeat).not.toHaveBeenCalled();
+    return Promise.resolve({ kind: "idle" });
+  });
+  await previewCommand({ command: { name: "preview" }, ...context() });
+  expect(stopBeat).toHaveBeenCalledOnce();
+
+  vi.mocked(runPreviewJob).mockRejectedValueOnce(new Error("preview failed"));
+  await expect(previewCommand({ command: { name: "preview" }, ...context() })).rejects.toThrow("preview failed");
+  expect(startHealthBeat).toHaveBeenCalledTimes(2);
+  expect(stopBeat).toHaveBeenCalledTimes(2);
 });

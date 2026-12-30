@@ -187,7 +187,7 @@ describe("rows a change check found since the scan", () => {
     const body = card(renderFindings(full, query(""), null, hourly([...loud, critical])).body);
     expect(body).not.toContain("row-fold");
     for (const f of loud) expect(body).toContain(`/${f.fid}"`);
-    expect(body.match(new RegExp(`data-title="${FIRST_USE}"`, "g"))?.length).toBe(6);
+    expect(body.match(new RegExp(`data-check="${FIRST_USE}"`, "g"))?.length).toBe(6);
   });
 
   it("one row of a kind stays a row, and two titles, two accounts or two medium rows never fold together", () => {

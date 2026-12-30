@@ -1,4 +1,4 @@
-// The genesis readback mail: after genesis, one mail to the owner address lists what the founder chose that differs
+// The genesis readback mail: after genesis, one mail for the owner lists what the founder chose that differs
 // from Warden's defaults, so a page that lied about a choice is caught where the page could not write.
 
 import { canon } from "../authority/kernel/canon.js";
@@ -11,7 +11,7 @@ import { installedAiWords } from "../authority/scanner-ai.js";
 import { signedModelRuleDeclared } from "../model/scanner-route.js";
 import { READBACK_WORDS } from "./words.js";
 
-/** The one recipient: the owner address's subscription. Never an address. */
+/** The reader the mail names. Every address of the notice topic gets it, so it holds no address. */
 export const READBACK_RECIPIENT = "owner_address" as const;
 
 export interface ReadbackMail {

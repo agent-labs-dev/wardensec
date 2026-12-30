@@ -73,7 +73,10 @@ const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 
 type State = Pick<StateStore, "listRunsPartial" | "getBytes" | "getManifest" | "getFindings" | "scope"> &
   Partial<
-    Pick<StateStore, "listKeys" | "instance_id" | "headLastModified" | "prefix" | "withProfile" | "getLedgerHead">
+    Pick<
+      StateStore,
+      "listKeys" | "instance_id" | "headLastModified" | "prefix" | "withProfile" | "getLedgerHead" | "getBytesWithEtag"
+    >
   >;
 
 interface TelemetryRead {
@@ -1009,7 +1012,12 @@ export function consoleReaders(o: {
   );
   return {
     containTimelines: timelines,
-    caseNotices: () => readCaseNoticeStatus(state.scope, (key, max) => state.getBytes(key, max), o.nowMs()),
+    caseNotices: () =>
+      readCaseNoticeStatus(
+        state.scope,
+        (key, max) => state.getBytesWithEtag?.(key, max, false) ?? state.getBytes(key, max),
+        o.nowMs(),
+      ),
     laneReceipts,
     laneHealth: shortCache(() => readLane(state, laneReceipts(), o.nowMs()), o.nowMs, o.ttlMs),
     laneLastCycle: async () => {

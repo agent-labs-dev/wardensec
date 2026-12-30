@@ -25,9 +25,11 @@ import {
 } from "../../authority/words/keyclass.js";
 import { sha256Hex } from "../../model/primitives.js";
 import { ADD_SPARE_PASSKEY, ALL_KEEPER_KEYS_LOST } from "../../model/recovery-words.js";
+import { DOOR_ADDRESS_MAX_CHARS } from "../../notary/door-address.js";
 import { escHtml } from "../../render/escape.js";
 import { afterChangeLine, type PeoplePrecheckResult, precheckPeopleChange } from "../authority/people-prechecks.js";
 import type { LedgerPerson } from "../roles.js";
+import { INVITE_EMAIL_WORDS } from "../words/invite-email.js";
 import { KEEPER_WORDS } from "../words/keepers.js";
 import { sealWords, whenInWords } from "./ledger.js";
 import { countermandButton, type Signing } from "./pending.js";
@@ -37,6 +39,12 @@ export const KEY_CLASS_SENTENCES: Readonly<Record<KeyClass, string>> = KEY_CLASS
 
 /** 2.2: the spare offer's one trap, word for word (the words table's). */
 export const SPARE_OFFER = SPARE_TRAP;
+
+/**
+ * An invite's email limit, checked in the browser beside the field. A pattern and not maxlength: maxlength cuts a paste
+ * without a word, and a cut address can be somebody else's.
+ */
+export const INVITE_EMAIL_LIMIT = `pattern=".{1,${DOOR_ADDRESS_MAX_CHARS}}" title="${INVITE_EMAIL_WORDS.limit}"`;
 
 export function passkeyFingerprint(fingerprint: string): string {
   return `<span class="mono" title="${escHtml(fingerprint)}">${escHtml(fingerprint.slice(0, 16))}…</span>`;
@@ -64,19 +72,19 @@ export const KEEPER_REFUSAL_WORDS: Readonly<Record<KeeperRefusal, string>> = {
   wrong_kind: "The record was of another kind.",
   keeper_id_in_use: "The invitation named an approver id that is already in use.",
   bad_expiry: "The invitation's expiry was not within seven days.",
-  unknown_invite: "The acceptance named no invitation the ledger holds.",
+  unknown_invite: "The acceptance named no invitation the signed record holds.",
   invite_used: "The invitation had already been accepted.",
   invite_expired: "The invitation had expired.",
   not_invitee: "The acceptance was not made by the person invited.",
-  unknown_accept: "The confirmation named no acceptance the ledger holds.",
+  unknown_accept: "The confirmation named no acceptance the signed record holds.",
   not_pending: "The approver was not waiting for confirmation.",
   confirm_late: "The confirmation came too long after the acceptance.",
   fingerprint_mismatch: "The confirmation's fingerprints did not match the passkeys that were enrolled.",
-  unknown_keeper: "The record named no approver the ledger holds.",
+  unknown_keeper: "The record named no approver the signed record holds.",
   keeper_removed: "The approver had already been removed.",
   signer_not_owner: "A passkey can be added only by its own approver.",
   credential_cap: "The approver already holds as many passkeys as an approver may.",
-  unknown_credential: "The record named no passkey the ledger holds.",
+  unknown_credential: "The record named no passkey the signed record holds.",
   credential_revoked: "The passkey had already been revoked.",
   last_credential: KEEPER_WORDS.last_credential,
   restrict_no_change: "The restriction changed nothing.",
@@ -350,7 +358,7 @@ export function keepersBody(input: KeepersInput): string {
     parts.push(yourWaiting(state, signing));
     if (input.canInvite) {
       parts.push(
-        `<h2>Invite an approver</h2>${authorityDraftForm("keeper.invite", `${hidden("intent", signing.intent)}${hidden("class", "root")}<label for="invite-email">Their e-mail address</label><input type="email" id="invite-email" name="email" maxlength="320" required><label for="invite-display">How Warden names them (initials are enough)</label><input type="text" id="invite-display" name="display" maxlength="64" required><label for="invite-note">Why</label><input type="text" id="invite-note" name="note" maxlength="200" required><button type="submit">Invite</button>`)}<p class="quiet">${escHtml(KEEPER_WORDS.invite_fingerprint)}</p>`,
+        `<h2>Invite an approver</h2>${authorityDraftForm("keeper.invite", `${hidden("intent", signing.intent)}${hidden("class", "root")}<label for="invite-email">Their e-mail address</label><input type="email" id="invite-email" name="email" ${INVITE_EMAIL_LIMIT} required><label for="invite-display">How Warden names them (initials are enough)</label><input type="text" id="invite-display" name="display" maxlength="64" required><label for="invite-note">Why</label><input type="text" id="invite-note" name="note" maxlength="200" required><button type="submit">Invite</button>`)}<p class="quiet">${escHtml(KEEPER_WORDS.invite_fingerprint)}</p>`,
       );
     }
   }

@@ -216,6 +216,47 @@ describe("the active and effective lanes", () => {
     ]);
   });
 
+  // A lock is applied five minutes after it ends, and an adoption without one at once.
+  it.each([
+    [-1, "return"],
+    [0, "return"],
+    [1, "return"],
+    [4, "return"],
+    [5, "repair"],
+  ] as const)(
+    "lists the adoption applied last at the end when one without a lock comes %i minutes after a lock ends",
+    (offset, last) => {
+      const t = withR1(true);
+      const b = t.b as NonNullable<typeof t.b>;
+      // The form without the release's own facts waits an hour with two keepers.
+      const { release_sha256, kernel_sha256 } = GENESIS;
+      const fields = { version: "1.0.0", release_sha256, kernel_sha256, trust: HASHES };
+      const back = t.L.put("release.adopt", K1, fields, { key: t.a });
+      const from = { version: "1.0.1", seq: 2, release_sha256: R1 };
+      const repair = t.L.put("release.adopt", K1, body(R1, t.F.put(derived(R1)), { from }), { key: t.a });
+      const approved = t.L.put("approve", K2, Ledger.ref(back), { key: b });
+      const lockEnds = approved.lm + HOUR;
+      t.L.put("approve", K2, Ledger.ref(repair), { key: b, lm: lockEnds + offset * MIN });
+      const hashes = (s: FoldState) => s.install_records.adoptions.map((a) => a.body_sha256);
+      const earlier = [null, t.first.body_sha256];
+      if (offset < 5) {
+        // The return is still active, and the active lane follows the effective one.
+        const s = t.F.run(t.L);
+        expect(s.trust.adopted?.release_sha256).toBe(R1);
+        expect(hashes(s)).toEqual([...earlier, repair.body_sha256, back.body_sha256]);
+        expect(laneOf(s, back)).toMatchObject({ lane: "active" });
+      }
+      t.L.wait(DAY);
+      const s = t.F.run(t.L);
+      expect(s.refused).toEqual([]);
+      expect(decisionOf(s, back)).toMatchObject({ lock_s: 3_600, effective_at: lockEnds });
+      expect(decisionOf(s, repair)).toMatchObject({ lock_s: 0, effective_at: lockEnds + offset * MIN });
+      const order = last === "return" ? [repair, back] : [back, repair];
+      expect(hashes(s)).toEqual([...earlier, ...order.map((p) => p.body_sha256)]);
+      expect(s.install_records.adoptions.at(-1)?.release_sha256).toBe(s.trust.adopted?.release_sha256);
+    },
+  );
+
   it("an adoption is active while its lock runs and effective after; unsigned or vetoed is in neither", () => {
     const t = twoKeepers();
     const F = new Folder();

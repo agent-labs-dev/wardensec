@@ -21,7 +21,7 @@ export const technique: Technique = {
           },
         ];
       },
-      expect: [{ rule: "V-012", title: "Binding grants cluster-admin or a wildcard-equivalent role" }],
+      expect: [{ rule: "V-012", title: "Binding grants cluster-admin or a wildcard-equivalent role", min: "high" }],
     },
     {
       id: "V-012.access-entry-by-hand",
@@ -44,7 +44,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-012", title: "Access entry created or widened" }],
+      expect: [{ rule: "V-012", title: "Access entry created or widened", min: "critical" }],
     },
   ],
 };

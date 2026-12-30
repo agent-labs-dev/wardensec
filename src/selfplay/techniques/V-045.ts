@@ -23,7 +23,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-045", title: "Decoy access key used" }],
+      expect: [{ rule: "V-045", title: "Decoy access key used", min: "critical" }],
     },
     {
       id: "V-045.decoy-secret-read",
@@ -42,7 +42,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-045", title: "Decoy secret read" }],
+      expect: [{ rule: "V-045", title: "Decoy secret read", min: "critical" }],
     },
   ],
 };

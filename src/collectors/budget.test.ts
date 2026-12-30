@@ -193,4 +193,19 @@ describe("SCAN_BUDGET_TRUNCATED", () => {
     ]);
     expect(signals.map((s) => s.subject)).toEqual(["budget.api_calls_per_account"]);
   });
+
+  it("names a software read that stopped at its own limit apart from the signed budgets, per Region", () => {
+    const cut = (region: string, code: string) =>
+      receipt({
+        collector: "inspector2",
+        region: region as never,
+        reason: "BudgetExhausted",
+        errors: [{ api: "ecr:DescribeImages", code, count: 1 }] as CollectorReceipt["errors"],
+      });
+    const signals = budgetTruncations([cut("eu-west-1", "SoftwareReadLimit"), cut("us-east-1", "BudgetExhausted")]);
+    expect(signals.map((s) => [s.region, s.subject])).toEqual([
+      ["eu-west-1", "scan.software_read"],
+      ["us-east-1", "budget.api_calls_per_account"],
+    ]);
+  });
 });

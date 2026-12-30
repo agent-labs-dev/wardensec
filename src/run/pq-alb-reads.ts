@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { AwsError } from "../awslite/http.js";
 import { collectPages, isThrottled, type Page } from "../awslite/protocol.js";
 import type { AlbPolicyClient } from "../awslite/svc/alb-policy.js";
+import type { ServiceOptions } from "../awslite/svc/service.js";
 import type { AlbListing, AlbReadClient } from "../collectors/aws/pq-alb.js";
 import { scanReadPass } from "./scan-read.js";
 
@@ -37,6 +38,11 @@ export function albPolicyReadsFrom(client: AlbPolicyClient, ready: () => Promise
     describeListenerCertificates: (arn) =>
       listing(ready, (token) => scanReadPass("aws_collector", () => client.describeListenerCertificates(arn, token))),
   };
+}
+
+// read() owns throttle retries so every attempt passes through ready() before it is signed.
+export function inventoryReadOptions(options: ServiceOptions): ServiceOptions {
+  return { ...options, retryReads: false };
 }
 
 export async function read<T>(ready: () => Promise<void>, operation: () => Promise<T>): Promise<T> {

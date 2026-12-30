@@ -235,7 +235,7 @@ function scopeCounts(r: ScanRead): string | null {
     : SCAN_READ_WORDS.scopes(r.scopes.completed, r.scopes.planned);
 }
 
-/** "MemoryDB was not read in 1 region (us-west-1): AWS does not offer it there", one clause per cause. */
+/** "AWS does not offer MemoryDB in 1 region (us-west-1)", one clause per cause. */
 export function unreadSentence(unread: readonly UnreadService[]): string {
   const causes = (["unresolved", "not_open"] as const).flatMap((cause) => {
     const rows = unread.filter((u) => u.cause === cause);

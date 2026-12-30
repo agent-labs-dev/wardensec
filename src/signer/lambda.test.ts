@@ -106,7 +106,7 @@ describe("the signer function", () => {
       expect(out.statusCode).toBe(404);
       expect(out.headers?.["content-type"]).toContain("text/html");
       expect(out.body).toContain(`href="https://${CFG.consoleHostname}/"`);
-      expect(out.body).not.toMatch(/<form|<script/);
+      expect(out.body).not.toMatch(/<form|<script(?! data-wd-theme nonce=)/);
     },
   );
 

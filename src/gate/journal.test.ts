@@ -145,7 +145,28 @@ it("keeps a Defend create failure through a degraded journal and clears it after
   expect(await readDefendCreateFailure(source({ ...objects, [journalKey(3)]: journal(3) }))).toBeNull();
 });
 
-it("does not promote an older deployment receipt after the newest reading failed", async () => {
+it("reads the deployment receipt from the newest completed run behind degraded and unreadable journals", async () => {
+  const receipt = (at_ms: number, record: string) => ({ stacks: "absent" as const, record, at_ms, since_ms: null });
+  const objects = {
+    [journalKey(1)]: journal(1, { defend_deployment: receipt(10, R1) }),
+    [journalKey(2)]: journal(2, { defend_deployment: receipt(20, R2) }),
+  };
+  expect(await readDefendDeployment(source(objects))).toEqual(receipt(20, R2));
+  const behind = {
+    ...objects,
+    [journalKey(3)]: "not a journal",
+    // A body that names another run is not this key's journal.
+    [journalKey(4)]: journal(9, { defend_deployment: receipt(40, R1) }),
+    [journalKey(5)]: journal(5, { outcome: "degraded" }),
+  };
+  expect(await readDefendDeployment(source(behind))).toEqual(receipt(20, R2));
+  const degraded = Object.fromEntries(
+    Array.from({ length: JOURNAL_LOOKBACK }, (_, i) => [journalKey(3 + i), journal(3 + i, { outcome: "degraded" })]),
+  );
+  expect(await readDefendDeployment(source({ ...objects, ...degraded }))).toBeNull();
+});
+
+it("does not promote an older deployment receipt past a newer completed run", async () => {
   const failure = {
     stacks: "absent" as const,
     record: R1,
@@ -155,14 +176,22 @@ it("does not promote an older deployment receipt after the newest reading failed
   };
   const objects = { [journalKey(1)]: journal(1, { defend_deployment: failure }) };
   expect(await readDefendDeployment(source(objects))).toEqual(failure);
+  expect(await readDefendDeployment(source({ ...objects, [journalKey(2)]: journal(2) }))).toBeNull();
+  const malformed = { ...failure, at_ms: -1 };
   expect(
-    await readDefendDeployment(
-      source({
-        ...objects,
-        [journalKey(2)]: journal(2, { outcome: "degraded" }),
-      }),
-    ),
+    await readDefendDeployment(source({ ...objects, [journalKey(2)]: journal(2, { defend_deployment: malformed }) })),
   ).toBeNull();
+});
+
+it("reads a run's Defend notices, and nothing of a deployment whose notices it cannot show", async () => {
+  const deployment = { stacks: "absent" as const, record: R1, at_ms: 10, since_ms: null };
+  const read = (notices: unknown) =>
+    readDefendDeployment(
+      source({ [journalKey(1)]: journal(1, { defend_deployment: { ...deployment, notices } as never }) }),
+    );
+  expect(await read(["One.", "Two."])).toEqual({ ...deployment, notices: ["One.", "Two."] });
+  for (const bad of ["One.", [1], ["a\u0007b"], ["x".repeat(501)], Array(65).fill("One.")])
+    expect(await read(bad)).toBeNull();
 });
 
 describe("the journal reader", () => {

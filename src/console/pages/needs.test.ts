@@ -4,7 +4,8 @@ import { FOLD_ALARMS, type FoldState, fold, type StanddownView } from "../../aut
 import { exceptionHashes } from "../../authority/kernel/kinds/exceptions.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
 import { type Finding, findingIdFor, fingerprintFor } from "../../model/finding.js";
-import { dashboardInput } from "../../render/__fixtures__/dashboard.js";
+import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
+import { dashboardInput, dashFid, emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
 import { escHtml } from "../../render/escape.js";
 import { checkWarrant, fillDraftForm, placeDraftSubmission } from "../../signer/__fixtures__/draft-roundtrip.js";
@@ -16,7 +17,7 @@ import { PARAMS_WORDS } from "../words/params.js";
 import { SETTING_HEADLINES } from "../words/settings.js";
 import { bodiesOf, DAY, invite, K1, K2, K3, Ledger, newKey, run, twoKeepers } from "./__fixtures__/authority.js";
 import {
-  ALARM_WORDS,
+  APPROVER_ALARM_ROWS,
   baseUnapplied,
   NEED_GROUPS,
   type NeedRow,
@@ -26,11 +27,11 @@ import {
 } from "./needs.js";
 import type { Signing } from "./pending.js";
 
-// failures first, then stand-downs inside their countermand window, decisions waiting for this keeper, keepers waiting
-// for confirmation, new CRITICALs, review dates within 30 days and quiet decisions ending within 14 days. "Nothing
-// needs you" only when every read was made and nothing is there.
+// What waits for an approver first, then stand-downs inside their countermand window, decisions waiting for this keeper,
+// keepers waiting for confirmation and every critical problem. Review dates within 30 days and quiet decisions ending
+// within 14 days can wait. "Nothing needs you" only when every read was made and nothing is there.
 
-const board = (findings: DashboardInput["findings"]): DashboardInput => ({ findings }) as unknown as DashboardInput;
+const board = (findings: DashboardInput["findings"]): DashboardInput => ({ ...emptyDashboardInput(), findings });
 
 /** A fold with nothing in it to raise: no alarm, a valid license. */
 function quiet(s: FoldState): FoldState {
@@ -97,58 +98,54 @@ describe("what needs you", () => {
     expect(needsBody(rows)).toContain(NOTHING_NEEDS_YOU);
   });
 
-  it("hides an empty live badge above governance rows while preserving the live count", () => {
-    const rows: NeedRow[] = [{ group: "review", html: "<li>Setup is still open.</li>" }];
-    const html = needsBody(rows, "", 0);
-    expect(html).toContain("Setup is still open.");
-    expect(html).toMatch(/<h1>Needs you <span [^>]*hidden[^>]*data-count="needs_you">0<\/span><\/h1>/);
-    expect(needsBody([], "", 0)).toContain('<span class="cnt" data-count="needs_you">0</span>');
-    expect(needsBody(rows, "Live", 2)).toContain('<span class="cnt" data-count="needs_you">2</span>');
+  it("counts what asks for something, and says so when only what can wait is left", () => {
+    const later: NeedRow = { group: "review", html: "<li>The license expires on 1 May.</li>" };
+    const html = needsBody([later]);
+    expect(html).toContain('<h1>Needs you <span class="cnt" data-count="needs_you">0</span></h1>');
+    expect(html).toContain("Nothing needs you now.");
+    expect(html).toContain("The license expires on 1 May.");
+    const live = needsBody([later], ["<li>Rotate a key.</li>", "<li>Look at a case.</li>"]);
+    expect(live).toContain('<span class="cnt" data-count="needs_you">2</span>');
+    expect(live).not.toContain("Nothing needs you now.");
+    expect(live.indexOf("Rotate a key.")).toBeLessThan(live.indexOf("The license expires"));
   });
 
-  it("offers the first signature while setup is still open", () => {
+  it("offers the first signature as one row with one button", () => {
     const ledger = new Ledger();
     const rows = needsYou({ state: run(ledger), board: board([]), nowMs: ledger.t, signing: null });
-    expect(needsBody(rows)).toContain("Your first signature is pending.");
-    expect(needsBody(rows)).toContain('href="/genesis">Finish setup');
+    expect(groups(rows)).toEqual(["setup"]);
+    expect(needsBody(rows)).toContain('<a class="act button" href="/genesis">Make yourself the approver</a>');
   });
 
   it("never says nothing needs you over a ledger or a board it could not read", () => {
-    const rows = needsYou({ state: null, board: null, nowMs: Date.now(), signing: null });
-    expect(groups(rows)).toEqual(["failure", "review"]);
-    expect(needsBody(rows)).not.toContain(NOTHING_NEEDS_YOU);
+    for (const unread of [null, undefined]) {
+      const rows = needsYou({ state: null, board: unread, nowMs: Date.now(), signing: null });
+      expect(groups(rows)).toEqual(["unread", "unread"]);
+      expect(needsBody(rows)).not.toMatch(/Nothing needs you/);
+    }
   });
 
-  it("has a fixed sentence for every fold alarm, and raises only critical and high ones", () => {
-    for (const code of Object.keys(FOLD_ALARMS)) expect(ALARM_WORDS[code as keyof typeof ALARM_WORDS]).toBeTruthy();
+  it("asks an approver only about what an approver can settle, never about a check of Warden's own", () => {
     const t = twoKeepers();
-    const s: FoldState = {
-      ...quiet(run(t.L)),
-      alarms: [
-        { code: "AUTHORITY_SOLO_PENDING", severity: "info" },
-        { code: "WITNESS_SILENT", severity: "high" },
-        { code: "AUTHORITY_STRAY", severity: "critical", index: 0 },
-        { code: "AUTHORITY_STRAY", severity: "critical", index: 1 },
-      ],
-    };
-    const rows = needsYou({ state: s, board: board([]), nowMs: t.L.t, signing: null });
-    const text = needsBody(rows);
-    expect(groups(rows)).toEqual(["failure", "failure"]);
-    // Critical before high, and two strays are one row.
-    expect(text.indexOf(ALARM_WORDS.AUTHORITY_STRAY)).toBeLessThan(text.indexOf(ALARM_WORDS.WITNESS_SILENT));
+    const s = quiet(run(t.L));
+    const rowsFor = (alarms: FoldState["alarms"]) =>
+      needsYou({ state: { ...s, alarms }, board: board([]), nowMs: t.L.t, signing: null });
     for (const code of Object.keys(FOLD_ALARMS) as (keyof typeof FOLD_ALARMS)[]) {
-      const severity = FOLD_ALARMS[code];
-      if (severity !== "high" && severity !== "critical") continue;
-      const [alarm] = needsYou({
-        state: { ...s, alarms: [{ code, severity }] },
-        board: board([]),
-        nowMs: t.L.t,
-        signing: null,
-      });
-      expect(alarm?.html, code).toContain('<a href="/');
+      const rows = rowsFor([{ code, severity: FOLD_ALARMS[code] }]);
+      if (!Object.hasOwn(APPROVER_ALARM_ROWS, code)) {
+        expect(rows, code).toEqual([]);
+        continue;
+      }
+      expect(groups(rows), code).toEqual(["failure"]);
+      expect(rows[0]?.html, code).toMatch(/<a class="act button" href="\/[^"]+">[^<]+<\/a>/);
     }
-    expect(text).toContain("(2 times)");
-    expect(text).not.toContain(ALARM_WORDS.AUTHORITY_SOLO_PENDING);
+    // Two of a kind are one row, which says how many.
+    const twice = rowsFor([
+      { code: "KEEPER_SIGNING_BURST", severity: "high" },
+      { code: "KEEPER_SIGNING_BURST", severity: "high" },
+    ]);
+    expect(twice).toHaveLength(1);
+    expect(twice[0]?.html).toContain("(2 times)");
   });
 
   it("lists everything in the design's order", () => {
@@ -176,7 +173,7 @@ describe("what needs you", () => {
     };
     const s: FoldState = {
       ...real,
-      alarms: [{ code: "WITNESS_DISAGREES", severity: "critical" }],
+      alarms: [{ code: "AUTHORITY_BELOW_QUORUM", severity: "high" }],
       license: { state: "expiring", license: { expires_at: new Date(t.L.t + 10 * DAY).toISOString() } as never },
       standdowns: [stand],
       decisions: [
@@ -219,13 +216,13 @@ describe("what needs you", () => {
       nowMs: L.t,
       signing: null,
     });
-    const at = rows.findIndex((r) => r.html.includes("ledger rules that came with this release"));
+    const at = rows.findIndex((r) => r.html.includes('href="/install/reference/version#ledger-rules"'));
     const critical = rows.findIndex((r) => r.group === "critical");
     expect(at).toBeGreaterThan(-1);
     expect(rows[at]?.group).toBe("review");
     expect(critical).toBeGreaterThan(-1);
     expect(at).toBeGreaterThan(critical);
-    expect(rows.filter((r) => r.html.includes("ledger rules"))).toHaveLength(1);
+    expect(rows.filter((r) => r.html.includes("#ledger-rules"))).toHaveLength(1);
     const order = groups(rows).map((g) => NEED_GROUPS.indexOf(g));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
@@ -325,6 +322,59 @@ describe("a signed base value an AWS administrator has not applied", () => {
   });
 });
 
+// Every open critical problem counts, those of the first scan too, and every alert AWS calls critical. Warden's own
+// checks do not.
+describe("the number of things that need you", () => {
+  it("is 6 on Home, here and in the menu for 4 critical problems and 2 critical AWS alerts, also while a check fails", async () => {
+    const h = await consoleHarness();
+    const t = twoKeepers();
+    const state = quiet(run(t.L));
+    h.deps.authority = {
+      fold: () => Promise.resolve(state),
+      invoke: () => Promise.reject(new Error("unused")),
+      keeperOf: () => null,
+      outcomes: new SignOutcomes(),
+    };
+    const read = await h.deps.store.dashboard();
+    if (read === null) throw new Error("board required");
+    const one = (i: number, over: Partial<typeof CRITICAL> = {}) => ({
+      ...CRITICAL,
+      fid: dashFid(i),
+      state: "BASELINE" as const,
+      parked: undefined,
+      ...over,
+    });
+    const alert = (i: number) =>
+      one(i, {
+        rule_id: "V-019",
+        title: `GuardDuty finding of high or critical severity to triage · Backdoor:EC2/C&CActivity.B (a1b2c3d${i})`,
+      });
+    const findings = [one(1), one(2), one(3), one(4), alert(5), alert(6), one(7, { severity: "high" as never })];
+    h.deps.store.dashboard = async () => ({ ...read, findings });
+    const full = healthVerdict("full");
+    for (const failing of [false, true]) {
+      h.deps.health = async () => ({
+        full: {
+          ...full,
+          ...(failing ? { verdict: "failing" as const, headline: "failing" } : {}),
+          checks: full.checks.map((c) => (failing && c.id === "steps.budget" ? { ...c, status: "fail" as const } : c)),
+        },
+        integrity: healthVerdict("integrity"),
+        reads: { ok: 900, wanted: 900, unwatched: 0 },
+        defend_on: false,
+      });
+      for (const path of ["/", "/needs"]) {
+        const { body } = await h.get(ALICE, path);
+        const main = body.slice(body.indexOf("<main"), body.indexOf("</main>"));
+        expect(main.match(/<li class="item fix"/g), `${path} ${failing}`).toHaveLength(6);
+        expect(body, `${path} ${failing}`).toContain('Needs you<span class="count">6</span>');
+        if (path === "/needs") expect(main).toContain('<span class="cnt" data-count="needs_you">6</span>');
+        else expect(main).toMatch(/<h1>[^<]*\b4 critical problems\b[^<]*\b2 critical alerts\.<\/h1>/);
+      }
+    }
+  });
+});
+
 describe("the Needs you route", () => {
   it("serves the rows, with the second approver's buttons", async () => {
     const t = twoKeepers();
@@ -350,7 +400,7 @@ describe("the Needs you route", () => {
     const h = await consoleHarness();
     const res = await h.get(VIEWER, "/needs");
     expect(res.status).toBe(200);
-    expect(res.body).toContain("could not read the ledger");
+    expect(res.body).toContain("could not read the signed record");
     expect(res.body).not.toContain(NOTHING_NEEDS_YOU);
   });
 });
@@ -543,7 +593,7 @@ describe("a new resource matches an existing pass", () => {
   it("never says nothing needs you over findings it could not read while a pass is in force", () => {
     const t = twoKeepers();
     const rows = needsYou({ state: withPass(t), board: board([]), nowMs: t.L.t, signing, findings: null });
-    expect(groups(rows)).toEqual(["pass"]);
+    expect(groups(rows)).toEqual(["unread"]);
     expect(needsBody(rows)).not.toContain(NOTHING_NEEDS_YOU);
   });
 

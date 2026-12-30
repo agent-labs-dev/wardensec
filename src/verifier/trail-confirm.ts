@@ -9,11 +9,12 @@ import { taskRules } from "./actions/ecs.js";
 //
 // - **Ignored**: read-only events, and dry-run events (`errorCode` `Client.DryRunOperation`) of an act or revert key.
 // - **Required of every other event**: its name and source among the op's APIs (actions/table.ts), no `errorCode`
-//   (a `step_failed` call may show the error it answered), `sourceIdentity` = `wd-defend-<act32>`, and the exact
-//   request parameters of every residual field: `accessKeyId` and `status` for keys; only `groupSet` for interfaces;
-//   only `httpEndpoint` for metadata; all four values for bucket blocks; `policyArn` for attaches and access policies;
-//   `permissionsBoundary` for boundaries; `username` and `kubernetesGroups` for access entries; the hold key and this
-//   act's `act12` for tags. Restored values come from the prior the call's intent recorded.
+//   (a `step_failed` call may show the error it answered, and a key's deactivation the denials its hand retried),
+//   `sourceIdentity` = `wd-defend-<act32>`, and the exact request parameters of every residual field: `accessKeyId`
+//   and `status` for keys; only `groupSet` for interfaces; only `httpEndpoint` for metadata; all four values
+//   for bucket blocks; `policyArn` for attaches and access policies; `permissionsBoundary` for boundaries; `username`
+//   and `kubernetesGroups` for access entries; the hold key and this act's `act12` for tags. Restored values come from
+//   the prior the call's intent recorded.
 // - **Dry run.** Any write by a `dryrun` key, or by any key of a drill, without `Client.DryRunOperation` is
 //   `DEFEND_UNLEDGERED_WRITE` (critical, and a deviation): IAM has no DryRun condition key, so this check is the fence
 //   on a dry run's EC2 writes, and a drill changes nothing.
@@ -48,7 +49,7 @@ import {
   taskNetwork,
 } from "./actions/table.js";
 import { shareChangeConforms } from "./actions/unshare.js";
-import { fenceTrailVerdict } from "./hands/iam-fence.js";
+import { fenceOutsideWrites, fenceTrailVerdict } from "./hands/iam-fence.js";
 import { ACT12_MARK } from "./judge/plan.js";
 import type { DefendEntry, Ledger } from "./ledger.js";
 
@@ -133,6 +134,8 @@ export interface ConfirmReport {
   readonly no_write: number;
   /** Lookups CloudTrail throttled or refused: delayed, never read as absent. */
   readonly delayed: number;
+  /** Attaches and detaches of a call's fence policy on its target by anyone but the fence writer. */
+  readonly fence_outside: number;
   readonly findings: readonly { readonly code: ConfirmFinding; readonly act_hash: string }[];
   readonly stopped: boolean;
 }
@@ -142,7 +145,7 @@ export type Verdict = "confirmed" | "deviation" | "unledgered_write" | "missing"
 // ---- Reading one event.
 
 /** A strict parse of the record; anything unreadable is null (and so never conforms). */
-function record(e: TrailEvent): Obj | null {
+export function record(e: TrailEvent): Obj | null {
   const r = parseStrict(e.cloudTrailEvent);
   return r.ok && typeof r.value === "object" && r.value !== null && !Array.isArray(r.value) ? (r.value as Obj) : null;
 }
@@ -151,7 +154,7 @@ const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== 
 const lower = (k: string): string => k.charAt(0).toLowerCase() + k.slice(1);
 
 /** Request parameters with first-letter-lowercased keys, unwrapping EC2's single `…Request` member. */
-function paramsOf(r: Obj): Map<string, Json> {
+export function paramsOf(r: Obj): Map<string, Json> {
   let p = r.requestParameters;
   if (isObj(p)) {
     const keys = Object.keys(p);
@@ -169,7 +172,7 @@ function paramsOf(r: Obj): Map<string, Json> {
 }
 
 /** EC2's `{ items: [ { <key>: v } ] }` lists, or a plain array of strings, as strings. */
-function strings(v: Json | undefined, key: string): string[] | null {
+export function strings(v: Json | undefined, key: string): string[] | null {
   const list = isObj(v) ? v.items : v;
   if (!Array.isArray(list)) return null;
   const out: string[] = [];
@@ -185,7 +188,7 @@ const sameSet = (a: readonly string[] | null, b: readonly string[]): boolean =>
   a !== null && a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 
 /** The tags an event names, as key and value (IAM `tags`/`tagKeys`, EC2 `tagSet`, EKS `tags`/`tagKeys`). */
-function tagsOf(p: Map<string, Json>): { key: string; value: string | null }[] | null {
+export function tagsOf(p: Map<string, Json>): { key: string; value: string | null }[] | null {
   const out: { key: string; value: string | null }[] = [];
   const set = p.get("tagSet") ?? p.get("tags");
   if (isObj(set) && !Array.isArray(set.items)) {
@@ -556,6 +559,8 @@ export function judgeCall(c: ConfirmCall, events: readonly TrailEvent[]): Verdic
     if (si !== identity) return "deviation";
     if (errorCode !== null) {
       if (c.kind === "step_failed") continue; // the error the call answered
+      // The hand retries a denied key change while IAM catches up with the hold tag. A denied call wrote nothing.
+      if (op === "deactivate_access_key" && errorCode === "AccessDenied") continue;
       return "deviation";
     }
     const params = paramsOf(r);
@@ -660,7 +665,7 @@ export function pendingCalls(entries: readonly DefendEntry[]): Pending[] {
 
 /** Sweep step: looks up the calls that are due, oldest first and at most CONFIRMS_PER_SWEEP, and records what CloudTrail proves. */
 export async function confirm(ctx: ConfirmContext, entries: readonly DefendEntry[]): Promise<ConfirmReport> {
-  const t = { looked_up: 0, confirmed: 0, deviation: 0, unconfirmed: 0, no_write: 0, delayed: 0 };
+  const t = { looked_up: 0, confirmed: 0, deviation: 0, unconfirmed: 0, no_write: 0, delayed: 0, fence_outside: 0 };
   const findings: { code: ConfirmFinding; act_hash: string }[] = [];
   const deviated = new Set<string>();
   const report = (stopped: boolean): ConfirmReport =>
@@ -726,6 +731,7 @@ export async function confirm(ctx: ConfirmContext, entries: readonly DefendEntry
           ...(p.c.intent?.recorded_prior === undefined ? {} : { recorded_prior: p.c.intent.recorded_prior }),
         } as Obj;
         const v = fenceVerdictSafe(p.c.act_hash, call, fr.events, p.since);
+        t.fence_outside += fenceOutsideWrites(call, fr.events, p.since);
         if (v === "confirmed") verdict = "confirmed";
         else if (v === "mismatch") {
           verdict = "deviation";

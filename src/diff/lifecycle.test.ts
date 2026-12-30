@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { withFindingHasher } from "../fieldpolicy/finding-value.js";
 import { ACCOUNT } from "../model/__fixtures__/samples.js";
-import { Finding, findingIdFor } from "../model/index.js";
+import { Finding, findingIdFor, sha256Hex } from "../model/index.js";
+import { MAX_CITED_CHANGES } from "../model/severity-rise.js";
 import { keyedHasher } from "../normalise/__fixtures__/ctx.js";
 import { canonicalHash } from "../normalise/canonical.js";
 import { withRekey } from "../normalise/handles.js";
@@ -10,7 +11,7 @@ import { renderDigest, renderedText } from "../render/index.js";
 import { protectedInputs } from "../rules/__fixtures__/finding-admission.js";
 import { fnd, rcpt, rec } from "./__fixtures__/records.js";
 import { diffEvidence } from "./evidence.js";
-import { computeLifecycle, type LifecycleInput, MAX_CITED_CHANGES, promoteReminders } from "./lifecycle.js";
+import { computeLifecycle, type LifecycleInput, promoteReminders, tellSeverityRises } from "./lifecycle.js";
 
 const NOW = "2026-09-08T06:00:00Z";
 const YESTERDAY = "2026-09-07T06:00:00Z";
@@ -267,6 +268,16 @@ describe("computeLifecycle — this run's findings", () => {
     expect(changed?.change).toHaveLength(MAX_CITED_CHANGES);
     expect(changed?.change?.[0]?.path).toBe("material.Tags.k00");
     expect(changed?.change_elided).toBe(80 - MAX_CITED_CHANGES);
+    // The next run's row is in another state: neither the list nor its count goes along (`run` checks the schema).
+    const board = out.findings;
+    const seen = { current: [after], baseline: [after] };
+    const next = (over: Partial<LifecycleInput>, receipts = [iamOk, ec2Ok]) =>
+      run({ current: [], baseline: board, ...over }, seen, receipts).findings[0]?.state;
+    expect(next({})).toBe("RESOLVED");
+    expect(next({}, [iamOk, rcpt({ collector: "ec2", region: "us-west-2", status: "FAILED" })])).toBe("UNOBSERVED");
+    expect(next({ failedRules: new Set([f.rule_id]) })).toBe("UNOBSERVED");
+    expect(next({ carry: true })).toBe("PERSISTING");
+    expect(next({ current: [f] })).toBe("PERSISTING");
   });
 
   it("admits both sides of a cited material change before it is stored", () => {
@@ -929,5 +940,86 @@ describe("computeLifecycle — a carrying run (a change check a tick started)", 
     const next = run({ current: [fresh], baseline: hourly.findings }, { current: [i], baseline: [i] }, [eventsOk]);
     expect(next.counts.NEW).toBe(0);
     expect(next.findings[0]?.finding_id).toBe(late.finding_id);
+  });
+});
+
+describe("a severity rise on an open finding", () => {
+  const at = (f: Finding, assigned: Finding["severity"]["assigned"], over: Partial<Finding> = {}): Finding => ({
+    ...f,
+    severity: { floor: "low", ceiling: "critical", assigned, reasons: [] },
+    ...over,
+  });
+  const starved = {
+    ...fnd("V-025", []),
+    mode: "meta" as const,
+    evidence: [],
+    resources: [],
+    facts: { code: "EVENT_READ_STARVED" },
+  } as Finding;
+  const none = { current: [], baseline: [] };
+  const RISE = {
+    path: "severity.assigned",
+    from: "medium",
+    to: "critical",
+    from_hash: sha256Hex("medium"),
+    to_hash: sha256Hex("critical"),
+  };
+
+  it("tells a coverage finding that got worse as CHANGED, once", () => {
+    const first = at(starved, "medium", { state: "NEW", first_seen: YESTERDAY, last_seen: YESTERDAY });
+    const risen = run({ current: [at(starved, "critical")], baseline: [first] }, none);
+    expect(risen.counts).toMatchObject({ CHANGED: 1, PERSISTING: 0 });
+    expect(risen.findings[0]).toMatchObject({ state: "CHANGED", first_seen: YESTERDAY, change: [RISE] });
+    const next = run({ current: [at(starved, "critical")], baseline: risen.findings }, none);
+    expect(next.counts).toMatchObject({ CHANGED: 0, PERSISTING: 1 });
+  });
+
+  it("keeps a fall, or the same severity, quiet", () => {
+    for (const now of ["medium", "low"] as const) {
+      const out = run({ current: [at(starved, now)], baseline: [at(starved, "medium", { state: "NEW" })] }, none);
+      expect(out.findings[0]?.state).toBe("PERSISTING");
+    }
+  });
+
+  describe("after calibration", () => {
+    const i = instance("optional");
+    const was = at(weakImds(i), "medium", { state: "PERSISTING", first_seen: YESTERDAY, last_seen: YESTERDAY });
+    const now = at(weakImds(i), "critical", { state: "PERSISTING", first_seen: YESTERDAY, last_seen: NOW });
+    const tell = (f: Finding, before: Finding = was) => {
+      const [out] = tellSeverityRises([f], [before], NOW);
+      expect(Finding.safeParse(out).success).toBe(true);
+      return out;
+    };
+
+    it("tells a finding of any rule", () => {
+      expect(tell(now)).toMatchObject({ state: "CHANGED", change: [RISE] });
+    });
+
+    it("puts the rise first among the cited changes, within the cap", () => {
+      const cited = Array.from({ length: MAX_CITED_CHANGES }, (_, n) => ({
+        path: `material.f${n}`,
+        from_hash: "a".repeat(64),
+        to_hash: "b".repeat(64),
+      }));
+      const out = tell({ ...now, state: "CHANGED", change: cited });
+      expect(out?.change).toHaveLength(MAX_CITED_CHANGES);
+      expect(out?.change?.[0]).toEqual(RISE);
+      expect(out?.change_elided).toBe(1);
+      expect(tell(out as Finding)).toEqual(out);
+      // Fixed the day after, the rise and the overflow it pushed out are both left behind.
+      const fixed = run({ current: [], baseline: [out as Finding] }, { current: [i], baseline: [i] });
+      expect(fixed.findings.map((f) => f.state)).toEqual(["RESOLVED"]);
+    });
+
+    it("leaves a silenced row, a new row and a row this run only carried as they are", () => {
+      const suppressed = {
+        ...now,
+        state: "SUPPRESSED" as const,
+        suppression: { id: "S-0001", expires: "2026-10-01T00:00:00Z" },
+      };
+      expect(tell(suppressed)).toEqual(suppressed);
+      expect(tell({ ...now, state: "NEW" })?.state).toBe("NEW");
+      expect(tell({ ...now, last_seen: YESTERDAY })?.state).toBe("PERSISTING");
+    });
   });
 });

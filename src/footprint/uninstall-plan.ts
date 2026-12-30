@@ -15,8 +15,15 @@ import { RETIRING_PARAMETERS, SERIAL_RETIRING_PARAMETERS } from "../install/rele
 import type { RemovalTargets } from "../install/removal-target.js";
 import { displayNameOf } from "../normalise/handles.js";
 import { displayName } from "../render/escape.js";
-import { templateOfStack } from "./expected.js";
+import { elsewhereOwned } from "./after-uninstall-scope.js";
+import { stackSetOf, templateOfStack } from "./expected.js";
 import { inventoryPriceBasis } from "./list-prices.js";
+import {
+  type OrganizationHandoff,
+  type OrganizationState,
+  organizationEndLines,
+  organizationHandoffLines,
+} from "./organization-words.js";
 import { type FootprintRow, type InstallInventory, isAwsPlace, type Place } from "./record.js";
 import {
   AWS_KEEPS,
@@ -35,6 +42,7 @@ import {
   taskRevisionLines,
   templateKey,
 } from "./survivors.js";
+import { KEEP_CONTROLLERS } from "./uninstall-controllers.js";
 import type { NamespaceInventory } from "./uninstall-namespace.js";
 import {
   APPLIER_CUSTODY_AFTER_REMOVAL,
@@ -43,7 +51,10 @@ import {
   AUTHORITY_NOTIFICATION,
   BUCKET_CONTENTS,
   clusterGrantsStay,
+  clusterSettingsStay,
+  DECOYS_MAY_STAY,
   DEFEND_EMPTY,
+  defendLeftovers,
   FINDINGS_ACCESS_AFTER_HUB,
   INCOMPLETE_SCAN,
   KEPT_IN_CLUSTER_COMMANDS,
@@ -89,8 +100,10 @@ export const REMOVAL_ORDER: Readonly<Record<TemplateName, number>> = Object.free
   "release-foundation": 20,
 });
 
-/** Stacks only an AWS administrator deletes. */
+/** The management account's stack: its administrator removes it, so the plan hands it off instead of numbering it. */
 const ORG_STACK_PART: TemplateName = "org";
+/** The template wardensec-org deploys by StackSet to the member accounts, which goes with that stack. */
+const MEMBER_PART: TemplateName = "member";
 /**
  * The deploy role's policies, beside the base: the administrator deletes them after the gate and the release store, once
  * no deploy window is open (every delete under the role closes its own, and the release store's is the last).
@@ -121,10 +134,16 @@ export const EMPTY_BEFORE_DELETE: ReadonlySet<string> = new Set([
 export const WARDEN_LABEL = "app.kubernetes.io/part-of=wardensec";
 
 const BASE_STACK = "wardensec-base";
-const ORG_STACK = "wardensec-org";
+const MEMBER_STACKSET = "wardensec-member";
+/** What wardensec-org names its policies (wardensec-org.yaml), by their logical ids. */
+const ORG_POLICY_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  GuardHubPolicy: "Wardensec-Guard-Hub",
+  InstallGuardPolicy: "Wardensec-Install-Guard",
+  GuardMemberPolicy: "Wardensec-Guard-Member",
+  NoDataPolicy: "Wardensec-NoData",
+});
 const BASE_DEPLOY_STACK = "wardensec-base-deploy";
 const RELEASE_STACK = "wardensec-release";
-const QUARANTINE_POLICY = "wd-quarantine";
 
 export interface DefendHolds {
   readonly on: boolean;
@@ -174,22 +193,33 @@ export interface UninstallPlanInput {
    * parameters are not read (the console's preview): the Defend stack's presence in the inventory stands in for it.
    */
   readonly state_notification?: boolean;
+  /**
+   * Whether the hub stack names an organization (its OrgId), whatever member rows the scan holds. Undefined where the
+   * hub's parameters are not read: the organization's work is then said as possible.
+   */
+  readonly organization?: boolean;
+  /**
+   * Number the steps as v0.1.0 did, for a removal approved under it: wardensec-org and Watch's member stacks among
+   * them, each stack by the name AWS gave it. Its approval and its progress are bound to that sequence.
+   */
+  readonly earlier_steps?: true;
 }
+
+/** The hub's OrgId as the plan takes it: empty is a single account, and a hub without the parameter says nothing. */
+export const organizationOf = (parameters: Readonly<Record<string, string>>): { readonly organization?: boolean } =>
+  parameters.OrgId === undefined ? {} : { organization: parameters.OrgId.trim() !== "" };
 
 export type PlanPhase = "defend" | "decommission" | "kubernetes" | "lazy_aws" | "stacks" | "proof";
 
-export type PlanAction =
+/** What a plan can ask for. Each has an act or a person behind it. */
+export type PlannedAction =
   | "undo_defend_holds"
   | "sign_defend_disable"
   | "sign_decommission"
   | "confirm_decommission"
-  | "delete_quarantine_policy"
   | "remove_namespaced_objects"
   | "keep_cluster_scoped"
   | "delete_cluster_scoped"
-  | "delete_isolation_group"
-  | "delete_fence_policy"
-  | "delete_block_set"
   | "delete_stackset_instances"
   | "delete_stackset"
   | "turn_off_deletion_protection"
@@ -200,13 +230,23 @@ export type PlanAction =
   | "delete_trail"
   | "after_uninstall_proof";
 
+/** Verbs the saved progress format still names. No plan makes such a step, and nothing here could run one. */
+export type UnplannedAction =
+  | "delete_quarantine_policy"
+  | "delete_isolation_group"
+  | "delete_fence_policy"
+  | "delete_block_set";
+
+/** Every verb a saved progress record may name. */
+export type PlanAction = PlannedAction | UnplannedAction;
+
 /** Who does a step: a keeper signs, an AWS administrator acts in the console, the retire functions run the rest. */
 export type StepBy = "keeper" | "administrator" | "retire";
 
 export interface PlanStep {
   readonly n: number;
   readonly phase: PlanPhase;
-  readonly action: PlanAction;
+  readonly action: PlannedAction;
   readonly by: StepBy;
   readonly place: Place | null;
   readonly target: string;
@@ -251,6 +291,8 @@ export interface UninstallPlan {
   readonly fence_attachments?: readonly string[] | null;
   /** The kept state bucket keeps the notification the hub set on it (UninstallPlanInput.state_notification). */
   readonly state_notification?: boolean;
+  /** The management account's work, beside the steps and never one of them. Absent for a single account. */
+  readonly handoff?: OrganizationHandoff;
   readonly trail: TrailOutcome;
   /** Whether every place was read; when not, the plan cannot name what is in the places listed here. */
   readonly complete: boolean;
@@ -294,6 +336,38 @@ function defendSteps(defend: DefendHolds | null): Draft[] {
   // stacks with the rest, so no `defend.disable` is asked first.
   return out;
 }
+
+/** The organization's own stack, policies and member accounts as the inventory shows them; undefined for one account. */
+export function organizationHandoff(
+  inv: InstallInventory,
+  organization: boolean | undefined,
+): OrganizationHandoff | undefined {
+  const rows = inv.rows.filter((r) => r.origin.startsWith("stack:"));
+  const org = rows.filter((r) => r.part === ORG_STACK_PART);
+  const members = rows.filter((r) => {
+    const name = r.origin.slice("stack:".length);
+    return (stackSetOf(name) ?? name) === MEMBER_STACKSET && isAwsPlace(r.place);
+  });
+  const home = rows.find((r) => r.origin === `stack:${STACK_NAMES.hub}`)?.place;
+  // Another administrator's stack in another account shows an organization, whatever the hub names.
+  const beyond = home !== undefined && isAwsPlace(home) && rows.some((r) => elsewhereOwned(r, home.account));
+  if (rows.length === 0 || (org.length === 0 && members.length === 0 && !beyond && organization === false))
+    return undefined;
+  const place = org.map((r) => r.place).find(isAwsPlace) ?? null;
+  return {
+    stack: org.length === 0 ? null : { place, resources: org.length },
+    policies: org.flatMap((r) =>
+      r.kind === "AWS::Organizations::Policy" && Object.hasOwn(ORG_POLICY_NAMES, r.name)
+        ? [{ name: ORG_POLICY_NAMES[r.name] ?? r.name, id: r.id }]
+        : [],
+    ),
+    member_accounts: [...new Set(members.flatMap((r) => (isAwsPlace(r.place) ? [r.place.account] : [])))].sort(),
+  };
+}
+
+/** Whether the organization's work is among the plan's numbered steps, as only v0.1.0's sequence has it. */
+const organizationNumbered = (plan: UninstallPlan): boolean =>
+  plan.steps.some((s) => s.target === STACK_NAMES.org || (stackSetOf(s.target) ?? s.target) === MEMBER_STACKSET);
 
 function decommissionSteps(inv: InstallInventory): Draft[] {
   const policies = inv.rows.filter(
@@ -350,20 +424,6 @@ export function approvedKubeObjects(inv: InstallInventory, cluster: string): str
 
 function kubernetesSteps(inv: InstallInventory): Draft[] {
   const out: Draft[] = [];
-  const policies = inv.rows.filter((r) => r.origin.startsWith("defend:") && !isAwsPlace(r.place));
-  for (const r of policies) {
-    out.push({
-      phase: "kubernetes",
-      action: "delete_quarantine_policy",
-      by: "retire",
-      place: r.place,
-      target: QUARANTINE_POLICY,
-      id: r.id === "" ? null : r.id,
-      count: 1,
-      usd_month: r.usd_month,
-      quarantined: r.quarantined,
-    });
-  }
   const chart = [...inv.rows, ...inv.drift.missing].filter((r) => r.origin === "chart");
   const clusters = [...new Set(chart.flatMap((r) => (isAwsPlace(r.place) ? [] : [r.place.cluster])))].sort();
   for (const cluster of clusters) {
@@ -412,55 +472,39 @@ function kubernetesSteps(inv: InstallInventory): Draft[] {
   return out;
 }
 
-const LAZY_VERB: Readonly<Record<string, PlanAction>> = {
-  IsolationGroup: "delete_isolation_group",
-  FencePolicy: "delete_fence_policy",
-  BlockSetAddress: "delete_block_set",
-};
-
-function lazySteps(inv: InstallInventory): Draft[] {
-  const out: Draft[] = [];
-  for (const r of inv.rows) {
-    if (!r.origin.startsWith("defend:") || !isAwsPlace(r.place)) continue;
-    const action = LAZY_VERB[r.name];
-    if (action === undefined) throw new TypeError("a Defend object of a kind the plan has no verb for");
-    out.push({
-      phase: "lazy_aws",
-      action,
-      by: "retire",
-      place: r.place,
-      target: r.name,
-      id: r.id === "" ? null : r.id,
-      count: 1,
-      usd_month: r.usd_month,
-      quarantined: r.quarantined,
-    });
-  }
-  return out;
-}
-
 interface StackGroup {
+  /** The stack's own name, or the StackSet's for the instances AWS names after it. */
   readonly name: string;
+  /** Instances of a StackSet: never the stack of the same name that Warden launches in its own account. */
+  readonly instances: boolean;
   readonly part: TemplateName;
   readonly rows: FootprintRow[];
   readonly extra: FootprintRow[];
 }
 
-function stackGroups(inv: InstallInventory): StackGroup[] {
+function groupOf(origin: string, earlier: boolean): { key: string; name: string; instances: boolean } {
+  const physical = origin.slice("stack:".length);
+  const set = earlier ? null : stackSetOf(physical);
+  return set === null
+    ? { key: physical, name: physical, instances: false }
+    : { key: `StackSet ${set}`, name: set, instances: true };
+}
+
+function stackGroups(inv: InstallInventory, earlier: boolean): StackGroup[] {
   const groups = new Map<string, StackGroup>();
   for (const r of inv.rows) {
     if (r.state === "not_read" || !r.origin.startsWith("stack:")) continue;
     if (!Object.hasOwn(REMOVAL_ORDER, r.part)) throw new TypeError("a stack row of a part the plan cannot place");
-    const name = r.origin.slice("stack:".length);
-    const g = groups.get(name) ?? { name, part: r.part as TemplateName, rows: [], extra: [] };
+    const { key, name, instances } = groupOf(r.origin, earlier);
+    const g = groups.get(key) ?? { name, instances, part: r.part as TemplateName, rows: [], extra: [] };
     if (g.part !== r.part) throw new TypeError("one stack name launched from two templates");
     g.rows.push(r);
-    groups.set(name, g);
+    groups.set(key, g);
   }
   // Undeclared resources inside a Warden stack go with the stack.
   for (const r of inv.drift.unexpected) {
     if (r.state === "not_read" || !r.origin.startsWith("stack:")) continue;
-    groups.get(r.origin.slice("stack:".length))?.extra.push(r);
+    groups.get(groupOf(r.origin, earlier).key)?.extra.push(r);
   }
   return [...groups.values()].sort(
     (a, b) => REMOVAL_ORDER[a.part] - REMOVAL_ORDER[b.part] || a.name.localeCompare(b.name),
@@ -484,6 +528,7 @@ function stackSteps(
   trail: TrailOutcome,
   only?: ReadonlySet<TemplateName>,
   targets?: RemovalTargets,
+  earlier = false,
 ): Draft[] {
   const out: Draft[] = [];
   const fresh = !!targets?.[RELEASE_FOUNDATION_STACK];
@@ -514,12 +559,21 @@ function stackSteps(
       });
     }
   };
-  const groups = stackGroups(inv).filter((g) => only === undefined || only.has(g.part));
+  // The scan can still record Defend's executor here after its stack went. The StackSet's own steps have its name, so
+  // it is not numbered a second time: v0.1.0 numbers the two as one.
+  const gone = (g: StackGroup, all: readonly StackGroup[]) =>
+    !g.instances &&
+    g.name === GATE_STACK_NAMES.memberDefend &&
+    targets?.[g.name] === null &&
+    all.some((other) => other.instances && other.name === g.name);
+  const groups = stackGroups(inv, earlier).filter(
+    (g, _, all) => (only === undefined || only.has(g.part)) && !gone(g, all),
+  );
   for (const [name, id] of Object.entries(targets ?? {})) {
     const part = templateOfStack(name);
     if (id === null || part === null || !Object.hasOwn(REMOVAL_ORDER, part)) continue;
     const place = stackIdPlace(id);
-    const seen = groups.find((g) => g.name === name);
+    const seen = groups.find((g) => g.name === name && !g.instances);
     if (
       seen === undefined ||
       (part === "member-defend" &&
@@ -531,7 +585,7 @@ function stackSteps(
             (r.place.account !== place.account || r.place.region !== place.region),
         ))
     )
-      groups.push({ name, part, rows: [], extra: [] });
+      groups.push({ name, instances: false, part, rows: [], extra: [] });
   }
   const executorId = targets?.[GATE_STACK_NAMES.memberDefend];
   // Inventory-only previews can identify the local executor by the hub's account and Region.
@@ -541,6 +595,7 @@ function stackSteps(
       : stackIdPlace(executorId);
   const executor = (g: StackGroup) =>
     g.part === "member-defend" &&
+    !g.instances &&
     executorPlace !== null &&
     isAwsPlace(executorPlace) &&
     g.rows.every(
@@ -578,15 +633,19 @@ function stackSteps(
   for (const g of groups) {
     // Only the member administrator reviews and removes this stack, with the enrollment command.
     if (g.part === "member-fence-admin") continue;
+    // wardensec-org guards the hub, and the management account removes it after the hub is gone: organizationHandoff.
+    if (g.part === ORG_STACK_PART && !earlier) continue;
     if (REMOVAL_ORDER[g.part] >= REMOVAL_ORDER.gate) beforeGate();
     const all = [...g.rows, ...g.extra];
     const usd = sum(all);
     const ecsHands =
       g.name === GATE_STACK_NAMES.memberDefend &&
+      !g.instances &&
       ecsPlace !== null &&
       g.rows.every((r) => placeKey(r.place) === placeKey(ecsPlace));
     const regionalAudit = memberAuditRegion(g.name) !== null;
     if (STACKSET_PARTS.has(g.part) && !executor(g) && !ecsHands && !regionalAudit) {
+      if (g.part === MEMBER_PART && !earlier) continue;
       const accounts = new Set(g.rows.flatMap((r) => (isAwsPlace(r.place) ? [r.place.account] : [])));
       step({
         action: "delete_stackset_instances",
@@ -731,8 +790,7 @@ export function uninstallPlan(input: UninstallPlanInput): UninstallPlan {
     ...defendSteps(defend),
     ...decommissionSteps(inv),
     ...kubernetesSteps(inv),
-    ...lazySteps(inv),
-    ...stackSteps(inv, kept.trail, undefined, input.stack_targets).filter(
+    ...stackSteps(inv, kept.trail, undefined, input.stack_targets, input.earlier_steps).filter(
       (step) => !keepFence || step.action !== "delete_retained" || step.target !== FENCE_POLICY_LOGICAL_ID,
     ),
     {
@@ -767,6 +825,7 @@ export function uninstallPlan(input: UninstallPlanInput): UninstallPlan {
     if (keptRows.has(`${placeKey(r.place)}|${r.kind}|${r.name}`) || r.uninstall === "retained_ledger") keptUsd += usd;
     else removed += usd;
   }
+  const handoff = organizationHandoff(inv, input.organization);
   const steps = drafts.map((d, i) => ({ n: i + 1, ...d, kind: d.kind ?? null }));
   const confirmation = steps.find((s) => s.action === "confirm_decommission");
   const drain = steps.find((s) => s.action === "empty_before_delete" && s.kind === "AWS::S3::Bucket");
@@ -793,6 +852,7 @@ export function uninstallPlan(input: UninstallPlanInput): UninstallPlan {
     state_notification:
       input.state_notification ??
       inv.rows.some((r) => r.origin === `stack:${STACK_NAMES.defend}` && r.state === "present"),
+    ...(handoff === undefined ? {} : { handoff }),
     trail: kept.trail,
     complete: inv.unread.length === 0,
     not_read: inv.unread,
@@ -822,6 +882,10 @@ const NODE_GROUP_CHILDREN =
   " Uninstall stops first while one of its nodes is a target of your load balancers. Its node group's instances, and the volumes and network interfaces they launched with, go with the group.";
 const HUB_ENDPOINTS = " Uninstall stops first while an endpoint it created serves private DNS in your VPC.";
 
+/** Watch's member StackSet, which only an earlier release's plan numbers: it goes with the stack that guards the hub. */
+const watchMembersText = (s: PlanStep): string =>
+  `Check that the StackSet ${stackSetOf(s.target) ?? s.target} is gone${s.count === null ? "" : ` from ${s.count} account${s.count === 1 ? "" : "s"}${money(s.usd_month)}`}. It goes with ${STACK_NAMES.org}, which stays in place while ${STACK_NAMES.hub} stands.`;
+
 /** One step in the plan's own words. */
 export function stepText(s: PlanStep): string {
   const at = placeText(s.place);
@@ -838,24 +902,18 @@ export function stepText(s: PlanStep): string {
       return s.id === null
         ? "Warden confirms the signed decommission is in force."
         : `Warden confirms the signed decommission is in force and detaches install policy${idText(s)}.`;
-    case "delete_quarantine_policy":
-      return `Delete ${QUARANTINE_POLICY}${at}, once no pod there carries the quarantine label.`;
     case "remove_namespaced_objects":
       return `Delete the approved objects in namespace ${s.target}${at} by UID. Keep the namespace, Role/retire and RoleBinding/retire for readback.`;
     case "keep_cluster_scoped":
       return `Keep cluster access objects${at} for administrator cleanup by recorded UID.`;
     case "delete_cluster_scoped":
       return `Delete the approved cluster-scoped objects${at}. Keep the removal role and binding to verify what was removed.`;
-    case "delete_isolation_group":
-      return `Delete isolation group${idText(s)}${at}, once no interface uses it.`;
-    case "delete_fence_policy":
-      return `Remove the unused session cutoff policy${idText(s)}${at}.`;
-    case "delete_block_set":
-      return `Empty and delete block set${idText(s)}${at}; one a web ACL still references becomes an approver task naming it.`;
     case "delete_stackset_instances":
-      return `Delete the ${s.target} StackSet's instances in ${s.count ?? 0} account${s.count === 1 ? "" : "s"}${money(s.usd_month)}.`;
+      if ((stackSetOf(s.target) ?? s.target) !== STACK_NAMES.memberDefend) return watchMembersText(s);
+      return `The administrator of the ${stackSetOf(s.target) ?? s.target} StackSet deletes its instances in ${s.count ?? 0} account${s.count === 1 ? "" : "s"}${money(s.usd_month)}. Warden checks that it is gone.`;
     case "delete_stackset":
-      return `Delete the ${s.target} StackSet.`;
+      if ((stackSetOf(s.target) ?? s.target) !== STACK_NAMES.memberDefend) return watchMembersText(s);
+      return `The same administrator then deletes the ${stackSetOf(s.target) ?? s.target} StackSet.`;
     case "turn_off_deletion_protection":
       return `Turn off deletion protection on ${s.target}${at}.`;
     case "empty_before_delete":
@@ -863,6 +921,8 @@ export function stepText(s: PlanStep): string {
         ? `Prepare ${s.target}${at} to empty when the release stack is deleted.`
         : `Empty ${s.target}${at}. The administrator removes the remaining bucket contents, including every version and deletion record, only after the install service confirms the protected receipts are gone. Verify the bucket is empty before deleting its stack.`;
     case "delete_stack":
+      if (s.target === STACK_NAMES.org)
+        return `Leave stack ${s.target}${at} in place while ${STACK_NAMES.hub} stands: its policies guard it. This approval stops here. Its administrator deletes it after ${STACK_NAMES.hub} is gone, in the management account, where Warden holds no role.`;
       return `Delete stack ${s.target}${idText(s)}${at}${s.count === 0 && s.id !== null ? "" : `: ${s.count ?? 0} ${s.count === 1 ? "resource" : "resources"}${money(s.usd_month)}`}.${s.target === STACK_NAMES.cluster ? NODE_GROUP_CHILDREN : ""}${s.target === STACK_NAMES.hub ? HUB_ENDPOINTS : ""}${
         s.by !== "administrator"
           ? ""
@@ -874,9 +934,7 @@ export function stepText(s: PlanStep): string {
                 ? " An AWS administrator does this once wardensec-gate is deleted: it runs as Wardensec-Deploy, so the uninstall opens their deploy window for it."
                 : s.target === BASE_DEPLOY_STACK
                   ? " An AWS administrator does this once wardensec-gate and wardensec-release are deleted and no deploy window is open."
-                  : s.target === ORG_STACK
-                    ? " An AWS administrator does this in the management account, where Warden holds no role."
-                    : ""
+                  : ""
       }`;
     case "delete_retained":
       if (s.kind === "AWS::ECS::TaskDefinition") {
@@ -1003,6 +1061,8 @@ interface Found {
 
 /** What a finished removal knows at its end, beside its plan: the final search, the namespace's last read, and the records in the zone. */
 export interface StaysAfter {
+  /** What the finished removal read of the organization's policies on this account. */
+  readonly organization?: OrganizationState;
   /** The final search of a finished removal: what the install's tag still finds, each read from its own service. */
   readonly search?: { readonly left: readonly Found[] };
   /** The kept namespace as the removal last read it. */
@@ -1202,6 +1262,30 @@ export function staysText(plan: UninstallPlan, inventory: InstallInventory, afte
     ...(items.length > 0 && plan.usd_month_kept > 0 ? [plan.price_basis] : []),
     ...(after.search === undefined ? taskRevisionLines(inventory) : []),
     ...nodeAccessEntry(plan, inventory),
+    ...besideTheTag(plan, inventory),
+    ...(plan.handoff === undefined
+      ? []
+      : after.organization === undefined
+        ? organizationHandoffLines(plan.handoff, organizationNumbered(plan))
+        : organizationEndLines(after.organization)),
+  ];
+}
+
+/**
+ * What stays that neither a stack nor the install's tag leads to: what Defend made in a VPC, decoys and settings of the
+ * customer's own cluster. Unread by the removal, so each is said as possible.
+ */
+function besideTheTag(plan: UninstallPlan, inventory: InstallInventory): string[] {
+  const stacks = inventory.rows.filter((r) => r.origin.startsWith("stack:"));
+  if (stacks.length === 0) return [];
+  const hub = stacks.find((r) => r.origin === `stack:${STACK_NAMES.hub}`)?.place;
+  const home = hub !== undefined && isAwsPlace(hub) ? hub : null;
+  const kube = plan.steps.find((s) => s.phase === "kubernetes" && s.place !== null && !isAwsPlace(s.place))?.place;
+  const cluster = kube != null && !isAwsPlace(kube) && KUBE_CLUSTER.test(kube.cluster) ? kube.cluster : null;
+  return [
+    ...defendLeftovers(),
+    ...DECOYS_MAY_STAY,
+    ...(cluster === null || home === null ? [] : clusterSettingsStay(cluster, home.region)),
   ];
 }
 
@@ -1316,6 +1400,8 @@ export function uninstallPlanText(
     )
       ? [BUCKET_CONTENTS]
       : []),
+    // Only with the inventory, so before approval: a resumed removal prints the saved plan after the cluster is done.
+    ...(inventory && plan.steps.some((s) => s.action === "remove_namespaced_objects") ? [`${KEEP_CONTROLLERS}.`] : []),
     "What stays:",
   );
   const fence = plan.survivors.find((s) => s.kind === FENCE_POLICY_KIND);
@@ -1327,6 +1413,7 @@ export function uninstallPlanText(
     if (o.keptInCluster !== "omit") out.push(...keptInCluster(plan, inventory));
     out.push(...validationStays(inventory, validation));
     out.push(...nodeAccessEntry(plan, inventory));
+    out.push(...besideTheTag(plan, inventory));
   }
   if (plan.trail.state === "not_read")
     out.push("wardensec-trail: not read. If the install created it and it is the account's only trail, it is kept.");
@@ -1339,6 +1426,7 @@ export function uninstallPlanText(
     out.push(
       `Receipt cleanup follows step ${cleanup.after_confirmation} and the writer freeze, before any stack deletion. Keep the approved digest. Have the install service (${cleanup.role}) delete only the approved versions under ${cleanup.prefix} and verify none remain before step ${cleanup.before_drain}. Stop if the set changed.`,
     );
+  if (plan.handoff !== undefined) out.push(...organizationHandoffLines(plan.handoff, organizationNumbered(plan)));
   for (const s of plan.steps) {
     out.push(`${s.n}. ${stepText(s)}`);
     for (const object of s.kube_objects ?? []) out.push(`   ${own(object, true)}`);
@@ -1365,11 +1453,13 @@ export function uninstallPreview(
     readonly keptInCluster?: "lines" | "omit";
     readonly fromStacks?: boolean;
     readonly stackTargets?: RemovalTargets;
+    readonly organization?: boolean;
   } = {},
 ) {
   const plan = uninstallPlan({
     inventory: inv,
     defend,
+    ...(o.organization === undefined ? {} : { organization: o.organization }),
     ...(o.stackTargets === undefined ? {} : { stack_targets: o.stackTargets }),
   });
   const note = kubernetesEvidenceNote(inv);
@@ -1389,11 +1479,8 @@ export function uninstallPreview(
 
 export function uninstallPlanLines(
   inv: InstallInventory,
-  facts: { defend: DefendHolds | null; stackTargets?: RemovalTargets } = { defend: null },
+  facts: { defend: DefendHolds | null; stackTargets?: RemovalTargets; organization?: boolean } = { defend: null },
 ): readonly string[] {
-  return uninstallPreview(
-    inv,
-    facts.defend,
-    facts.stackTargets === undefined ? {} : { stackTargets: facts.stackTargets },
-  ).lines;
+  const { defend, ...o } = facts;
+  return uninstallPreview(inv, defend, o).lines;
 }

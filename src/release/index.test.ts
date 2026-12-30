@@ -6,15 +6,19 @@ import { rootText } from "./__fixtures__/roots.js";
 import { signer, type TestSigner } from "./__fixtures__/sshsig/sign.js";
 import {
   adoptable,
+  extendStoredRun,
   INDEX_NAMESPACE,
   type IndexFile,
+  linkStoredIndexes,
   PUBLICATION_HOLD_MS,
   packAdoptable,
   packStanding,
   parseIndex,
   publicationAge,
   releaseInIndex,
+  revocationOf,
   rulePackInIndex,
+  type StoredRun,
   type VerifiedIndex,
   verifyIndex,
   verifyIndexChain,
@@ -518,19 +522,22 @@ describe("a root `reset` line", () => {
   const v3 = ok(verifyIndex(v2, file(i3bad, by(3)), ROOTS, null));
   const root3Keys = [0, 1, 2].map((i) => signer(`idx root3 ${i}`, undefined, ROOT_APPLICATION));
   const root3 = rootText({ serial: 3, root: root3Keys, release: rel, reset: [2, sha256Hex(i2)] });
-  const chain3 = verifyRootChain(
-    FIXTURE_ROOT_1,
-    [
-      {
-        bytes: root2,
-        sigs: [...(r1.slice(0, 2) as TestSigner[]), ...root2Keys].map((k) => k.sign(root2, ROOT_NAMESPACE)),
-      },
-      { bytes: root3, sigs: [...root2Keys, ...root3Keys].map((k) => k.sign(root3, ROOT_NAMESPACE)) },
-    ],
-    { allowTestRoots: true },
-  );
-  if (!chain3.ok) throw new Error(`fixture root 3: ${chain3.code}`);
-  const ROOTS3 = chain3.state;
+  const rootsWith = (third: Buffer): RootState => {
+    const chain3 = verifyRootChain(
+      FIXTURE_ROOT_1,
+      [
+        {
+          bytes: root2,
+          sigs: [...(r1.slice(0, 2) as TestSigner[]), ...root2Keys].map((k) => k.sign(root2, ROOT_NAMESPACE)),
+        },
+        { bytes: third, sigs: [...root2Keys, ...root3Keys].map((k) => k.sign(third, ROOT_NAMESPACE)) },
+      ],
+      { allowTestRoots: true },
+    );
+    if (!chain3.ok) throw new Error(`fixture root 3: ${chain3.code}`);
+    return chain3.state;
+  };
+  const ROOTS3 = rootsWith(root3);
   const resetSpec = {
     serial: 4,
     prev: sha256Hex(i2),
@@ -559,6 +566,20 @@ describe("a root `reset` line", () => {
     expect(code(verifyIndex(v3, f4, ROOTS3, null, { resetTarget: Buffer.concat([i2, Buffer.from("x")]) }))).toBe(
       "INDEX_RESET_TARGET",
     );
+  });
+
+  it("takes the stored index as the target only when the reset names its serial as well as its hash", () => {
+    const named = (serial: number) =>
+      rootsWith(rootText({ serial: 3, root: root3Keys, release: rel, reset: [serial, sha256Hex(i2)] }));
+    const far = file(text({ ...resetSpec, serial: 65 }), by(65));
+    expect(code(verifyIndex(v2, far, named(2), null))).toBe("ok");
+    expect(code(verifyIndex(v2, far, named(1), null))).toBe("INDEX_RESET_TARGET");
+    expect(code(verifyIndex(v2, far, named(1), null, { resetTarget: i2 }))).toBe("INDEX_RESET_TARGET");
+    expect(code(verifyIndex(v2, far, named(3), null, { resetTarget: i2 }))).toBe("INDEX_GAP");
+    // A stored index already under the resetting root keeps its exemption by the same pair.
+    const under3 = { ...v2, root: 3 };
+    expect(code(verifyIndex(under3, far, named(2), null))).toBe("ok");
+    expect(code(verifyIndex(under3, far, named(1), null))).toBe("INDEX_RESET_ROOT");
   });
 
   it("needs nothing more from a client that stored the target itself, and a full walk from one behind it", () => {
@@ -591,6 +612,270 @@ describe("a root `reset` line", () => {
     // A prev that names neither the stored index nor the reset target is a fork.
     const elsewhere = file(text({ ...resetSpec, prev: sha256Hex(i1) }), by(4));
     expect(code(verifyIndex(v3, elsewhere, ROOTS3, null, { resetTarget: i1 }))).toBe("INDEX_HISTORY_FORKED");
+  });
+});
+
+// A verifier that keeps its indexes reads them back under the roots of today. A key those roots distrust signed the old
+// ones, so an old one stands by its place in the chain, and only the newest index of all by its signatures.
+describe("a stored run read back under newer roots", () => {
+  const root3Keys = [0, 1, 2].map((i) => signer(`idx lost root ${i}`, undefined, ROOT_APPLICATION));
+  const rel3 = [0, 1].map((i) => signer(`idx lost rel ${i}`)) as [TestSigner, TestSigner];
+  const under3 = (o: Partial<Parameters<typeof rootText>[0]>): RootState => {
+    const root3 = rootText({ serial: 3, root: root3Keys, release: [...rel3], ...o });
+    const c = verifyRootChain(
+      FIXTURE_ROOT_1,
+      [
+        {
+          bytes: root2,
+          sigs: [...(r1.slice(0, 2) as TestSigner[]), ...root2Keys].map((k) => k.sign(root2, ROOT_NAMESPACE)),
+        },
+        { bytes: root3, sigs: [...root2Keys, ...root3Keys].map((k) => k.sign(root3, ROOT_NAMESPACE)) },
+      ],
+      { allowTestRoots: true },
+    );
+    if (!c.ok) throw new Error(`fixture root 3: ${c.code}`);
+    return c.state;
+  };
+  const LOST = under3({ distrust: [rel[1].kid] });
+  const both: [string, number][] = [
+    ["v1.0.0", 1],
+    ["v1.1.0", 2],
+  ];
+  const by3 = (n: number): [TestSigner, number][] => [
+    [rel3[0], n],
+    [rel3[1], n],
+  ];
+  const i3 = text({ serial: 3, root: 3, prev: sha256Hex(i2), releases: both });
+  const f3 = file(i3, by3(1));
+  const run = (files: IndexFile[], roots: RootState): StoredRun | null => {
+    const r = linkStoredIndexes(files, roots);
+    if (!r.ok) throw new Error(r.code);
+    return r.stored;
+  };
+
+  it("keeps an index whose signer is now distrusted as history, and answers only with one signed today", () => {
+    expect(code(verifyIndex(null, file(i1), LOST, null))).toBe("INDEX_UNSIGNED");
+    const stored = run([file(i1), f2], LOST);
+    expect([stored?.link.serial, stored?.short]).toEqual([2, "INDEX_UNSIGNED"]);
+    const next = extendStoredRun(stored, [f3], LOST, null);
+    expect(next.ok && [next.index.serial, next.index.releases.length]).toEqual([3, 2]);
+    // The whole run read back, and a second read with nothing newer offered.
+    expect(code(extendStoredRun(run([file(i1), f2, f3], LOST), [], LOST, null))).toBe("ok");
+  });
+
+  it("never answers with the short index itself, offered nothing, offered it again, or offered it alone", () => {
+    const stored = run([file(i1), f2], LOST);
+    expect(code(extendStoredRun(stored, [], LOST, null))).toBe("INDEX_UNSIGNED");
+    expect(code(extendStoredRun(stored, [f2], LOST, null))).toBe("INDEX_UNSIGNED");
+    expect(code(extendStoredRun(null, [file(i1), f2], LOST, null))).toBe("INDEX_UNSIGNED");
+    expect(code(extendStoredRun(null, [], LOST, null))).toBe("INDEX_GRAMMAR");
+  });
+
+  it("carries a short index between the stored one and the newest, held by the hash the newest names", () => {
+    expect(code(extendStoredRun(run([file(i1)], LOST), [f2, f3], LOST, null))).toBe("ok");
+    const other = text({ serial: 2, prev: sha256Hex(i1), releases: [...both, ["v6.6.6", 6]] });
+    expect(
+      code(
+        extendStoredRun(
+          run([file(i1)], LOST),
+          [
+            file(other, [
+              [rel[0], 2],
+              [rel[1], 2],
+            ]),
+            f3,
+          ],
+          LOST,
+          null,
+        ),
+      ),
+    ).toBe("INDEX_HISTORY_FORKED");
+  });
+
+  it("holds the newest index to the threshold, the chain, the append-only rules and the clock", () => {
+    const stored = run([file(i1), f2], LOST);
+    const next = (f: IndexFile, now: number | null = null) => code(extendStoredRun(stored, [f], LOST, now));
+    expect(next(file(i3, [[rel3[0], 1]]))).toBe("INDEX_UNSIGNED");
+    expect(
+      next(
+        file(i3, [
+          [signer("idx stranger a"), 1],
+          [signer("idx stranger b"), 1],
+        ]),
+      ),
+    ).toBe("INDEX_UNSIGNED");
+    // Signed under the old root by the pair that holds the lost key.
+    expect(
+      next(
+        file(text({ serial: 3, prev: sha256Hex(i2), releases: both }), [
+          [rel[0], 5],
+          [rel[1], 5],
+        ]),
+      ),
+    ).toBe("INDEX_UNSIGNED");
+    expect(next(file(text({ serial: 3, root: 3, prev: HASH("9"), releases: both }), by3(1)))).toBe(
+      "INDEX_HISTORY_FORKED",
+    );
+    expect(next(file(text({ serial: 4, root: 3, prev: sha256Hex(i3), releases: both }), by3(1)))).toBe("INDEX_GAP");
+    expect(next(file(text({ serial: 3, root: 3, prev: sha256Hex(i2), releases: [["v1.1.0", 2]] }), by3(1)))).toBe(
+      "INDEX_NOT_APPEND_ONLY",
+    );
+    expect(next(file(i1))).toBe("INDEX_ROLLBACK");
+    expect(next(file(text({ serial: 3, root: 4, prev: sha256Hex(i2), releases: both }), by3(1)))).toBe(
+      "INDEX_ROOT_UNKNOWN",
+    );
+    expect(next(f3, T0 + 200 * DAY)).toBe("INDEX_EXPIRED");
+  });
+
+  it("refuses a stored run that does not join, whatever its signatures", () => {
+    const joined = (files: IndexFile[]) => {
+      const r = linkStoredIndexes(files, ROOTS);
+      return r.ok ? "ok" : r.code;
+    };
+    expect(joined([file(i1), f2])).toBe("ok");
+    const forged = text({ serial: 2, prev: HASH("9"), releases: both });
+    expect(
+      joined([
+        file(i1),
+        file(forged, [
+          [rel[0], 2],
+          [rel[1], 2],
+        ]),
+      ]),
+    ).toBe("INDEX_HISTORY_FORKED");
+    expect(joined([f2, file(i1)])).toBe("INDEX_ROLLBACK");
+  });
+
+  describe("a reset in the run", () => {
+    const bad = text({ serial: 3, prev: sha256Hex(i2), releases: [...both, ["v6.6.6", 6]], minimum: 6 });
+    const f3bad = file(bad, [
+      [rel[0], 3],
+      [rel[1], 3],
+    ]);
+    const after = [...both, ["v1.1.1", 7]] as [string, number][];
+    const onto = { root: 3, prev: sha256Hex(i2), releases: after };
+    const i4 = text({ serial: 4, ...onto });
+    const f4 = file(i4, by3(4));
+    const f5 = file(text({ serial: 5, root: 4, prev: sha256Hex(i4), releases: after }), by3(5));
+    const root4Keys = [0, 1, 2].map((i) => signer(`idx lost root4 ${i}`, undefined, ROOT_APPLICATION));
+    /** Root 3 resets to `reset`; root 4, when asked for, follows it and carries no reset. */
+    const resetting = (reset: [number, string], later = false): RootState => {
+      const three = under3({ reset });
+      if (!later) return three;
+      const root4 = rootText({ serial: 4, root: root4Keys, release: [...rel3] });
+      const c = verifyRootChain(
+        FIXTURE_ROOT_1,
+        [
+          {
+            bytes: root2,
+            sigs: [...(r1.slice(0, 2) as TestSigner[]), ...root2Keys].map((k) => k.sign(root2, ROOT_NAMESPACE)),
+          },
+          {
+            bytes: three.current.bytes,
+            sigs: [...root2Keys, ...root3Keys].map((k) => k.sign(three.current.bytes, ROOT_NAMESPACE)),
+          },
+          { bytes: root4, sigs: [...root3Keys, ...root4Keys].map((k) => k.sign(root4, ROOT_NAMESPACE)) },
+        ],
+        { allowTestRoots: true },
+      );
+      if (!c.ok) throw new Error(`fixture root 4: ${c.code}`);
+      return c.state;
+    };
+    const NOW3 = resetting([2, sha256Hex(i2)]);
+    const NOW4 = resetting([2, sha256Hex(i2)], true);
+    const linked = (files: IndexFile[], roots: RootState, targets?: Uint8Array[]) => {
+      const r = linkStoredIndexes(files, roots, targets);
+      return r.ok ? r.stored?.link.serial : r.code;
+    };
+
+    it("recovers a run that stored past the target, from the target it stored, and reads it back", () => {
+      const next = extendStoredRun(run([file(i1), f2, f3bad], NOW3), [f4], NOW3, null);
+      expect(next.ok && [next.index.serial, next.index.minimum, next.index.releases.map((r) => r.name)]).toEqual([
+        4,
+        1,
+        ["v1.0.0", "v1.1.0", "v1.1.1"],
+      ]);
+      for (const roots of [NOW3, NOW4]) {
+        expect(linked([file(i1), f2, f3bad, f4], roots)).toBe(4);
+        // Reset onto the index it stored last.
+        expect(linked([file(i1), f2, f4], roots)).toBe(4);
+      }
+      // The same index under a root that names no reset stays a gap or a fork.
+      const plain = file(text({ serial: 4, ...onto, root: 2 }), [
+        [rel[0], 4],
+        [rel[1], 4],
+      ]);
+      expect(linked([file(i1), f2, plain], NOW4)).toBe("INDEX_GAP");
+      expect(linked([file(i1), f2, f3bad, plain], NOW4)).toBe("INDEX_HISTORY_FORKED");
+    });
+
+    it("needs the target handed to it when the run never held it, and takes only the bytes the root names", () => {
+      const stored = run([f3bad], NOW3);
+      expect(code(extendStoredRun(stored, [f4], NOW3, null, [i2]))).toBe("ok");
+      expect(linked([f3bad, f4], NOW4, [i1, i2])).toBe(4);
+      for (const targets of [[], [i1], [bad], [Buffer.concat([i2, Buffer.from("x")])]]) {
+        expect(code(extendStoredRun(stored, [f4], NOW3, null, targets))).toBe("INDEX_RESET_TARGET");
+        expect(linked([f3bad, f4], NOW4, targets)).toBe("INDEX_RESET_TARGET");
+      }
+      // A root whose reset pairs the hash with another serial names no index at all.
+      const mismatched = resetting([1, sha256Hex(i2)]);
+      expect(code(extendStoredRun(run([file(i1), f2, f3bad], mismatched), [f4], mismatched, null, [i2]))).toBe(
+        "INDEX_RESET_TARGET",
+      );
+    });
+
+    it("holds the recovering index to the target's lines and to its signatures", () => {
+      const stored = run([file(i1), f2, f3bad], NOW3);
+      const dropped = file(text({ serial: 4, ...onto, releases: [["v1.1.1", 7]] }), by3(4));
+      expect(code(extendStoredRun(stored, [dropped], NOW3, null))).toBe("INDEX_NOT_APPEND_ONLY");
+      expect(code(extendStoredRun(stored, [file(i4, [[rel3[0], 4]])], NOW3, null))).toBe("INDEX_UNSIGNED");
+    });
+
+    it("carries a reset a later root has passed, once: only as the first index under the root that made it", () => {
+      expect(code(extendStoredRun(run([f3bad], NOW4), [f4, f5], NOW4, null, [i2]))).toBe("ok");
+      // A run already on root 3 cannot be taken back again by an index only a later one vouches for.
+      const again = text({ serial: 5, ...onto });
+      const top = file(text({ serial: 6, root: 4, prev: sha256Hex(again), releases: after }), by3(9));
+      const moved = run([file(i1), f2, f3bad, f4], NOW4);
+      expect(code(extendStoredRun(moved, [file(again, by3(5)), top], NOW4, null))).toBe("INDEX_RESET_ROOT");
+    });
+
+    it("refuses a spent reset on the newest index too, and keeps what the root's history added since", () => {
+      const i5 = text({ serial: 5, ...onto, prev: sha256Hex(i4), revokes: [["v1.1.1", "cve"]], minimum: 2 });
+      const newer = file(i5, by3(5));
+      const again = file(text({ serial: 6, ...onto }), by3(6));
+      const files = [file(i1), f2, f3bad, f4, newer];
+      const stored = run(files, NOW3);
+      expect(code(extendStoredRun(stored, [again], NOW3, null, [i2]))).toBe("INDEX_RESET_ROOT");
+      expect(code(verifyIndex(stored?.link ?? null, again, NOW3, null, { resetTarget: i2 }))).toBe("INDEX_RESET_ROOT");
+      // The same from a run one behind, and from one that takes the recovery in the same walk.
+      expect(code(extendStoredRun(run(files.slice(0, 4), NOW3), [newer, again], NOW3, null))).toBe("INDEX_RESET_ROOT");
+      expect(code(extendStoredRun(run(files.slice(0, 3), NOW3), [f4, newer, again], NOW3, null))).toBe(
+        "INDEX_RESET_ROOT",
+      );
+      // The stored run still reads back, and goes on from index 5 with its revocation and minimum.
+      const held = extendStoredRun(run(files, NOW3), [], NOW3, null);
+      expect(held.ok && [held.index.serial, held.index.minimum, held.index.revokes.length]).toEqual([5, 2, 1]);
+      const i6 = text({ serial: 6, ...onto, prev: sha256Hex(i5), revokes: [["v1.1.1", "cve"]], minimum: 2 });
+      expect(code(extendStoredRun(stored, [file(i6, by3(6))], NOW3, null))).toBe("ok");
+      // A run that already stored such an index is still readable: what is stored is history.
+      expect(linked([...files, again], NOW3)).toBe(6);
+    });
+
+    it("lets an index extend the target a run stored last, even one already under the root that names it", () => {
+      const target = text({ serial: 2, root: 3, prev: sha256Hex(i1), releases: both });
+      const roots = resetting([2, sha256Hex(target)]);
+      const four = text({ serial: 4, ...onto, prev: sha256Hex(target) });
+      const five = file(text({ serial: 5, ...onto, prev: sha256Hex(four) }), by3(5));
+      const at = [file(i1), file(target, by3(2))];
+      // Nothing is set aside, so nothing is spent: as the newest index, or below a newer one.
+      expect(code(extendStoredRun(run(at, roots), [file(four, by3(4))], roots, null))).toBe("ok");
+      expect(code(extendStoredRun(run(at, roots), [file(four, by3(4)), five], roots, null))).toBe("ok");
+      const past = file(text({ serial: 3, ...onto, prev: sha256Hex(target) }), by3(3));
+      expect(code(extendStoredRun(run([...at, past], roots), [file(four, by3(4))], roots, null))).toBe(
+        "INDEX_RESET_ROOT",
+      );
+    });
   });
 });
 
@@ -1005,6 +1290,16 @@ describe("software keys, publication delay and withdrawal", () => {
       ["v1.0.0", 1],
       ["v1.1.0", 2],
     ] as [string, number][];
+
+    it.each(["broken", "cve"])("reads a release that was revoked as %s and later withdrawn as withdrawn", (reason) => {
+      const lines = { serial: 1, releases: two, revokes: [["v1.1.0", reason]] as [string, string][] };
+      const revoked = ok(verifyIndex(null, sign2(text(lines)), MIXED, null));
+      const both = ok(verifyIndex(null, sign2(text({ ...lines, withdraws: [2] })), MIXED, null));
+      const [, second] = both.releases;
+      if (second === undefined) throw new Error("no second release");
+      expect(revocationOf(revoked, second)).toBe(reason);
+      expect(revocationOf(both, second)).toBe("withdrawn");
+    });
 
     it("names a pending release seq in a later index, which then reads as withdrawn", () => {
       const a = ok(verifyIndex(null, sign2(text({ serial: 1, releases: two })), MIXED, null));

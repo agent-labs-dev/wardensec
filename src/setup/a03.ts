@@ -165,12 +165,19 @@ export function a03Unready(dir: ReleaseDirPort): string | null {
 }
 
 /** The newest index the gate stored in the release bucket (`index/<serial>.txt`), or null before any. */
-export type StoredIndex = { serial: number; sha256: string | null } | null;
+export type StoredIndex = { serial: number; sha256: string | null; root: number | null } | null;
 
 const STORED_KEY = /^index\/(\d{8})\.txt$/;
 const Listed = z.object({ Contents: z.array(z.object({ Key: z.string().optional() })).optional() });
 
-/** The gate's newest `index/<serial>.txt`, hashed as stored; null for a fresh install. */
+/** The root an index names and the hash of the one before it, from its own bytes; null for a line that is not there. */
+function linkOf(bytes: Uint8Array): { root: number | null; prev: string | null } {
+  const text = Buffer.from(bytes).toString("latin1");
+  const root = /^root ([1-9][0-9]{0,8})$/m.exec(text)?.[1];
+  return { root: root === undefined ? null : Number(root), prev: /^prev ([0-9a-f]{64})$/m.exec(text)?.[1] ?? null };
+}
+
+/** The gate's newest `index/<serial>.txt`, hashed as stored, and its root; null for a fresh install. */
 export async function readStoredIndex(
   aws: AwsCaller,
   bucket: string,
@@ -209,11 +216,14 @@ export async function readStoredIndex(
     const bytes = typeof body?.transformToByteArray === "function" ? await body.transformToByteArray() : null;
     return {
       ok: true,
-      stored: { serial, sha256: bytes === null ? null : createHash("sha256").update(bytes).digest("hex") },
+      stored:
+        bytes === null
+          ? { serial, sha256: null, root: null }
+          : { serial, sha256: createHash("sha256").update(bytes).digest("hex"), root: linkOf(bytes).root },
     };
   } catch (e) {
     // An older base cannot read index/: the serial still finds a gap.
-    if (isAccessDenied(e)) return { ok: true, stored: { serial, sha256: null } };
+    if (isAccessDenied(e)) return { ok: true, stored: { serial, sha256: null, root: null } };
     return { ok: false, unread: `reading ${bucket}/${key} failed` };
   }
 }
@@ -222,15 +232,65 @@ const serialOf = (s: StoredIndex) => (s === null ? null : s.serial);
 const span = (a: number, b: number) =>
   a === b ? `index ${a}` : b === a + 1 ? `indexes ${a} and ${b}` : `indexes ${a} to ${b}`;
 
-/** The release's own index and the carried ones above `stored`, with their signatures. */
-export function a03Indexes(dir: ReleaseDirPort, stored: number | null): Pick<ReleaseDirBytes, "sigs" | "indexes"> {
+const inWords = (words: readonly string[]) =>
+  words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+/** Exactly these serials in words: three or more in a row as a range, every other one by its number. */
+export function indexNames(serials: readonly number[]): string {
+  const runs: number[][] = [];
+  for (const n of [...serials].sort((a, b) => a - b)) {
+    const last = runs.at(-1);
+    if (last?.at(-1) === n - 1) last.push(n);
+    else runs.push([n]);
+  }
+  const parts: string[] = [];
+  let singles: number[] = [];
+  const name = () => {
+    if (singles.length > 0) parts.push(`${singles.length === 1 ? "index" : "indexes"} ${inWords(singles.map(String))}`);
+    singles = [];
+  };
+  for (const run of runs) {
+    if (run.length < 3) singles.push(...run);
+    else {
+      name();
+      parts.push(span(run[0] as number, run.at(-1) as number));
+    }
+  }
+  name();
+  return inWords(parts);
+}
+
+/** The first carried index the gate has not stored, and the reset of its own root that it extends an older index by. */
+function firstNew(dir: ReleaseDirPort, stored: number) {
+  const next = dir.bytes.indexes.find((i) => i.serial > stored);
+  const { root, prev } = next === undefined ? { root: null, prev: null } : linkOf(next.bytes);
+  return { next, prev, reset: dir.bytes.resets?.find((r) => r.root === root && r.sha256 === prev) };
+}
+
+type Carried = ReleaseDirPort["bytes"]["indexes"][number];
+const isTarget = (i: Carried, reset: { serial: number; sha256: string }) =>
+  i.serial === reset.serial && createHash("sha256").update(i.bytes).digest("hex") === reset.sha256;
+
+/**
+ * The release's own index and the carried ones above `stored`, with their signatures and the roots they name. When the
+ * first of them follows a reset past the stored one, the index it goes back to comes too: the gate checks one against
+ * the other, and may never have held it.
+ */
+export function a03Indexes(
+  dir: ReleaseDirPort,
+  stored: number | null,
+): Pick<ReleaseDirBytes, "sigs" | "indexes" | "roots"> {
   const all = dir.bytes.indexes;
   const own = all.at(-1);
-  const keep = all.filter((i) => i === own || (stored !== null && i.serial > stored));
+  const { reset } = stored === null ? { reset: undefined } : firstNew(dir, stored);
+  const keep = all.filter(
+    (i) => i === own || (stored !== null && (i.serial > stored || (reset !== undefined && isTarget(i, reset)))),
+  );
   const dropped = all.filter((i) => !keep.includes(i)).flatMap((i) => i.sigs ?? []);
   const isDropped = (b: Uint8Array) => dropped.some((d) => Buffer.from(d).equals(b));
   return {
     indexes: keep,
+    roots: dir.bytes.roots,
     sigs: dir.bytes.sigs.filter((s) => s.file !== "index.txt" || !isDropped(s.bytes)),
   };
 }
@@ -240,17 +300,31 @@ export function a03Gap(dir: ReleaseDirPort, stored: StoredIndex): string | null 
   const all = dir.bytes.indexes;
   const own = all.at(-1);
   if (stored === null || own === undefined || stored.serial >= own.serial) return null;
-  const oldest = all[0]?.serial ?? own.serial;
-  if (oldest > stored.serial + 1) {
+  const { next = own, prev, reset } = firstNew(dir, stored.serial);
+  const release = dir.release.verified.text.release;
+  const bundle = `Run ${releaseCommand("bundle", "fetch", [], release)} to get the whole index log, then follow the pinned setup command printed by the fetch and run A03`;
+  // What `next` extends: the serial before it, or the index a reset under a verified root goes back to.
+  const from = reset?.serial ?? next.serial - 1;
+  if (from > stored.serial) {
+    const oldest = all[0]?.serial ?? own.serial;
     const back = oldest === own.serial ? `index ${own.serial} alone` : `indexes back to ${oldest}`;
-    const missing = span(stored.serial + 1, oldest - 1);
-    const release = dir.release.verified.text.release;
-    return `this install stored index ${stored.serial}; the release directory carries ${back}; ${missing} ${oldest - 1 === stored.serial + 1 ? "is" : "are"} missing. Run ${releaseCommand("bundle", "fetch", [], release)} to get the whole index log, then follow the pinned setup command printed by the fetch and run A03`;
+    const missing = span(stored.serial + 1, from);
+    return `this install stored index ${stored.serial}; the release directory carries ${back}; ${missing} ${from === stored.serial + 1 ? "is" : "are"} missing. ${bundle}`;
   }
-  const next = all.find((i) => i.serial === stored.serial + 1);
-  const prev = next === undefined ? null : /^prev ([0-9a-f]{64})$/m.exec(Buffer.from(next.bytes).toString("latin1"));
-  if (stored.sha256 !== null && next !== undefined && prev?.[1] !== stored.sha256 && prev?.[1] !== dir.bytes.reset) {
-    return `the release directory's index ${next.serial} does not follow the index ${stored.serial} this install stored (${stored.sha256.slice(0, 12)}); its history is forked from this install's, so the install service would refuse it at A06. Fetching again gives the same history: do not adopt it; run \`${releaseCommand("verify", undefined, ["<bundle dir or .wdb>"], dir.release.verified.text.release)}\` on it and contact support`;
+  // An install stored at the target itself sets nothing aside, so nothing is spent and it holds the bytes.
+  if (reset !== undefined && !(stored.serial === reset.serial && stored.sha256 === reset.sha256)) {
+    const back = `the release directory's index ${next.serial} goes back to index ${reset.serial} (${reset.sha256.slice(0, 12)}) by a signed root's reset`;
+    if (stored.root === null) {
+      return `${back}, and setup could not read the index ${stored.serial} this install stored to tell whether that reset was already used. Update the base, which lets setup read it, then run A03 again`;
+    }
+    if (stored.root >= reset.root) {
+      return `${back}, and this install already stored index ${stored.serial} under root ${stored.root}, which spends that reset, so the install service would refuse it at A06. Do not adopt it; run \`${releaseCommand("verify", undefined, ["<bundle dir or .wdb>"], release)}\` on it and contact support`;
+    }
+    // The gate checks `next` against the target's own bytes, and may never have held them.
+    if (!all.some((i) => isTarget(i, reset))) return `${back}, and the directory does not carry that index. ${bundle}`;
+  }
+  if (stored.sha256 !== null && prev !== stored.sha256 && reset === undefined) {
+    return `the release directory's index ${next.serial} does not follow the index ${stored.serial} this install stored (${stored.sha256.slice(0, 12)}); its history is forked from this install's, so the install service would refuse it at A06. Fetching again gives the same history: do not adopt it; run \`${releaseCommand("verify", undefined, ["<bundle dir or .wdb>"], release)}\` on it and contact support`;
   }
   return null;
 }
@@ -340,10 +414,9 @@ export function a03Plan(
 }
 
 function a03IndexLine(stocked: Pick<ReleaseDirBytes, "indexes">, stored: StoredIndex): string[] {
-  const first = stocked.indexes[0]?.serial;
-  const last = stocked.indexes.at(-1)?.serial;
-  if (stored === null || first === undefined || last === undefined) return [];
-  return [`A03 stocks ${span(first, last)} (this install stored ${stored.serial}).`];
+  if (stored === null || stocked.indexes.length === 0) return [];
+  // A reset leaves out the serials it sets aside, so the serials are named as selected, never as first to last.
+  return [`A03 stocks ${indexNames(stocked.indexes.map((i) => i.serial))} (this install stored ${stored.serial}).`];
 }
 
 /** Read the signed index and both layout files again before any registry write. */

@@ -419,7 +419,7 @@ export async function finishLeftovers(
         "resume",
         stoppedStorageReads(d.aws),
       );
-      d.print(storage.lines);
+      d.print([...storage.lines, ...storage.failures]);
       if (!storage.gone.includes(locked.authority))
         d.print(await readRetainedAuthority(d.aws, scope, locked.authority, d.now ?? Date.now));
       removedStorage = storage.removed;

@@ -24,7 +24,7 @@ export const technique: Technique = {
         );
         for (const t of e.trails) t.status = { ...t.status, IsLogging: false };
       },
-      expect: [{ rule: "V-002", title: "CloudTrail logging stopped or trail deleted" }],
+      expect: [{ rule: "V-002", title: "CloudTrail logging stopped or trail deleted", min: "critical" }],
     },
   ],
 };

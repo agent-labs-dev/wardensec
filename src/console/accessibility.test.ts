@@ -24,6 +24,7 @@ describe.skipIf(!PW)("Console and Signer in Chromium", () => {
   let browser: PwBrowser;
   const pages = new Map<string, string>();
   let warrant: string;
+  let handedOff: number;
   let words: string;
   beforeAll(async () => {
     let now = NOW.getTime();
@@ -53,6 +54,9 @@ describe.skipIf(!PW)("Console and Signer in Chromium", () => {
       "/findings?sev=critical",
       "/findings?q=missingxyz",
       "/settings",
+      "/settings?tab=alerts",
+      "/settings?tab=watching",
+      "/settings?tab=exceptions",
       "/defend/orders",
       "/harden",
     ]) {
@@ -60,6 +64,7 @@ describe.skipIf(!PW)("Console and Signer in Chromium", () => {
     }
     pages.set("/plan", await get(planUrl));
     pages.set("/active", await get(caseUrl));
+    handedOff = now;
     const fragment = /\/warrant#([\w-]+)/.exec(await get(`${planUrl}/sign`))?.[1];
     if (!fragment) throw new Error("Missing plan handoff");
     const host = "sign.wardensec.example.com";
@@ -381,7 +386,7 @@ describe.skipIf(!PW)("Console and Signer in Chromium", () => {
         });
 
         it("keeps focus on Copy and makes manual instructions visible when the clipboard fails", async () => {
-          await go("/settings");
+          await go("/settings?tab=alerts");
           await page.click("#s-email-confirm details > summary");
           const button = '[data-copy-from="s-email-confirm-steps"]';
           await page.focus(button);
@@ -409,13 +414,18 @@ describe.skipIf(!PW)("Console and Signer in Chromium", () => {
         });
 
         it("links Settings labels to controls and names object groups", async () => {
-          await go("/settings");
-          expect(
-            await page.evaluate(
-              "[...document.querySelectorAll('label[for]')].filter(l => !l.control).map(l => l.htmlFor)",
-            ),
-          ).toEqual([]);
-          for (const id of ["s-assets-classes-v-0", "s-rules-custom-v", "s-cognito-pools-v"]) {
+          for (const [tab, id] of [
+            ["watching", "s-assets-classes-v-0"],
+            ["watching", "s-rules-custom-v"],
+            ["exceptions", "s-cognito-pools-v"],
+          ] as const) {
+            await go(`/settings?tab=${tab}`);
+            expect(
+              await page.evaluate(
+                "[...document.querySelectorAll('label[for]')].filter(l => !l.control).map(l => l.htmlFor)",
+              ),
+              tab,
+            ).toEqual([]);
             expect(
               await page.evaluate(
                 `document.querySelector('[id^="${id}-"]').closest('fieldset').querySelector(':scope > legend').textContent`,
@@ -439,6 +449,8 @@ describe.skipIf(!PW)("Console and Signer in Chromium", () => {
         });
 
         it("keeps the disabled Signer label legible before and after a mismatch", async () => {
+          // The Signer closes its gate at the plan's deadline, so the page opens at the hand-off's own time.
+          await page.addInitScript(`Date.now = () => ${handedOff};`);
           await go("/warrant");
           await page.waitForFunction("document.querySelector('.sign-bar button.primary')");
           for (const value of ["", "wrong words", words, ""]) {

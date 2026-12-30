@@ -10,10 +10,9 @@ export function renderSignInHelp(nonce: string): ConsoleResponse {
   const checklist = W.have_ready_items.map((item) => `<li>${escHtml(item)}</li>`).join("");
   const body = [
     `<p class="sidebar-brand">${MARK}${WORDMARK}</p>`,
-    `<p>${escHtml(W.intro)}</p>`,
     `<section class="card" aria-label="Check address"><h2>${escHtml(W.verify_heading)}</h2><p>${escHtml(W.verify_body)}</p></section>`,
-    `<section class="card" aria-label="First sign-in"><h2>${escHtml(W.first_sign_in_heading)}</h2><p>${escHtml(W.first_sign_in_intro)}</p><h3>${escHtml(W.have_ready_heading)}</h3><ol>${checklist}</ol></section>`,
-    `<section class="card" aria-label="Locked out or expired password"><h2>${escHtml(W.locked_out_heading)}</h2><p>${escHtml(W.reissue_unused_before)} ${commandBlock(W.reissue_unused_cmd, OPERATOR_SESSION)}.</p><p>${escHtml(W.reissue_used_before)} ${commandBlock(W.reissue_used_cmd, OPERATOR_SESSION)}. ${escHtml(W.reissue_used_after)}</p></section>`,
+    `<section class="card" aria-label="First sign-in"><h2>${escHtml(W.first_sign_in_heading)}</h2><p>${escHtml(W.first_sign_in_intro)}</p><h3>${escHtml(W.have_ready_heading)}</h3><ol>${checklist}</ol><p>${escHtml(W.installer_only)}</p></section>`,
+    `<section class="card" aria-label="Locked out or expired password"><h2>${escHtml(W.locked_out_heading)}</h2><p>${escHtml(W.reissue_unused_before)} ${commandBlock(W.reissue_unused_cmd, OPERATOR_SESSION)}</p><p>${escHtml(W.reissue_used_before)} ${commandBlock(W.reissue_used_cmd, OPERATOR_SESSION)}</p><p>${escHtml(W.reissue_used_after)}</p></section>`,
     `<script nonce="${escHtml(nonce)}">(function(doc){${COPY_JS}})(document);</script>`,
     `<p><a class="button" href="/">${escHtml(W.open_console)}</a></p>`,
   ].join("");

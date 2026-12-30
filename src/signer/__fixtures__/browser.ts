@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 // biome-ignore lint/style/noRestrictedImports: the tests run the signer's page script in a realm of its own, as a browser runs it; nothing under src/ evaluates code at run time
 import { createContext, runInContext } from "node:vm";
+import { inflateRawSync } from "node:zlib";
 import { bodyChallenge } from "../../authority/kernel/webauthn.js";
 import type { OperatorCredential } from "../../model/config.js";
 import type { DecisionSignature } from "../../model/decision.js";
@@ -76,6 +77,7 @@ export class FakeElement {
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, String(value));
     if (name === "id") this.id = String(value);
+    if (name === "class") this.className = String(value);
   }
 
   getAttribute(name: string): string | null {
@@ -108,6 +110,7 @@ export class FakeElement {
 export class FakeDocument {
   readonly body: FakeElement;
   readonly submissions: Submission[] = [];
+  private readonly heard = new Map<string, (() => void)[]>();
 
   constructor() {
     this.body = this.createElement("body");
@@ -123,6 +126,14 @@ export class FakeDocument {
         names: inputs.map((i) => i.name),
       });
     });
+  }
+
+  addEventListener(type: string, listener: () => void): void {
+    this.heard.set(type, [...(this.heard.get(type) ?? []), listener]);
+  }
+
+  dispatch(type: string): void {
+    for (const l of this.heard.get(type) ?? []) l();
   }
 
   createElementNS(_ns: string, tag: string): FakeElement {
@@ -149,7 +160,10 @@ export interface PageOptions {
   get?: (options: unknown) => Promise<unknown>;
   create?: (options: unknown) => Promise<unknown>;
   clipboard?: string[];
+  // Where the page's clock stands. Given one, the clock and the page's timers move only by SignerTab.pass.
   now?: number;
+  // A browser that never had DecompressionStream, or one that has it without raw DEFLATE.
+  inflate?: "none" | "no-raw";
 }
 
 export interface SignerTab {
@@ -163,6 +177,11 @@ export interface SignerTab {
   sections(): { heading: string; rows: [string, string][] }[];
   button(label: string): FakeElement | undefined;
   status(): string;
+  // What the browser tells the window, and how often the page started itself again.
+  fire(type: "hashchange" | "pageshow" | "focus" | "visibilitychange", event?: { persisted: boolean }): void;
+  // Moves a clock the test gave the page, running the timers that fall due. A sleeping tab runs none.
+  pass(ms: number, o?: { asleep: boolean }): void;
+  reloads(): number;
   until(what: string, ready: () => boolean): Promise<void>;
 }
 
@@ -215,14 +234,36 @@ export function openPage(html: string, o: PageOptions): SignerTab {
       },
     },
   };
+  let reloads = 0;
+  let clock = o.now;
+  let timers: { at: number; run: () => void }[] = [];
+  const heard = new Map<string, ((event: unknown) => void)[]>();
+  const NoRawInflate = class {
+    constructor(format: string) {
+      throw new TypeError(`Unsupported compression format: '${format}'`);
+    }
+  };
   const sandbox = {
     document,
     navigator,
-    location: { hash: `#${o.hash}`, hostname: o.hostname },
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
+      heard.set(type, [...(heard.get(type) ?? []), listener]);
+    },
+    location: {
+      hash: `#${o.hash}`,
+      hostname: o.hostname,
+      reload: () => {
+        reloads++;
+      },
+    },
     Date: class extends Date {
       static override now() {
-        return o.now ?? Date.now();
+        return clock ?? Date.now();
       }
+    },
+    setTimeout: (run: () => void, ms: number) => {
+      if (clock === undefined) setTimeout(run, ms).unref();
+      else timers.push({ at: clock + ms, run });
     },
     crypto: webcrypto,
     TextEncoder,
@@ -230,7 +271,9 @@ export function openPage(html: string, o: PageOptions): SignerTab {
     atob,
     btoa,
     ReadableStream,
-    DecompressionStream,
+    ...(o.inflate === "none"
+      ? {}
+      : { DecompressionStream: o.inflate === "no-raw" ? NoRawInflate : DecompressionStream }),
   };
   runInContext(script, createContext(sandbox), { timeout: 2000 });
   return {
@@ -243,10 +286,14 @@ export function openPage(html: string, o: PageOptions): SignerTab {
       root.children
         .filter((c) => c.tagName === "section" && c.className.split(" ").includes("decision"))
         .map((s) => {
-          const cells = s.children.find((c) => c.tagName === "dl")?.children ?? [];
+          // A section's rows are the ones in front of the reader and then the ones in its "exact record" fold.
+          const fold = s.children.find((c) => c.className === "exact-record");
+          const lists = [s.children.find((c) => c.tagName === "dl"), fold?.children.find((c) => c.tagName === "dl")];
           const rows: [string, string][] = [];
-          for (let i = 0; i + 1 < cells.length; i += 2) {
-            rows.push([cells[i]?.textContent ?? "", cells[i + 1]?.textContent ?? ""]);
+          for (const cells of lists.map((dl) => dl?.children ?? [])) {
+            for (let i = 0; i + 1 < cells.length; i += 2) {
+              rows.push([cells[i]?.textContent ?? "", cells[i + 1]?.textContent ?? ""]);
+            }
           }
           return { heading: s.children.find((c) => c.tagName === "h2")?.textContent ?? "", rows };
         }),
@@ -257,6 +304,20 @@ export function openPage(html: string, o: PageOptions): SignerTab {
         .filter((p) => p !== ledeEl && p.getAttribute("role") === "status")
         .map((p) => p.textContent)
         .join(" | "),
+    fire: (type, event) => {
+      if (type === "visibilitychange") document.dispatch(type);
+      for (const l of heard.get(type) ?? []) l({ type, ...event });
+    },
+    pass: (ms, how) => {
+      if (clock === undefined) throw new Error("the page runs on the real clock");
+      clock += ms;
+      if (how?.asleep) return;
+      const now = clock;
+      const due = timers.filter((t) => t.at <= now);
+      timers = timers.filter((t) => t.at > now);
+      for (const t of due) t.run();
+    },
+    reloads: () => reloads,
     until: async (what, ready) => {
       for (let i = 0; i < 400; i++) {
         if (ready()) return;
@@ -267,8 +328,27 @@ export function openPage(html: string, o: PageOptions): SignerTab {
   };
 }
 
-// The bytes of a typed array from the page's realm.
-/** Render the link a production draft handed out, as an approver's tab does. */
+/**
+ * The clock of a person who opens a record as it is drafted; undefined for a text with no time in it. A Defend
+ * confirmation carries only its act's deadline, a quarter of an hour after a standard act is drafted.
+ */
+export function draftedAt(text: unknown): number | undefined {
+  try {
+    const b = JSON.parse(String(text)) as { created?: string; not_after?: string };
+    const at = b.created === undefined ? Date.parse(String(b.not_after)) - 15 * 60_000 : Date.parse(b.created);
+    return Number.isNaN(at) ? undefined : at;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The record a link carries, inflated when the link is compressed. */
+function linkedBody(fragment: string): string | undefined {
+  const link = JSON.parse(Buffer.from(fragment, "base64url").toString("utf8")) as { body?: string; bodyz?: string };
+  return link.bodyz === undefined ? link.body : inflateRawSync(Buffer.from(link.bodyz, "base64url")).toString("utf8");
+}
+
+/** Render the link a production draft handed out, as an approver's tab does the moment it is drafted. */
 export async function openDraftWarrant(fragment: string, instanceId: string): Promise<SignerTab> {
   const hostname = "sign.wardensec.example.com";
   const tab = openPage(
@@ -279,18 +359,18 @@ export async function openDraftWarrant(fragment: string, instanceId: string): Pr
       instanceId,
       signingHostname: hostname,
     }),
-    { hash: fragment, hostname },
+    { hash: fragment, hostname, now: draftedAt(linkedBody(fragment)) },
   );
   await tab.until("the warrant or refusal", () => tab.sections().length > 0 || tab.lede.className.includes("error"));
   return tab;
 }
 
-/** Follow the actual warrant link and answer its challenge with the key enrolled in the ledger. */
+/** Follow the actual warrant link at `now` and answer its challenge with the key enrolled in the ledger. */
 export async function openLedgerWarrant(
   html: string,
   instanceId: string,
   key: Key,
-  now?: number,
+  now: number,
 ): Promise<{ tab: SignerTab; body: string }> {
   const href = /href="(https:\/\/[^"]+\/warrant#[A-Za-z0-9_-]+)"/.exec(html)?.[1];
   if (href === undefined) throw new Error("Missing draft warrant");
@@ -330,6 +410,7 @@ export async function openLedgerWarrant(
   return { tab, body };
 }
 
+// The bytes of a typed array from the page's realm.
 export function bytesOf(view: unknown): Buffer {
   const v = view as { buffer: ArrayBuffer; byteOffset: number; byteLength: number };
   return Buffer.from(v.buffer, v.byteOffset, v.byteLength);

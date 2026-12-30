@@ -104,3 +104,14 @@ it.each([
   },
   60_000,
 );
+
+it("catches a public bucket that is not the trail's in the daily scan", async () => {
+  const reads = { ...defaults, policy: "bad", policyStatus: "bad" } as const;
+  const { findings, manifest } = await scan(reads, makeOfflineEstate(), 1, ["public-site"]);
+  const open = findings.filter((f) => f.facts.check === "public_read");
+  expect(open).toHaveLength(2);
+  expect(new Set(open.map((f) => f.facts.bucket_ref)).size).toBe(2);
+  for (const f of open) expect(f).toMatchObject({ severity: { assigned: "critical" }, facts: { policy_public: true } });
+  expect(findings.filter((f) => f.facts.check === "bucket_detail_unread")).toEqual([]);
+  expect(manifest.coverage.receipts.find((r) => r.collector === "s3" && r.account === HUB)?.status).toBe("OK");
+}, 60_000);

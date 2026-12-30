@@ -1,3 +1,4 @@
+import { GUARD_NOT_DETACHED } from "./organization-words.js";
 import type { APPLIER_SURVIVORS, SurvivorReason } from "./survivors.js";
 
 export const UNINSTALL_PROGRESS_SOURCE = "Reported by the uninstall command, including each step and the final search.";
@@ -18,7 +19,7 @@ export const replacementUnverified = (repository: string) =>
 export const retiringLine = (parameters: Readonly<Record<string, string>>) =>
   "Release stack update: " +
   Object.entries(parameters)
-    .map(([name, source]) => name + " = " + source)
+    .map(([name, source]) => `${name} = ${source}`)
     .join(", ") +
   ".";
 
@@ -49,6 +50,83 @@ export const nodeAccessEntryStays = (o: {
   readonly partition: string;
 }) =>
   `  EKS access entry for role arn:${o.partition}:iam::${o.account}:role/${o.role} in cluster ${o.cluster}, ${o.account}/${o.region}: EKS made it with Warden's node group and keeps it after the group and the role are deleted. It carries no install tag, so the final search does not list it. Remove it with: aws eks delete-access-entry --region ${o.region} --cluster-name ${o.cluster} --principal-arn arn:${o.partition}:iam::${o.account}:role/${o.role}`;
+
+/**
+ * What Defend's hands create and never delete: one group in each VPC where they isolated an instance. It carries no
+ * install tag and may stand in a member account, so no search of this removal finds it. Everything else an act makes
+ * goes when the act is undone, and the removal waits for every undo. The hands also reuse a group they find, so a match
+ * alone does not say who made it. Each command ends its line, ready to copy.
+ */
+export const defendLeftovers = (): string[] => [
+  "If Defend ever isolated an instance, a security group named wardensec-isolation can still be in that instance's VPC. The uninstall never deletes it, and the final search cannot list it. Once Defend has sealed it, it holds no rules. An isolation interrupted earlier can leave the outbound rule AWS gives every new group. Check each account and Region where Defend acted.",
+  "Look in one VPC at a time. A match is a candidate, not proof that this install made it: aws ec2 describe-security-groups --region <region> --filters Name=vpc-id,Values=<vpc-id> Name=group-name,Values=wardensec-isolation Name=tag:wardensec:isolation,Values=<vpc-id>",
+  "Prove who created it. Its CreateSecurityGroup event names role Wardensec-Defend-Act of that account. CloudTrail event history goes back 90 days, so read your trail's own records for an older group: aws cloudtrail lookup-events --region <region> --lookup-attributes AttributeKey=ResourceName,AttributeValue=<group-id>",
+  "Check that no network interface uses it: aws ec2 describe-network-interfaces --region <region> --filters Name=group-id,Values=<group-id>",
+  "Check that no other group's rules name it: aws ec2 describe-security-groups --region <region> --filters Name=ip-permission.group-id,Values=<group-id>",
+  "Delete that one group only when its creation is proved and both checks are empty. Leave any other group alone: aws ec2 delete-security-group --region <region> --group-id <group-id>",
+];
+
+/**
+ * Decoys carry nothing that marks them, and one whose record was not confirmed is in no inventory. What an uninstall can
+ * say of them is therefore conditional, and names none of them and no place that lists them.
+ */
+export const DECOYS_MAY_STAY: readonly string[] = Object.freeze([
+  "If anyone ever ran warden embers create in this account, the decoys it made can still stand, whether or not that run could confirm its record of them. They are IAM users with an access key, IAM roles and Secrets Manager secrets. They carry no tag on purpose, so this uninstall does not remove them and no list here names them.",
+  "Retire them by hand, from the identifiers that command showed once to the person who ran it. First remove every copy of the bait. Then, for each identifier, check that nothing else uses the resource and delete it. For a user, delete its access key first. Never delete a resource because its name looks like a decoy. If the identifiers are lost, look in CloudTrail for what the session that ran the command created at that time.",
+]);
+
+/** Settings of the customer's cluster that setup asks for or offers. The customer changes them, so nothing records what they were. */
+export const clusterSettingsStay = (cluster: string, region: string): string[] => [
+  `Settings you turned on in cluster ${cluster} for Warden stay on. Check that nothing else needs one before you turn it off.`,
+  `Audit logging, which CloudWatch Logs keeps charging for: aws eks update-cluster-config --name ${cluster} --region ${region} --logging '{"clusterLogging":[{"types":["audit"],"enabled":false}]}'`,
+  `Private endpoint access: aws eks update-cluster-config --name ${cluster} --region ${region} --resources-vpc-config endpointPrivateAccess=false`,
+  `Network policy enforcement, which then stops for every namespace. The values you send replace the add-on's whole configuration, so first add any others it has (aws eks describe-addon --cluster-name ${cluster} --addon-name vpc-cni --region ${region}): aws eks update-addon --cluster-name ${cluster} --addon-name vpc-cni --resolve-conflicts PRESERVE --configuration-values '{"enableNetworkPolicy":"false"}' --region ${region}`,
+  "Access entries cannot be turned off again.",
+];
+
+/** Why a step stopped where this session has no reach, by the code's first part, and who can finish it. */
+const STOPPED_STEP: Readonly<Record<string, string>> = Object.freeze({
+  ManagementAccountAct:
+    "This belongs to wardensec-org in the organization's management account, which this session cannot change. Its policies guard wardensec-hub, so it stays until that stack is gone.",
+  MemberDefendStands:
+    "The StackSet wardensec-member-defend still stands in this account, and this session does not delete member stacks. The administrator of wardensec-member-defend deletes its instances in each member account, then the StackSet, and then you run warden uninstall again.",
+  OutsideSessionReach:
+    "This resource is outside the account this session is signed in to. Nothing was changed there. An administrator of that account removes it.",
+  OutsideRetireReach:
+    "This object is outside the cluster and namespace the removal service can change. Nothing was changed there. An administrator of that cluster removes it.",
+  GuardNotDetached: GUARD_NOT_DETACHED,
+  NoVerbForStep:
+    "This release has no command for this step, so it changed nothing. Remove the named resource yourself.",
+});
+
+/** wardensec-org as a numbered step, which only an approval made under v0.1.0 has. */
+export const EARLIER_ORG_STEP =
+  "The release this removal was approved under counted wardensec-org among its steps. That stack is in the organization's management account, which this session can neither change nor check, so this approval stops here and nothing after this step was removed. Once this approval has ended, run warden uninstall again: its new plan leaves wardensec-org to the management account administrator, after wardensec-hub is gone.";
+
+/** Watch's member StackSet as a numbered step, which only an approval made under v0.1.0 has. */
+export const EARLIER_MEMBER_STEP =
+  "The release this removal was approved under counted the StackSet wardensec-member among its steps, and it still stands, so this approval stops here and nothing after this step was removed. It goes with wardensec-org, whose policies guard wardensec-hub: keep both in place while wardensec-hub stands. Once this approval has ended, run warden uninstall again and approve its new plan, which leaves them to the management account administrator, after wardensec-hub is gone.";
+
+/** The same StackSet, when an earlier run recorded it absent. */
+export const MEMBER_STANDS_STILL =
+  "An earlier run recorded the StackSet wardensec-member as absent, and it still stands. It goes with wardensec-org, which stays in place while wardensec-hub stands and is the management account administrator's to delete after that.";
+
+/** The same StackSet after wardensec-hub, when this approval has ended and no other can be made. */
+export const MEMBER_STANDS_AFTER_HUB =
+  "The StackSet wardensec-member still stands, and this removal counted it among its steps. It goes with wardensec-org. wardensec-hub is gone, so the management account administrator now deletes wardensec-org. Then run warden uninstall again to check it.";
+
+/** The sentence for a stopped step's code, or undefined for a code that comes with its own detail. */
+export const stoppedStepWords = (code: string): string | undefined => {
+  const kind = code.split(".")[0] ?? "";
+  return Object.hasOwn(STOPPED_STEP, kind) ? STOPPED_STEP[kind] : undefined;
+};
+
+/** A step this session cannot finish says who can, beside its code. Any other outcome passes unchanged. */
+export function withStoppedWords<R extends string | { readonly failed: string; readonly detail?: string }>(run: R): R {
+  if (typeof run === "string" || run.detail) return run;
+  const detail = stoppedStepWords(run.failed);
+  return detail === undefined ? run : Object.assign({}, run, { detail });
+}
 
 /** The kinds that stay, in words: the AWS resource type is for the inventory, not for a person's eye. */
 export const KIND_WORDS: Readonly<Record<string, string>> = Object.freeze({
@@ -133,21 +211,33 @@ export const recordWords = (state: string, until?: number): string =>
 /** A resource whose state could not be read, with the command that reads it. */
 export const uncheckedWords = (command: string): string => `its state could not be read. Read it with: ${command}`;
 
+/** A bucket whose kept policy lets only the deployment custodian read it, with the command they run. */
+export const custodyWords = (command: string): string =>
+  `kept under the deployment custodian's own policy, which refuses this session, so Warden did not verify that it still stands. The custodian checks it with: ${command}`;
+
 /** The count of what the search found, by class; the lists under it say which. */
-export function afterUninstallCount(c: {
-  readonly left: number;
-  readonly stray: number;
-  readonly unread: number;
-  readonly records: number;
-  readonly administrator?: number;
-}): string {
+export function afterUninstallCount(
+  c: {
+    readonly left: number;
+    readonly stray: number;
+    readonly unread: number;
+    readonly custody?: number;
+    readonly records: number;
+    readonly administrator?: number;
+  },
+  label = "After uninstall",
+): string {
   const records =
     c.records === 1 ? "1 is AWS's record of a deleted resource" : `${c.records} are AWS's records of deleted resources`;
   const groups = c.administrator
     ? `${c.administrator} ${c.administrator === 1 ? "is an administrator network group" : "are administrator network groups"}; `
     : "";
-  return `After uninstall: ${c.left} left; ${c.stray} of them should not be there; ${groups}${c.unread === 0 ? "" : `${c.unread} could not be checked; `}${records}.`;
+  return `${label}: ${c.left} left; ${c.stray} of them should not be there; ${groups}${c.unread === 0 ? "" : `${c.unread} could not be checked; `}${c.custody ? `${c.custody} kept for the deployment custodian could not be verified; ` : ""}${records}.`;
 }
+
+/** The final check could not be completed: what the tag search did find stands under it, by its own name. */
+export const FINAL_CHECK_INCOMPLETE = "Final check: not complete. The uninstall is not finished until it is.";
+export const TAG_SEARCH = "Tag search";
 
 /** Why the administrator's network groups are left, beside the command that removes them. */
 export const ADMINISTRATOR_GROUPS =

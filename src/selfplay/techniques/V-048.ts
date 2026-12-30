@@ -36,7 +36,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-048", title: "Kubernetes version is in or near the end of standard support" }],
+      expect: [{ rule: "V-048", title: "Kubernetes version is in or near the end of standard support", min: "medium" }],
     },
     {
       id: "V-048.engine-past-end-on-the-internet",
@@ -70,7 +70,13 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-048", title: "Managed database or data service version is in or near the end of support" }],
+      expect: [
+        {
+          rule: "V-048",
+          title: "Managed database or data service version is in or near the end of support",
+          min: "high",
+        },
+      ],
     },
   ],
 };

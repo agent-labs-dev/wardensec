@@ -63,7 +63,7 @@ export const EDGE_DOOR_ACTIONS = [...EDGE_DOOR_WRITES, ...WINDOW_ACTIONS] as con
 export const EDGE_SWITCHED = EDGE_SWITCHED_RULES;
 
 export const EDGE_USAGE =
-  "the forms are `warden edge stop`, `warden edge start`, `warden edge remove` and `warden edge remove --address`";
+  "the forms are `warden edge stop`, `warden edge stop --during-upgrade`, `warden edge start`, `warden edge remove` and `warden edge remove --address`";
 
 export type EdgeVerb = "stop" | "start" | "remove" | "remove-address";
 

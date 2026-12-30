@@ -480,8 +480,8 @@
       },
       {
         "eid": "e/CMsG5Xh6hh2h",
-        "ahash": "d1356a47ca7e6a809e80880b7632311a6c7f8bf4f2189f2367cdeaf0a8974ad5",
-        "vhash": "124af209d29d6325869d7df89b3f2451d0e61bb1f05804732daf6e05161ea492",
+        "ahash": "713e3444fc72ca59121931fd14862f441cae08dda4d5c3f26f0913b0dbf6b688",
+        "vhash": "b1de98e5a45ca470fa0f06209ba3dafe6953f9fbb6a3ada7ec012dc39815e4d6",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -522,7 +522,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -541,11 +540,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-05T06:00:00.000Z",
             "Region": "us-east-1"

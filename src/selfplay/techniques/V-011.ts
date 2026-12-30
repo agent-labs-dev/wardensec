@@ -21,7 +21,7 @@ export const technique: Technique = {
           policy: doc({ Sid: "Open", Effect: "Allow", Principal: "*", Action: "sqs:SendMessage", Resource: arn }),
         });
       },
-      expect: [{ rule: "V-011", title: "Queue policy admits callers outside your organization" }],
+      expect: [{ rule: "V-011", title: "Queue policy admits callers outside your organization", min: "critical" }],
     },
     {
       id: "V-011.topic-shared-with-outside-account",
@@ -40,7 +40,7 @@ export const technique: Technique = {
           }),
         });
       },
-      expect: [{ rule: "V-011", title: "Topic policy admits callers outside your organization" }],
+      expect: [{ rule: "V-011", title: "Topic policy admits callers outside your organization", min: "high" }],
     },
     {
       id: "V-011.bucket-shared-with-outside-account",
@@ -73,7 +73,7 @@ export const technique: Technique = {
           },
         });
       },
-      expect: [{ rule: "V-011", title: "Bucket policy admits accounts outside your organization" }],
+      expect: [{ rule: "V-011", title: "Bucket policy admits accounts outside your organization", min: "high" }],
     },
   ],
 };

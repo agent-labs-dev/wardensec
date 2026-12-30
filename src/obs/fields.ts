@@ -35,6 +35,12 @@ export const ID_PATTERNS = Object.freeze({
   schema_issue: /^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,11}:[a-z_]{1,32}$/,
   // A host the product's own AWS client addressed: a service endpoint name taken from the request, never from a peer.
   aws_host: /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){1,6}$/,
+  // An AWS action as our own readers name it (`ec2:DescribeInstances`). A Kubernetes path never passes: it can carry a
+  // customer's own API group.
+  aws_api: /^(?!k8s:)[a-z][a-z0-9-]{1,31}:[A-Z][A-Za-z0-9]{2,63}$/,
+  // One of the product's own code words (`COLLECT_PARTIAL`, `APPLIER_BUSY`): upper case and underscores, so no name,
+  // host, ARN or sentence passes.
+  warden_code: /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,11}$/,
   aws_error_code: /^[A-Za-z][A-Za-z0-9.]{0,63}$/,
   evidence_ref: /^[A-Za-z0-9/_:.=+?-]{1,256}$/,
   aws_request_id: /^[A-Za-z0-9+/=_-]{1,128}$/,

@@ -7,7 +7,7 @@ import { CONSOLE_CSS, FAVICON_SVG } from "../src/console/css.js";
 // has no way to compute it); tools/edge-template.test.ts holds the template equal to what this file builds and prints
 // the YAML to paste when they differ.
 
-/** The `--wd-*` tokens of the console's one theme, by name, as the stylesheet's first :root block gives them. */
+/** The `--wd-*` tokens of the console's dark theme, by name, as the stylesheet's first :root block gives them. */
 export function consoleTokens(): Readonly<Record<string, string>> {
   const root = /:root\{([^}]*--wd-bg:#[^}]*)\}/.exec(CONSOLE_CSS)?.[1] ?? "";
   const tokens: Record<string, string> = {};
@@ -25,7 +25,7 @@ function colour(name: string): string {
 
 type Json = string | number | boolean | Json[] | { [k: string]: Json };
 
-/** The same values for both modes: the console has one theme. */
+/** The same values for both modes: the sign-in page stays dark. */
 const both = (mode: Json): { [k: string]: Json } => ({ darkMode: mode, lightMode: mode });
 
 /** The settings document, as the API takes it (`Settings` of the resource). */

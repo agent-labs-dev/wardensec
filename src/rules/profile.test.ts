@@ -358,7 +358,7 @@ describe("an hourly check that needs state reads the newest full run's", () => {
     expect(found.find((f) => f.facts.revocation === "inactive")?.facts.key_status).toBe("Inactive");
     expect(out.rejected).toEqual([]);
     // The daily checks read today's IAM state, which the hourly run never collects: skipped, never guessed.
-    expect(out.skipped.map((x) => x.check).sort()).toEqual(["mint", "multi_active"]);
+    expect(out.skipped.map((x) => x.check).sort()).toEqual(["mint", "multi_active", "quarantined"]);
   });
 
   it("older than 26 hours, the state is not judged: the checks that need it are UNOBSERVED", () => {

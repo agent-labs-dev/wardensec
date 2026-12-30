@@ -188,6 +188,9 @@ function candidateForm(c: KnownGoodCandidate, intent: string, index: number): st
   return `<details class="setting-change"><summary class="button">${escHtml(W.candidates_review)}</summary>${authorityDraftForm("policy.change", `<input type="hidden" name="intent" value="${escHtml(intent)}"><input type="hidden" name="key" value="allowlists.known_external_accounts"><input type="hidden" name="op" value="add"><label for="${id}-id">${escHtml(W.candidates_account)}</label><input type="text" id="${id}-id" name="v.id" value="${escHtml(acct)}" readonly required><label for="${id}-reason">${escHtml(W.candidates_reason)}</label><input type="text" id="${id}-reason" name="v.reason" maxlength="200" required><label for="${id}-vexp">${escHtml(W.candidates_entry_expires)}</label><input type="date" id="${id}-vexp" name="v.expires" required><label for="${id}-exp">${escHtml(W.candidates_change_expires)}</label><input type="date" id="${id}-exp" name="expires" required><label for="${id}-note">${W.why}</label><input type="text" id="${id}-note" name="note" maxlength="200" required><button type="submit" class="primary">${W.review}</button>`, "policy-form")}</details>`;
 }
 
+/** What explains the page of exceptions: what the check of secret syncs already covers, and what is never quieted. */
+export const exceptionsAbout = (): string => `<p id="secret-sync">${escHtml(W.sync_scope)}</p>${neverSilenced()}`;
+
 function knownGoodCandidatesHtml(
   state: FoldState,
   candidates: readonly KnownGoodCandidate[] | null | undefined,
@@ -247,7 +250,7 @@ export function exceptionsSection(
     access,
     now_ms,
   );
-  return `${suppressions}${passes}<h3>${escHtml(W.known_good)}</h3><p id="secret-sync">${escHtml(W.sync_scope)}</p>${knownGoodCandidatesHtml(state, candidates, access, now_ms, reason)}`;
+  return `${suppressions}${passes}<h3>${escHtml(W.known_good)}</h3>${knownGoodCandidatesHtml(state, candidates, access, now_ms, reason)}`;
 }
 
 /** The Defend exclusions approvers signed, apart from detection exceptions. Whether Defend runs is the Defend section's. */

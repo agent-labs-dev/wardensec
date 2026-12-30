@@ -120,3 +120,35 @@ it("verifies the adopted release history and refuses an older release below its 
     ),
   ).resolves.toBeNull();
 });
+
+it("ends the adoption history at the release that took effect last, whatever its place in the ledger", async () => {
+  const bucket = new Bucket();
+  const older = release({ seq: 15, name: "v1.0.0" });
+  const newer = release({ seq: 16, name: "v1.0.1" });
+  const index = indexText({ serial: 1, releases: [older, newer] });
+  for (const row of [older, newer]) stock(bucket, row, [index]);
+  const adoption = (row: typeof older, seq: number, effective_at: number | null): AdoptionView => ({
+    body_sha256: seq === 0 ? null : String(seq).repeat(64),
+    seq,
+    version: row.m.release,
+    release_sha256: row.sha,
+    release_seq: null,
+    rollback: false,
+    below_floor: false,
+    lane: "effective",
+    active_ms: null,
+    effective_at,
+  });
+  const sequence = (history: AdoptionView[], target: typeof older) =>
+    bindingDeploymentSequence(bucket, BUILT_IN, history, target.sha, true);
+  // The return is record 2 and the repair record 3. The fold applied the repair first, though the locked return's own
+  // time is the earlier one, and it lists them that way.
+  const upgraded = [adoption(older, 0, null), adoption(newer, 1, 100)];
+  const returned = [...upgraded, adoption(newer, 3, 400), adoption(older, 2, 300)];
+  await expect(sequence(returned, older)).resolves.toBe(15);
+  await expect(sequence(returned, newer)).resolves.toBeNull();
+  // Applied the other way round, the repair is in force and the return is not.
+  const repaired = [...upgraded, adoption(older, 2, 300), adoption(newer, 3, 400)];
+  await expect(sequence(repaired, newer)).resolves.toBe(16);
+  await expect(sequence(repaired, older)).resolves.toBeNull();
+});

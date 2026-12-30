@@ -29,7 +29,13 @@ import {
   SETUP_SUBCOMMANDS,
   setupCommandHelp,
 } from "../src/cli/catalogue.js";
-import { CLI_FAILURE_CAUSES, READER_COMMAND_HELP, REMOVAL_HELP, UNEXPECTED_CLI_FAILURE } from "../src/cli/words.js";
+import {
+  CLI_FAILURE_CAUSES,
+  READER_COMMAND_HELP,
+  REMOVAL_HELP,
+  UNEXPECTED_CLI_FAILURE,
+  usageText,
+} from "../src/cli/words.js";
 import { demoEstateBoard } from "../src/console/__fixtures__/big-board.js";
 import { demoPosture } from "../src/console/__fixtures__/demo-estate.js";
 import { DEMO_ACCOUNTS, DEMO_CLUSTERS } from "../src/console/__fixtures__/demo-install.js";
@@ -142,7 +148,7 @@ function offlineModelCosts(): unknown {
 }
 
 function authority() {
-  const help = source("src/cli/words.ts");
+  const help = usageText("setup");
   const cli = source("src/cli/authority.ts");
   const usages = [...help.matchAll(/^ {2}(authority [a-z-]+[^\n]*?)(?: {2,}|$)/gm)].map((m) => (m[1] ?? "").trim());
   const exitNames = [...new Set([...cli.matchAll(/ExitCode\.([A-Z_]+)/g)].map((m) => m[1] as keyof typeof ExitCode))];
@@ -794,6 +800,28 @@ export function renderSiteFacts(): Record<keyof typeof SITE_FACTS, unknown> {
     out[name] = JSON.parse(JSON.stringify(facts()));
   }
   return out;
+}
+
+export const PLACEHOLDER_TOKEN = /\{([a-z][a-z0-9_]*)\}/;
+export const RAW_PLACEHOLDER = /\b(?:TBD|TODO|FIXME|XXX)\b|\(to confirm\)/i;
+
+export function collectStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") {
+    out.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out);
+  } else if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) collectStrings(v, out);
+  }
+  return out;
+}
+
+/** Names every fact that still holds an unfinished word or an unfilled template token. */
+export function placeholderProblems(name: string, facts: unknown): string[] {
+  return collectStrings(facts).flatMap((value) => [
+    ...(RAW_PLACEHOLDER.test(value) ? [`data/site/${name}: raw placeholder: ${value}`] : []),
+    ...(PLACEHOLDER_TOKEN.test(value) ? [`data/site/${name}: unresolved template token: ${value}`] : []),
+  ]);
 }
 
 export function sitePath(name: string): string {

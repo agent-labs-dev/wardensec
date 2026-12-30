@@ -80,6 +80,8 @@
       "src/defend/case-input.ts",
       "src/defend/creation-history-contract.ts",
       "src/defend/display-words.ts",
+      "src/defend/impact-words.test.ts",
+      "src/defend/impact-words.ts",
       "src/defend/plan-words.test.ts",
       "src/defend/plan-words.ts",
       "src/defend/who-can-change.test.ts",
@@ -168,6 +170,8 @@
       "runbooks/R-defend-path.md",
       "runbooks/R-defend-selfcheck.md",
       "runbooks/R-defend-verifier.md",
+      "src/applier/upgrade-defend-prepared.test.ts",
+      "src/authority/defend-standing.test.ts",
       "src/cli/__fixtures__/defend-ledger.ts",
       "src/cli/defend-confirm.test.ts",
       "src/cli/defend-confirm.ts",
@@ -180,6 +184,7 @@
       "src/cli/verify-defend.ts",
       "src/console/authority/defend-forms.test.ts",
       "src/console/authority/defend-forms.ts",
+      "src/console/authority/defend-off.ts",
       "src/console/authority/night-watch-form.test.ts",
       "src/console/defend-deployment.test.ts",
       "src/console/defend-deployment.ts",
@@ -211,6 +216,8 @@
       "src/console/routes/defend-templates.test.ts",
       "src/console/routes/defend.test.ts",
       "src/console/routes/defend.ts",
+      "src/console/routes/plan-again.test.ts",
+      "src/console/words/defend-off.ts",
       "src/console/words/defend-page.ts",
       "src/console/words/defend-setup.ts",
       "src/console/words/orders.ts",
@@ -230,6 +237,7 @@
       "src/gate/derived/defend-targets.ts",
       "src/gate/derived/defend.test.ts",
       "src/gate/derived/defend.ts",
+      "src/gate/upgrade-defend-release.test.ts",
       "src/install/checks/probes/defend.ts",
       "src/notify/defend-notice.ts",
       "src/notify/night-watch.test.ts",
@@ -273,6 +281,7 @@
       "src/setup/defend-bell.ts",
       "src/setup/defend-on.test.ts",
       "src/setup/defend-on.ts",
+      "src/setup/defend-staged.test.ts",
       "src/setup/defend-staged.ts",
       "src/setup/defend-undo.test.ts",
       "src/setup/defend.ts",
@@ -299,8 +308,10 @@
       ".github/workflows/npm-publish.yml",
       ".github/workflows/release-build.yml",
       ".github/workflows/sandbox-build-reusable.yml",
+      "docs/bad-release.md",
       "docs/release-ceremony.md",
       "infra/vendor/",
+      "tools/entry-import-smoke.test.ts",
       "tools/feed-delegation.test.ts",
       "tools/feed-delegation.ts",
       "tools/open-core-export.test.ts",
@@ -364,6 +375,7 @@
       ".claude/",
       "src/advisories/fetch/handler.test.ts",
       "src/install/checks/probes/",
+      "src/vulns/match/distro-release.test.ts",
       "tools/check-advisories.test.ts",
       "tools/ci-affected.test.ts",
       "tools/ci-tier-gate.test.ts",
@@ -382,11 +394,19 @@
       "tools/demo-guard.ts",
       "tools/deploy-tag-timing.proofs.json",
       "tools/edge-template.test.ts",
+      "tools/elb-log-rows.ts",
       "tools/hashed-needles.ts",
+      "tools/history-tests.json",
+      "tools/history-tests.test.ts",
       "tools/hygiene.ts",
       "tools/hygiene/",
       "tools/install-doc.test.ts",
+      "tools/journeys.test.ts",
+      "tools/journeys.ts",
       "tools/kind-vap-matrix.test.ts",
+      "tools/look-check.mjs",
+      "tools/look-known.json",
+      "tools/look.test.ts",
       "tools/no-estate-values.test.ts",
       "tools/no-old-name.test.ts",
       "tools/open-core-commercial.draft.txt",
@@ -409,8 +429,10 @@
       "tools/ux-measure.test.ts",
       "tools/ux-measure.ts",
       "tools/ux-removal-fixture.ts",
-      ".github/",
+      ".github/CODEOWNERS",
+      ".github/workflows/",
       "data/claims.json",
+      "data/journey-budget.json",
       "docs/design-history.md",
       "runbooks/R-release-transition.md",
       "tools/claims-check.test.ts",
@@ -442,6 +464,9 @@
       "tools/release/rehearsal.ts",
       "tools/release/rehearsal.test.ts",
       "tools/test-budgets.test.ts",
+      "tools/tsconfig.test-setup.json",
+      "tools/tsconfig.test-src.json",
+      "tools/typecheck-projects.test.ts",
       "tools/wall-time-rule.test.ts",
       "tools/workflow-lint.test.ts",
       "tools/release/build-rig.ts",
@@ -540,20 +565,28 @@
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
       "targets": ["src/verifier/standing/templates.ts"]
     },
+    "src/console/authority/member-deployment.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/gate/derived/defend.ts"]
+    },
     "src/console/authority/routes.test.ts": {
       "reason": "The repository test exercises this integration. The shared console currently composes Defend routes, previews, evidence and forms directly.",
       "targets": [
         "src/console/pages/settings/defend-rehearsal.ts",
         "src/console/pages/settings/defend-templates.ts",
         "src/console/pages/settings/defend.ts",
+        "src/console/words/defend-off.ts",
+        "src/gate/defend-deployment.ts",
         "src/testing/defend-authority.ts",
-        "src/verifier/authority.ts"
+        "src/verifier/authority.ts",
+        "src/verifier/store.ts"
       ]
     },
     "src/console/authority/routes.ts": {
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
       "targets": [
         "src/console/authority/defend-forms.ts",
+        "src/console/authority/defend-off.ts",
         "src/console/defend-deployment.ts",
         "src/console/pages/settings/defend-templates.ts"
       ]
@@ -583,6 +616,10 @@
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
       "targets": ["src/console/defend-deployment.ts"]
     },
+    "src/console/model/problems.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts"]
+    },
     "src/console/model/singles-held.ts": {
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
       "targets": [
@@ -594,7 +631,11 @@
     },
     "src/console/model/verdict-read.ts": {
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
-      "targets": ["src/console/defend-deployment.ts", "src/verifier/authority.ts"]
+      "targets": [
+        "src/console/defend-deployment.ts",
+        "src/console/pages/settings/defend.ts",
+        "src/verifier/authority.ts"
+      ]
     },
     "src/console/model/verdict.ts": {
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
@@ -705,6 +746,10 @@
         "src/gate/defend-create-failure.ts",
         "src/verifier/authority.ts"
       ]
+    },
+    "src/console/pages/settings/lines.ts": {
+      "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
+      "targets": ["src/console/defend-deployment.ts", "src/console/pages/settings/defend.ts"]
     },
     "src/console/pages/uninstall.ts": {
       "reason": "The shared console currently composes Defend routes, previews, evidence and forms directly.",
@@ -960,7 +1005,7 @@
     },
     "src/proof/record.test.ts": {
       "reason": "The repository test exercises this integration. Proof judges or exercises signed Defend acts using the combined product implementation.",
-      "targets": ["src/verifier/store.ts"]
+      "targets": ["src/verifier/ledger.ts", "src/verifier/store.ts", "src/verifier/testing/plan-world.ts"]
     },
     "src/proof/record.ts": {
       "reason": "Proof judges or exercises signed Defend acts using the combined product implementation.",
@@ -1213,7 +1258,12 @@
     },
     "src/signer/page.test.ts": {
       "reason": "The repository test exercises this integration. The shared signer renders or verifies Defend plans through their current implementation modules.",
-      "targets": ["src/verifier/challenge.ts", "src/verifier/testing/judge.ts"]
+      "targets": [
+        "src/verifier/challenge.ts",
+        "src/verifier/testing/case-input.ts",
+        "src/verifier/testing/judge.ts",
+        "src/verifier/testing/response-plan.ts"
+      ]
     },
     "src/signer/plan-page.test.ts": {
       "reason": "The repository test exercises this integration. The shared signer renders or verifies Defend plans through their current implementation modules.",
@@ -1528,13 +1578,21 @@
       "expressions": ["import(pkg)"],
       "reason": "Loads the installed SDK credential provider for the install gate."
     },
+    "src/setup/uninstall/v010-approval.test.ts": {
+      "expressions": ["import(pathToFileURL(READER).href)"],
+      "reason": "Loads the approval reader of a v0.1.0 checkout named by WARDEN_V010_DIR."
+    },
+    "src/setup/uninstall/v010-journey.test.ts": {
+      "expressions": ["import(pathToFileURL(join(V010 ?? \"\", \"src\", path)).href)"],
+      "reason": "Loads the uninstall command of a v0.1.0 checkout named by WARDEN_V010_DIR."
+    },
     "tools/acts.test.ts": {
       "expressions": ["import(/* @vite-ignore */ file)"],
       "reason": "Loads action specifications enumerated by the combined install registry."
     },
     "tools/console-layout.test.ts": {
-      "expressions": ["require(id)"],
-      "reason": "Loads Playwright from an installed test dependency."
+      "expressions": ["import(WALK.href)", "require(id)"],
+      "reason": "Loads Playwright from an installed test dependency, and the page walk of tools/look-check.mjs where that file is present."
     },
     "tools/copy-assets.test.ts": {
       "expressions": ["import(pathToFileURL(copied).href)"],

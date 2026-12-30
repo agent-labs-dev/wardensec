@@ -26,6 +26,7 @@ import {
   credentialState,
   draftForm,
   hidden,
+  INVITE_EMAIL_LIMIT,
   invitedPanel,
   keeperItem,
   keyClassSentences,
@@ -143,7 +144,7 @@ function keepersBlock(input: PeopleInput): string {
     parts.push(
       behind(
         "Invite an approver",
-        `${authorityDraftForm("keeper.invite", `${hidden("intent", signing.intent)}${hidden("class", "root")}${inviteSteps(state, false, input.now_ms)}<label for="invite-email">${PEOPLE_WORDS.email_at_door}</label><input type="email" id="invite-email" name="email" maxlength="320" required><label for="invite-display">${PEOPLE_WORDS.display_initials}</label><input type="text" id="invite-display" name="display" maxlength="64" required><label for="invite-note">Why</label><input type="text" id="invite-note" name="note" maxlength="200" placeholder="Why invite this approver?" required><button type="submit">${escHtml(PEOPLE_WORDS.invite_button)}</button>`)}<p class="quiet">${PEOPLE_WORDS.fingerprint_only}</p>`,
+        `${authorityDraftForm("keeper.invite", `${hidden("intent", signing.intent)}${hidden("class", "root")}${inviteSteps(state, false, input.now_ms)}<label for="invite-email">${PEOPLE_WORDS.email_at_door}</label><input type="email" id="invite-email" name="email" ${INVITE_EMAIL_LIMIT} required><label for="invite-display">${PEOPLE_WORDS.display_initials}</label><input type="text" id="invite-display" name="display" maxlength="64" required><label for="invite-note">Why</label><input type="text" id="invite-note" name="note" maxlength="200" placeholder="Why invite this approver?" required><button type="submit">${escHtml(PEOPLE_WORDS.invite_button)}</button>`)}<p class="quiet">${PEOPLE_WORDS.fingerprint_only}</p>`,
       ),
     );
   }
@@ -229,7 +230,7 @@ function viewersBlock(input: PeopleInput): string {
     parts.push(
       behind(
         "Invite a viewer",
-        `${authorityDraftForm("people.set", `${hidden("intent", signing.intent)}${hidden("class", "access")}${inviteSteps(state, true, input.now_ms)}<label for="viewer-email">${PEOPLE_WORDS.email_at_door}</label><input type="email" id="viewer-email" name="email" maxlength="320" required><label for="viewer-display">How Warden names them</label><input type="text" id="viewer-display" name="display" maxlength="64" required><label for="viewer-note">Why</label><input type="text" id="viewer-note" name="note" maxlength="200" placeholder="Why grant read access?" required><button type="submit">Invite</button>`)}`,
+        `${authorityDraftForm("people.set", `${hidden("intent", signing.intent)}${hidden("class", "access")}${inviteSteps(state, true, input.now_ms)}<label for="viewer-email">${PEOPLE_WORDS.email_at_door}</label><input type="email" id="viewer-email" name="email" ${INVITE_EMAIL_LIMIT} required><label for="viewer-display">How Warden names them</label><input type="text" id="viewer-display" name="display" maxlength="64" required><label for="viewer-note">Why</label><input type="text" id="viewer-note" name="note" maxlength="200" placeholder="Why grant read access?" required><button type="submit">Invite</button>`)}`,
       ),
     );
   }

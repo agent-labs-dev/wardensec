@@ -141,6 +141,8 @@ const REFERER_KEY = "aws:referer";
 // The detail reads V-015a's S3_API does not name (collectors/aws/s3.ts S3_APIS; the test pins the strings).
 export const POLICY_API: ApiName = "s3:GetBucketPolicy";
 export const ACL_API: ApiName = "s3:GetBucketAcl";
+// Why the daily scan left a listed bucket unread (collectors/aws/s3.ts DETAIL_BUDGET_EXHAUSTED, REGION_OUTSIDE_SCOPE).
+export const DETAIL_SCAN_CODE = { budget: "DetailBudgetExhausted", region: "RegionOutsideScope" } as const;
 
 const Pab = z.looseObject({
   BlockPublicAcls: z.boolean(),
@@ -221,10 +223,22 @@ function receiptError(receipts: readonly CollectorReceipt[], api: ApiName): Toke
   return undefined;
 }
 
+// Why the scan never asked about this bucket, when the receipts say so: its Region, or the scan's limit.
+function scanReason(record: EvidenceRecord, receipts: readonly CollectorReceipt[]): Token | undefined {
+  const codes = new Set(receipts.flatMap((r) => r.errors.map((e) => e.code)));
+  const region = `${DETAIL_SCAN_CODE.region}.${String(record.material.Location)}`;
+  if (codes.has(region)) return region;
+  return codes.has(DETAIL_SCAN_CODE.budget) ? DETAIL_SCAN_CODE.budget : undefined;
+}
+
 // CoverageNote charset is narrower than Token's: a code outside it is left out, the phrase stays.
-function unreadNote(what: string, reason: Token): string {
-  const code = /^[A-Za-z0-9.:/=+-]{1,64}$/.test(reason) ? `: ${reason}` : "";
-  return `${what} not read (${COLLECTOR} collector${code})`;
+const NOTE_CODES = 3;
+function unreadNote(what: string, ...reasons: readonly Token[]): string {
+  const codes = [...new Set(reasons)].filter((r) => /^[A-Za-z0-9.:/=+-]{1,64}$/.test(r));
+  const shown: string[] = [];
+  for (const c of codes.slice(0, NOTE_CODES)) if ([...shown, c].join(", ").length <= 120) shown.push(c);
+  const more = codes.length > shown.length ? `, +${codes.length - shown.length} more` : "";
+  return `${what} not read (${COLLECTOR} collector${shown.length === 0 ? "" : `: ${shown.join(", ")}${more}`})`;
 }
 
 // ---- policy statements ----
@@ -331,11 +345,20 @@ interface BucketView {
   unread: { pab?: Unread; policy?: Unread; acl?: Unread; ownership?: Unread };
 }
 
-function bucketView(record: EvidenceRecord, receipts: readonly CollectorReceipt[]): BucketView {
+function bucketView(record: EvidenceRecord, receipts: readonly CollectorReceipt[], trail: boolean): BucketView {
   const parsed = BucketMaterial.safeParse(record.material);
+  const asked = !parsed.success || Object.values(parsed.data.Reads ?? {}).includes(true);
+  // The trail bucket has a read of its own, outside the scan.
+  const skipped = asked || trail ? undefined : scanReason(record, receipts);
+  // Asked about, then left partway with no error on the read itself: the scan's limit stopped it.
+  const cut = asked && !trail && receipts.some((r) => r.errors.some((e) => e.code === DETAIL_SCAN_CODE.budget));
   const why = (api: ApiName, fallback: Token): Unread => ({
     api,
-    reason: receiptError(receipts, api) ?? receiptError(receipts, S3_API.location) ?? fallback,
+    reason:
+      skipped ??
+      receiptError(receipts, api) ??
+      receiptError(receipts, S3_API.location) ??
+      (cut && fallback === V015_REASON.detail_not_read ? DETAIL_SCAN_CODE.budget : fallback),
   });
   const view: BucketView = {
     record,
@@ -639,10 +662,10 @@ function accountFindings(rule: Rule, ctx: RuleCtx, account: AccountId, held: Rea
   const unreadBuckets: { record: EvidenceRecord; unread: Unread }[] = [];
 
   for (const record of ofAccount(ctx, "s3.bucket", account)) {
-    // A refresh has its own read marks. The sweep receipt can only explain the sweep's reads.
-    const b = bucketView(record, isChangeRecord(record) ? [] : receipts);
     const h = record.resource.stable_id_h;
     const delivering = trails.get(h) ?? [];
+    // A refresh has its own read marks. The sweep receipt can only explain the sweep's reads.
+    const b = bucketView(record, isChangeRecord(record) ? [] : receipts, delivering.length > 0);
     const publicFact = ctx.facts.ownership.intentionallyPublicBucket(h);
     const sensitiveFact = ctx.facts.ownership.sensitiveBucket(h);
     const listed = isVerifiedTrue(publicFact);
@@ -736,7 +759,7 @@ function accountFindings(rule: Rule, ctx: RuleCtx, account: AccountId, held: Rea
         },
         internet: false,
         conditionKeys: [CHECK.bucket_detail_unread, account],
-        unread: { ...first.unread, note: unreadNote("bucket detail", first.unread.reason) },
+        unread: { ...first.unread, note: unreadNote("bucket detail", ...unreadBuckets.map((u) => u.unread.reason)) },
       }),
     );
   }

@@ -80,6 +80,11 @@ function collectStrings(value: unknown, path = ""): Array<{ path: string; value:
   return [];
 }
 
+/** The first :root with the reader's light choice laid over it, as one sheet: the audits read it like the dark one. */
+export function lightSheet(css: string): string {
+  const light = /:root\[data-theme="light"\]\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  return css.replace(rootBlock(css), (dark) => `${dark};${light}`);
+}
 function rootBlock(css: string): string {
   return /:root\{([^}]*--wd-bg:#[^}]*)\}/.exec(css)?.[1] ?? "";
 }
@@ -125,9 +130,10 @@ export function auditVisualSystem(): VisualSystemReport {
     for (const match of cleaned.matchAll(RAW_COLOR)) rawColorViolations.push(`${name}: ${match[0]}`);
   }
   const firstPaintHexes = [...FIRST_PAINT_CSS.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0].toLowerCase());
-  const allowedBg = palette["--wd-bg"] ?? "";
+  const lightTokens = resolveRootTokens(lightSheet(CONSOLE_CSS));
+  const allowedBg = new Set([palette["--wd-bg"], lightTokens["--wd-bg"]?.toLowerCase()]);
   for (const hex of firstPaintHexes) {
-    if (hex !== allowedBg) rawColorViolations.push(`first-paint: ${hex}`);
+    if (!allowedBg.has(hex)) rawColorViolations.push(`first-paint: ${hex}`);
   }
 
   const allCss = `${CONSOLE_STYLESHEET}\n${signerExtra}`;
@@ -162,9 +168,10 @@ export function auditVisualSystem(): VisualSystemReport {
   const sharedComponentsPresent = SHARED_COMPONENTS.filter((sel) => CONSOLE_STYLESHEET.includes(sel));
   const missingComponents = SHARED_COMPONENTS.filter((sel) => !CONSOLE_STYLESHEET.includes(sel));
   const readability = auditReadability(CONSOLE_STYLESHEET);
+  const light = auditReadability(lightSheet(CONSOLE_STYLESHEET));
 
   const ok =
-    Object.keys(palette).length === 16 &&
+    Object.keys(palette).length === 19 &&
     typeSizeTokens.length === 4 &&
     radiusTokens.length === 1 &&
     weightTokens.length === 2 &&
@@ -175,7 +182,8 @@ export function auditVisualSystem(): VisualSystemReport {
     radiusViolations.length === 0 &&
     weightViolations.length === 0 &&
     brandingColorViolations.length === 0 &&
-    readability.ok;
+    readability.ok &&
+    light.ok;
 
   return {
     paletteTokenCount: Object.keys(palette).length,
@@ -330,7 +338,7 @@ const PROSE_MAX_WIDTH_SELECTORS = [
   ".page-head .sub",
   ".step-notes",
   ".defend-head .defend-coverage",
-  ".cc-response .case-recovery",
+  ".cc-response .case-decision",
   ".case-plan .plan-follow",
   ".case-plan .step-note",
   "dl.where-answer dd",
@@ -702,7 +710,8 @@ export function auditRenderedPages(pages: readonly RenderedPage[]): ReadabilityP
 
     for (const m of body.matchAll(/<span\b([^>]*\bclass="[^"]*\bc-where\b[^"]*"[^>]*)>([\s\S]*?)<\/span>/gi)) {
       const attrs = m[1] ?? "";
-      if (/role="columnheader"/i.test(attrs)) continue;
+      // A hidden cell is never drawn, so nothing of it is cut off. It only feeds the preview panel.
+      if (/role="columnheader"|\shidden\b/i.test(attrs)) continue;
       const text = plainTextOf(m[2] ?? "");
       if (text !== "" && text !== "Where" && !/\btitle="[^"]+"/i.test(attrs)) {
         cutoffHtmlViolations.push(`${label}: .c-where missing title for "${text.slice(0, 40)}"`);
@@ -736,6 +745,8 @@ export function auditRenderedPages(pages: readonly RenderedPage[]): ReadabilityP
       .replace(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi, "");
 
     for (const m of proseScan.matchAll(/<(p|dd)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+      // A value that is a list is no wall of text: each of its items is judged below.
+      if (/<(?:ul|ol)\b/i.test(m[3] ?? "")) continue;
       const inner = (m[3] ?? "").replace(/^\s*<(?:b|strong)>[^<]{1,40}\.<\/(?:b|strong)>\s*/i, "");
       const text = plainTextOf(inner);
       if (text.length < 40) continue;

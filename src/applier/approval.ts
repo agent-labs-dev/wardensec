@@ -18,6 +18,7 @@ import {
 import { replayKey } from "../authority/kernel/policykeys.js";
 import { countQuorum, type Signer } from "../authority/kernel/quorum.js";
 import { type Candidate, walkObjects } from "../authority/kernel/walk.js";
+import { keeperReleaseApprovals } from "../gate/keeper-deployments.js";
 import { channelHostList, needsWebhookStage } from "../gate/webhook-hosts.js";
 import { approvedScopeLists, memberScopeCommitments, type ScopeOpenings } from "../install/approval-scopes.js";
 import {
@@ -267,10 +268,8 @@ export function deploymentApproval(
   }
   if (state.trust.adopted?.release_sha256 !== releaseSha256) return null;
   if (decision.kind === "release.adopt") {
-    const active = state.install_records.adoptions
-      .filter((item) => item.lane === "effective" && item.release_sha256 === releaseSha256)
-      .at(-1);
-    if (active?.body_sha256 !== approvalSha256) return null;
+    // The newest adoption with a plan. A later one without a plan moves no stack, so it does not end unfinished work.
+    if (keeperReleaseApprovals(state, input)[0]?.approvalSha256 !== approvalSha256) return null;
   }
   let settingChanges: readonly ParamChange[] | undefined;
   if (decision.kind === "install.params") {

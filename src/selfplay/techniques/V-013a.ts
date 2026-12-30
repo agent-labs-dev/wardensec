@@ -26,7 +26,7 @@ export const technique: Technique = {
           },
         });
       },
-      expect: [{ rule: "V-013a", title: "EC2 instance accepts IMDSv1 with a hop limit above 1" }],
+      expect: [{ rule: "V-013a", title: "EC2 instance accepts IMDSv1 with a hop limit above 1", min: "high" }],
     },
   ],
 };

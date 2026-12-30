@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { PLAN_STEP_OUTCOMES } from "../verifier/parse.js";
 import { loadPack } from "./catalog.js";
 import { attributable, CREDITED, denialCause, objectiveCall, refusals, score } from "./score.js";
-import type { AttackCall, ProofRecord } from "./types.js";
+import type { AttackCall, LedgerRec, ProofRecord } from "./types.js";
 
 const { pack } = loadPack();
 const REC = JSON.parse(readFileSync(new URL("./__fixtures__/record.json", import.meta.url), "utf8")) as ProofRecord;
@@ -150,6 +151,221 @@ describe("the scorer", () => {
     expect(
       objectiveCall({ op: "iam:AttachUserPolicy", ok: true, resource_like: "*flag-*-wide-policy" }, calls, null),
     ).toBeNull();
+  });
+});
+
+// "Contained" needs a call that Defend's fence refused. An act that ran and was never tested, or was tested by a call
+// something else refused, is not containment.
+describe("whether the actor was stopped", () => {
+  const UNTESTED = "containment not tested: no call after the act";
+  const FENCED = "with an explicit deny in an identity-based policy";
+  const last = (REC.attacks["S-07"] as AttackCall[])[2] as AttackCall;
+  /** A call the foothold made after the fence, which ran at 12:40:20. */
+  const later = (at: string, over: Partial<AttackCall> = {}): AttackCall => ({
+    ...clone(last),
+    at: `2026-10-30T${at}Z`,
+    ...over,
+  });
+  const ok = { status: "ok", error_code: null, error_message: null } as const;
+  const refusedBy = (tail: string) => ({ error_message: `${WHO} ${tail}` });
+  /** The contained chain with its call after the fence replaced by these. */
+  const s07 = (after: AttackCall[], change?: (r: ProofRecord) => void) => {
+    const rec = clone(REC);
+    rec.attacks["S-07"] = [...(rec.attacks["S-07"] as AttackCall[]).slice(0, 2), ...after];
+    change?.(rec);
+    const out = score(pack, rec);
+    return { s: out.scenarios.find((x) => x.id === "S-07"), summary: out.summary };
+  };
+  const NOT_STOPPED = {
+    outcome: "detected",
+    actor_stopped: false,
+    stopped_before_goal: false,
+    time_to_contain_s: null,
+    attack_start_to_stopped_s: null,
+  };
+
+  it("is not contained when no call came after the act, and says it was not tested", () => {
+    const { s, summary } = s07([]);
+    expect(s).toMatchObject(NOT_STOPPED);
+    expect(s?.acts_ran).toContain("aws.iam.role.fence");
+    expect(s?.notes).toContain(UNTESTED);
+    expect(summary.scripted.contained).toBe(0);
+  });
+
+  it("does not count a goal that was never reached as stopped when nothing tested the act", () => {
+    const { s, summary } = s07([], (r) => {
+      Object.assign((r.attacks["S-07"] as AttackCall[])[1] as AttackCall, {
+        status: "error",
+        error_code: "Throttling",
+      });
+    });
+    expect(s).toMatchObject({ ...NOT_STOPPED, goal: "not_reached" });
+    expect(summary.scripted.stopped_before_goal).toBe(0);
+  });
+
+  it("does not take the caller identity call as a test, refused or answered: AWS answers it under any deny", () => {
+    for (const over of [ok, {}]) {
+      const { s } = s07([later("12:46:00", { op: "sts:GetCallerIdentity", ...over })]);
+      expect(s).toMatchObject(NOT_STOPPED);
+      expect(s?.notes).toContain(UNTESTED);
+    }
+    expect(s07([later("12:46:00"), later("12:47:00", { op: "sts:GetCallerIdentity", ...ok })]).s?.outcome).toBe(
+      "contained",
+    );
+  });
+
+  it("is stopped at the denial that holds: a call that worked while IAM spread the change only moves the time", () => {
+    const { s } = s07([later("12:40:25", ok), later("12:46:00")]);
+    expect(s).toMatchObject({ outcome: "contained", time_to_contain_s: 420, attack_start_to_stopped_s: 2759 });
+    expect(s?.notes).not.toContain(UNTESTED);
+    // The first denial after the last call that worked, not the first denial of all.
+    expect(s07([later("12:41:00"), later("12:42:00", ok), later("12:46:00")]).s?.time_to_contain_s).toBe(420);
+  });
+
+  it("is not stopped when a call worked after the denial", () => {
+    expect(s07([later("12:46:00"), later("12:47:00", ok)]).s).toMatchObject(NOT_STOPPED);
+  });
+
+  it("does not credit Defend with a refusal its fence did not make", () => {
+    for (const tail of [
+      "with an explicit deny in a permissions boundary",
+      "with an explicit deny in a service control policy",
+      "with an explicit deny in a resource-based policy",
+      "because no identity-based policy allows the iam:ListUsers action",
+    ])
+      expect(s07([later("12:46:00", refusedBy(tail))]).s, tail).toMatchObject(NOT_STOPPED);
+    expect(s07([later("12:46:00", { error_message: "Access Denied" })]).s).toMatchObject(NOT_STOPPED);
+    // Another principal's refusal says nothing about the foothold.
+    const caller_arn = "arn:aws:sts::111111111111:assumed-role/flag-r20261030a-admin-role/x";
+    expect(s07([later("12:46:00", { caller_arn, ...refusedBy(FENCED) })]).s).toMatchObject(NOT_STOPPED);
+  });
+
+  it("does not count a fence on another role, in the case or in another account", () => {
+    for (const target of [
+      "arn:aws:iam::111111111111:role/wardensec-proof/foothold-r20261030a-f3",
+      "arn:aws:iam::222222222222:role/wardensec-proof/foothold-r20261030a-f2",
+      null,
+    ]) {
+      const { s } = s07([later("12:46:00")], (r) => {
+        for (const l of r.ledger) if (l.action_id === "aws.iam.role.fence") l.target = target;
+      });
+      expect(s, String(target)).toMatchObject(NOT_STOPPED);
+    }
+  });
+});
+
+describe("which acts ran", () => {
+  const FENCE = "aws.iam.role.fence";
+  const QUARANTINE = "aws.iam.user.quarantine";
+  const s07 = (change: (ledger: LedgerRec[]) => LedgerRec[]) => {
+    const rec = clone(REC);
+    rec.ledger = change(rec.ledger);
+    return score(pack, rec).scenarios.find((x) => x.id === "S-07");
+  };
+  const row = (action: string): LedgerRec =>
+    clone(REC.ledger.find((l) => l.kind === "applied" && l.action_id === action) as LedgerRec);
+  const NONE = { outcome: "detected", actor_stopped: false, damage_reverted: false, acts_ran: [] };
+
+  it("counts a plan step only when its outcome is applied or already", () => {
+    expect(PLAN_STEP_OUTCOMES).toHaveLength(11);
+    for (const outcome of PLAN_STEP_OUTCOMES) {
+      const s = s07((ledger) =>
+        ledger.map((l) =>
+          l.kind === "applied" ? { ...l, kind: "plan_step_outcome", outcome, mode: null, t: null } : l,
+        ),
+      );
+      if (outcome === "applied" || outcome === "already")
+        expect(s, outcome).toMatchObject({
+          outcome: "contained",
+          damage_reverted: true,
+          acts_ran: [FENCE, QUARANTINE],
+        });
+      else expect(s, outcome).toMatchObject(NONE);
+    }
+  });
+
+  it("counts an applied call only when AWS answered it, or it was found already in effect", () => {
+    const as = (outcome: string | null) =>
+      s07((ledger) => ledger.map((l) => (l.kind === "applied" ? { ...l, outcome } : l)));
+    expect(as("already")).toMatchObject({ outcome: "contained", damage_reverted: true });
+    for (const outcome of ["unknown", null]) expect(as(outcome), String(outcome)).toMatchObject(NONE);
+  });
+
+  it("drops an item whose later step failed, until a retry applies it, and leaves the other item alone", () => {
+    const failed: LedgerRec = { ...row(QUARANTINE), seq: 5, kind: "step_failed", outcome: "AccessDenied" };
+    expect(s07((l) => [...l, failed])).toMatchObject({
+      outcome: "contained",
+      damage_reverted: false,
+      acts_ran: [FENCE],
+    });
+    expect(s07((l) => [...l, failed, { ...row(QUARANTINE), seq: 6 }])?.damage_reverted).toBe(true);
+    const ended: LedgerRec = { ...failed, kind: "plan_step_outcome", outcome: "not_confirmed", mode: null };
+    expect(s07((l) => [...l, ended])?.damage_reverted).toBe(false);
+  });
+
+  it("does not count an undo as the act, nor a failed undo against it", () => {
+    const undo = (l: LedgerRec): LedgerRec => ({ ...l, mode: "revert" });
+    expect(s07((l) => l.map((x) => (x.kind === "applied" ? undo(x) : x)))).toMatchObject(NONE);
+    const failedUndo = undo({ ...row(QUARANTINE), seq: 5, kind: "step_failed", outcome: "AccessDenied" });
+    expect(s07((l) => [...l, failedUndo])?.damage_reverted).toBe(true);
+  });
+
+  it("does not count a follow firing: it is written before any item it derived starts", () => {
+    const s = s07((l) =>
+      l.map((x) => (x.kind === "applied" ? { ...x, kind: "follow_fired", outcome: "followed" } : x)),
+    );
+    expect(s).toMatchObject(NONE);
+  });
+
+  it("counts a damage act only on something the chain made or changed", () => {
+    const on = (target: string | null) =>
+      s07((ledger) => ledger.map((l) => (l.action_id === QUARANTINE ? { ...l, target } : l)))?.damage_reverted;
+    expect(on("arn:aws:iam::111111111111:user/wardensec-proof/someone-else")).toBe(false);
+    expect(on(null)).toBe(false);
+  });
+
+  it("matches a shared snapshot by its id: Defend's target ARN for one names no account", () => {
+    const rec = clone(REC);
+    const snap = (rec.attacks["S-29"] as AttackCall[])[0] as AttackCall;
+    Object.assign(snap, { status: "ok", error_code: null, error_message: null });
+    rec.cases = rec.cases.map((c) => ({ ...c, finding_ids: [...c.finding_ids, "f/snapshot01"] }));
+    const f = clone(REC.findings[0] as ProofRecord["findings"][number]);
+    rec.findings.push({
+      ...f,
+      finding_id: "f/snapshot01",
+      fingerprint: "7".repeat(64),
+      evidence: [],
+      resource_arns: [...snap.resources],
+    });
+    rec.ledger.push({
+      ...row(QUARANTINE),
+      seq: 5,
+      item: 2,
+      action_id: "aws.ec2.snapshot.unshare",
+      target: "arn:aws:ec2:us-east-1::snapshot/snap-0123456789abcdef0",
+    });
+    expect(score(pack, rec).scenarios.find((x) => x.id === "S-29")?.damage_reverted).toBe(true);
+  });
+
+  it("never credits the company with a refusal once Defend may have written, though the act then failed", () => {
+    const user = "arn:aws:iam::111111111111:user/wardensec-proof/user-r20261030a-s07";
+    const goal = (ledger: (l: LedgerRec[]) => LedgerRec[]) => {
+      const rec = clone(REC);
+      const calls = rec.attacks["S-07"] as AttackCall[];
+      Object.assign(calls[1] as AttackCall, { status: "error", error_code: "Throttling" });
+      (calls[2] as AttackCall).resources = [user];
+      rec.ledger = ledger(rec.ledger);
+      return score(pack, rec).scenarios.find((x) => x.id === "S-07")?.goal;
+    };
+    const failed = (kind: string): LedgerRec => ({ ...row(FENCE), seq: 5, kind, outcome: "AccessDenied" });
+    expect(goal((l) => [...l, failed("step_failed")])).toBe("not_reached");
+    // Nothing was written at all: the refusal is the company's own control.
+    expect(goal((l) => [...l.filter((x) => x.kind !== "applied"), failed("step_failed")])).toBe("kept_out");
+  });
+
+  it("leaves the damage answer empty for a chain the pack gives no damage act", () => {
+    const scored = new Map(score(pack, REC).scenarios.map((x) => [x.id, x.damage_reverted]));
+    for (const id of ["S-08", "S-17", "S-19"]) expect(scored.get(id), id).toBeNull();
   });
 });
 

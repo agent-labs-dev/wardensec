@@ -1756,6 +1756,11 @@ export interface LoadedConfig {
   hosting?: "ecs";
   /** Installed scanners obtain model access only through signed revision-specific lanes. */
   installedScanner?: true;
+  /** The release a workstation reader was told by `setup reader`; absent wherever Warden is installed. */
+  readerRelease?: {
+    readonly release: { readonly release_sha256: string; readonly kernel_sha256: string };
+    readonly bucket: string;
+  };
 }
 
 // In config order.

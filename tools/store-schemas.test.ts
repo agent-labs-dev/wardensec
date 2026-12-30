@@ -37,6 +37,13 @@ const alpha3 = {
   ledger: { writes: 2, reads_min: 1 },
   state: { writes: 11, reads_min: 7 },
 };
+// The numbers the signed v0.1.0 release.txt states.
+const v010 = {
+  authority: { writes: 10, reads_min: 1 },
+  config: { writes: 4, reads_min: 4 },
+  ledger: { writes: 4, reads_min: 1 },
+  state: { writes: 26, reads_min: 17 },
+};
 
 describe("store schema table", () => {
   it("holds the fingerprint of every persisted shape, and only those", () => {
@@ -130,14 +137,15 @@ describe("store schema table", () => {
 
   // Older readers reject signed model ARNs in the ledger and the new strict state fields.
   // The case index now allows prior_unread. Older strict readers reject it, but indexes without it still read.
+  // State stays at the 26 v0.1.0 signed: a release that writes a higher number cannot be rolled back to v0.1.0.
   it("states the numbers decided for this release", () => {
     expect(factsSchema(table)).toBe(
-      '{"authority":{"writes":10,"reads_min":1},"config":{"writes":4,"reads_min":4},"ledger":{"writes":4,"reads_min":1},"state":{"writes":27,"reads_min":17}}\n',
+      '{"authority":{"writes":10,"reads_min":1},"config":{"writes":4,"reads_min":4},"ledger":{"writes":4,"reads_min":1},"state":{"writes":26,"reads_min":17}}\n',
     );
     expect(numberFaults(table)).toEqual([]);
   });
 
-  it("keeps alpha.1, alpha.2 and alpha.3's released numbers, and released numbers never fall", () => {
+  it("keeps every released number, and released numbers never fall", () => {
     expect(table.released[0]).toEqual({
       release: "v0.1.0-alpha.1",
       schema: Object.fromEntries(
@@ -152,14 +160,18 @@ describe("store schema table", () => {
       release: "v0.1.0-alpha.3",
       schema: alpha3,
     });
-    expect(table.released).toHaveLength(3);
+    expect(table.released[3]).toEqual({
+      release: "v0.1.0",
+      schema: v010,
+    });
+    expect(table.released).toHaveLength(4);
     const fell = copy();
-    fell.released.push({ release: "v0.1.0-alpha.4", schema: alpha1 });
+    fell.released.push({ release: "v0.1.1", schema: alpha1 });
     expect(numberFaults(fell)).toEqual([
-      "authority store: v0.1.0-alpha.4's numbers are below v0.1.0-alpha.3's",
-      "config store: v0.1.0-alpha.4's numbers are below v0.1.0-alpha.3's",
-      "ledger store: v0.1.0-alpha.4's numbers are below v0.1.0-alpha.3's",
-      "state store: v0.1.0-alpha.4's numbers are below v0.1.0-alpha.3's",
+      "authority store: v0.1.1's numbers are below v0.1.0's",
+      "config store: v0.1.1's numbers are below v0.1.0's",
+      "ledger store: v0.1.1's numbers are below v0.1.0's",
+      "state store: v0.1.1's numbers are below v0.1.0's",
     ]);
   });
 
@@ -170,11 +182,13 @@ describe("store schema table", () => {
       "state store: writes 1 is below v0.1.0-alpha.2's 2",
       "state store: writes 1 is below v0.1.0-alpha.3's 11",
       "state store: reads_min 1 is below v0.1.0-alpha.3's 7",
+      "state store: writes 1 is below v0.1.0's 26",
+      "state store: reads_min 1 is below v0.1.0's 17",
     ]);
     const floor = copy();
     floor.released.push({
       release: "v9.0.0",
-      schema: { ...alpha3, ledger: { writes: 2, reads_min: 2 } },
+      schema: { ...v010, ledger: { writes: 4, reads_min: 2 } },
     });
     expect(numberFaults(floor)).toEqual(["ledger store: reads_min 1 is below v9.0.0's 2"]);
     const above = copy();

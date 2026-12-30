@@ -8,13 +8,13 @@ import { heldDocumentOf, type TrailRecord } from "./hands/transport.js";
 import { ACT12_MARK } from "./judge/plan.js";
 import { neverFought, type Undoer } from "./judge/protected.js";
 import { MAX_REASSERTIONS, type ReassertContext, reassertLive, UNNAMED, undoerOf } from "./reassert.js";
-import { executeAccepted, forwardDeadline, itemViews, reconcile } from "./reconcile.js";
+import { type CallDraft, executeAccepted, forwardDeadline, itemViews, reconcile } from "./reconcile.js";
 import { revertDue } from "./revert.js";
 import { MAIL_OF_ENTRY } from "./steps.js";
 import { neverFoughtOf } from "./steps-hold.js";
 import { ACT_START, actLedger } from "./testing/__fixtures__/act-ledger.js";
 import { type Caller, FakeAws } from "./testing/fake-aws.js";
-import { UNDO_GRACE_MS, undoneByOf } from "./undone-by.js";
+import { touches, UNDO_GRACE_MS, undoneByOf } from "./undone-by.js";
 
 // re-assertion. A live effect undone by anyone but the root user, the act role, the deploy role and its users, or
 // signed break-glass is put back with the same signed step and a fresh credential, recorded `reasserted`, and raises
@@ -77,6 +77,7 @@ async function world(forward: Obj[]) {
   );
   let undoer: Undoer | "unknown" | "unnamed" = INTRUDER;
   const sinces: number[] = [];
+  const memo = new Map<string, number>();
   const ctx = async (): Promise<ReassertContext> => ({
     ledger: await L.open(),
     hands: L.hands,
@@ -87,6 +88,7 @@ async function world(forward: Obj[]) {
       return Promise.resolve(undoer);
     },
     neverFought: (u: Undoer) => neverFought(u, NEVER),
+    memo,
   });
   const sweep = async () => reassertLive(await ctx(), L.entries() as never);
   return {
@@ -275,7 +277,7 @@ describe("re-assertion", () => {
     expect(await w.sweep()).toMatchObject({ waiting: 1, reasserted: 0 });
   });
 
-  it("stops after three re-assertions on one act: `held_contested` once, a page, then nothing", async () => {
+  it("stops after three re-assertions on one item: `held_contested` once, a page, then only reads", async () => {
     const w = await world(ATTACH);
     for (let n = 0; n < MAX_REASSERTIONS; n++) {
       w.role.attached = [];
@@ -291,7 +293,9 @@ describe("re-assertion", () => {
     expect(w.role.attached).toEqual([]);
     expect(w.L.kinds().filter((k) => k.startsWith("held_contested"))).toHaveLength(1);
     w.L.clock.advance(60_000);
-    expect(await w.sweep()).toMatchObject({ checked: 0, contested: [], findings: [] });
+    expect(await w.sweep()).toMatchObject({ checked: 1, contested: [], findings: [] });
+    expect(w.role.attached).toEqual([]);
+    expect(w.L.kinds().filter((k) => k.startsWith("held_contested"))).toHaveLength(1);
   });
 
   it("a re-assertion the thief makes fail never ends the containment: it counts, pages and the item stays live", async () => {
@@ -540,6 +544,93 @@ describe("who undid it, from the trail", () => {
       rec(role(ADMIN, "Admin"), T0 + 1),
     ]);
     expect(await a.by("h", 0, new Date(T0))).toEqual(INTRUDER);
+  });
+
+  const HOST = "i-0123456789abcdef0";
+  const ENI = "eni-0123456789abcdef0";
+  const hostStep = (op: string, prior: Obj | null = null): CallDraft => ({
+    item: 0,
+    step: 2,
+    op,
+    account: ACCOUNT,
+    region: "eu-west-1",
+    resource_arn: `arn:aws:ec2:eu-west-1:${ACCOUNT}:instance/${HOST}`,
+    params: {},
+    ...(prior === null ? {} : { recorded_prior: prior }),
+  });
+  const ENIS = hostStep("isolate_enis", { Enis: [{ NetworkInterfaceId: ENI, Groups: [] }] });
+  const groupSet = { items: [{ groupId: "sg-0123456789abcdef0" }] };
+  const tag = (id: string, key: string) => ({
+    resourcesSet: { items: [{ resourceId: id }] },
+    tagSet: { items: [{ key }] },
+  });
+
+  it.each([
+    ["ModifyNetworkInterfaceAttribute", { networkInterfaceId: ENI, groupSet }, ENIS, true],
+    ["ModifyNetworkInterfaceAttribute", { networkInterfaceId: "eni-0ffffffffffffffff", groupSet }, ENIS, false],
+    ["ModifyNetworkInterfaceAttribute", { networkInterfaceId: ENI, description: { value: "x" } }, ENIS, false],
+    ["ModifyNetworkInterfaceAttribute", { groupSet }, ENIS, null],
+    ["ModifyNetworkInterfaceAttribute", null, ENIS, null],
+    ["ModifyInstanceAttribute", { instanceId: HOST, groupSet }, ENIS, true],
+    ["ModifyInstanceAttribute", { instanceId: HOST, disableApiTermination: { value: true } }, ENIS, false],
+    ["DetachNetworkInterface", { attachmentId: "eni-attach-0123" }, ENIS, null],
+    ["DeleteTags", tag(ENI, "wardensec:isolated"), ENIS, true],
+    ["DeleteTags", { resourcesSet: { items: [{ resourceId: ENI }] } }, ENIS, true],
+    ["CreateTags", tag(ENI, "Name"), ENIS, false],
+    ["CreateTags", tag(ENI, "wardensec:isolated"), hostStep("tag_instance"), false],
+    ["CreateTags", tag(HOST, "wardensec:isolated"), hostStep("tag_instance"), true],
+    ["CreateTags", null, hostStep("tag_instance"), null],
+    [
+      "ModifyInstanceMetadataOptions",
+      { instanceId: HOST, httpEndpoint: "enabled" },
+      hostStep("disable_metadata"),
+      true,
+    ],
+    [
+      "ModifyInstanceMetadataOptions",
+      { instanceId: HOST, httpTokens: "optional" },
+      hostStep("disable_metadata"),
+      false,
+    ],
+    ["ModifyInstanceMetadataOptions", { instanceId: HOST, httpEndpoint: "enabled" }, ENIS, false],
+    ["ExitStandby", { instanceIds: [HOST] }, hostStep("enter_standby"), true],
+    ["ExitStandby", { instanceIds: ["i-0fedcba9876543210"] }, hostStep("enter_standby"), false],
+    ["StopInstances", { instancesSet: { items: [{ instanceId: HOST }] } }, ENIS, false],
+  ] as [string, Obj | null, CallDraft, boolean | null][])("reads what %s changed (%j)", (eventName, p, about, want) => {
+    const e = { ...rec(null, T0, p === null ? {} : { requestParameters: p }), eventName };
+    expect(touches(e, about, HOST)).toBe(want);
+    const refused = { errorCode: "UnauthorizedOperation", ...(p === null ? {} : { requestParameters: p }) };
+    if (about.op !== "enter_standby")
+      expect(touches({ ...e, ...rec(null, T0, refused), eventName }, about, HOST)).toBe(false);
+  });
+
+  it("says so when someone whose undo stands moved an interface before a later foreign write", async () => {
+    const stands = (u: Undoer) => u.unique_id === ADMIN.unique_id;
+    const move = (u: Undoer, at: number, eventName = "ModifyNetworkInterfaceAttribute", about?: Obj) => ({
+      ...rec(role(u, "x"), at, {
+        requestParameters: about ?? {
+          ...(eventName.includes("Instance") ? { instanceId: HOST } : { networkInterfaceId: ENI }),
+          groupSet,
+        },
+      }),
+      eventName,
+    });
+    const later = move(INTRUDER, T0 + 2);
+    const ask = (events: TrailRecord[], s?: typeof stands) =>
+      adapter(() => events).by("h", 0, new Date(T0), s, s && { step: ENIS, host: HOST });
+    expect(await ask([later, move(ADMIN, T0 + 1)], stands)).toBe("earlier");
+    expect(await ask([later, move(ADMIN, T0 + 1, "ModifyInstanceAttribute")], stands)).toBe("earlier");
+    // Any other write of theirs says nothing about the groups, and a caller that does not ask is not told.
+    expect(await ask([later, move(ADMIN, T0 + 1, "CreateTags", tag(ENI, "Name"))], stands)).toEqual(INTRUDER);
+    const words = { networkInterfaceId: ENI, description: { value: "x" } };
+    expect(await ask([later, move(ADMIN, T0 + 1, undefined, words)], stands)).toEqual(INTRUDER);
+    // Their newest write that does not say what it changed is not taken for theirs, nor undone.
+    expect(await ask([move(ADMIN, T0 + 3, undefined, {})], stands)).toBe("earlier");
+    // A step none of the delivered writes can have undone still waits for its event.
+    expect(await ask([move(INTRUDER, T0 + 1, undefined, words)], stands)).toBe("unknown");
+    expect(await ask([later, move(INTRUDER, T0 + 1)], stands)).toEqual(INTRUDER);
+    expect(await ask([later, move(ADMIN, T0 + 1)])).toEqual(INTRUDER);
+    expect(await ask([move(ADMIN, T0 + 3), later], stands)).toEqual(ADMIN);
   });
 
   it("answers unnamed for a delivered write undoerOf cannot name", async () => {

@@ -1,11 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { MAX_APPROVAL_INTENTS } from "../authority/deployment-limits.js";
+import { canon } from "../authority/kernel/canon.js";
 import { DEFAULT_DEADLINE_MS } from "../awslite/http.js";
 import { finalDeploymentFailures } from "../gate/verified-outcome.js";
 import { bootstrapCloseRecovery } from "./bootstrap-close-refusal.js";
 import { closureLimit, readClosure, refusalPolicy, sealApproval } from "./closure.js";
-import { outcomeAttemptKey } from "./outcome.js";
+import { outcomeAttemptKey, outcomeKey } from "./outcome.js";
 import { deploymentAttempt, deploymentAttemptKey } from "./settled.js";
 import { closureKey, stackSubmissionToken } from "./submission.js";
 import { terminalFailureCodes } from "./terminal-closure.js";
@@ -110,6 +111,42 @@ it("cannot seal a terminal service failure without its protected operation", asy
     ),
   ).rejects.toThrow("terminal operation changed");
   expect(writes).toEqual([]);
+});
+
+it("seals a failed CREATE as unsent only while nothing was sent for it", async () => {
+  const approval = "a".repeat(64),
+    hash = "b".repeat(64);
+  const writes: Buffer[] = [];
+  const seal = (receipt: Buffer | null) =>
+    sealApproval(
+      approval,
+      hash,
+      "APPLIER_CHANGE_SET_FAILED",
+      [hash],
+      undefined,
+      123,
+      (key) => Promise.resolve(key === outcomeKey(approval, hash) ? receipt : null),
+      (_key, bytes) => {
+        writes.push(bytes);
+        return Promise.resolve();
+      },
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+  const row = { v: 1, approval, intent: hash, slot: 1, operation: "stack", resource: "stack", template: hash } as const;
+  for (const known of [
+    { ...row, token: "wardensec-0123456789abcdef", result: "failed" },
+    { ...row, token: null, result: "no-change" },
+  ])
+    await expect(seal(Buffer.from(canon(known)))).rejects.toThrow("terminal operation changed");
+  expect(writes).toEqual([]);
+  await seal(null);
+  expect(readClosure(writes[0] ?? Buffer.alloc(0), approval)).toMatchObject({
+    code: "APPLIER_CHANGE_SET_FAILED",
+    intents: { [hash]: { state: "unsent" } },
+  });
 });
 
 it("bounds a full closure scan even at the SDK deadline on every read", async () => {

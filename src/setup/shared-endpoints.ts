@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { AwsCallError, type AwsCaller, callAllListed } from "../install/aws-call.js";
 import { endpointServiceNames } from "../install/endpoint-service.js";
-import { hubPrivateDnsServices } from "./cost.js";
+import { quoteCommandArgument } from "../release/command.js";
+import { ENDPOINT_ZONES, hubPrivateDnsServices, PRICES } from "./cost.js";
 import { raiseSetupRefusal } from "./refusal.js";
 
 export const SHARED_ENDPOINTS = raiseSetupRefusal("SHARED_ENDPOINTS", "PREFLIGHT");
@@ -46,9 +47,14 @@ function fullAccess(document: string | undefined): boolean {
     const statements = Array.isArray(policy?.Statement) ? policy.Statement : [policy?.Statement];
     if (statements.length !== 1) return false;
     const { Sid, Effect, Principal, Action, Resource, ...other } = statements[0] ?? {};
-    return (
-      Effect === "Allow" && Principal === "*" && Action === "*" && Resource === "*" && Object.keys(other).length === 0
-    );
+    const anyPrincipal =
+      Principal === "*" ||
+      (Principal !== null &&
+        typeof Principal === "object" &&
+        !Array.isArray(Principal) &&
+        Object.keys(Principal).length === 1 &&
+        Principal.AWS === "*");
+    return Effect === "Allow" && anyPrincipal && Action === "*" && Resource === "*" && Object.keys(other).length === 0;
   } catch {
     return false;
   }
@@ -104,6 +110,8 @@ export function sharedEndpointProof(
   if (endpoints === undefined)
     return { problem: `The shared VPC's endpoints could not be read. ${SHARED_ENDPOINT_NEXT}` };
   const ids: string[] = [];
+  const vpcRanges = reach?.vpcCidrs.filter((cidr) => range(cidr) !== null).join(", ") ?? "";
+  const missing: string[] = [];
   const failures: string[] = [];
   const services = [...hubPrivateDnsServices(region)];
   for (const service of services) {
@@ -117,30 +125,55 @@ export function sharedEndpointProof(
     );
     const candidate = candidates[0] ?? matching[0];
     if (!candidate) {
-      failures.push(`${service}: interface endpoint not found`);
+      missing.push(names[0] ?? service);
       continue;
     }
     const reasons: string[] = [];
-    if (candidates.length > 1) reasons.push("multiple endpoints with private DNS");
-    if (candidate.PrivateDnsEnabled !== true) reasons.push("private DNS disabled or unread");
+    if (candidate.PrivateDnsEnabled !== true) reasons.push("enable private DNS");
+    if (candidates.length > 1) reasons.push("keep private DNS enabled on just one endpoint for this service");
     if (candidate.State !== "available")
-      reasons.push(`state=${/^[a-zA-Z-]{1,32}$/.test(candidate.State ?? "") ? candidate.State : "unknown"}`);
+      reasons.push(
+        `state=${/^[a-zA-Z-]{1,32}$/.test(candidate.State ?? "") ? candidate.State : "unknown"}. Check the endpoint in VPC and bring it to Available`,
+      );
     const id = candidate.VpcEndpointId ?? "";
     if (!/^vpce-(?:[0-9a-f]{8}|[0-9a-f]{17})$/.test(id) || ids.includes(id))
-      reasons.push("invalid or repeated endpoint ID");
-    if (!fullAccess(candidate.PolicyDocument)) reasons.push("endpoint policy is not confirmed full-access");
+      reasons.push("Check the endpoint ID in VPC. Each service needs its own endpoint");
+    if (!fullAccess(candidate.PolicyDocument))
+      reasons.push(
+        "use the Full access endpoint policy (STS web identity also needs access without an organization condition)",
+      );
     if (!reachable(candidate, reach))
       reasons.push(
         reach === undefined
-          ? "security groups or VPC ranges unread"
-          : "needs a security group admitting HTTPS from every VPC address range (TCP 443)",
+          ? "verify that the setup caller can read the endpoint security groups and VPC ranges"
+          : `attach a security group admitting HTTPS from every VPC address range. On that group, allow inbound TCP 443 from each VPC IPv4 range${vpcRanges === "" ? "" : ` (${vpcRanges})`}`,
       );
-    if (reasons.length > 0) failures.push(`${service}: ${reasons.join(", ")}`);
-    else ids.push(id);
+    if (reasons.length > 0) {
+      const name = names.find((serviceName) => serviceName === candidate.ServiceName) ?? service;
+      failures.push(
+        `  ${name}${/^vpce-(?:[0-9a-f]{8}|[0-9a-f]{17})$/.test(id) ? ` (${id})` : ""}: ${reasons.join(". ")}.`,
+      );
+    } else ids.push(id);
   }
-  return failures.length === 0
-    ? { ids, services }
-    : { problem: ["Check these shared VPC interface endpoints:", ...failures, SHARED_ENDPOINT_NEXT].join("\n") };
+  if (missing.length === 0 && failures.length === 0) return { ids, services };
+  const monthly = missing.length * ENDPOINT_ZONES * PRICES.interfaceEndpointHourPerAz * PRICES.hoursPerMonth;
+  const missingLines =
+    missing.length === 0
+      ? []
+      : [
+          "Create these missing interface endpoints in the EKS cluster's shared VPC:",
+          ...missing.map((name) => `  ${name}`),
+          "Use one subnet in each of two Availability Zones and a security group that allows inbound TCP 443 from every VPC IPv4 range. For each service, set VPC_ID, SUBNET_A, SUBNET_B, ENDPOINT_SG and SERVICE_NAME to the corresponding values:",
+          `  aws ec2 create-vpc-endpoint --region ${quoteCommandArgument(region)} --vpc-id "$VPC_ID" --vpc-endpoint-type Interface --service-name "$SERVICE_NAME" --subnet-ids "$SUBNET_A" "$SUBNET_B" --security-group-ids "$ENDPOINT_SG" --private-dns-enabled`,
+          `Estimated endpoint hours in two zones: USD ${monthly.toFixed(2)}/month at US East (N. Virginia) reference rates. Regional rates and data processing charges vary.`,
+        ];
+  return {
+    problem: [
+      ...missingLines,
+      ...(failures.length === 0 ? [] : ["Correct these existing interface endpoints:", ...failures]),
+      "Run setup again after all required endpoints are available. Use Fargate hosting if the VPC owner cannot make these changes.",
+    ].join("\n"),
+  };
 }
 
 const GROUP_ID = /^sg-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;

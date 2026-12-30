@@ -376,7 +376,7 @@ async function ordinaryInventory(side: Side) {
         case "DescribeSecurityGroupsCommand":
           return { SecurityGroups: [f.rawGroup] };
         case "DescribeRouteTablesCommand":
-          if (side === "capped") return { RouteTables: [], NextToken: "repeat" };
+          if (side === "capped") return { RouteTables: [], NextToken: `${token ?? "next"}+` };
           return token === undefined ? { RouteTables: [], NextToken: "route-page-2" } : { RouteTables: [table] };
         case "DescribeInternetGatewaysCommand":
           return {

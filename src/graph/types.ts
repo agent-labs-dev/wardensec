@@ -21,6 +21,16 @@ export type NodeKind =
   | "k8s_group"
   | "k8s_user";
 
+// The most edges one builder records: room in the scanner heap for the other builder and the search index.
+export const MAX_BUILDER_EDGES = 250_000;
+
+// The cap a builder runs under. A caller may lower it; a value that is not a count (NaN, negative, infinite) does not.
+export function edgeLimit(asked: number | undefined): number {
+  return asked !== undefined && Number.isFinite(asked) && asked >= 0
+    ? Math.min(MAX_BUILDER_EDGES, Math.floor(asked))
+    : MAX_BUILDER_EDGES;
+}
+
 export interface GraphNode {
   node: NodeId;
   kind: NodeKind;

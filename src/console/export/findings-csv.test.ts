@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import { DASH_ACCT_A, dashboardInput, dashFid } from "../../render/__fixtures__/dashboard.js";
 import { sweepDashboardInput } from "../../render/dashboard.js";
 import { DashboardInput } from "../../render/dashboard-types.js";
+import { demoEstateBoard } from "../__fixtures__/big-board.js";
 import { consoleHarness, VIEWER } from "../__fixtures__/signing.js";
+import { sentenceText } from "../model/cases.js";
 import type { BoardFinding } from "../pages/findings.js";
+import { findingSays } from "../words/row.js";
 import { exportFindingsCsv, FINDINGS_CSV_HEADER } from "./findings-csv.js";
 
 function parseCsvLine(line: string): string[] {
@@ -88,6 +91,40 @@ describe("GET /findings.csv filtered CSV export", () => {
     expect(lines.length - 1).toBe(831);
     expect(csvRes.body).toContain("prod-bucket-831.example.invalid");
     expect(csvRes.body).not.toContain("Other IAM finding");
+  });
+
+  it("says every finding in one sentence, in a last column behind the old ones", async () => {
+    const h = await consoleHarness();
+    const { input } = demoEstateBoard();
+    const [seed] = input.findings;
+    if (!seed) throw new Error("missing finding");
+    const hidden = {
+      ...seed,
+      fid: dashFid(1),
+      resources: [{ type: "AWS::IAM::Role", handle: "res-1", name: `wd-withheld-secret-${"a".repeat(32)}-0` }],
+    };
+    const findings = [...input.findings, hidden];
+    h.deps.store.dashboard = () => Promise.resolve({ ...input, findings });
+    const res = await h.get(VIEWER, "/findings.csv?view=all");
+    const [head, ...lines] = res.body.trimEnd().split("\r\n");
+    expect(parseCsvLine(head ?? "")).toEqual([
+      ...["finding_id", "severity", "state", "rule_id", "source", "title", "account_id", "account_alias", "region"],
+      ...["cluster", "resource_type", "resource_name", "age_days", "first_seen", "last_seen", "suppression_id"],
+      ...["suppression_expires", "permalink", "what"],
+    ]);
+    const byId = new Map(findings.map((f) => [f.fid, f]));
+    expect(lines.length).toBeGreaterThan(100);
+    for (const cells of lines.map(parseCsvLine)) {
+      const f = byId.get(cells[0] ?? "");
+      if (!f) throw new Error("missing row");
+      expect(cells).toHaveLength(FINDINGS_CSV_HEADER.length);
+      expect(cells[5]).toBe(f.title);
+      expect(cells[18]).toBe(sentenceText(findingSays(f, 4)));
+    }
+    const row = parseCsvLine(lines.find((line) => line.startsWith(hidden.fid)) ?? "");
+    expect(row[18]).toBe("A role with a hidden name: anyone on the internet can read this bucket.");
+    expect(row[11]).toBe("The name looks like a secret, so Warden hides it.");
+    expect(res.body).not.toMatch(/withheld/i);
   });
 
   it("neutralizes spreadsheet formula injection in titles and resource names", async () => {

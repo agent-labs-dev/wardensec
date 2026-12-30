@@ -439,8 +439,9 @@ describe("the launcher's footprint rows in the setup entry", () => {
     const sdk = stored(bucket, hubStack);
     const result = await dispatch(LAUNCHER_SETUP_TABLE["footprint --uninstall-plan"].argv, sdk.loader, sdk.transport);
     expect(result.code).toBe(1);
-    expect(result.out).toContain("The stack identities for the removal plan could not be verified.");
-    expect(result.out).not.toContain("Delete stack");
+    expect(result.err).toContain("The stack identities for the removal plan could not be verified.");
+    expect(result.out).toBe("");
+    expect(result.err).not.toContain("Delete stack");
   });
 
   it("names the failed inventory read before exit 1", async () => {
@@ -458,8 +459,9 @@ describe("the launcher's footprint rows in the setup entry", () => {
       ADMIN,
     );
     const failed = await dispatch(LAUNCHER_SETUP_TABLE["footprint --plain"].argv, denied.loader, sdk.transport);
-    expect(failed.out).toContain("cloudformation:DescribeStacks for wardensec-hub failed (AccessDenied)");
-    expect(failed.out).toContain(ADMIN.Arn);
+    expect(failed.err).toContain("cloudformation:DescribeStacks for wardensec-hub failed (AccessDenied)");
+    expect(failed.err).toContain(ADMIN.Arn);
+    expect(failed.out).toBe("");
     expect(failed.code).toBe(1);
     const two = await dispatch(["setup", "footprint", "--plain", "--json"], sdk.loader, sdk.transport);
     expect(two.code).not.toBe(0);
@@ -477,14 +479,16 @@ describe("the launcher's footprint rows in the setup entry", () => {
     const none = await dispatch(LAUNCHER_SETUP_TABLE.footprint.argv, noHub.loader);
     const deployArn = `arn:aws:sts::${SDK_ACCOUNT}:assumed-role/Wardensec-Deploy/you@example.com`;
     expect(none.code).toBe(1);
-    expect(none.out).toBe(
-      `warden footprint: stopped (FOOTPRINT_NO_HUB): No Warden hub stack in account ${SDK_ACCOUNT}, Region ${HUB.region}. Use the signed setup instructions for your release to install here, or run warden footprint --after-uninstall after a removal. AWS caller: ${deployArn}.\n`,
+    expect(none.out).toBe("");
+    expect(none.err).toBe(
+      `warden footprint: stopped (FOOTPRINT_NO_HUB): No Warden hub stack in account ${SDK_ACCOUNT}, Region ${HUB.region}. To install here, follow the signed setup instructions at https://wardensec.ai/install, or run warden footprint --after-uninstall after a removal. AWS caller: ${deployArn}.\n`,
     );
     const unread = await dispatch(LAUNCHER_SETUP_TABLE.footprint.argv, sdk.loader, async (req) =>
       req.host.startsWith("sts.") ? jsonAnswer({}, 403) : sdk.transport(req),
     );
     expect(unread.code).toBe(1);
-    expect(unread.out).toMatch(
+    expect(unread.out).toBe("");
+    expect(unread.err).toMatch(
       /^warden footprint: stopped \(FOOTPRINT_UNREAD\): sts:AssumeRole for Wardensec-Installer failed/,
     );
   });
@@ -518,13 +522,14 @@ describe("the launcher's footprint rows in the setup entry", () => {
       });
       const result = await dispatch(LAUNCHER_SETUP_TABLE["footprint --uninstall-plan"].argv, loader.loader);
       expect(result.code).toBe(1);
-      expect(result.out).not.toMatch(/Run warden setup|warden footprint --after-uninstall/);
+      expect(result.out).toBe("");
+      expect(result.err).not.toMatch(/Run warden setup|warden footprint --after-uninstall/);
       if (estate === "EKS" || estate === "ECS") {
-        expect(result.out).toContain("FOOTPRINT_NO_HUB");
-        expect(result.out).toContain("Run warden uninstall from the machine used for setup.");
+        expect(result.err).toContain("FOOTPRINT_NO_HUB");
+        expect(result.err).toContain("Run warden uninstall from the machine used for setup.");
       } else {
-        expect(result.out).toContain("FOOTPRINT_UNREAD");
-        expect(result.out).not.toContain("Run warden uninstall");
+        expect(result.err).toContain("FOOTPRINT_UNREAD");
+        expect(result.err).not.toContain("Run warden uninstall");
       }
       expect(
         loader.calls
@@ -555,8 +560,8 @@ describe("the launcher's footprint rows in the setup entry", () => {
     const left = await dispatch(argv, sdk.loader, tagged([trail, bucket]));
     expect(left.code).toBe(1);
     const lines = left.out.trim().split("\n");
-    expect(lines[0]).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_NO_JOURNAL\): No approved removal journal/);
-    expect(lines[1]).toMatch(new RegExp(`^Searched account ${SDK_ACCOUNT}, Region ${HUB.region} at 20`));
+    expect(left.err).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_NO_JOURNAL\): No approved removal journal/);
+    expect(lines[0]).toMatch(new RegExp(`^Searched account ${SDK_ACCOUNT}, Region ${HUB.region} at 20`));
     expect(left.out).toContain("Independent regional search: this machine holds no removal journal");
     expect(left.out).toContain("A tag without a direct read is an unverified result.");
     expect(left.out).toMatch(/^KEPT +.*wardensec-trail/m);
@@ -566,7 +571,7 @@ describe("the launcher's footprint rows in the setup entry", () => {
     );
     const kept = await dispatch(argv, sdk.loader, tagged([trail]));
     expect(kept.code).toBe(0);
-    expect(kept.out).not.toContain("stopped");
+    expect(kept.out + kept.err).not.toContain("stopped");
     const empty = await dispatch(argv, sdk.loader, tagged([]));
     expect(empty.out).toContain("Untagged resources are outside this search.");
     expect([empty.code, empty.out.trim().split("\n").at(-1)]).toEqual([
@@ -577,7 +582,8 @@ describe("the launcher's footprint rows in the setup entry", () => {
       req.host.startsWith("tagging.") ? jsonAnswer({ __type: "AccessDeniedException" }, 400) : sdk.transport(req),
     );
     expect(failed.code).toBe(1);
-    expect(failed.out).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_UNREAD\): tag:GetResources failed/);
+    expect(failed.err).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_UNREAD\): tag:GetResources failed/);
+    expect(failed.out).toBe("");
   });
 });
 
@@ -638,8 +644,8 @@ describe("the launcher's defend undo row in the setup entry", () => {
       LAUNCHER_SETUP_TABLE["defend undo --print"].argv.map((a) => (a === "<act12>" ? w.act12 : a)),
       sdkLoader({ ...hubStack, "s3:ListObjectVersions": () => ({ Versions: [], IsTruncated: false }) }).loader,
     );
-    expect(r.code).toBe(1);
-    expect(r.out).not.toContain("aws iam");
+    expect([r.code, r.out]).toEqual([1, ""]);
+    expect(r.err).not.toContain("aws iam");
   });
 });
 

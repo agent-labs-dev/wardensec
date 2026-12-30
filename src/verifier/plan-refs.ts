@@ -62,9 +62,18 @@ export interface RefContext {
 export const REFUSAL_FIELDS = Object.freeze(["action", "target", "time_box_s"] as const);
 export type RefusalField = (typeof REFUSAL_FIELDS)[number];
 
+/** Why a pod that was found is not offered an isolation, by the hand's own answer (hands/kube.ts). */
+export const POD_REFUSALS = Object.freeze({
+  HostNetwork: "host_network",
+  OtherPoliciesSelecting: "policy_allows_pod",
+  OtherPoliciesUnread: "policies_unread",
+  OtherPoliciesUndecided: "policy_undecided",
+} as const);
+export type PodRefusal = (typeof POD_REFUSALS)[keyof typeof POD_REFUSALS];
+
 export type RefAnswer =
   | { readonly ok: true; readonly plan: Obj; readonly ref: Obj }
-  | { readonly ok: false; readonly why: RefusalCode; readonly field?: RefusalField };
+  | { readonly ok: false; readonly why: RefusalCode | PodRefusal; readonly field?: RefusalField };
 
 const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const keyOf = (items: readonly Json[]): string =>
@@ -181,6 +190,7 @@ export type SeenItem =
         | "unobservable"
         | "out_of_scope"
         | "gone"
+        | PodRefusal
         | Extract<RefusalCode, `listener_${string}`>;
     };
 
@@ -193,7 +203,7 @@ export interface ApplyContext extends RefContext {
   readonly protected_ids: ReadonlySet<string>;
 }
 
-const no = (why: RefusalCode, field?: RefusalField): RefAnswer =>
+const no = (why: RefusalCode | PodRefusal, field?: RefusalField): RefAnswer =>
   field === undefined ? { ok: false, why } : { ok: false, why, field };
 
 /** Resolve hosting exclusions before assuming a session or reading any target. */

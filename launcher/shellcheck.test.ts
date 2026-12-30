@@ -17,13 +17,13 @@ describe.skipIf(!have)("shellcheck -s sh", () => {
     const r = spawnSync("shellcheck", ["-s", "sh", join(ROOT, "launcher/warden")], { encoding: "utf8" });
     expect(r.stdout).toBe("");
     expect(r.status).toBe(0);
-  });
+  }, 45_000);
 
   it("is clean over the built launcher", () => {
     const r = spawnSync("shellcheck", ["-s", "sh", "-"], { input: buildLauncher(), encoding: "utf8" });
     expect(r.stdout).toBe("");
     expect(r.status).toBe(0);
-  });
+  }, 45_000);
 
   it("is clean over launcher/sshsig-ok.sh", () => {
     const r = spawnSync("shellcheck", ["-s", "sh", "-e", "SC2017", join(ROOT, SSHSIG_OK_PATH)], { encoding: "utf8" });

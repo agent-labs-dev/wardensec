@@ -2,7 +2,7 @@
 
 > Synthetic and offline: the build-time adversary and benign corpus replayed through the full pipeline over a synthetic estate. Not a measurement of any real estate.
 
-Generated from the self-play score (wardensec-selfplay 1). Do not edit by hand.
+Generated from the self-play score (wardensec-selfplay 2). Do not edit by hand.
 
 Each row is a rule family's self-play technique: its status over the build-time corpus and the recall band of
 its variants. The signed release carries the full map as `techniques.json`, and `warden selfplay --verify`

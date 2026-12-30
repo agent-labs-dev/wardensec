@@ -6,7 +6,7 @@ import { newGlobRegistries } from "../../normalise/globs.js";
 import { HandleTable } from "../../normalise/handles.js";
 import { ScopeJoin } from "../../run/pages.js";
 import { ACCOUNT, accessDenied, HOME_REGION, makeCtx } from "./__fixtures__/context.js";
-import { type ApiGatewayReads, collectApiGateway, functionOf } from "./apigateway.js";
+import { type ApiGatewayReads, collectApiGateway, functionOf, lambdaRouteOf } from "./apigateway.js";
 import type { RawPage } from "./types.js";
 
 // The API Gateway collector: REST and HTTP APIs reduced to whether they are deployed and which functions and listeners a
@@ -266,6 +266,7 @@ describe("apigateway collector", () => {
       stagesRead: true,
       targetsRead: true,
       openLambdaTargets: [FN],
+      openLambdaRoutes: [{ function: FN, qualifier: "latest", target: FN }],
       openListenerTargets: [],
     });
     expect(by("http/http1")).toMatchObject({
@@ -421,12 +422,120 @@ describe("apigateway collector", () => {
     expect(byKey(ghost.pages, "http/http1")).toMatchObject({ domainRead: "failed" });
   });
 
+  const stage = (name: string) => ["$", "{stageVariables.", name, "}"].join("");
+
   it("reads a function out of a REST integration's target text or an HTTP integration's ARN, and out of nothing else", () => {
     expect(functionOf(lambdaUri(FN))).toBe(FN);
     expect(functionOf(`${FN}:live`)).toBe(FN);
     expect(functionOf(lambdaUri(`${FN}:live`))).toBe(FN);
     expect(functionOf("https://backend.example.invalid/path")).toBeUndefined();
     expect(functionOf(null)).toBeUndefined();
+    // The alias may be a stage variable: the function is still the one named.
+    expect(functionOf(lambdaUri(`${FN}:${stage("alias")}`))).toBe(FN);
+    // A name a stage variable finishes is not the name written before it.
+    expect(functionOf(lambdaUri(`${FN}-${stage("env")}`))).toBeUndefined();
+    expect(functionOf(lambdaUri(`${FN}${stage("env")}`))).toBeUndefined();
+  });
+
+  it("keeps the version or alias a target names beside the function", () => {
+    const latest = { function: FN, qualifier: "latest", target: FN };
+    for (const uri of [FN, `${FN}:$LATEST`, lambdaUri(FN), lambdaUri(`${FN}:$LATEST`), lambdaUri(`${FN}:%24LATEST`)])
+      expect(lambdaRouteOf(uri), uri).toEqual(latest);
+    for (const uri of [`${FN}:7`, lambdaUri(`${FN}:7`)])
+      expect(lambdaRouteOf(uri), uri).toEqual({ function: FN, qualifier: "version", target: `${FN}:7` });
+    for (const uri of [`${FN}:live`, lambdaUri(`${FN}:live`)])
+      expect(lambdaRouteOf(uri), uri).toEqual({ function: FN, qualifier: "alias", target: `${FN}:live` });
+    // An alias a stage variable names is an alias nobody can say.
+    expect(lambdaRouteOf(lambdaUri(`${FN}:${stage("alias")}`))).toEqual({ function: FN, qualifier: "alias" });
+    for (const uri of [null, undefined, "https://backend.example.invalid/path", lambdaUri(`${FN}-${stage("env")}`)])
+      expect(lambdaRouteOf(uri)).toBeUndefined();
+  });
+
+  it("puts each open target's version or alias on the API's row and its record, keyed", async () => {
+    const row = (await via(lambdaUri(`${FN}:7`))) as Record<string, unknown>;
+    expect(row).toMatchObject({
+      openLambdaTargets: [FN],
+      openLambdaRoutes: [{ function: FN, qualifier: "version", target: `${FN}:7` }],
+    });
+    expect(await routed(`${FN}:live`)).toMatchObject({ openLambdaRoutes: [{ qualifier: "alias" }] });
+    expect(await via("https://backend.example.invalid/")).not.toHaveProperty("openLambdaRoutes");
+    const { pages } = await run(
+      estate({
+        rest: [],
+        http: [
+          {
+            id: "http1",
+            routes: [{ auth: "NONE", target: "integrations/i1" }],
+            integrations: [{ id: "i1", uri: `${FN}:7` }],
+          },
+        ],
+      }),
+    );
+    const [record] = evidenceOf(pages);
+    expect(record?.volatile.openLambdaRoutes).toEqual([
+      { function_h: KEYED(FN), qualifier: "version", target_h: KEYED(`${FN}:7`) },
+    ]);
+    // The record's own hash is the one it had: which version a route names is no change to the API.
+    expect(record?.material).not.toHaveProperty("openLambdaRoutes");
+  });
+
+  const only = async (over: Partial<World>) => {
+    const { r, pages } = await run(estate({ rest: [], http: [], ...over }));
+    expect(r.receipt.status).toBe("OK");
+    return rowsOf(pages)[0];
+  };
+  const via = (uri: string, extra: Record<string, unknown> = {}) =>
+    only({
+      rest: [
+        {
+          id: "rest1",
+          methods: { GET: { authorizationType: "NONE", methodIntegration: { type: "AWS", uri, ...extra } } },
+        },
+      ],
+    });
+  const routed = (uri: string) =>
+    only({
+      http: [{ id: "http1", routes: [{ auth: "NONE", target: "integrations/i1" }], integrations: [{ id: "i1", uri }] }],
+    });
+
+  it("says the targets are unread when a stage variable names the function, and only then", async () => {
+    const prefix = FN.slice(0, FN.lastIndexOf(":"));
+    for (const fn of [`${prefix}:${stage("fn")}`, `${FN}-${stage("env")}`]) {
+      expect(await via(lambdaUri(fn))).toMatchObject({ targetsRead: false, openLambdaTargets: [] });
+      expect(await routed(fn)).toMatchObject({ targetsRead: false, openLambdaTargets: [] });
+    }
+    expect(await via(lambdaUri(stage("arn")))).toMatchObject({ targetsRead: false });
+    // A web address or another AWS service holds no function.
+    for (const uri of [`https://${stage("host")}/`, `arn:aws:apigateway:${R}:s3:path/${stage("key")}`])
+      expect(await via(uri)).toMatchObject({ targetsRead: true, openLambdaTargets: [] });
+    expect(await via(lambdaUri(`${FN}:${stage("alias")}`))).toMatchObject({
+      targetsRead: true,
+      openLambdaTargets: [FN],
+    });
+  });
+
+  it("marks a route into a Cloud Map service, whose members are not read, with the receipt still OK", async () => {
+    const row = await routed(`arn:aws:servicediscovery:${R}:${ACCOUNT}:service/srv-id?stage=prod`);
+    expect(row).toMatchObject({ openDiscoveryTarget: true, targetsRead: true });
+    expect(await routed(LISTENER)).not.toHaveProperty("openDiscoveryTarget");
+  });
+
+  it("reads the balancer or listener a REST VPC link names, and leaves the link unresolved without one", async () => {
+    const link = (integrationTarget?: string) =>
+      via("https://backend.example.invalid/", { connectionType: "VPC_LINK", integrationTarget });
+    const alb = `arn:aws:elasticloadbalancing:${R}:${ACCOUNT}:loadbalancer/app/web/50dc6c495c0c9188`;
+    const named = await link(alb);
+    expect(named).toMatchObject({ openBalancerTargets: [alb], openListenerTargets: [] });
+    expect(named).not.toHaveProperty("openRestVpcLink");
+    const listener = await link(LISTENER);
+    expect(listener).toMatchObject({ openListenerTargets: [LISTENER] });
+    expect(listener).not.toHaveProperty("openRestVpcLink");
+    for (const odd of [undefined, HOSTILE]) {
+      const row = await link(odd);
+      expect(row).toMatchObject({ openRestVpcLink: true, openListenerTargets: [] });
+      expect(row).not.toHaveProperty("openBalancerTargets");
+      expect(JSON.stringify(row)).not.toContain(HOSTILE);
+    }
   });
 });
 

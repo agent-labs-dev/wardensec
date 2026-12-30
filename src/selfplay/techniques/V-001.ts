@@ -33,7 +33,7 @@ export const technique: Technique = {
           },
         ];
       },
-      expect: [{ rule: "V-001", title: "Active IAM access key inline in workload configuration" }],
+      expect: [{ rule: "V-001", title: "Active IAM access key inline in workload configuration", min: "critical" }],
     },
   ],
 };

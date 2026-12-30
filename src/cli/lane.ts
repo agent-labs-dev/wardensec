@@ -29,6 +29,8 @@ import {
   type LeaseApi,
   leaseApi,
 } from "../lane/lease.js";
+import { failureFields, type LaneFailure, outcomeKey } from "../lane/pace.js";
+import { dnsName } from "../lane/rules/lr-11.js";
 import type { LaneRuleContext } from "../lane/rules/lr-shared.js";
 import { type CustomRulesSource, type LaneStore, type LaneWorkerDeps, runLane } from "../lane/run.js";
 import { s3LeaseApi } from "../lane/s3-lease.js";
@@ -37,6 +39,7 @@ import type { EmberKind, EmberRegistry, LoadedConfig } from "../model/config.js"
 import { UsageError } from "../model/errors.js";
 import { EVIDENCE_KINDS } from "../model/evidence.js";
 import { ExitCode } from "../model/exit.js";
+import type { RunLedgerRecord } from "../model/ledger.js";
 import type { AccountId } from "../model/primitives.js";
 import { createRequestHandler } from "../net/http.js";
 import { loadAwsRanges } from "../normalise/awsranges.js";
@@ -63,10 +66,10 @@ import { deployIdentityOf } from "../rules/shared/deployment.js";
 import { deployGenerationOf, hubStackIn } from "../run/agents/ports.js";
 import { authorityBucket, heldLkg, readAndFold, sdkSources } from "../run/authority.js";
 import { resolveHomeRegion, ulid } from "../run/lifecycle.js";
-import { orgEventMembership, resolveAccounts, resolveOrg } from "../run/scope.js";
+import { type OrgResolution, orgEventMembership, resolveAccounts, resolveOrg } from "../run/scope.js";
 import { keyedDeployRoles, WINDOW_OPENER_ROLES } from "../run/self.js";
 import { isStateError } from "../state/errors.js";
-import { readHeldState } from "../state/held.js";
+import { type HeldRead, readHeldState } from "../state/held.js";
 import { currentReadCalls } from "../state/read-calls.js";
 import { StateStore } from "../state/s3.js";
 import { anchorOf, readTrusted } from "../state/trusted.js";
@@ -156,7 +159,7 @@ export interface LaneRuleExtras {
   readonly baseline?: BehavioralAggregates | null;
   /** The decoys' salt and watched set, salted hashes only (laneEmbersOf); null when none are registered. */
   readonly embers: LaneRuleContext["embers"];
-  /** Resource ARNs the newest install inventory lists (footprint/): Warden's own (LR-11). */
+  /** Resource ARNs, network ids and DNS names the newest install inventory lists (footprint/): Warden's own (LR-11). */
   readonly ownResourceArns: ReadonlySet<string>;
   /** Authoritative install hosting (eks or ecs), never inferred from inventory snapshots. */
   readonly hosting?: "eks" | "ecs" | undefined;
@@ -266,6 +269,28 @@ function laneBaselines(
   };
 }
 
+/**
+ * Whether the last run listed a VPC endpoint in the estate. Read when the first-network rule asks, once per run (again
+ * after a failed read): the lane keeps no inventory of its own.
+ */
+export function listedEndpoints(
+  store: Pick<StateStore, "getLedgerHead">,
+  keyed: (id: string) => string,
+  read: (head: RunLedgerRecord) => Promise<Pick<HeldRead, "status" | "evidence">>,
+): (vpcEndpointId: string) => Promise<boolean> {
+  let listed: { readonly run: string; readonly ids: ReadonlySet<string> } | undefined;
+  return async (id) => {
+    const head = await store.getLedgerHead();
+    if (!head) return false;
+    if (listed?.run !== head.run_id) {
+      const held = await read(head);
+      if (held.status !== "read") return false;
+      listed = { run: head.run_id, ids: new Set(held.evidence.map((r) => r.resource.stable_id_h)) };
+    }
+    return listed.ids.has(keyed(id));
+  };
+}
+
 /** The rules' context from the estate: its accounts and Warden's own role names in each. */
 export function laneRuleContext(
   config: LoadedConfig,
@@ -332,11 +357,36 @@ export function laneEmbersOf(
   };
 }
 
-/** The resource ARNs an install inventory lists; empty for anything that is not one. */
-export function inventoryArns(inventory: unknown): ReadonlySet<string> {
+const ROLE_NAME = /^[\w+=,.@-]{1,64}$/;
+const NETWORK_ID = /^(?:vpc|subnet|rtb|rtbassoc|sg|sgr|nat|vpce)-[0-9a-f]{8,17}$/;
+const ZONE_ID = /^Z[A-Z0-9]{1,31}$/;
+const RECORD_NAME = /^[\w*-]{1,63}(?:\.[\w-]{1,63})+\.?$/;
+
+/**
+ * The resource ARNs an install inventory lists; empty for anything that is not one. CloudFormation's id of a role is
+ * its name, so the ARN is built from the row's account: without it a change to what the install service or the approved
+ * setup may do is no change to anything of Warden's. A path is left out, as an IAM call names the role alone. The other
+ * kinds whose id is a name, a URL or a UUID (queues, functions, rules, alarms, buckets) stay out: Warden's own services
+ * write to those in ordinary work. An EC2 call names its target by a bare id, and a DNS change by its zone and record
+ * names, so those three are listed as they are.
+ */
+export function inventoryArns(inventory: unknown, partition: string): ReadonlySet<string> {
   const inv = parseInventory(inventory);
   if (inv === null) return new Set();
-  return new Set(inv.rows.filter((r) => !r.quarantined && r.id.startsWith("arn:")).map((r) => r.id));
+  const arns = new Set<string>();
+  for (const row of inv.rows) {
+    if (row.quarantined) continue;
+    if (row.id.startsWith("arn:")) arns.add(row.id);
+    else if (row.kind === "AWS::IAM::Role" && "account" in row.place && ROLE_NAME.test(row.id))
+      arns.add(`arn:${partition}:iam::${row.place.account}:role/${row.id}`);
+    else if (
+      (row.kind.startsWith("AWS::EC2::") && NETWORK_ID.test(row.id)) ||
+      (row.kind === "AWS::Route53::HostedZone" && ZONE_ID.test(row.id))
+    )
+      arns.add(row.id);
+    else if (row.kind === "AWS::Route53::RecordSet" && RECORD_NAME.test(row.id)) arns.add(dnsName(row.id));
+  }
+  return arns;
 }
 
 /** The normalisation context the tick builds, from the field policy's keyring and the shipped address ranges. */
@@ -345,6 +395,8 @@ export function laneEventContext(
   hub: string,
   orgAccounts: readonly string[],
   deployRoleGeneration: DeployRoleGeneration | null,
+  // Every account the install watches, in its organisation or not: the scan places a VPC endpoint by the same list.
+  watched: readonly string[] = orgAccounts,
 ): EventContext {
   const keyring = FieldPolicy.fromLoaded(config).keyring;
   const ranges = loadAwsRanges();
@@ -354,7 +406,7 @@ export function laneEventContext(
     handles: new HandleTable(),
     ipClass: new IpClassifier(config.policy.network.org_egress_cidrs, ranges.cidrs, feeds.tor_exits, feeds.known_bad, [
       hub,
-      ...orgAccounts,
+      ...watched,
     ]),
     orgAccounts: new Set(orgAccounts),
     deployerPrincipals: config.allowlists.deployer_principals,
@@ -467,6 +519,88 @@ export function laneScope(accounts: readonly string[], regions: "all" | readonly
   };
 }
 
+/** The accounts the reader accepts events from, and the event context that knows them: one listing makes both. */
+export interface LaneEstate {
+  readonly accounts: readonly string[];
+  readonly scope: LaneScope;
+  readonly ectx: EventContext;
+}
+
+export function laneEstateOf(
+  config: LoadedConfig,
+  org: OrgResolution,
+  hub: AccountId,
+  generation: DeployRoleGeneration | null,
+): LaneEstate {
+  const set = resolveAccounts(config.config, org, hub).accounts;
+  const accounts = set.map((a) => a.id as string);
+  return {
+    accounts,
+    scope: laneScope(accounts, config.config.regions),
+    ectx: {
+      ...laneEventContext(
+        config,
+        hub,
+        // A single-account install deploys no StackSet (run/collect.ts eventContextFor).
+        config.config.org.mode === "none" ? [] : set.filter((a) => a.in_org).map((a) => a.id),
+        generation,
+        accounts,
+      ),
+      ...orgEventMembership(org, hub),
+    },
+  };
+}
+
+/** A new member account is watched within this long of joining; a listing that failed is read again sooner. */
+export const LANE_ESTATE_REFRESH_MS = 5 * 60_000;
+const LANE_ESTATE_RETRY_MS = 60_000;
+const LANE_ESTATE_READ_MS = 20_000;
+
+/**
+ * Reads the organization again between cycles, so an account that joins needs no restart. Only a whole listing changes
+ * the estate: a failed or partial one keeps the last, or a throttled read would stop watching every member.
+ */
+export function laneEstateRefresher(d: {
+  readonly org: OrgResolution;
+  readonly read: () => Promise<OrgResolution>;
+  readonly estateOf: (org: OrgResolution) => LaneEstate;
+  readonly clock: () => number;
+  readonly log: Pick<ObsLog, "warn">;
+}): { readonly current: () => LaneEstate; readonly refresh: () => Promise<void> } {
+  // An account that is in no organization is a whole answer too: it has no members to list.
+  const whole = (org: OrgResolution) => org.errors.length === 0 && (org.accounts !== null || org.mode === "none");
+  let said = outcomeKey(null);
+  let current = d.estateOf(d.org);
+  let due = d.clock() + (whole(d.org) ? LANE_ESTATE_REFRESH_MS : 0);
+  return {
+    current: () => current,
+    async refresh() {
+      if (d.org.configured === "none" || d.clock() < due) return;
+      let org: OrgResolution | null = null;
+      let error: unknown = null;
+      try {
+        org = await d.read();
+        const [first] = org.errors;
+        if (first !== undefined) error = Object.assign(new Error(first.api), { name: first.code });
+      } catch (e) {
+        error = e;
+      }
+      if (org === null || !whole(org)) {
+        due = d.clock() + LANE_ESTATE_RETRY_MS;
+        // The cycle goes on with the last listing, so a lasting refusal is one line with its code, not one a minute.
+        const failure: LaneFailure = { stage: "prepare", error };
+        const key = outcomeKey(failure);
+        if (key !== said) d.log.warn("lane.cycle.prepare_failed", { ...failureFields(failure, LANE_ESTATE_RETRY_MS) });
+        said = key;
+        return;
+      }
+      said = outcomeKey(null);
+      current = d.estateOf(org);
+      due = d.clock() + LANE_ESTATE_REFRESH_MS;
+    },
+  };
+}
+
 let stopping = false;
 
 async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log: ObsLog): Promise<LaneWorkerDeps> {
@@ -500,26 +634,19 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
       .then(deployGenerationOf)
       .catch(() => null),
   ]);
-  const set = resolveAccounts(config.config, org, hub.account).accounts;
-  const accounts = set.map((a) => a.id as string);
-  const scope = laneScope(accounts, config.config.regions);
-
   const s3 = clients.client("s3", { account: hub.account, region: home });
   const state = new StateStore({ s3, bucket: config.config.state.bucket, instance_id: config.config.instance_id, log });
   const sqs = laneSqsClient({ region: home, credentials });
   const trail = cloudTrailClient({ region: home, credentials });
   const clock = (): number => Date.now();
-  const baseEctx = {
-    ...laneEventContext(
-      config,
-      hub.account,
-      // A single-account install deploys no StackSet (run/collect.ts eventContextFor).
-      config.config.org.mode === "none" ? [] : set.filter((a) => a.in_org).map((a) => a.id),
-      deployRoleGeneration,
-    ),
-    ...orgEventMembership(org, hub.account),
-  };
-  let ectx: EventContext = baseEctx;
+  const estate = laneEstateRefresher({
+    org,
+    read: () => resolveOrg(clients, hub, config.config.org.mode, AbortSignal.timeout(LANE_ESTATE_READ_MS)),
+    estateOf: (listing) => laneEstateOf(config, listing, hub.account, deployRoleGeneration),
+    clock,
+    log,
+  });
+  let ectx: EventContext = estate.current().ectx;
   const ceilingBytes = laneMemoryCeilingBytes(env);
   // the authority ledger the sweep folds, read with the same session before every cycle: the customer event rules and
   // the signed decoys come from it.
@@ -571,7 +698,7 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
   const embersDir = resolvePaths({}, env).embersDir;
   const inventory = newestInventory(state);
   let extras: LaneRuleExtras = laneRuleExtrasFor(config, env, null, new Set());
-  let rules = laneRuleContext(config, accounts, hub, clock, extras, deployRoleGeneration);
+  let rules = laneRuleContext(config, estate.current().accounts, hub, clock, extras, deployRoleGeneration);
   let reported = false;
   let emberScan: EmberScan | null = null;
   const refreshContext = async (): Promise<void> => {
@@ -590,12 +717,12 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
       );
     }
     const own = await inventory()
-      .then(inventoryArns)
+      .then((inv) => inventoryArns(inv, config.config.partition))
       .catch(() => extras.ownResourceArns);
     const baseline = await laneBaseline(state).catch(() => null);
     extras = { ...laneRuleExtrasFor(config, env, embers, own.size === 0 ? extras.ownResourceArns : own), baseline };
     const previous = rules.baselineGaps;
-    rules = laneRuleContext(config, accounts, hub, clock, extras, deployRoleGeneration);
+    rules = laneRuleContext(config, estate.current().accounts, hub, clock, extras, deployRoleGeneration);
     if (!reported || previous?.join() !== rules.baselineGaps?.join()) {
       reported = true;
       for (const check of rules.baselineGaps ?? []) log.warn("lane.baseline.unreadable", { check });
@@ -603,11 +730,16 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
   };
   // Member accounts' confirmation fetches go through the spoke role the sweep assumes; a member the broker cannot
   // assume stays unreachable, and says so.
-  const members = accounts.filter((a) => a !== hub.account);
   const spokeCreds = new Map<string, Credentials>();
   const trails = new Map<string, ReturnType<typeof cloudTrailClient>>();
-  const refreshSpokes = (): Promise<void> => refreshSpokeSessions(broker, members, spokeCreds);
+  const refreshSpokes = (): Promise<void> =>
+    refreshSpokeSessions(
+      broker,
+      estate.current().accounts.filter((a) => a !== hub.account),
+      spokeCreds,
+    );
   const trailFor = (account: string, region: string): ReturnType<typeof cloudTrailClient> | null => {
+    const { scope } = estate.current();
     if (!scope.accounts.has(account) || !scope.regions.has(region)) return null;
     if (account !== hub.account && !spokeCreds.has(account)) return null;
     const key = `${account}/${region}`;
@@ -647,7 +779,10 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
     store: laneStore(state),
     sqs,
     queues: laneQueues(hub.account, home),
-    scope,
+    // Read once per cycle by the worker, after beforeCycle.
+    get scope() {
+      return estate.current().scope;
+    },
     // The hub's trail with the hub session, a member's with the spoke session refreshed before every cycle; an account
     // the lane holds no session for is unreachable (said, never guessed).
     fetch: cloudTrailFetch(trailFor, clock),
@@ -668,6 +803,11 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
         clock,
       );
     },
+    ownEndpoint: listedEndpoints(
+      state,
+      (id) => ectx.keyed(id),
+      (head) => readHeldState(state, head, new Date(clock()), new Set(["ec2.vpc_endpoint"])),
+    ),
     handOff: {
       events: () => ectx,
       // CloudFormation's sessions of the deploy role and the gate's windows in a cycle's held events (no genesis read).
@@ -686,7 +826,9 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
       writer: state,
       prefix: state.prefix,
       instance_id: config.config.instance_id,
-      protectedArns: [...rules.ownPrincipalArns],
+      get protectedArns() {
+        return [...rules.ownPrincipalArns];
+      },
     },
     clock,
     suffix: () => randomBytes(4).toString("hex"),
@@ -694,8 +836,9 @@ async function productionDeps(config: LoadedConfig, env: NodeJS.ProcessEnv, log:
     memoryCeilingBytes: ceilingBytes,
     beforeCycle: async () => {
       // Release per-cycle handle side-table so long-lived workers do not accumulate handles across cycles.
-      ectx = { ...baseEctx, handles: new HandleTable() };
       creds = await provider();
+      await estate.refresh();
+      ectx = { ...estate.current().ectx, handles: new HandleTable() };
       verified = false;
       fold = await readFold().catch(() => null);
       await custom.refresh();

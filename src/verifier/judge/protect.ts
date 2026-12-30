@@ -42,9 +42,13 @@ export function matchesProtectedPin(t: DefendTarget, ids: ReadonlySet<string>): 
   return identityPins(t).some((pin) => ids.has(pin));
 }
 
-/** IAM's reserved names also have a write deny in the deployed act role. */
-export function identityProtected(t: DefendTarget, ids: ReadonlySet<string>): boolean {
+/**
+ * IAM's reserved names also have a write deny in the deployed act role. An access entry names its principal by ARN
+ * only, so a caller that read the principal passes its unique id: the signed list may hold that alone.
+ */
+export function identityProtected(t: DefendTarget, ids: ReadonlySet<string>, principal_unique_id?: string): boolean {
   const arn = String(t.principal_arn ?? t.arn);
+  if (principal_unique_id !== undefined && ids.has(principal_unique_id)) return true;
   return ROOT.test(arn) || NEVER_ACTED_ON.test(arn) || matchesProtectedPin(t, ids);
 }
 

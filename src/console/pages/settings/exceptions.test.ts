@@ -5,6 +5,7 @@ import type { Json } from "../../../authority/kernel/strictjson.js";
 import { finding } from "../../../model/__fixtures__/samples.js";
 import type { Finding } from "../../../model/index.js";
 import { escHtml } from "../../../render/html-escape.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import {
@@ -85,7 +86,7 @@ describe("Settings, Exceptions", () => {
     expect(html.indexOf("<h3>Suppressions</h3>")).toBeLessThan(html.indexOf("<h3>Class passes</h3>"));
     expect(html.indexOf("<h3>Class passes</h3>")).toBeLessThan(html.indexOf("<h3>Known good</h3>"));
     expect(html).toContain(`Rule V-004, finding ${f.finding_id}`);
-    expect(html).toContain("1 on the board today");
+    expect(html).toContain("1 in current findings");
     expect(html).toContain("At most 1 in any run");
     expect(html).toContain("Every finding of rule V-004 with these facts");
     expect(html).toContain("<code>keys_created</code> = <code>3</code>");
@@ -147,7 +148,7 @@ describe("Settings, Exceptions", () => {
     const empty = exceptionsSection(run(L), null, KEEPER, L.t);
     expect(empty).toContain("No finding is suppressed.");
     expect(empty).toContain("No class of findings is accepted.");
-    expect(exceptionsSection(null, null, KEEPER, L.t)).toContain("Cannot read the ledger: changes wait.");
+    expect(exceptionsSection(null, null, KEEPER, L.t)).toContain("Cannot read the signed record: changes wait.");
     const { L: held, state } = withExceptions();
     const hostile: FoldState = {
       ...state,
@@ -204,7 +205,7 @@ describe("Settings, Exceptions", () => {
         })),
         egress: [{ address: "198.51.100.7", via: "nat_gateway", account, resourceId: "nat-1", scanId }],
       });
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
     const section = res.body.slice(res.body.indexOf('id="exceptions"'), res.body.indexOf('id="licence"'));
     expect(section.match(/1 proposed entry/g)).toHaveLength(2);
@@ -222,7 +223,7 @@ describe("Settings, Exceptions", () => {
     expect([...at].sort((x, y) => x - y)).toEqual(at);
     for (const key of ["network-org_egress_cidrs", "cognito-pools"]) expect(section).toContain(`id="s-${key}"`);
     expect(section).toContain('action="/authority/revoke/draft"');
-    const viewer = await h.get(VIEWER, "/settings");
+    const viewer = await everySection(h, VIEWER);
     const vs = viewer.body.slice(viewer.body.indexOf('id="exceptions"'), viewer.body.indexOf('id="licence"'));
     expect(vs).toContain("<h3>Suppressions</h3>");
     expect(vs).not.toContain("<form");

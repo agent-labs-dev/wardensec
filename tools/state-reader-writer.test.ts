@@ -15,7 +15,9 @@ it("uses the same stored record validator in both directions", () => {
       if (
         ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
-        /^(?:get(?:Gz)?Json|put(?:Gz)?Json(?:Versioned|Once)?|decode|encode|gzEncode)$/.test(node.expression.name.text)
+        /^(?:get(?:Gz)?Json|put(?:Gz)?Json(?:Versioned|Once|Conditional)?|made(?:Gz)?Json|decode|encode|gzEncode)$/.test(
+          node.expression.name.text,
+        )
       ) {
         const schema = node.arguments[0];
         if (schema) names.add(schema.getText(file));
@@ -34,6 +36,103 @@ it("uses the same stored record validator in both directions", () => {
     checked.push(name);
   }
   expect(checked).toContain("getRunDelivery");
+});
+
+// A run judges its board by the record of its writes (src/state/run-writes.ts), so no state module may put an object
+// past it: S3 is asked to write in one place, which takes the record only RunWrites.track can open.
+it("sends every state write through the one PutObject that takes the run's record", () => {
+  const puts: string[] = [];
+  const opened: string[] = [];
+  for (const name of readdirSync("src/state").filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
+    const file = ts.createSourceFile(name, readFileSync(join("src/state", name), "utf8"), ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node, method: string) => {
+      const at = ts.isMethodDeclaration(node) ? node.name.getText(file) : method;
+      if (ts.isImportDeclaration(node)) {
+        const from = (node.moduleSpecifier as ts.StringLiteral).text;
+        expect(from, name).not.toMatch(/awslite|lib-storage/);
+        if (from === "@aws-sdk/client-s3") {
+          const names = node.importClause?.namedBindings;
+          if (!names || !ts.isNamedImports(names)) throw new Error(`${name}: S3 commands are imported by name`);
+          for (const { name: local, propertyName } of names.elements) {
+            expect(propertyName, name).toBeUndefined();
+            if (/Command$/.test(local.text)) expect(local.text, name).toMatch(/^(?:Get|Head|List|PutObjectCommand$)/);
+          }
+        }
+        return;
+      }
+      if (ts.isIdentifier(node) && node.text === "PutObjectCommand") puts.push(`${name} ${at}`);
+      if (ts.isNewExpression(node) && node.expression.getText(file) === "OpenWrite") opened.push(`${name} ${at}`);
+      if (ts.isAsExpression(node)) expect(node.type.getText(file), name).not.toBe("OpenWrite");
+      if (ts.isMethodDeclaration(node) && name === "s3.ts" && at === "send")
+        expect(node.parameters[0]?.getText(file)).toBe("open: OpenWrite");
+      ts.forEachChild(node, (child) => visit(child, at));
+    };
+    visit(file, "");
+  }
+  expect(puts).toEqual(["s3.ts send"]);
+  expect(opened).toEqual(["run-writes.ts track"]);
+});
+
+// A writer that fails before it opens the record leaves no trace of the lost object, so all of its work is inside: the
+// making of its bytes and any read ahead of the put. A private method may count on its callers for that.
+it("opens the run's record before any state writer makes its bytes or reads what is held", () => {
+  const file = ts.createSourceFile("s3.ts", readFileSync("src/state/s3.ts", "utf8"), ts.ScriptTarget.Latest, true);
+  const store = file.statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === "StateStore");
+  if (!store || !ts.isClassDeclaration(store)) throw new Error("StateStore missing");
+  const methods = store.members.filter(ts.isMethodDeclaration);
+  const nameOf = (method: ts.MethodDeclaration) => method.name.getText(file);
+  const isPrivate = (method: ts.MethodDeclaration) =>
+    method.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.PrivateKeyword) === true;
+  const calls = new Map(
+    methods.map((method) => {
+      const found: { name: string; own: boolean; inside: boolean }[] = [];
+      const visit = (node: ts.Node, inside: boolean) => {
+        if (ts.isCallExpression(node)) {
+          const own =
+            ts.isPropertyAccessExpression(node.expression) &&
+            node.expression.expression.kind === ts.SyntaxKind.ThisKeyword;
+          const name = ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text
+            : node.expression.getText(file);
+          found.push({ name, own, inside });
+          if (own && /^(?:recorded|made|made(?:Gz)?Json)$/.test(name)) {
+            for (const arg of node.arguments) visit(arg, inside || ts.isArrowFunction(arg));
+            return;
+          }
+        }
+        ts.forEachChild(node, (child) => visit(child, inside));
+      };
+      if (method.body) visit(method.body, false);
+      return [nameOf(method), found] as const;
+    }),
+  );
+  const covered = (method: ts.MethodDeclaration, seen: ReadonlySet<string> = new Set()): boolean => {
+    const name = nameOf(method);
+    if (!isPrivate(method) || seen.has(name)) return false;
+    const uses = methods.flatMap((from) =>
+      (calls.get(nameOf(from)) ?? []).filter((c) => c.own && c.name === name).map((c) => ({ from, inside: c.inside })),
+    );
+    return uses.length > 0 && uses.every((u) => u.inside || covered(u.from, new Set([...seen, name])));
+  };
+  const makes = /^(?:encode\w*|gzEncode|gzipSync|objectBytes|jsonWriteVersion|sha256Of|storedCondition)$/;
+  const reads = /^(?:head\w+|get(?:Bytes|Json|GzJson|GzText)\w*|current\w+|storedSha256|decode)$/;
+  const writers = methods.filter(
+    (m) => /^(?:put|write|made|send)/.test(nameOf(m)) || /^(?:gzE|e)ncode/.test(nameOf(m)),
+  );
+  const outside: string[] = [];
+  for (const method of writers)
+    for (const { name, own, inside } of calls.get(nameOf(method)) ?? [])
+      if ((makes.test(name) || (own && reads.test(name))) && !inside && !covered(method))
+        outside.push(`${nameOf(method)}: ${name}`);
+  expect(outside).toEqual([]);
+  expect(writers.map(nameOf)).toEqual(
+    expect.arrayContaining(["putLiveSnapshotBytes", "putVersionedJsonForMerge", "writeBoard", "sendConditional"]),
+  );
+
+  // An open write belongs to the record that opened it, so no caller can hand the store one.
+  const open = methods.filter((m) => m.parameters.some((p) => /\bOpenWrite\b/.test(p.getText(file))));
+  expect(open.filter((m) => !isPrivate(m)).map(nameOf)).toEqual([]);
+  expect(open.map(nameOf).sort()).toEqual(["recorded", "send", "sendConditional"]);
 });
 
 function productionFiles() {
@@ -60,7 +159,7 @@ it("uses one schema for reads and writes of each keyed JSON record across module
         const op = node.expression.name.text;
         const mode = /^(get(?:Gz)?Json(?:Version)?|decode)$/.test(op)
           ? "read"
-          : /^(put(?:Gz)?Json(?:Once|Versioned)?|encode)$/.test(op)
+          : /^(put(?:Gz)?Json(?:Once|Versioned|Conditional)?|made(?:Gz)?Json|encode)$/.test(op)
             ? "write"
             : undefined;
         const schema = node.arguments[0]?.getText(file);

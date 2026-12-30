@@ -4,6 +4,7 @@ import { type FoldState, fold } from "../../../authority/kernel/fold.js";
 import { a17ReadbackRecord } from "../../../authority/kernel/genesiscarry.js";
 import type { Json } from "../../../authority/kernel/strictjson.js";
 import { statePrefix } from "../../../model/manifest.js";
+import { sha256Hex } from "../../../model/primitives.js";
 import { createAccessKey, type Raw, user, uuid } from "../../../rules/clauses/__fixtures__/trail.js";
 import { ACCOUNT, DAY, HOUR, keeperId, Ledger, MIN, newKey, type Placed } from "../../../testing/authority-ledger.js";
 import { defendTestLicense } from "../../../testing/license-keys.js";
@@ -15,8 +16,22 @@ import { SignOutcomes } from "../../authority/decide.js";
 import { defendForm } from "../../authority/defend-forms.js";
 import { AUTHORITY_DRAFT_FORM } from "../../authority/draft.js";
 import { dumpViolations } from "../../words/plain.js";
+import { bodiesOf } from "../__fixtures__/authority.js";
 import { defendSection } from "./defend.js";
 import { type RehearsalRow, renderRehearsalReport, reportDigest, reportOpened } from "./defend-rehearsal.js";
+
+// The longest order there is still fits the real limit, so a test of a longer one lowers it.
+const linkLimit = vi.hoisted(() => ({ chars: Number.POSITIVE_INFINITY }));
+vi.mock("../../authority/limits.js", async (original) => {
+  const real = await original<typeof import("../../authority/limits.js")>();
+  return {
+    ...real,
+    tooLargeForLink: (...of: Parameters<typeof real.tooLargeForLink>) =>
+      JSON.stringify(of[1]).length > linkLimit.chars
+        ? { field: "characters", count: 1, max: 0 }
+        : real.tooLargeForLink(...of),
+  };
+});
 
 // Defend needs a Defend licence in the kernel: the test key stands in for the shipped list.
 vi.mock("../../../authority/kernel/data/license-keys.json", async () =>
@@ -38,7 +53,7 @@ const alice = (): Raw => ({
 });
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-function founded() {
+function founded(mayContain: Json = { roles: [], users: [] }) {
   const L = new Ledger();
   const a = newKey(K1);
   const g = L.genesis([a], undefined, {
@@ -59,7 +74,7 @@ function founded() {
       name: "night-watch",
       window: { mode: "always" },
       scope: { accounts: [ACCOUNT], regions: ["us-east-1"] },
-      may_contain: { roles: [], users: [] },
+      may_contain: mayContain,
       automation: [],
       max_per_night: 3,
       max_targets: 10,
@@ -380,5 +395,68 @@ describe("the report page, served under Defend", () => {
     );
     expect(res.status, res.body).toBe(200);
     expect(res.body).toContain("0 would-have-fired events");
+  });
+});
+
+describe("the signing page gets the order that a review or an end names", () => {
+  async function drafted(
+    kind: "defend.order_review" | "defend.order_end",
+    body: "signed" | "other" | "gone",
+    may?: Json,
+  ) {
+    const { L, g } = founded(may);
+    L.wait(8 * DAY);
+    const o = ordersInForce(run(L, g), L.now())[0];
+    if (o === undefined) throw new Error("no order");
+    const signed = await bodiesOf(L)(o.body_sha256);
+    const answers = { signed, other: `${signed} `, gone: null };
+    const h = await consoleHarness([HIGH]);
+    h.clock.now = new Date(L.now().late);
+    h.deps.authority = {
+      fold: () => Promise.resolve(run(L, g)),
+      invoke: () => Promise.reject(new Error("unused")),
+      keeperOf: (identity) => (identity.email === ALICE ? K1 : null),
+      outcomes: new SignOutcomes(),
+      body: () => Promise.resolve(answers[body]),
+    };
+    const report: Record<string, string> =
+      kind === "defend.order_review" ? { would_fire: "2", report_sha256: "e".repeat(64) } : {};
+    const res = await h.post(
+      ALICE,
+      `/authority/${kind}/draft`,
+      { defend_form: "1", order: o.body_sha256, ...report, note: "read it" },
+      AUTHORITY_DRAFT_FORM,
+    );
+    expect(res.status, res.body).toBe(200);
+    const text = Buffer.from(/\/warrant#([A-Za-z0-9_-]+)"/.exec(res.body)?.[1] ?? "", "base64url").toString("utf8");
+    return { link: JSON.parse(text) as { order?: string; kind?: string }, signed, sha: o.body_sha256 };
+  }
+
+  it.each(["defend.order_review", "defend.order_end"] as const)("%s carries its exact signed text", async (kind) => {
+    const { link, signed, sha } = await drafted(kind, "signed");
+    expect(link.order).toBe(signed);
+    expect(sha256Hex(link.order ?? "")).toBe(sha);
+  });
+
+  it("carries none when the record cannot be read or is not the one it names", async () => {
+    expect((await drafted("defend.order_end", "gone")).link).not.toHaveProperty("order");
+    expect((await drafted("defend.order_review", "other")).link).not.toHaveProperty("order");
+  });
+
+  it("still lets a person end an order that makes the link too long", async () => {
+    linkLimit.chars = 9_000;
+    try {
+      const { link, signed } = await drafted("defend.order_end", "signed", {
+        roles: Array.from({ length: 20 }, (_, i) => ({
+          arn: `arn:aws:iam::${ACCOUNT}:role/${"r".repeat(400)}${i}`,
+          unique_id: `AROA${"A".repeat(16)}${i}`,
+        })),
+        users: [],
+      });
+      expect(signed?.length).toBeGreaterThan(linkLimit.chars);
+      expect(link).not.toHaveProperty("order");
+    } finally {
+      linkLimit.chars = Number.POSITIVE_INFINITY;
+    }
   });
 });

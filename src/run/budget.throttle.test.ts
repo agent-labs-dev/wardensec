@@ -40,10 +40,10 @@ describe("the throttle budget, from recorded call counts", () => {
     for (const r of full) expect(r.calls["cloudtrail:LookupEvents"]).toBe(goldenLookupsPerScope);
   });
 
-  it("the sweep uses 95 of 120 simulated seconds per scope at two lookups per second", () => {
+  it("the sweep uses 96.5 of 120 simulated seconds per scope at two lookups per second", () => {
     expect(PLANNING_RPS["cloudtrail:LookupEvents"]).toBe(CLOUDTRAIL_EVENTS_RPS);
     const full = throttleBudget(rows).rows.filter((r) => r.profile === "full");
-    expect(full.map((r) => r.seconds)).toEqual([95, 95]);
+    expect(full.map((r) => r.seconds)).toEqual([96.5, 96.5]);
     expect(full.every((r) => r.budget === SCOPE_BUDGET_S.full)).toBe(true);
   });
 

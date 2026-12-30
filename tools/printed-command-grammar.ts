@@ -118,8 +118,10 @@ export function launcherParser(root: string): (args: readonly string[]) => strin
       "wd_retry_context",
       "wd_go_resume_options",
       "wd_quote_argument",
+      "wd_unknown",
+      "wd_console_url",
     ].map((name) => slice(script, name + "() {", "\n}") + "\n}"),
-    ...["wd_hex", "wd_region_ok", "wd_int", "wd_page", "wd_release_command"].map((name) =>
+    ...["wd_hex", "wd_region_ok", "wd_int", "wd_page", "wd_open_page", "wd_release_command"].map((name) =>
       slice(script, name + "() {", "\n"),
     ),
     'wd_die() { printf "%s\\n" "$2" >&2; exit 64; }',
@@ -128,7 +130,7 @@ export function launcherParser(root: string): (args: readonly string[]) => strin
     "wd_age=1 wd_to='' wd_src='' wd_view='' wd_mail='' wd_license='' wd_trace=''",
     slice(script, "  case ${1-} in --profile=*", '  [ -z "${wd_trace-}" ]', main),
     slice(script, '  if [ "$wd_cmd" != help ]', '  case "$wd_cmd:$*"', main)
-      .replace('wd_say "warden launcher $WD_LAUNCHER"; return', "wd_say; exit 0")
+      .replace(/( {4}--version\) ).*( ;;)/, "$1exit 0$2")
       .replace('wd_usage "$@" && return 0', 'wd_usage "$@" && exit 0'),
     'if [ "$wd_cmd:${1-}" = setup:whoami ]; then wd_verb=whoami wd_quiet=1; wd_verb_opts "$@"; fi',
     slice(script, "  case $wd_cmd in\n    # setup code", '  if [ -n "$wd_preview" ]; then', main),
@@ -166,7 +168,11 @@ export function wardenError(
   if (entry === "launcher") {
     const failure = launcher(args);
     if (failure !== undefined) {
-      if (args.length === 1 && args[0] === "recover" && failure.startsWith("If every approver passkey is lost")) {
+      if (
+        args.length === 1 &&
+        args[0] === "recover" &&
+        failure.startsWith("Lost approver passkeys cannot be recovered.")
+      ) {
         return undefined;
       }
       return failure;
@@ -174,6 +180,9 @@ export function wardenError(
     if (args[0]?.startsWith("--profile=")) args = args.slice(1);
     if (args[0]?.startsWith("--root-sha256=")) args = args.slice(1);
     if (args.includes("--help") || args.includes("-h") || args[0] === "help") return undefined;
+    // The launcher reads this word itself and does not pass it on.
+    if (args[0] === "authority" && args[1] === "submit" && args[2] === "--closing")
+      args = ["authority", "submit", ...args.slice(3)];
   }
   const [head, verb] = args;
   // Cleanup runs entirely in the launcher. Both local reads run in the verified host entry.

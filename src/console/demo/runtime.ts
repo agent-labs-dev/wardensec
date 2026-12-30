@@ -541,11 +541,13 @@ export function demoRuntimeJs(walkKey: string): string {
     write(state);
     location.href = '/';
   };
-  // Every clock on the page (the banner's, the page's own) reads the demo clock, written in one pass.
+  // Every clock on the page (the banner's, the page's own) reads the demo clock, written in one pass and in
+  // the form the page drew it: with seconds or without.
   var clocks = function () {
-    var words = clockOf(demoNow()) + ' UTC';
+    var full = clockOf(demoNow());
     if (!doc.querySelectorAll) return;
     [].slice.call(doc.querySelectorAll('[data-demo-clock], [data-live-clock], [data-clock]')).forEach(function (el) {
+      var words = (/^\\d\\d:\\d\\d UTC$/.test(el.textContent) ? full.slice(0, 5) : full) + ' UTC';
       if (el.textContent !== words) el.textContent = words;
     });
   };

@@ -9,7 +9,7 @@ export const measuredSetupFiles = [
 
 /** Reads the timeout declarations that can be resolved from a test file's own source. */
 export function testBudgetSettings(file: string, text: string) {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
   const bindings = new Map<string, ts.Expression>();
   const calls: ts.CallExpression[] = [];
   function collect(node: ts.Node) {
@@ -72,11 +72,16 @@ export function testBudgetSettings(file: string, text: string) {
     if (value !== undefined && Number.isFinite(value) && value > 0) group.push(value);
   };
   for (const call of calls) {
-    if (call.expression.getText(source) === "vi.setConfig") {
+    const callee = call.expression;
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "setConfig" &&
+      callee.getText(source) === "vi.setConfig"
+    ) {
       add(test, setting(call.arguments[0], "testTimeout"));
       continue;
     }
-    let target = call.expression;
+    let target = callee;
     while (ts.isCallExpression(target) || ts.isPropertyAccessExpression(target)) target = target.expression;
     if (!ts.isIdentifier(target)) continue;
     if (target.text === "beforeAllMeasured") {

@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { diffEvidence } from "../../diff/evidence.js";
+import { computeLifecycle } from "../../diff/lifecycle.js";
 import type { EvidenceRecord, Finding, JsonValue } from "../../model/index.js";
 import { normalisePolicyDocument } from "../../normalise/evidence.js";
+import { PatternRegistry } from "../../normalise/globs.js";
 import { copyFor } from "../../render/templates.js";
 import { startCpuTimer } from "../../testing/__fixtures__/cpu-time.js";
 import { ACCOUNT, baseInput, healthyReceipts, OTHER_ACCOUNT, receipt, resetCounters } from "../__fixtures__/estate.js";
 import { orgsAccountRecord } from "../__fixtures__/V-008.js";
-import { h } from "../__fixtures__/V-010.js";
+import { orgOrganizationRecord } from "../__fixtures__/V-009.js";
+import { h, roleArn, roleRecord } from "../__fixtures__/V-010.js";
 import {
   bypassEstate,
   type Cond,
@@ -26,8 +30,10 @@ import { catalogEntry, catalogMismatches, loadCatalog } from "../catalog.js";
 import { buildRuleCtx, RuleCtxInput } from "../ctx.js";
 import { runEngine } from "../engine.js";
 import { RuleFixture, runFixture } from "../fixtures.js";
-import { RULES, RULES_INTRODUCED_HERE } from "../index.js";
+import { RULES, RULES_INTRODUCED_HERE, runDetection } from "../index.js";
 import { ruleContractViolations } from "../invariants.js";
+import { BUCKET_ACTIONS } from "../shared/bucket-policy.js";
+import { ELB_LOG_ACCOUNTS } from "../shared/elb-log-accounts.js";
 import { TITLES, V011 } from "./V-011.js";
 
 // V-011 Resource-policy and organization perimeter: the policies of five kinds, secret and the bucket and key the s3
@@ -287,6 +293,595 @@ describe("what scopes a grant", () => {
       ]),
     ]);
     expect(f[0]?.facts).toMatchObject({ shape: "external", scoped_statements: 1 });
+  });
+});
+
+describe("whose condition value it is", () => {
+  const OWN_ORG = "o-exampleorg1";
+  const OTHER_ORG = "o-stranger0001";
+  const directory = [
+    { ...orgOrganizationRecord(), material: { ...orgOrganizationRecord().material, Id_h: h(OWN_ORG) } },
+    orgsAccountRecord(ACCOUNT),
+    orgsAccountRecord(OTHER_ACCOUNT),
+  ];
+  interface Opts {
+    shape?: ShapeName;
+    posture?: boolean;
+    evidence?: EvidenceRecord[];
+    over?: Parameters<typeof v011Input>[1];
+  }
+  // One raw policy through the normaliser, judged with the names a full scan holds.
+  const judge = (Statement: object[], o: Opts = {}): Finding[] => {
+    const patterns = new PatternRegistry();
+    const doc = normalisePolicyDocument(JSON.stringify({ Statement }), "Policy", h, ({ entry, raw }) =>
+      patterns.add(entry, raw, h("destination")),
+    );
+    if (!doc) throw new Error("policy expected");
+    expect(doc.dropped).toEqual([]);
+    const r = resource(o.shape ?? "sqs", "destination", []);
+    const evidence = [
+      { ...r, material: { ...r.material, Policy: doc.policy } },
+      ...(o.evidence ?? directory),
+    ] as EvidenceRecord[];
+    const ctx = buildRuleCtx(RuleCtxInput.parse(v011Input(evidence, o.over)));
+    const iamPosture = {
+      keyed: h,
+      arn: () => undefined,
+      pattern: (entry: string) => patterns.get(entry)?.raw,
+      incomplete: () => false,
+    };
+    const out = runEngine([V011], o.posture === false ? ctx : { ...ctx, iamPosture }, "detect");
+    expect(out.errors).toEqual([]);
+    expect(out.rejected).toEqual([]);
+    return out.findings;
+  };
+  const allow = (Principal: unknown, Condition?: object, Action = "sqs:SendMessage") => ({
+    Effect: "Allow",
+    Principal,
+    Action,
+    Resource: "*",
+    Condition,
+  });
+  const deny = (Condition: object) => ({ Effect: "Deny", Principal: "*", Action: "sqs:*", Resource: "*", Condition });
+  const account = (id: string) => ({ AWS: `arn:aws:iam::${id}:root` });
+  const equals = (key: string, value: string | string[]) => ({ StringEquals: { [key]: value } });
+  const shapes = (fs: readonly Finding[]) => fs.map((f) => [f.facts.check, f.facts.shape]);
+  const EXTERNAL = [["sqs_policy", "external"]];
+
+  it("files a grant held to an account outside the organization, whoever the principal names", () => {
+    const [named] = judge([allow(account(THIRD_ACCOUNT), equals("aws:PrincipalAccount", THIRD_ACCOUNT))]);
+    expect(named?.facts).toMatchObject({ shape: "external", external_accounts: 1, public_statements: 0 });
+    expect(named?.severity.floor).toBe("high");
+    for (const key of ["aws:PrincipalAccount", "aws:SourceAccount", "aws:SourceOwner"]) {
+      const [f] = judge([allow("*", equals(key, [ACCOUNT, THIRD_ACCOUNT]))]);
+      expect(f?.facts, key).toMatchObject({ shape: "external", external_accounts: 1, public_statements: 0 });
+      expect(f?.exposure.internet, key).toBe(false);
+      expect(JSON.stringify(f), key).not.toContain(h(THIRD_ACCOUNT));
+    }
+    // A number in the document is the same account.
+    expect(shapes(judge([allow("*", { StringEquals: { "aws:PrincipalAccount": Number(THIRD_ACCOUNT) } })]))).toEqual(
+      EXTERNAL,
+    );
+  });
+
+  it("leaves the resource's own account, a member and a live known outside account alone", () => {
+    for (const id of [ACCOUNT, OTHER_ACCOUNT]) {
+      expect(judge([allow("*", equals("aws:PrincipalAccount", id))]), id).toEqual([]);
+    }
+    const known = (expires: string) => ({
+      policy: { allowlists: { known_external_accounts: [{ id: THIRD_ACCOUNT, expires, reason: "partner" }] } },
+    });
+    const partner = [allow("*", equals("aws:PrincipalAccount", THIRD_ACCOUNT))];
+    expect(judge(partner, { over: known("2027-01-01") })).toEqual([]);
+    expect(shapes(judge(partner, { over: known("2026-01-01") }))).toEqual(EXTERNAL);
+  });
+
+  it("files a grant held to another organization and not one held to this one", () => {
+    const [f] = judge([allow("*", equals("aws:PrincipalOrgID", OTHER_ORG))]);
+    expect(f?.facts).toMatchObject({ shape: "external", public_statements: 0 });
+    expect(judge([allow("*", equals("aws:PrincipalOrgID", OWN_ORG))])).toEqual([]);
+    expect(judge([allow("*", equals("aws:SourceOrgID", OWN_ORG))])).toEqual([]);
+  });
+
+  it("keeps an organization condition as a scope while its own id is unread, and counts it", () => {
+    const evidence = [orgsAccountRecord(ACCOUNT)];
+    const held = allow("*", equals("aws:PrincipalOrgID", OTHER_ORG));
+    expect(judge([held], { evidence })).toEqual([]);
+    const [f] = judge([held, allow(account(THIRD_ACCOUNT))], { evidence });
+    expect(f?.facts).toMatchObject({ shape: "external", scoped_statements: 1, org_id_unread_statements: 1 });
+  });
+
+  it("reads the organization a path pattern names", () => {
+    const path = (value: string | string[]) =>
+      judge([allow("*", { "ForAnyValue:StringLike": { "aws:PrincipalOrgPaths": value } })]);
+    expect(path(`${OWN_ORG}/*`)).toEqual([]);
+    expect(path([`${OWN_ORG}/r-ab12/ou-ab12-11111111/*`, `${OWN_ORG}/r-ab12/ou-ab12-22222222/`])).toEqual([]);
+    expect(path(`${OTHER_ORG}/*`)).toHaveLength(1);
+    for (const open of ["*", "o-*/r-ab12/*", "o-exampleorg?/*", `${OWN_ORG}*`]) {
+      expect(shapes(path(open)), open).toEqual([["sqs_policy", "public"]]);
+    }
+  });
+
+  it("places a caller ARN by the identities it read", () => {
+    const held = [allow("*", { ArnEquals: { "aws:PrincipalArn": roleArn("worker") } })];
+    expect(judge(held, { evidence: [...directory, roleRecord("worker")] })).toEqual([]);
+    expect(judge([allow("*", { ArnEquals: { "aws:PrincipalArn": `arn:aws:iam::${OTHER_ACCOUNT}:root` } })])).toEqual(
+      [],
+    );
+    const [f] = judge(held);
+    expect(f?.title).toBe("Queue policy admits a caller this run could not identify");
+    expect(f?.facts).toMatchObject({ shape: "unresolved", unknown_accounts: 1, public_statements: 0 });
+    expect(f?.coverage_note).not.toContain("account list was not read");
+    if (f === undefined) throw new Error("expected a finding");
+    const copy = copyFor(f);
+    expect(copy.what).toContain("matches no role or user this run read");
+    for (const text of [copy.label, copy.what, copy.why, copy.fix, copy.agent]) {
+      expect(text).not.toMatch(/account list|membership/);
+    }
+  });
+
+  it("names the caller, not the directory, when both went unread and only a caller ARN is in doubt", () => {
+    const receipts = (v011Input([]).receipts ?? []).filter((r) => r.collector !== "orgs");
+    const caller = allow("*", { ArnEquals: { "aws:PrincipalArn": roleArn("worker") } });
+    const [alone] = judge([caller], { evidence: [], over: { receipts } });
+    expect(alone?.title).toBe("Queue policy admits a caller this run could not identify");
+    const [both] = judge([caller, allow("*", equals("aws:PrincipalAccount", THIRD_ACCOUNT))], {
+      evidence: [],
+      over: { receipts },
+    });
+    expect(both?.title).toBe("Queue policy admits accounts whose organization membership was not read");
+    expect(both?.coverage_note).toContain("account list was not read");
+  });
+
+  it("says membership was not read when the directory was not", () => {
+    const receipts = (v011Input([]).receipts ?? []).filter((r) => r.collector !== "orgs");
+    const held = [allow("*", equals("aws:PrincipalAccount", THIRD_ACCOUNT))];
+    const [f] = judge(held, { evidence: [], over: { receipts } });
+    expect(f?.title).toBe("Queue policy admits accounts whose organization membership was not read");
+    expect(f?.facts).toMatchObject({ shape: "unresolved", external_accounts: 0, unknown_accounts: 1 });
+    expect(f?.coverage_note).toContain("account list was not read");
+    if (f === undefined) throw new Error("expected a finding");
+    const copy = copyFor(f);
+    expect(copy.what).toMatch(/organization/);
+    expect(copy.what).not.toContain("matches no role or user this run read");
+  });
+
+  it("needs only one condition that holds the grant inside", () => {
+    const both = { StringEquals: { "aws:PrincipalAccount": THIRD_ACCOUNT, "aws:SourceVpce": "vpce-1a2b3c4d" } };
+    expect(judge([allow("*", both)])).toEqual([]);
+  });
+
+  it("owns a bucket or key held to an outside account, which is open to nobody else", () => {
+    const outside = (key: string) => equals(key, THIRD_ACCOUNT);
+    expect(shapes(judge([allow("*", outside("aws:PrincipalAccount"), "s3:GetObject")], { shape: "bucket" }))).toEqual([
+      ["bucket_policy", "external"],
+    ]);
+    expect(shapes(judge([allow("*", outside("kms:CallerAccount"), "kms:Decrypt")], { shape: "key" }))).toEqual([
+      ["key_policy", "external"],
+    ]);
+    expect(judge([allow("*", equals("kms:CallerAccount", ACCOUNT), "kms:Decrypt")], { shape: "key" })).toEqual([]);
+    expect(judge([allow("*", undefined, "s3:GetObject")], { shape: "bucket" })).toEqual([]);
+  });
+
+  it("does not take a Deny that spares another organization or account as a perimeter", () => {
+    const open = allow("*");
+    const not = (key: string, value: string | string[]) => deny({ StringNotEquals: { [key]: value } });
+    expect(judge([open, not("aws:PrincipalOrgID", OWN_ORG)])).toEqual([]);
+    expect(judge([open, not("aws:PrincipalAccount", [ACCOUNT, OTHER_ACCOUNT])])).toEqual([]);
+    expect(judge([open, not("aws:SourceVpce", "vpce-1a2b3c4d")])).toEqual([]);
+    expect(judge([open, not("aws:PrincipalOrgID", [OWN_ORG, OTHER_ORG])])).toHaveLength(1);
+    expect(judge([open, not("aws:PrincipalAccount", [ACCOUNT, THIRD_ACCOUNT])])).toHaveLength(1);
+    expect(judge([open, deny({ "ForAnyValue:StringNotEquals": { "aws:PrincipalOrgID": OWN_ORG } })])).toHaveLength(1);
+  });
+
+  it("accepts a perimeter Deny that spares AWS's own calls, and not as a scope on a service grant", () => {
+    const perimeter = (exempt: object) => deny({ StringNotEquals: { "aws:PrincipalOrgID": OWN_ORG }, ...exempt });
+    const spares = perimeter({ BoolIfExists: { "aws:PrincipalIsAWSService": "false" } });
+    expect(judge([allow("*"), spares])).toEqual([]);
+    expect(judge([allow("*"), perimeter({ Bool: { "aws:ViaAWSService": "false" } })])).toEqual([]);
+    // Alone it names no caller, and an unsigned request carries no PrincipalIsAWSService for a plain Bool to match.
+    expect(judge([allow("*"), deny({ BoolIfExists: { "aws:PrincipalIsAWSService": "false" } })])).toHaveLength(1);
+    expect(judge([allow("*"), perimeter({ Bool: { "aws:PrincipalIsAWSService": "false" } })])).toHaveLength(1);
+    expect(judge([allow("*"), perimeter({ BoolIfExists: { "aws:ViaAWSService": "true" } })])).toHaveLength(1);
+    const service = judge([allow({ Service: "events.amazonaws.com" }), spares]);
+    expect(checks(service)).toEqual(["service_principal"]);
+    expect(checks(judge([allow({ Service: "events.amazonaws.com", AWS: "*" }), spares]))).toEqual([
+      "service_principal",
+    ]);
+  });
+
+  it("judges an hourly run, which holds no names, as before", () => {
+    const posture = false;
+    expect(judge([allow("*", equals("aws:PrincipalAccount", THIRD_ACCOUNT))], { posture })).toEqual([]);
+    expect(judge([allow("*", equals("aws:PrincipalOrgID", OTHER_ORG))], { posture })).toEqual([]);
+    const path = { "ForAnyValue:StringLike": { "aws:PrincipalOrgPaths": `${OWN_ORG}/*` } };
+    expect(judge([allow("*", path)], { posture })).toEqual([]);
+    const named = { AWS: `arn:aws:iam::${THIRD_ACCOUNT}:root` };
+    expect(judge([allow(named, path)], { posture })).toEqual([]);
+    const paths = { "ForAnyValue:StringLike": { "aws:SourceOrgPaths": `${OWN_ORG}/*` } };
+    expect(judge([allow({ Service: "delivery.logs.amazonaws.com" }, paths)], { posture })).toEqual([]);
+    const open = { "ForAnyValue:StringLike": { "aws:PrincipalOrgPaths": "*" } };
+    expect(judge([allow("*", open)], { posture })).toHaveLength(1);
+  });
+});
+
+describe("load balancer access logs in a bucket", () => {
+  const BUCKET = "alb-logs";
+  const LOG_WRITER = ELB_LOG_ACCOUNTS["us-east-1"] as string;
+  type Raw = Record<string, unknown>;
+  const grant = (over: Raw = {}): Raw => ({
+    Effect: "Allow",
+    Principal: { AWS: `arn:aws:iam::${LOG_WRITER}:root` },
+    Action: "s3:PutObject",
+    Resource: `arn:aws:s3:::${BUCKET}/web/AWSLogs/${ACCOUNT}/*`,
+    ...over,
+  });
+  const judgeAt = (
+    Location: string | undefined,
+    statements: Raw[],
+    evidence: EvidenceRecord[] = [],
+    over: Parameters<typeof v011Input>[1] = {},
+  ) => {
+    const doc = normalisePolicyDocument(JSON.stringify({ Statement: statements }), "Policy", h);
+    if (!doc) throw new Error("policy expected");
+    expect(doc.dropped).toEqual([]);
+    const r = resource("bucket", BUCKET, []);
+    const bucket = {
+      ...r,
+      resource: { ...r.resource, stable_id_h: h(BUCKET) },
+      material: { ...r.material, Policy: doc.policy, ...(Location === undefined ? {} : { Location }) },
+    } as EvidenceRecord;
+    return run(v011Input([bucket, ...evidence], over)).findings;
+  };
+  const judge = (...args: Parameters<typeof judgeAt> extends [unknown, ...infer R] ? R : never) =>
+    judgeAt("us-east-1", ...args);
+  const HIGH = [{ severity: { floor: "high" }, facts: { check: "bucket_policy", shape: "external" } }];
+  const trail = (bucket: string): EvidenceRecord => ({
+    ...resource("sns", `trail-${bucket}`, "absent"),
+    kind: "cloudtrail.trail",
+    material: { S3BucketName_h: h(bucket) },
+  });
+
+  it("pins the closed list of AWS's own log accounts", () => {
+    expect(ELB_LOG_ACCOUNTS).toEqual({
+      "us-east-1": "127311923021",
+      "us-east-2": "033677994240",
+      "us-west-1": "027434742980",
+      "us-west-2": "797873946194",
+      "af-south-1": "098369216593",
+      "ap-east-1": "754344448648",
+      "ap-southeast-3": "589379963580",
+      "ap-south-1": "718504428378",
+      "ap-northeast-3": "383597477331",
+      "ap-northeast-2": "600734575887",
+      "ap-southeast-1": "114774131450",
+      "ap-southeast-2": "783225319266",
+      "ap-northeast-1": "582318560864",
+      "ca-central-1": "985666609251",
+      "eu-central-1": "054676820928",
+      "eu-west-1": "156460612806",
+      "eu-west-2": "652711504416",
+      "eu-south-1": "635631232127",
+      "eu-west-3": "009996457667",
+      "eu-north-1": "897822967062",
+      "me-south-1": "076674570225",
+      "sa-east-1": "507241528517",
+      "us-gov-west-1": "048591011584",
+      "us-gov-east-1": "190560391635",
+    });
+  });
+
+  it("files nothing for the grant the logs need, with or without the organization's account list", () => {
+    expect(judge([grant()])).toEqual([]);
+    expect(judge([grant({ Principal: { AWS: LOG_WRITER } })])).toEqual([]);
+    expect(judge([grant({ Resource: `arn:aws:s3:::${BUCKET}/AWSLogs/${ACCOUNT}/*` })])).toEqual([]);
+    const member = grant({ Resource: `arn:aws:s3:::${BUCKET}/AWSLogs/${OTHER_ACCOUNT}/*` });
+    expect(judge([member], [orgsAccountRecord(ACCOUNT), orgsAccountRecord(OTHER_ACCOUNT)])).toEqual([]);
+    const receipts = (v011Input([]).receipts ?? []).filter((r) => r.collector !== "orgs");
+    expect(judge([grant()], [], { receipts })).toEqual([]);
+    expect(judge([grant()], [trail("another-bucket")])).toEqual([]);
+  });
+
+  it.each([
+    ["another action", { Action: ["s3:PutObject", "s3:GetObject"] }],
+    ["an action pattern", { Action: "s3:Put*" }],
+    ["an account that is not AWS's", { Principal: { AWS: `arn:aws:iam::${THIRD_ACCOUNT}:root` } }],
+    [
+      "an outside account beside AWS's",
+      { Principal: { AWS: [LOG_WRITER, THIRD_ACCOUNT].map((a) => `arn:aws:iam::${a}:root`) } },
+    ],
+    ["the whole bucket", { Resource: `arn:aws:s3:::${BUCKET}/*` }],
+    ["the whole bucket beside the log folder", { Resource: [grant().Resource, `arn:aws:s3:::${BUCKET}/*`] }],
+    ["every account's log folder", { Resource: `arn:aws:s3:::${BUCKET}/AWSLogs/*` }],
+    ["a pattern before the log folder", { Resource: `arn:aws:s3:::${BUCKET}/*/AWSLogs/${ACCOUNT}/*` }],
+    [
+      "the log folder of an account that is not ours",
+      { Resource: `arn:aws:s3:::${BUCKET}/AWSLogs/${THIRD_ACCOUNT}/*` },
+    ],
+    ["another bucket's log folder", { Resource: `arn:aws:s3:::other/AWSLogs/${ACCOUNT}/*` }],
+    ["everything", { Resource: "*" }],
+    [
+      "another kind of principal",
+      { Principal: { AWS: LOG_WRITER, Federated: "arn:aws:iam::123456789012:saml-provider/x" } },
+    ],
+  ])("files %s", (_name, over) => {
+    expect(judge([grant(over)])).toMatchObject(HIGH);
+  });
+
+  it("takes AWS's account only in the Region of the bucket", () => {
+    for (const [region, account] of Object.entries(ELB_LOG_ACCOUNTS)) {
+      const logs = [grant({ Principal: { AWS: `arn:aws:iam::${account}:root` } })];
+      expect(judgeAt(region, logs), region).toEqual([]);
+      for (const other of ["us-west-2", "eu-west-1"].filter((r) => r !== region))
+        expect(judgeAt(other, logs), `${region} in ${other}`).toMatchObject(HIGH);
+    }
+    // A Region AWS gave no such account, one that is no Region, and a bucket whose Region was not read. Its record is
+    // read from the home Region, which says nothing of where the bucket is.
+    for (const location of ["eu-central-2", "constructor", "", undefined])
+      expect(judgeAt(location, [grant()]), String(location)).toMatchObject(HIGH);
+    const both = [LOG_WRITER, ELB_LOG_ACCOUNTS["us-west-2"]].map((a) => `arn:aws:iam::${a}:root`);
+    expect(judge([grant({ Principal: { AWS: both } })])).toMatchObject(HIGH);
+  });
+
+  it("files the grant on a bucket a trail delivers to", () => {
+    expect(judge([grant()], [trail(BUCKET)])).toMatchObject(HIGH);
+  });
+
+  it("still files another statement of the same policy", () => {
+    const share = grant({ Principal: { AWS: THIRD_ACCOUNT }, Action: "s3:GetObject" });
+    expect(judge([grant(), share])).toMatchObject([{ facts: { shape: "external", external_accounts: 1 } }]);
+  });
+});
+
+describe("a public bucket policy behind RestrictPublicBuckets", () => {
+  const open = statement({ actions: ["s3:GetObject"] });
+  const write = statement({ accounts: [THIRD_ACCOUNT], actions: ["s3:PutObject"] });
+  const service = (Condition?: Cond[]): Record<string, JsonValue> => ({
+    ...statement({ actions: ["s3:PutObject"] }),
+    Principal: { Service: ["delivery.logs.amazonaws.com"] },
+    ...(Condition === undefined ? {} : { Condition }),
+  });
+  const block = (on = true) => ({ PublicAccessBlockConfiguration: { RestrictPublicBuckets: on } });
+  const shared = (statements: Record<string, JsonValue>[], more: Record<string, JsonValue> = {}): EvidenceRecord => {
+    const r = resource("bucket", "shared", statements);
+    return { ...r, material: { ...r.material, ...more } };
+  };
+  const accountBlock = (account = ACCOUNT, on = true): EvidenceRecord => {
+    const r = resource("bucket", "account", "absent");
+    return { ...r, kind: "s3.account_pab", source: { ...r.source, account }, material: block(on) } as EvidenceRecord;
+  };
+  const HIGH = [{ severity: { floor: "high" }, facts: { check: "bucket_policy", shape: "external" } }];
+
+  it("files no outside account, whichever level sets the block", () => {
+    expect(one([shared([open, write])])).toMatchObject(HIGH);
+    expect(one([shared([open, write], block())])).toEqual([]);
+    expect(one([shared([open, write]), accountBlock()])).toEqual([]);
+    const said = { PolicyStatus: { IsPublic: true } };
+    expect(one([shared([write], said), accountBlock()])).toEqual([]);
+    const federated = { ...write, Principal: { Federated: [{ h: h("saml"), kind: "saml" }] } };
+    expect(one([shared([open, federated])])).toHaveLength(1);
+    expect(one([shared([open, federated]), accountBlock()])).toEqual([]);
+  });
+
+  it("still files a policy that is not proven public, and a block that is off or another account's", () => {
+    const refused = statement({ effect: "Deny", actions: ["s3:GetObject"] });
+    expect(one([shared([write], block()), accountBlock()])).toMatchObject(HIGH);
+    expect(one([shared([open, refused, write]), accountBlock()])).toMatchObject(HIGH);
+    expect(one([shared([open, write], block(false)), accountBlock(ACCOUNT, false)])).toMatchObject(HIGH);
+    expect(one([shared([open, write]), accountBlock(OTHER_ACCOUNT)])).toMatchObject(HIGH);
+  });
+
+  it("takes a policy for public whatever action it opens, and whatever other action a Deny names", () => {
+    const refused = statement({ effect: "Deny", actions: ["s3:GetObject"] });
+    for (const action of ["s3:GetObjectVersionAcl", "s3:RestoreObject", "s3:GetBucketCORS", "s3:NewerThanTheList"]) {
+      const opened = statement({ actions: [action] });
+      expect(one([shared([opened, write]), accountBlock()]), action).toEqual([]);
+      expect(one([shared([opened, refused, write]), accountBlock()]), action).toEqual([]);
+      const same = statement({ effect: "Deny", actions: [action] });
+      expect(one([shared([opened, same, write]), accountBlock()]), action).toMatchObject(HIGH);
+    }
+  });
+
+  const NEWER_ACTIONS = `
+    AllowVendedLogDeliveryForResource GetBucketAbac GetBucketDefaultStorageClass ListTagsForResource PauseReplication
+    PutBucketAbac PutBucketDefaultStorageClass TagResource UntagResource
+    UpdateBucketMetadataAnnotationTableConfiguration UpdateBucketMetadataInventoryTableConfiguration
+    UpdateBucketMetadataJournalTableConfiguration
+    DeleteObjectAnnotation DeleteObjectVersionAnnotation GetIncompleteUpload GetObjectAnnotation
+    GetObjectVersionAnnotation GetObjectVersionAnnotationForReplication ListObjectAnnotations
+    ListObjectVersionAnnotations PutObjectAnnotation PutObjectVersionAnnotation ReplicateObjectAnnotation
+    UpdateObjectEncryption`;
+  it.each([
+    "s3:GetObjectAnnot*",
+    "s3:GetBucketAb*",
+    ...NEWER_ACTIONS.trim()
+      .split(/\s+/)
+      .map((name) => `s3:${name.slice(0, -1)}*`),
+  ])("knows the action a pattern open to everyone stands for: %s", (pattern) => {
+    // A pattern that matches no known action opens nothing that can be weighed against the Denies.
+    const opened = statement({ actions: [pattern] });
+    const refused = (action: string) => statement({ effect: "Deny", actions: [action] });
+    expect(one([shared([opened, write]), accountBlock()])).toEqual([]);
+    expect(one([shared([opened, refused("s3:GetObject"), write]), accountBlock()])).toEqual([]);
+    expect(one([shared([opened, refused(pattern), write]), accountBlock()])).toMatchObject(HIGH);
+  });
+
+  it("weighs a Deny on the bucket against a grant on everything as against one on the bucket", () => {
+    const SITE = "arn:aws:s3:::shared";
+    const everyone = (Effect: string, Action: string, Resource: string) => ({
+      Effect,
+      Principal: "*",
+      Action,
+      Resource,
+    });
+    const judge = (...Statement: object[]) => {
+      const outside = { ...everyone("Allow", "s3:PutObject", `${SITE}/*`), Principal: { AWS: THIRD_ACCOUNT } };
+      const Policy = normalisePolicyDocument({ Statement: [...Statement, outside] }, "Policy", h)?.policy as JsonValue;
+      const r = shared([], { Policy });
+      return one([{ ...r, resource: { ...r.resource, stable_id_h: h("shared") } }, accountBlock()]);
+    };
+    expect(BUCKET_ACTIONS.size).toBe(64);
+    for (const action of ["s3:GetBucketAb*", ...BUCKET_ACTIONS])
+      for (const on of ["*", SITE]) {
+        expect(judge(everyone("Allow", action, on), everyone("Deny", action, SITE)), action).toMatchObject(HIGH);
+        // A Deny on another bucket, or on the objects, leaves the bucket open.
+        for (const other of ["arn:aws:s3:::other", `${SITE}/*`])
+          expect(judge(everyone("Allow", action, on), everyone("Deny", action, other)), action).toEqual([]);
+      }
+  });
+
+  it("still judges the AWS services, which the block lets through", () => {
+    const behind = (...statements: Record<string, JsonValue>[]) => one([shared([open, ...statements]), accountBlock()]);
+    expect(behind(service())).toMatchObject([{ facts: { check: "service_principal", service_statements: 1 } }]);
+    const mixed = { ...service(), Principal: { ...(write.Principal as object), Service: ["sns.amazonaws.com"] } };
+    expect(checks(behind(mixed as Record<string, JsonValue>))).toEqual(["service_principal"]);
+    // Held to a source in an account that is not ours, by the names a full scan carries.
+    const theirs: Cond = { op: "StringEquals", key: "aws:SourceAccount", values: [h(THIRD_ACCOUNT)] };
+    const ctx = buildRuleCtx(RuleCtxInput.parse(v011Input([shared([open, write, service([theirs])]), accountBlock()])));
+    const iamPosture = { keyed: h, arn: () => undefined, pattern: () => undefined, incomplete: () => false };
+    expect(runEngine([V011], { ...ctx, iamPosture }, "detect").findings).toMatchObject([
+      { facts: { check: "bucket_policy", shape: "external", external_accounts: 1, write: false } },
+    ]);
+  });
+});
+
+describe("a standing bucket finding on a day its bucket was not judged", () => {
+  const share = statement({ accounts: [THIRD_ACCOUNT], actions: ["s3:GetObject"] });
+  const bucket = resource("bucket", "shared", [share]);
+  const [standing] = one([bucket]);
+  const read = (policy: boolean): EvidenceRecord => {
+    const { Policy: _unread, ...material } = bucket.material;
+    return { ...bucket, material: { ...material, Reads: { policy } } };
+  };
+  const trails = (status: "OK" | "FAILED") =>
+    receipt("cloudtrail-posture", status === "OK" ? {} : { status, reason: "AccessDenied" });
+  const elsewhere = (over: Parameters<typeof receipt>[1]) =>
+    receipt("cloudtrail-posture", { region: "eu-west-1", ...over });
+  const logs = normalisePolicyDocument(
+    JSON.stringify({
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: ELB_LOG_ACCOUNTS["us-east-1"] },
+          Action: "s3:PutObject",
+          Resource: `arn:aws:s3:::shared/AWSLogs/${ACCOUNT}/*`,
+        },
+      ],
+    }),
+    "Policy",
+    h,
+  )?.policy as JsonValue;
+  const delivers = {
+    ...bucket,
+    resource: { ...bucket.resource, stable_id_h: h("shared") },
+    material: { ...bucket.material, Policy: logs, Location: "us-east-1" },
+  } as EvidenceRecord;
+  // The rows the lifecycle is told to hold instead of closing.
+  const held = (evidence: EvidenceRecord[], ...posture: ReturnType<typeof receipt>[]): string[] => {
+    const input = v011Input(evidence);
+    const receipts = (input.receipts ?? []).filter((r) => r.collector !== "cloudtrail-posture");
+    let out: string[] = [];
+    runDetection({
+      ctx: RuleCtxInput.parse({ ...input, receipts: [...receipts, ...posture], history: { baseline: [standing] } }),
+      rules: [V011],
+      lifecycle: (kept, _ctx, observation) => {
+        out = [...(observation.unobserved ?? [])];
+        return [...kept];
+      },
+    });
+    return out;
+  };
+
+  it("is held while the policy is unread, and closes when the policy or the bucket is gone", () => {
+    expect(held([read(false)])).toEqual([standing?.fingerprint]);
+    expect(held([read(true)])).toEqual([]);
+    expect(held([])).toEqual([]);
+  });
+
+  it("is held while its policy holds the load balancer grant and the trails are unread", () => {
+    expect(held([delivers], trails("FAILED"))).toEqual([standing?.fingerprint]);
+    expect(held([delivers])).toEqual([standing?.fingerprint]);
+    expect(held([delivers], trails("OK"))).toEqual([]);
+  });
+
+  describe("on a trail of another account", () => {
+    const trail = {
+      ...resource("sns", "organization-trail", "absent"),
+      kind: "cloudtrail.trail",
+      material: { S3BucketName_h: h("shared") },
+    } as EvidenceRecord;
+    const theirs = { ...trail, source: { ...trail.source, account: OTHER_ACCOUNT } } as EvidenceRecord;
+    const first = one([delivers, theirs]);
+    const regions_by_account = { [ACCOUNT]: ["us-east-1"], [OTHER_ACCOUNT]: ["us-east-1"] };
+    const other = (over: Parameters<typeof receipt>[1] = {}) =>
+      receipt("cloudtrail-posture", { account: OTHER_ACCOUNT, ...over });
+    // The next day's run, whose bucket account is healthy throughout.
+    const nextOf = (
+      planned: Record<string, string[]>,
+      evidence: EvidenceRecord[],
+      ...posture: ReturnType<typeof receipt>[]
+    ) => {
+      const input = v011Input(evidence);
+      const all = [...(input.receipts ?? []), ...posture];
+      const history = { baseline: first };
+      const ctx = RuleCtxInput.parse({ ...input, receipts: all, regions_by_account: planned, history });
+      const { receipts } = ctx;
+      return runDetection({
+        ctx,
+        rules: [V011],
+        lifecycle: (current, view, observation) =>
+          computeLifecycle({
+            now: view.clock.now,
+            current,
+            baseline: first,
+            receipts,
+            diff: diffEvidence({ current: evidence, baseline: [delivers, theirs], receipts }),
+            needsOf: () => ["s3.bucket"],
+            ...observation,
+          }).findings,
+      }).findings.filter((f) => f.rule_id === "V-011");
+    };
+
+    const next = (evidence: EvidenceRecord[], ...posture: ReturnType<typeof receipt>[]) =>
+      nextOf(regions_by_account, evidence, ...posture);
+
+    it("stays unobserved while that account's trails are unread", () => {
+      expect(first).toMatchObject([{ facts: { check: "bucket_policy", shape: "external" } }]);
+      const held = [{ fingerprint: first[0]?.fingerprint, state: "UNOBSERVED" }];
+      expect(next([delivers], other({ status: "FAILED", reason: "AccessDenied" }))).toMatchObject(held);
+      expect(next([delivers], other(), other({ region: "eu-west-1", status: "FAILED" }))).toMatchObject(held);
+      // An account of the run with no receipt at all was not read either.
+      expect(next([delivers])).toMatchObject(held);
+    });
+
+    it("stays unobserved until every planned Region of every account answered", () => {
+      const held = [{ fingerprint: first[0]?.fingerprint, state: "UNOBSERVED" }];
+      const planned = { ...regions_by_account, [OTHER_ACCOUNT]: ["us-east-1", "eu-west-1"] };
+      const second = (over: Parameters<typeof receipt>[1] = {}) => other({ region: "eu-west-1", ...over });
+      expect(nextOf(planned, [delivers], other())).toMatchObject(held);
+      expect(nextOf(planned, [delivers], second())).toMatchObject(held);
+      expect(nextOf(planned, [delivers], other(), second({ status: "FAILED" }))).toMatchObject(held);
+      for (const answered of [second(), second({ status: "SKIPPED", reason: "ByPolicy" })])
+        expect(nextOf(planned, [delivers], other(), answered)).toMatchObject([{ state: "RESOLVED" }]);
+      // The bucket's own account is held to the same.
+      const own = { ...regions_by_account, [ACCOUNT]: ["us-east-1", "eu-west-1"] };
+      expect(nextOf(own, [delivers], other())).toMatchObject(held);
+      expect(nextOf(own, [delivers], other(), second({ account: ACCOUNT }))).toMatchObject([{ state: "RESOLVED" }]);
+    });
+
+    it("stands while the trail is there, and closes once every account was read without it", () => {
+      expect(next([delivers, theirs], other())).toMatchObject([{ state: "PERSISTING" }]);
+      expect(next([delivers], other())).toMatchObject([{ state: "RESOLVED" }]);
+      expect(next([delivers], other({ status: "SKIPPED", reason: "ByPolicy" }))).toMatchObject([{ state: "RESOLVED" }]);
+    });
+  });
+
+  it("closes whatever the trails say when its policy was put right, and where the trail list was read", () => {
+    const fixed = { ...bucket, material: { ...bucket.material, Policy: { Statement: [] } } } as EvidenceRecord;
+    const skipped = elsewhere({ status: "SKIPPED", reason: "ByPolicy" });
+    const lagging = elsewhere({ status: "PARTIAL", reason: "DeliveryLag" });
+    for (const other of [skipped, lagging, trails("FAILED")]) expect(held([fixed], trails("OK"), other)).toEqual([]);
+    for (const other of [skipped, lagging]) expect(held([delivers], trails("OK"), other)).toEqual([]);
   });
 });
 

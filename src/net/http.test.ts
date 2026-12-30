@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
+import { inspect } from "node:util";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -159,6 +160,37 @@ describe("agents and the routing handler", () => {
     handler.destroy();
   });
 
+  it("ends a successful body at the request's own limit, and holds an error to the handler's", async () => {
+    const closed: string[] = [];
+    const server = createServer((rq, rs) => {
+      rs.on("close", () => closed.push(rq.url ?? ""));
+      rs.writeHead(rq.url === "/denied" ? 403 : 200, { etag: '"e"' });
+      rs.write("x".repeat(64));
+      // "/open" never ends on its own.
+      if (rq.url !== "/open") rs.end();
+    });
+    const url = new URL(await listen(server));
+    const handler = new RoutingHttpHandler(new NodeHttpHandler(), null, {}, { maxResponseBytes: 128 });
+    const get = async (path: string, maxResponseBytes: number) => {
+      const target = { protocol: "http:", hostname: url.hostname, port: Number(url.port), method: "GET", path };
+      const sent = { ...target, query: {}, headers: {} } as unknown as HandleArgs[0];
+      const r = await handler.handle(sent, { maxResponseBytes });
+      return Buffer.concat(await (r.response.body as Readable).toArray()).length;
+    };
+    await expect(get("/open", 8)).rejects.toMatchObject({ name: "ResponseTooLarge", maxBytes: 8, etag: '"e"' });
+    await vi.waitFor(() => expect(closed).toEqual(["/open"]));
+    expect(await get("/whole", 64)).toBe(64);
+    expect(await get("/denied", 8)).toBe(64);
+    // A request may only lower the handler's bound.
+    const low = new RoutingHttpHandler(new NodeHttpHandler(), null, {}, { maxResponseBytes: 32 });
+    const target = { protocol: "http:", hostname: url.hostname, port: Number(url.port), method: "GET", path: "/whole" };
+    await expect(
+      low.handle({ ...target, query: {}, headers: {} } as unknown as HandleArgs[0], { maxResponseBytes: 64 }),
+    ).rejects.toMatchObject({ name: "ResponseTooLarge", maxBytes: 32 });
+    handler.destroy();
+    low.destroy();
+  });
+
   it("createRequestHandler wires timeouts and a proxied handler when HTTPS_PROXY is set", () => {
     const withProxy = createRequestHandler(ENV, { connectionTimeoutMs: 100, requestTimeoutMs: 200 });
     expect(withProxy.metadata.handlerProtocol).toBe("http/1.1");
@@ -206,7 +238,14 @@ describe("request", () => {
     });
     const base = await listen(server);
     const env = { NO_PROXY: "127.0.0.1" };
-    await expect(request(`${base}/big`, { maxBytes: 1024 }, env)).rejects.toMatchObject({ code: "BodyTooLarge" });
+    let seen = 0;
+    const onData = (bytes: number) => {
+      seen += bytes;
+    };
+    await expect(request(`${base}/big`, { maxBytes: 1024, onData }, env)).rejects.toMatchObject({
+      code: "BodyTooLarge",
+    });
+    expect(seen).toBeGreaterThan(1024);
     const slow = request(`${base}/slow`, { timeoutMs: 50 }, env);
     await expect(slow).rejects.toBeInstanceOf(HttpError);
     await expect(slow).rejects.toMatchObject({ code: "Timeout" });
@@ -231,6 +270,42 @@ describe("request", () => {
     await expect(request("https://sts.us-east-1.amazonaws.com/", { timeoutMs: 500 }, dead)).rejects.toBeInstanceOf(
       HttpError,
     );
+  });
+});
+
+describe("the proxy address in the environment", () => {
+  it("tunnels through an address without a scheme, with a raw percent sign in the password", async () => {
+    const seen: (string | undefined)[] = [];
+    const server = createServer();
+    server.on("connect", (rq, socket) => {
+      seen.push(rq.url, rq.headers["proxy-authorization"]);
+      socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    });
+    const { host } = new URL(await listen(server));
+    const env = { HTTPS_PROXY: `us:50%off=x@${host}` };
+    const denied = request("https://ec2.eu-west-1.amazonaws.com/", { timeoutMs: 2000 }, env);
+    await expect(denied).rejects.toMatchObject({ code: "ProxyDenied", status: 403 });
+    expect(seen).toEqual(["ec2.eu-west-1.amazonaws.com:443", `Basic ${Buffer.from("us:50%off=x").toString("base64")}`]);
+  });
+
+  it("never repeats an unusable address, and leaves direct requests alone when only its scheme is unusable", async () => {
+    let unreadable: unknown;
+    try {
+      createAgents({ HTTPS_PROXY: "us:hunter2@proxy:notaport" });
+    } catch (e) {
+      unreadable = e;
+    }
+    expect(unreadable).toBeInstanceOf(TypeError);
+    const env = { ALL_PROXY: "socks5://us:hunter2@127.0.0.1:9", NO_PROXY: "127.0.0.1" };
+    const refused = await request("https://sts.us-east-1.amazonaws.com/", { timeoutMs: 2000 }, env).catch(
+      (e: unknown) => e,
+    );
+    expect(refused).toMatchObject({ code: "Network", cause: { message: expect.stringContaining("http or https") } });
+    for (const e of [unreadable, refused]) {
+      expect(inspect(e, { showHidden: true, depth: 8 })).not.toContain("hunter2");
+    }
+    const base = await listen(createServer((_rq, rs) => rs.end("ok")));
+    expect((await request(base, {}, env)).status).toBe(200);
   });
 });
 

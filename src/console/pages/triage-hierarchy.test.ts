@@ -36,7 +36,7 @@ function makeFinding(
 }
 
 describe("triage hierarchy across Finding detail, Findings, Risks and Vulnerabilities", () => {
-  it("Finding detail renders human summary, First seen by Warden, AWS console link and Re-check BEFORE <details>Technical record</details> holding snake_case fields", () => {
+  it("Finding detail renders human summary, First seen by Warden, AWS console link and Check it now BEFORE <details>Technical record</details> holding snake_case fields", () => {
     const f = makeFinding();
     const board = { ...dashboardInput(), findings: [f] };
     const evidence: EvidenceView = {
@@ -58,7 +58,6 @@ describe("triage hierarchy across Finding detail, Findings, Risks and Vulnerabil
       intent: "intent-1",
       now: NOW,
       evidence,
-      recheckIntent: "recheck-1",
       nextScanAt: "13:00 UTC",
     });
 
@@ -73,7 +72,7 @@ describe("triage hierarchy across Finding detail, Findings, Risks and Vulnerabil
     expect(beforeTech).toContain("First seen by Warden");
     expect(beforeTech).toContain("Condition since");
     expect(beforeTech).toContain("data-aws-console-link");
-    expect(beforeTech).toContain("I fixed this");
+    expect(beforeTech).toContain(`href="/runs?finding=${f.fid}"`);
 
     // Raw snake_case rule fields must stay inside Technical record, never above it.
     expect(beforeTech).not.toContain("bucket_public_acl");
@@ -114,14 +113,14 @@ describe("triage hierarchy across Finding detail, Findings, Risks and Vulnerabil
       findings: rows,
     };
 
-    // Single-account Where omits the constant account id prefix and puts account in page subtitle.
+    // With one account the page's header names it, and the rows only say the Region.
     const allView = renderFindings(board, new URLSearchParams("view=all"), null, null, NOW.getTime());
     expect(allView.body).toContain("Account prod (111122223333)");
-    const whereCells = [...allView.body.matchAll(/class="c-where" role="gridcell">([^<]+)</g)].map((m) => m[1] ?? "");
-    expect(whereCells.length).toBeGreaterThan(0);
-    for (const cell of whereCells) {
-      expect(cell).not.toContain("111122223333");
-      expect(["us-west-2", "eu-central-1"]).toContain(cell);
+    const where = [...allView.body.matchAll(/class="row-promise">(.*?)<\/span><\/span>/g)].map((m) => m[1] ?? "");
+    expect(where.length).toBeGreaterThan(0);
+    for (const line of where) {
+      expect(line).not.toMatch(/111122223333|\bprod\b/);
+      expect(line).toMatch(/ · (?:us-west-2|eu-central-1)(?: · |$)/);
     }
 
     // Search past row 50 finds item #60 on server-side filter.

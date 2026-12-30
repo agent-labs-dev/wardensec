@@ -1,5 +1,5 @@
 import type { RunFacts } from "./kernel/caps.js";
-import { RUN_FACTS_DEADLINE_MS, RUN_FACTS_PAGES, type RunLedgerPort, readRunFacts } from "./run-facts.js";
+import { RUN_FACTS_DEADLINE_MS, type RunLedgerPort, readRunFacts } from "./run-facts.js";
 
 const SETTLEMENT_GRACE_MS = 250;
 
@@ -138,7 +138,10 @@ export async function readBeforeDeadline<T>(ms: number, read: (scope: Observatio
   }
 }
 
-/** Keep the run-history cutoff, but abort the owning observation with the same signal. */
+/**
+ * Keep the run-history cutoff, but abort the owning observation with the same signal. The history is read by the rule
+ * every folder reads it by, so a history that proves no first week is an answer here too.
+ */
 export async function readRunFactsJoined(
   port: (signal: AbortSignal) => RunLedgerPort,
   instanceId: string,
@@ -148,17 +151,11 @@ export async function readRunFactsJoined(
   const clearCutoff = scope.timer(scope.cancel, RUN_FACTS_DEADLINE_MS);
   try {
     const scoped = await scope.step("client construction", port);
-    const seen = new Set<string>();
-    let pages = 0;
     const result = await readRunFacts(
       {
         async streams(prefix, token) {
           const page = await scope.step("run stream page", () => scoped.streams(prefix, token));
           scope.check();
-          pages++;
-          if (page.next !== null && (seen.has(page.next) || page.next === token || pages === RUN_FACTS_PAGES))
-            throw new Error("run history listing was incomplete");
-          if (page.next !== null) seen.add(page.next);
           return page;
         },
         first(stream) {
@@ -166,6 +163,7 @@ export async function readRunFactsJoined(
         },
       },
       instanceId,
+      true,
     );
     if (performance.now() >= until) scope.cancel();
     scope.check();
@@ -173,24 +171,4 @@ export async function readRunFactsJoined(
   } finally {
     clearCutoff();
   }
-}
-
-/** Empty pages can still advance. A repeated forward token is the service's end marker. */
-export async function firstPublicationEvent<T>(
-  read: (token: string | null) => Promise<{ event: T | null; next: string | null }>,
-  signal: AbortSignal,
-): Promise<T | null> {
-  const seen = new Set<string>();
-  let token: string | null = null;
-  for (let page = 0; page < RUN_FACTS_PAGES; page++) {
-    signal.throwIfAborted();
-    const { event, next } = await read(token);
-    signal.throwIfAborted();
-    if (event !== null) return event;
-    if (next === null || next === "" || next === token) return null;
-    if (seen.has(next)) throw new Error("run event listing repeated a page");
-    seen.add(next);
-    token = next;
-  }
-  throw new Error("run event listing was incomplete");
 }

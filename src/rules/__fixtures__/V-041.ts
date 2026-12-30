@@ -42,7 +42,15 @@ import {
   workloadRecord,
 } from "./estate.js";
 import { keyArn, signingKeyRecord } from "./privilege.js";
-import { EXTERNAL_ACCOUNT, EXTERNAL_ACCOUNT2, externalIdCondition, KNOWN_EXPIRES, orgRecords } from "./V-009.js";
+import {
+  EXTERNAL_ACCOUNT,
+  EXTERNAL_ACCOUNT2,
+  externalIdCondition,
+  KNOWN_EXPIRES,
+  orgAccountRecord,
+  orgOrganizationRecord,
+  orgRecords,
+} from "./V-009.js";
 import {
   ADMIN_ARN,
   attachment,
@@ -97,12 +105,17 @@ interface RecordOpts {
   asset_class?: EvidenceRecord["asset_class"];
 }
 
+// A digest can hold twelve digits in a row by chance, which the hygiene scan reads as an account id: hash it again.
+function withoutAccountShape(digest: string): string {
+  return /(?<![0-9])[0-9]{12}(?![0-9])/.test(digest) ? withoutAccountShape(sha256Hex(digest)) : digest;
+}
+
 function record(o: RecordOpts): EvidenceRecord {
   const region = o.region ?? "global";
   return {
     eid: eidFor(o.kind, o.account, region, o.stableId),
-    ahash: ahashOf(o.material, {}),
-    vhash: sha256Hex(`v|${o.stableId}|${JSON.stringify(o.volatile ?? {})}`),
+    ahash: withoutAccountShape(ahashOf(o.material, {})),
+    vhash: withoutAccountShape(sha256Hex(`v|${o.stableId}|${JSON.stringify(o.volatile ?? {})}`)),
     kind: o.kind,
     source: {
       api: o.api,
@@ -173,6 +186,9 @@ export const DENY_ALL = doc(statement(["*"], { effect: "Deny" }));
 
 // ---- identities -----------------------------------------------------------------------------------------------
 
+// The normaliser writes no key for an empty list.
+const listed = (key: string, items: Tree[]): Tree => (items.length === 0 ? {} : { [key]: items });
+
 export interface RoleSpec {
   account?: string;
   trust: Tree;
@@ -199,9 +215,15 @@ export function role(name: string, spec: RoleSpec): EvidenceRecord {
     CreateDate: spec.created ?? CREATED,
     MaxSessionDuration: 3600,
     AssumeRolePolicyDocument: spec.trust,
-    AttachedManagedPolicies: (spec.attached ?? []).map(attachment),
-    RolePolicyList: (spec.inline ?? []).map((d) => ({ PolicyDocument: d })),
-    InstanceProfileList: (spec.profiles ?? []).map((p) => ({ Arn_h: h(profileArn(p, account)) })),
+    ...listed("AttachedManagedPolicies", (spec.attached ?? []).map(attachment)),
+    ...listed(
+      "RolePolicyList",
+      (spec.inline ?? []).map((d) => ({ PolicyDocument: d })),
+    ),
+    ...listed(
+      "InstanceProfileList",
+      (spec.profiles ?? []).map((p) => ({ Arn_h: h(profileArn(p, account)) })),
+    ),
   };
   if (read) {
     material.RoleLastUsedRead = true;
@@ -215,7 +237,10 @@ export function role(name: string, spec: RoleSpec): EvidenceRecord {
     api: "iam:GetAccountAuthorizationDetails",
     type: "AWS::IAM::Role",
     material,
-    volatile: read && lastUsed !== null ? { RoleLastUsed: { LastUsedDate: lastUsed, Region: REGION } } : {},
+    volatile: {
+      PolicyDocumentsComplete: true,
+      ...(read && lastUsed !== null ? { RoleLastUsed: { LastUsedDate: lastUsed, Region: REGION } } : {}),
+    },
     untrusted: { "material.RoleName": "STR#0701", "material.Path": "STR#0702" },
   });
 }
@@ -239,8 +264,11 @@ export function user(name: string, spec: UserSpec = {}): EvidenceRecord {
   const material: Tree = {
     Arn_h: h(userArn(name, account)),
     CreateDate: created,
-    AttachedManagedPolicies: (spec.attached ?? []).map(attachment),
-    UserPolicyList: (spec.inline ?? []).map((d) => ({ PolicyDocument: d })),
+    ...listed("AttachedManagedPolicies", (spec.attached ?? []).map(attachment)),
+    ...listed(
+      "UserPolicyList",
+      (spec.inline ?? []).map((d) => ({ PolicyDocument: d })),
+    ),
     GroupList_h: (spec.groups ?? []).map((g) => h(g)).sort(),
     MFADevices: spec.mfa === true ? [{ SerialNumber_h: h(`mfa/${name}`), EnableDate: created }] : [],
   };
@@ -532,6 +560,7 @@ export function customerPolicy(
       UpdateDate: CREATED,
       PolicyVersionList: list,
     },
+    volatile: { PolicyDocumentsComplete: true },
     untrusted: { "material.PolicyName": "STR#0751", "material.Path": "STR#0752" },
     asset_class: "none",
   });
@@ -560,6 +589,7 @@ export function awsManagedPolicy(arn: string, versions: { document: Tree; isDefa
       UpdateDate: CREATED,
       PolicyVersionList: list,
     },
+    volatile: { PolicyDocumentsComplete: true },
     asset_class: "none",
   });
 }
@@ -575,7 +605,7 @@ export interface IamReceiptOpts {
 
 // The hub's healthy receipts with an iam receipt that carries in both accounts, and the ec2/eks reads of the second
 // account; `iam` rewrites every iam receipt, so a FAILED read is FAILED everywhere.
-export function v041Receipts(iam: IamReceiptOpts = {}): CollectorReceipt[] {
+export function v041Receipts(iam: IamReceiptOpts = {}, member = OTHER_ACCOUNT): CollectorReceipt[] {
   const iamReceipt = (account: string): CollectorReceipt => ({
     ...receipt("iam", {
       account,
@@ -588,9 +618,9 @@ export function v041Receipts(iam: IamReceiptOpts = {}): CollectorReceipt[] {
   return [
     ...healthyReceipts().filter((r) => r.collector !== "iam"),
     iamReceipt(ACCOUNT),
-    iamReceipt(OTHER_ACCOUNT),
-    receipt("ec2", { account: OTHER_ACCOUNT }),
-    receipt("eks", { account: OTHER_ACCOUNT }),
+    iamReceipt(member),
+    receipt("ec2", { account: member }),
+    receipt("eks", { account: member }),
   ];
 }
 
@@ -622,8 +652,9 @@ export function samlLeftoversEstate(): Pick<RuleCtxInput, "evidence"> {
   };
 }
 
-// Roles A–D and C's consumers: a scoped role idle past 180 days, a Lambda role never used, an EC2 role still attached
-// to a stopped instance, and AdministratorAccess never used in 500 days.
+// Roles A–D and C's consumers: a scoped role its own account can assume, idle past 180 days, a Lambda role never used,
+// an EC2 role still attached to a stopped instance, and an EC2 role with AdministratorAccess, on no instance and never
+// used in 500 days.
 export function rolesAToD(): EvidenceRecord[] {
   return [
     ...orgRecords(),
@@ -644,7 +675,7 @@ export function rolesAToD(): EvidenceRecord[] {
     instance("i-0c0c0c0c0c0c0c0c0", "profile-c", "stopped"),
     profileAssociation("iip-assoc-0c0c0c0c0c0c0c0c0", "profile-c"),
     role("admin-d", {
-      trust: trust({ aws: [root(ACCOUNT)] }),
+      trust: trust({ service: ["ec2.amazonaws.com"] }),
       attached: [ADMIN_ARN],
       lastUsed: null,
       created: daysAgo(500),
@@ -770,6 +801,8 @@ export function dormantByDesignEstate(): Pick<RuleCtxInput, "evidence" | "policy
         attached: [ADMIN_ARN],
         lastUsed: daysAgo(7),
       }),
+      // An owner's word lowers nothing on a policy known by its ARN alone.
+      awsManagedPolicy(ADMIN_ARN, [{ document: WILDCARD_ADMIN_DOC, isDefault: true }]),
     ],
     policy: { dormant_by_design_h: [entry("break-glass-i"), entry("break-glass-j")] },
   };
@@ -787,8 +820,8 @@ function baselineRoleUse(): Finding {
     buildRuleCtx(RuleCtxInput.parse(v041Input({ evidence: [...orgRecords(), idle] }))),
     "detect",
   );
-  const f = out.findings.find((x) => x.evidence[0]?.ref === idle.eid && x.facts.check === "role_idle");
-  if (f === undefined) throw new Error("quarantine scenario: the idle variant produced no role_idle finding");
+  const f = out.findings.find((x) => x.evidence[0]?.ref === idle.eid && x.facts.check === "role_idle_consumer_unknown");
+  if (f === undefined) throw new Error("quarantine scenario: the idle variant produced no idle finding");
   return { ...f, state: "PERSISTING", first_seen: daysAgo(30), last_seen: daysAgo(1), age_days: 29 };
 }
 
@@ -904,6 +937,27 @@ export function aggregatesEstate(): Pick<RuleCtxInput, "evidence"> {
   };
 }
 
+// The role AWS makes in every account created through Organizations: administrator, and only the management account can
+// assume it.
+export const MANAGED_MEMBER = "222222222222";
+export function managementAccessEstate(): Pick<RuleCtxInput, "evidence" | "receipts" | "regions_by_account"> {
+  return {
+    receipts: v041Receipts({}, MANAGED_MEMBER),
+    regions_by_account: { [ACCOUNT]: [REGION], [MANAGED_MEMBER]: [REGION] },
+    evidence: [
+      orgOrganizationRecord(ACCOUNT),
+      orgAccountRecord(ACCOUNT),
+      orgAccountRecord(MANAGED_MEMBER),
+      role("org-access", {
+        account: MANAGED_MEMBER,
+        trust: trust({ aws: [root(ACCOUNT)] }),
+        attached: [ADMIN_ARN],
+        lastUsed: daysAgo(200),
+      }),
+    ],
+  };
+}
+
 export const LEAKED_KEY = "AKIAV041LEAKED000001";
 
 // Nothing to report: identities in use, too young to judge or wired to a consumer V-001 owns, a trusted provider, and
@@ -1008,7 +1062,12 @@ export function v041Fixtures(): FixtureFile[] {
           "check=sso_role_idle": "medium",
         },
         facts: [
-          { check: "role_idle", use_state: "idle", consumer_scope: "complete", claims_nonuse: true },
+          {
+            check: "role_idle_consumer_unknown",
+            use_state: "idle",
+            consumer_gap: "account_consumers_unread",
+            claims_nonuse: true,
+          },
           {
             check: "role_idle_consumer_unknown",
             consumer_gap: "service_consumers_unread",
@@ -1022,7 +1081,13 @@ export function v041Fixtures(): FixtureFile[] {
             claims_nonuse: true,
           },
           { check: "role_idle_consumer_attached", consumer_instances: 2, consumer_instance_profiles: 1 },
-          { check: "role_idle", use_state: "none_in_tracking_window", privilege: "admin", org_role: "management" },
+          {
+            check: "role_idle",
+            use_state: "none_in_tracking_window",
+            privilege: "admin",
+            org_role: "management",
+            consumer_scope: "complete",
+          },
           { check: "service_linked_role_idle", role_class: "service_linked" },
           { check: "sso_role_idle", role_class: "sso_reserved", use_state: "never_since_creation" },
         ],
@@ -1090,10 +1155,10 @@ export function v041Fixtures(): FixtureFile[] {
       v041Input(dormantByDesignEstate()),
       {
         findings: 2,
-        severities: { "check=role_idle": "medium", "check=dormant_by_design_used": "critical" },
+        severities: { "check=role_idle_consumer_unknown": "medium", "check=dormant_by_design_used": "critical" },
         facts: [
           {
-            check: "role_idle",
+            check: "role_idle_consumer_unknown",
             dormant_by_design: true,
             dormant_by_design_kind: "break_glass",
             floor_without_allowlist: "high",
@@ -1136,12 +1201,12 @@ export function v041Fixtures(): FixtureFile[] {
         findings: 3,
         severities: {
           "check=role_service_trust_idle": "high",
-          "check=role_idle": "high",
+          "check=role_idle_consumer_unknown": "high",
           "check=user_no_credentials_idle": "high",
         },
         facts: [
           { check: "role_service_trust_idle", privilege: "admin", org_role: "management", trust_services_only: true },
-          { check: "role_idle", privilege: "funds", org_role: "member" },
+          { check: "role_idle_consumer_unknown", privilege: "funds", org_role: "member" },
           { check: "user_no_credentials_idle", privilege: "funds", org_role: "management" },
         ],
       },
@@ -1280,6 +1345,26 @@ export function v041Fixtures(): FixtureFile[] {
           "IAM user with no credentials and no recorded use in 90 days",
           "Instance profiles on no instance in any enabled region; consumer status unknown",
         ],
+      },
+    ),
+    fixture(
+      `${dir}/pos/management-access-role.json`,
+      "an idle administrator role only the management account can assume: medium, and never a removal",
+      "positive",
+      v041Input(managementAccessEstate()),
+      {
+        findings: 1,
+        severities: { "check=role_management_access_idle": "medium" },
+        facts: [
+          {
+            check: "role_management_access_idle",
+            privilege: "admin",
+            org_role: "member",
+            trust_external: false,
+            removal_path: "restrict_trust",
+          },
+        ],
+        titles: ["IAM role only the management account can assume, with no recorded use in 90 days"],
       },
     ),
   ];

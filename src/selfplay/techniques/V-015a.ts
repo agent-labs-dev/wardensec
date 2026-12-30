@@ -19,7 +19,7 @@ export const technique: Technique = {
           },
         };
       },
-      expect: [{ rule: "V-015a", title: "Account public access block not fully enabled" }],
+      expect: [{ rule: "V-015a", title: "Account public access block not fully enabled", min: "medium" }],
     },
   ],
 };

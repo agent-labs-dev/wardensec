@@ -37,6 +37,19 @@ describe("lineage keys", () => {
     expect(keys.every((k) => CandidateGroup.shape.key.safeParse(k).success)).toBe(true);
   });
 
+  it("keeps an address copied behind another party's VPC endpoint apart from the real one", () => {
+    const source = (e: ReturnType<typeof event>) => eventKeys(e).find((k) => k.kind === "source_tuple")?.h;
+    const through = (ip_class: "org_egress" | "unknown", net_h: string) => ({
+      ...event({ ip_class, net_h }),
+      vpc_endpoint: true as const,
+    });
+    const real = source(event({ net_h: RES_H }));
+    expect(source(through("org_egress", RES_H))).toBe(real);
+    expect(source(through("unknown", KEY_H))).not.toBe(real);
+    expect(source(through("unknown", KEY_H))).not.toBe(source(through("unknown", KEY_H2)));
+    expect(source(through("unknown", KEY_H))).toBe(source(through("unknown", KEY_H)));
+  });
+
   it("dedupes and omits keys whose inputs are absent", () => {
     const keys = eventKeys(event({ access_key_h: KEY_H, response_key_h: KEY_H }));
     expect(keys.filter((k) => k.kind === "credential_lineage")).toHaveLength(1);

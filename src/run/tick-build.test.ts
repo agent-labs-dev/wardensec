@@ -391,3 +391,46 @@ it.each([false, true])(
     }
   },
 );
+
+it("a tick's record that a stop overtakes ends only when its write has", async () => {
+  const paths = makeEstate({ modelsLock: null });
+  const bucket = fakeBucket();
+  vi.spyOn(ClientFactory.prototype, "client").mockImplementation((service) => {
+    if (service === "s3") return bucket.client;
+    if (service === "sts")
+      return { send: async () => ({ Arn: `arn:aws:sts::${A}:assumed-role/Wardensec-Hub-ReadOnly/run` }) } as never;
+    return {} as never;
+  });
+  const mark = Date.parse("2026-10-20T09:00:00Z");
+  const tick = productionTick({
+    config: loadConfig({ paths, env: {}, needs: NEEDS_RUN }),
+    env: {},
+    paths,
+    run_id: RUN_B,
+    home_region: REGION,
+    log: silentLog,
+    clock: { now: () => mark, sleep: async () => undefined },
+  });
+  let land: () => void = () => undefined;
+  const landed = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  const write = vi.spyOn(StateStore.prototype, "putJsonOnce").mockImplementation(() => landed as never);
+  const stop = new AbortController();
+  let ended = false;
+  try {
+    const recorded = tick
+      .record({ mark, started: mark, ended: mark, late_ms: 0, in_process: false, outcome: "ok" }, null, stop.signal)
+      .then(() => {
+        ended = true;
+      });
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    stop.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ended).toBe(false);
+    land();
+    await recorded;
+  } finally {
+    tick.close();
+  }
+});

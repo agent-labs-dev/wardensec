@@ -7,6 +7,7 @@ import { DashboardInput } from "../../render/dashboard-types.js";
 import { defaultSchedule } from "../../run/schedule.js";
 import { bigBoardInput, DEMO_ESTATE_ACCOUNTS } from "../__fixtures__/big-board.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
+import { everySection } from "../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, NOW } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { run as foldLedger, K1, Ledger, newKey } from "../pages/__fixtures__/authority.js";
@@ -281,7 +282,7 @@ describe("console read model cross-surface parity", () => {
     expect(facts.readFailures).toEqual([
       expect.objectContaining({
         source: "store.dashboard",
-        label: "Scan board",
+        label: "Scan results",
         cause: "denied",
       }),
     ]);
@@ -329,7 +330,7 @@ describe("console read model cross-surface parity", () => {
       h.get(ALICE, "/api/status"),
       h.get(ALICE, "/live.json"),
       h.get(ALICE, "/overview"),
-      h.get(ALICE, "/settings"),
+      everySection(h, ALICE),
       h.get(ALICE, "/install"),
       h.get(ALICE, "/runs"),
     ]);
@@ -420,7 +421,7 @@ describe("console read model cross-surface parity", () => {
       expect(expected.state, c.name).toBe(c.name);
       if (c.status === "throw") expect(expected.phrase).toContain("The console role lacks permission.");
       const [settings, install, version, vulns] = await Promise.all([
-        h.get(ALICE, "/settings"),
+        everySection(h, ALICE),
         h.get(ALICE, "/install"),
         h.get(ALICE, "/install/reference/version"),
         h.get(ALICE, "/vulnerabilities"),
@@ -455,13 +456,14 @@ describe("console read model cross-surface parity", () => {
     const nowPage = await fetchPage("/");
     const overview = await fetchPage("/overview");
     const runs = await fetchPage("/runs");
-    const settings = await fetchPage("/settings");
+    // Settings opens as an index now; what the scan did not read stands on its Watching page.
+    const settings = await fetchPage("/settings?tab=watching");
     const runId = /href="\/runs\/([0-9A-Z]{26})"/.exec(runs.html)?.[1];
     expect(runId).toBeDefined();
     const runPage = await fetchPage(`/runs/${runId}`);
 
     const sharedGaps = [
-      "The organization's list of accounts, so Warden cannot tell whether other accounts exist.",
+      "The organization's list of accounts, so Warden does not know whether other accounts exist.",
       "Some groups of cluster objects.",
       /\d+ checks of \d+ rules \(V-017[^)]*V-050\), because a read they need is off or was not made\./,
     ];
@@ -487,26 +489,28 @@ describe("console read model cross-surface parity", () => {
     expect(notRun(runs.text)).toBe(notRun(overview.text));
     expect(notRun(runPage.text)).toBe(notRun(overview.text));
     expect(notRun(settings.text)).toBe(notRun(overview.text));
-    expect(nowPage.text).toContain("Live cases have not been read.");
+    // Home counts no reads. It only never says that all is well.
+    expect(nowPage.text).not.toMatch(/No problems found|Everything it should read was read/);
     expect(overview.text).toContain("No full scan has read everything yet.");
   });
 
-  it("counts the recording's same four accounts on Settings, Now, Overview, and Runs without claiming an account read failed", async () => {
+  it("counts the recording's same four accounts on Settings, Overview, and Runs without claiming an account read failed", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" });
     const fetchPage = async (url: string) => {
       const out = await c.serve({ method: "GET", url, headers: { cookie: "wardensec_local_as=alice" }, body: "" });
       const html = String(out.body);
       return { status: out.status, html, text: stripHtml(html) };
     };
-    const settings = await fetchPage("/settings");
+    // Settings opens as an index now; the reads stand on its Watching page.
+    const settings = await fetchPage("/settings?tab=watching");
     const nowPage = await fetchPage("/");
     const overview = await fetchPage("/overview");
     const runs = await fetchPage("/runs");
 
     const read = "of its reads in 4 accounts, 17 regions and 3 clusters";
+    expect(nowPage.text).not.toMatch(/of its reads|\d+ of \d+ reads/);
     for (const [name, page] of [
       ["/settings", settings],
-      ["/", nowPage],
       ["/overview", overview],
       ["/runs", runs],
     ] as const) {

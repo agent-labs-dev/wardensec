@@ -112,8 +112,12 @@ describe("V-027 on normaliser output", () => {
 
   it("signals a batch delete without claiming a count when the XML body was omitted", () => {
     const request = { bucketName: NAMES.data, delete: "", Host: "example.test" };
-    const batch = evaluate([raw("DeleteObjects", request)]);
-    expect(batch[0]?.facts).toMatchObject({ code: "DELETE_BURST", calls: 1, bulk_delete_calls: 1 });
+    const calls = (n: number) => Array.from({ length: n }, () => raw("DeleteObjects", request));
+    // A job that clears its own temporary objects makes one or two such calls on an ordinary bucket.
+    expect(evaluate(calls(2))).toEqual([]);
+    const batch = evaluate(calls(3));
+    expect(batch[0]?.facts).toMatchObject({ code: "DELETE_BURST", calls: 3, bulk_delete_calls: 3 });
+    expect(batch[0]?.severity.floor).toBe("high");
     expect(batch[0]?.facts).not.toHaveProperty("objects");
     expect(
       evaluate([raw("DeleteObject", request), raw("DeleteObjects", request, { errorCode: "AccessDenied" })]),

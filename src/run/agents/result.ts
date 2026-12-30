@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { CUSTOM_SLICE_USD, VULN_SLICE_USD } from "../../agent/ceilings.js";
 import { HUNT_WINDOW_MS, NO_PREVIOUS_STEP, type PreviousStep } from "../../agent/jobs/schedule.js";
+import { TRIP_WINDOW_MS } from "../../llm/trip.js";
 import type { AgentMemory } from "../../model/agent-memory.js";
 import { AgentsAddendum, AgentsResult } from "../../model/agents-result.js";
 import { DEFAULT_AGENT_CEILINGS } from "../../model/config.js";
-import type { AgentsBlock, IntelBlock } from "../../model/ledger.js";
+import type { AgentsBlock, IntelBlock, RunLedgerRecord } from "../../model/ledger.js";
 import { CANARY_HITS_MAX } from "../../model/ledger.js";
 import { stateKeys } from "../../model/manifest.js";
 import { RunId, sha256Hex, Token } from "../../model/primitives.js";
@@ -12,16 +13,22 @@ import type { KeyedHasher } from "../../normalise/handles.js";
 import type { SelfSignal } from "../../rules/types.js";
 import { canonicalJson } from "../../state/chain.js";
 import type { StateStore } from "../../state/index.js";
-import { type LedgerWindow, ulidTimeMs } from "../../state/ledger.js";
+import { type Ledger, type LedgerWindow, ulidTimeMs } from "../../state/ledger.js";
 import { RUN_ACTIVE_DEADLINE_MS } from "../gate.js";
 import { scanReadPass } from "../scan-read.js";
 
 // The agents step's own record, and how the next run chains it (src/model/agents-result.ts).
 
+// Why the previous record is unread. `unverified`: its bytes are there and do not parse or verify. `no_record`: the run
+// started its model and left none (a crash, a kill, a failed write), so what its model did is lost. Both are read as a
+// canary hit. `unreadable`: the store did not answer; the agents step reads it again before any model call (hitsOwed).
+// With no cause given it is read as a hit.
+export type PriorUnread = "unverified" | "no_record" | "unreadable";
+
 export type PriorAgents =
   | { readonly kind: "none" }
   | { readonly kind: "ok"; readonly result: AgentsResult }
-  | { readonly kind: "unread"; readonly run_id: RunId };
+  | { readonly kind: "unread"; readonly run_id: RunId; readonly cause?: PriorUnread };
 
 const MAC_DOMAIN = "wardensec-agents-result\u0000";
 
@@ -61,16 +68,132 @@ export async function readPriorAgents(
   if (priorRunId === null) return { kind: "none" };
   try {
     const read = await readResult(store, priorRunId, keyed);
-    if (read === "unread") return { kind: "unread", run_id: priorRunId };
+    if (read === "unread") return { kind: "unread", run_id: priorRunId, cause: "unverified" };
     if (read !== null) return { kind: "ok", result: read };
     // No record: none only when the run never started its model.
     const started = await scanReadPass("agents_reads", () =>
       store.getBytes(stateKeys.agentStarted(store.scope, priorRunId)),
     );
-    return started === null ? { kind: "none" } : { kind: "unread", run_id: priorRunId };
+    return started === null ? { kind: "none" } : { kind: "unread", run_id: priorRunId, cause: "no_record" };
   } catch {
-    return { kind: "unread", run_id: priorRunId };
+    return { kind: "unread", run_id: priorRunId, cause: "unreadable" };
   }
+}
+
+const readAsHit = (cause: PriorUnread | undefined): boolean => cause !== "unreadable";
+
+const UNCLASSIFIED: AgentsResult["canary_hits"] = [{ subject: "agents", kind: "unclassified" }];
+
+// True when a ledger record charged an agents record it could not read (chainIntel's worst case) and names no hit.
+function leftUnread(r: RunLedgerRecord): boolean {
+  const i = r.intel;
+  return (
+    r.agents === undefined &&
+    i !== undefined &&
+    (i.gb ?? 0) >= DEFAULT_AGENT_CEILINGS.attack.day_gb_scanned &&
+    (i.custom_usd ?? 0) >= CUSTOM_SLICE_USD &&
+    (i.vuln_usd ?? 0) >= VULN_SLICE_USD &&
+    !i.canary.hits.some((h) => h.subject === "agents")
+  );
+}
+
+export interface PriorSource {
+  readonly store: StateStore;
+  readonly ledger: Pick<Ledger, "chainedSince"> | null;
+  // The record this run chains from.
+  readonly head: RunLedgerRecord | null;
+  readonly keyed: KeyedHasher;
+  readonly nowMs: number;
+}
+
+/**
+ * The agents record this run chains; never throws. It is the previous run's, unless that run left none and its ledger
+ * record says it could not read the one before it either. Then the ledger is walked back to the record nobody read, so
+ * a hit in it does not depend on any run in between having written it down. A record found there has zero spend: those
+ * runs charged it already. A run there that started its model and left no record is returned as unread, a hit nobody has
+ * recorded: the run after it could not read that either.
+ */
+export async function readUnchainedAgents(src: PriorSource): Promise<PriorAgents> {
+  const { store, ledger, head, keyed } = src;
+  const last = await readPriorAgents(store, head?.run_id ?? null, keyed);
+  if (head === null || last.kind !== "none" || !leftUnread(head)) return last;
+  const lost: PriorAgents = { kind: "unread", run_id: head.run_id, cause: "unreadable" };
+  if (ledger === null) return lost;
+  let window: LedgerWindow;
+  try {
+    window = await scanReadPass("agents_reads", () => ledger.chainedSince(head, src.nowMs - TRIP_WINDOW_MS));
+  } catch {
+    return lost;
+  }
+  for (const { record } of window.records) {
+    if (record.run_id === head.run_id) continue;
+    const read = await readPriorAgents(store, record.run_id, keyed);
+    if (read.kind === "ok") return { kind: "ok", result: { ...read.result, spend: { usd: 0, gb: 0 } } };
+    if (read.kind === "unread") return read;
+    if (!leftUnread(record)) return { kind: "none" };
+  }
+  // A whole window with no such record: whatever it held is older than a trip lasts.
+  return window.complete ? { kind: "none" } : lost;
+}
+
+const NO_WORK: AgentsBlock = {
+  jobs: [],
+  roles: [],
+  drops: {},
+  stops: {},
+  decoy_outcome: "not_planted",
+  followups: {},
+  transcripts: [],
+  transcripts_elided: 0,
+};
+
+// The canary hits a record carries for an earlier run, and that run's block, which names it.
+export interface OwedHits {
+  readonly hits: AgentsResult["canary_hits"];
+  readonly block: AgentsBlock;
+  // True when the record still could not be read, so the hit stands in for whatever it holds.
+  readonly assumed: boolean;
+}
+
+/**
+ * The hits this run's own record must carry because late meta could not read an earlier one: what that record holds,
+ * read again now, or one unclassified hit when it still cannot be read, does not verify, or was never left by a run
+ * that started its model. Null when none are owed.
+ */
+export async function hitsOwed(src: PriorSource, prior: PriorAgents): Promise<OwedHits | null> {
+  if (prior.kind !== "unread" || prior.cause !== "unreadable") return null;
+  const again = await readUnchainedAgents(src);
+  if (again.kind === "ok") {
+    const hits = again.result.canary_hits;
+    return hits.length === 0 ? null : { hits, block: blockOf(again.result), assumed: false };
+  }
+  if (again.kind === "none") return null;
+  const block = { ...NO_WORK, of_run: again.run_id };
+  return { hits: UNCLASSIFIED, block, assumed: again.cause === "unreadable" };
+}
+
+/** A record of a step that called no model: no spend, the codes it raises, and any hits it carries (hitsOwed). */
+export function stoppedResult(
+  runId: RunId,
+  codes: AgentsResult["self_codes"],
+  owed: OwedHits | null,
+  trip?: AgentsResult["trip"],
+): Body {
+  return {
+    v: 1,
+    run_id: runId,
+    block: owed?.block ?? NO_WORK,
+    spend: { usd: 0, gb: 0 },
+    canary_hits: [...(owed?.hits ?? [])],
+    self_codes: owed === null ? [...codes] : [...codes, "AGENT_CANARY_HIT"],
+    memory: null,
+    narratives: [],
+    plans_extended: [],
+    lane_watch: null,
+    leads: [],
+    harden: [],
+    ...(trip === undefined ? {} : { trip }),
+  };
 }
 
 // One run's record, verified by its keyed hash: null when it has none, "unread" when it does not parse or verify.
@@ -171,7 +294,7 @@ export function chainIntel(intel: IntelBlock, prior: PriorAgents): IntelBlock {
           // An unread record may have spent the whole customer slice: the reading that leaves the least.
           custom: CUSTOM_SLICE_USD,
           vuln: VULN_SLICE_USD,
-          hits: [{ subject: "agents", kind: "unclassified" as const }],
+          hits: readAsHit(prior.cause) ? UNCLASSIFIED : [],
         };
   const custom = (intel.custom_usd ?? 0) + add.custom;
   const vuln = (intel.vuln_usd ?? 0) + add.vuln;
@@ -185,9 +308,12 @@ export function chainIntel(intel: IntelBlock, prior: PriorAgents): IntelBlock {
   };
 }
 
+// A record's block, naming the run whose work it is: the record's own, or the earlier one whose hits it carries.
+const blockOf = (r: AgentsResult): AgentsBlock => ({ ...r.block, of_run: r.block.of_run ?? r.run_id });
+
 /** The agents block the next record carries, naming the run it records. */
 export function chainedBlock(prior: PriorAgents): AgentsBlock | undefined {
-  return prior.kind === "ok" ? { ...prior.result.block, of_run: prior.result.run_id } : undefined;
+  return prior.kind === "ok" ? blockOf(prior.result) : undefined;
 }
 
 /** The previous run's agents memory, as this run's (its run id and day), for the persist step's write. */
@@ -199,7 +325,10 @@ export function chainedMemory(prior: PriorAgents, runId: RunId, day: string): Ag
 /** The previous run's agents self codes, raised in this run's late meta on the hub account. */
 export function priorSignals(prior: PriorAgents, hubAccount: string): SelfSignal[] {
   if (prior.kind === "unread") {
-    return [{ code: "AGENT_CANARY_HIT", account: hubAccount, subject: "agents_result_unread" } as SelfSignal];
+    // Only a store that did not answer is model help missing: its record is read again before any model call.
+    return readAsHit(prior.cause)
+      ? [{ code: "AGENT_CANARY_HIT", account: hubAccount, subject: "agents_result_unread" } as SelfSignal]
+      : [{ code: "LLM_UNAVAILABLE", account: hubAccount, subject: "agents_record" } as SelfSignal];
   }
   if (prior.kind !== "ok") return [];
   const trip = prior.result.trip;

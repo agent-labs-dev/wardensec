@@ -8,7 +8,7 @@ import {
 } from "../install/cfn-reconciliation.js";
 import { journalWindowPort } from "../install/journal-window-port.js";
 import { windowContext } from "../install/window-context.js";
-import { dispatchWindowQuery, withWindowDispatch } from "../install/window-dispatch.js";
+import { windowStackOptions, withWindowDispatch } from "../install/window-dispatch.js";
 import { windowJournal } from "../install/window-journal.js";
 import { latestBaseUpdateCommand } from "../release/command.js";
 import { authorityReader } from "./apply.js";
@@ -25,13 +25,7 @@ import {
 } from "./closure.js";
 import { readInstallationHosting } from "./hosting.js";
 import { finalObservation } from "./terminal-closure.js";
-import {
-  proposalKey,
-  reconcileVacantChangeSet,
-  vacantChangeSetWriter,
-  vacantProposalName,
-  vacantStart,
-} from "./vacant-proposal.js";
+import { vacantProposals, vacantStart } from "./vacant-proposal.js";
 import "../authority/kernel/intrinsics.js";
 import "../obs/boot.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -52,9 +46,12 @@ import { lambdaClient } from "../awslite/svc/lambda.js";
 import { lambdaVersionsClient } from "../awslite/svc/lambda-versions.js";
 import { organizationsClient } from "../awslite/svc/organizations.js";
 import { stsClient } from "../awslite/svc/sts.js";
+import { inEffectOrder } from "../gate/adoption-order.js";
+import { releaseFacts } from "../gate/apply/consent.js";
 import { ALLOW_CANDIDATE, candidateAllowed } from "../gate/apply/rollback.js";
 import { applyWindowOf } from "../gate/apply/window.js";
 import { gateAliasProof } from "../gate/code-pin.js";
+import { logApplierFailure, logApplierWindowRefused } from "../gate/failure.js";
 import { verifyStocked } from "../gate/release-load.js";
 import { lambdaCloseWindow, prepareLambdaWindow } from "../gate/window-close-authority.js";
 import { gateWindowPort, reportGateFuseDrift, windowIamTransport, windowPolicyScope } from "../gate/window-port.js";
@@ -67,6 +64,7 @@ import {
   WindowHostingMismatch,
   WindowHostingUnread,
   WindowJournalHold,
+  WindowSettling,
 } from "../install/deploy-window.js";
 import { FUSE_CLOCK_IAM_TIMEOUT_MS, FUSE_POLICY_NAMES } from "../install/deploy-window-fuse.js";
 import {
@@ -87,7 +85,8 @@ import {
   regionalAuditChangesMatch,
   regionalAuditRepairChangesMatch,
 } from "../install/regional-audit.js";
-import { deployRoleArnOf, serialDigest, serialRunId } from "../install/serial-window-authority.js";
+import { deployRoleArnOf, serialRunId } from "../install/serial-window-authority.js";
+import { holdsState, retainedRecord, upgradedState } from "../install/upgraded-stack.js";
 import { lambdaRemainingTime } from "../install/window-close-authority.js";
 import { builtInRootBytes } from "../release/builtin-root.js";
 import { canonicalJson, type Json } from "../release/canon.js";
@@ -98,6 +97,7 @@ import { bootstrapCloseIntent, bootstrapCloseRows } from "./bootstrap-close.js";
 import { applierStackPort } from "./cfn-writer.js";
 import { deploymentClaim, legacyClaimBlocks, legacyClaimEntry, legacyStackClaimMayBelong } from "./claim.js";
 import { asObject, stackCode, usesHubSigningConfig } from "./code.js";
+import { continueFailedRollback } from "./continue-rollback.js";
 import {
   actualDefendArnsMatch,
   claimDefendActivation,
@@ -107,6 +107,8 @@ import {
   defendPreparationKey,
   defendStackAttemptKey,
   exactDefendStackEvent,
+  keepsPreparedNetwork,
+  type PrepareStage,
   permitsDefendStackTransition,
   readDefendAllocations,
   verifyDefendActivation,
@@ -134,6 +136,7 @@ import {
   readStackOutcome,
   rejectedScopeBytes,
   rejectedScopeKey,
+  unchangedAsSigned,
   unsentBytes,
   unsentKey,
 } from "./outcome.js";
@@ -151,17 +154,17 @@ import {
 } from "./regional-audit.js";
 import { applierRelease, bindingDeploymentSequence, installedEdgeSource } from "./release.js";
 import { applyDeploymentRequest } from "./request.js";
-import {
-  attemptProof,
-  executeRecordedRollback,
-  rollbackAttemptKey,
-  rollbackTarget,
-  signedConfiguration,
-  signedConfigurationKey,
-} from "./rollback.js";
+import { attemptProof, rollbackAttemptKey, signedConfiguration, signedConfigurationKey } from "./rollback.js";
 import { deploymentAttempt, deploymentAttemptKey, readDeploymentAttempt, settledDeployment } from "./settled.js";
 import { evidenceReader, SignedArchiveRefused, type SignedArchiveStore } from "./signing.js";
-import { applyVerifiedStack, executeApprovedChangeSet, StackSendDeclined, type StackWriter } from "./stack.js";
+import {
+  applyVerifiedStack,
+  discardFailedProposal,
+  executeApprovedChangeSet,
+  type StackResult,
+  StackSendDeclined,
+  type StackWriter,
+} from "./stack.js";
 import { policySettingMatches, readStartingState, settingMatches, startingStateSha256 } from "./starting-state.js";
 import {
   claimDisposition,
@@ -174,6 +177,7 @@ import {
   submissionToken,
   unpackAttempt,
 } from "./submission.js";
+import { windowApproval } from "./window-approval.js";
 import { acquireWriter } from "./writer-lock.js";
 
 const applierS3Transport = httpsTransport({ maxSockets: closureConcurrency });
@@ -226,10 +230,10 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
     if (builtInRoot === null) return unavailable;
     const root = builtInRoot;
     const region = lambdaRegion(process.env);
-    const client = { region, credentials: lambdaCredentialSource(process.env), dispatch: dispatchWindowQuery };
+    const client = { region, credentials: lambdaCredentialSource(process.env) };
     const { account } = await stsClient(client).getCallerIdentity();
     const timeLeftMs = () => context?.getRemainingTimeInMillis() ?? 0;
-    const hostingReads = cloudFormationClient({ ...client, deadlineMs: 2500 });
+    const hostingReads = cloudFormationClient(windowStackOptions({ ...client, deadlineMs: 2500 }));
     const installation = await readInstallationHosting(hostingReads, timeLeftMs);
     if (installation.hosting === "unread")
       return { ok: false, code: "APPLIER_HOSTING_UNREAD", detail: installation.detail };
@@ -264,7 +268,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
     // Regional stacks use the home base's role. Their own Region need not have a base stack.
     const deployment = { installId, roleArn: deployRole };
     const cfnIn = (targetRegion: string) => ({
-      ...cloudFormationClient({ ...client, region: targetRegion }),
+      ...cloudFormationClient(windowStackOptions({ ...client, region: targetRegion })),
       deployment,
     });
     const cfn = cfnIn(region);
@@ -349,19 +353,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         ...windowInvocation,
         ...(closeInvocation === undefined ? {} : { invocation: closeInvocation }),
         nextRun: { run, plan: id },
-        async verifyApproval(binding) {
-          const ledger = binding.run === run && binding.plan === id && (await verifyOnce(verify));
-          if (!ledger) throw new Error("The applier deployment approval changed.");
-          const state = ledger.folded();
-          if (state.status !== "folded" || state.degraded !== null || removalStarted(state))
-            throw new Error("The applier deployment approval can no longer be verified.");
-          const decision = state.decisions.find(({ body_sha256 }) => body_sha256 === id);
-          const expires =
-            decision?.defend_activation_expires_ms ??
-            decision?.defend_preparation_expires_ms ??
-            Number.MAX_SAFE_INTEGER;
-          return { id, expires };
-        },
+        verifyApproval: windowApproval(id, () => verifyOnce(verify)),
       });
       await store.settle();
       return { port: { ...rawWindow, openingPort: store.writer }, timeLeftMs, handoff: store.handoff };
@@ -581,14 +573,17 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
     async function writeStack(
       targetRegion: string,
       stillApproved: () => Promise<boolean>,
-      write: (writer: StackWriter) => Promise<"applied" | "unchanged" | "refused">,
+      write: (writer: StackWriter) => Promise<StackResult>,
       beforeSend?: (stackId: string, token: string, arn: string) => Promise<void>,
       fixedToken?: string,
       closeApproval?: { id: string; verify: () => Promise<boolean> },
-    ): Promise<"applied" | "unchanged" | "refused"> {
+    ): Promise<StackResult> {
       const open = await windowOf(closeApproval?.id, closeApproval?.verify ?? stillApproved);
       const lease = await openWindow(open.port, "gate");
-      if (!lease.ok) return "refused";
+      if (!lease.ok) {
+        logApplierWindowRefused(lease.code);
+        return "refused";
+      }
       const targetCfn = cfnIn(targetRegion);
       // The serial dispatcher already invokes its exact approval on every read and write.
       // Keep an additional guard only when the stack has a distinct dispatch condition.
@@ -597,8 +592,10 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         initialVersion && fixedToken
           ? () => windowContext.exit(async () => (await verifyOnce(stillApproved)) !== null)
           : stillApproved;
+      let result: StackResult | undefined;
+      let sealed = false;
       try {
-        return await withWindowDispatch(
+        result = await withWindowDispatch(
           open.port,
           lease.lease,
           () =>
@@ -707,93 +704,43 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           const status = initialVersion && lease.lease.marker ? await rawWindow.stackStatus(lease.lease.marker) : null;
           if (open.handoff && status?.endsWith("_IN_PROGRESS")) await open.handoff(lease.lease);
           else
-            await closeWindow(
+            sealed = await closeWindow(
               open.port,
               lease.lease,
               initialVersion ? { settled: !status?.endsWith("_IN_PROGRESS") } : {},
+            ).then(
+              (report) => !report.attached && report.liveLeases === 0,
+              (error: unknown) => {
+                // The sealed window holds no grant, and a later call takes its second reading. An update left its own
+                // record before it was sent. An unchanged stack or a change set that ends its approval has none yet, so
+                // its answer must reach the caller.
+                const kept = result === "unchanged" || result === "failed" || result === "undeclared";
+                if (!kept || !(error instanceof WindowSettling)) throw error;
+                return true;
+              },
             );
         }
       }
+      // These two answers close an approval, so nothing may still hold the deploy role.
+      if ((result === "failed" || result === "undeclared") && !sealed)
+        throw new WindowJournalHold("The deploy role still holds a deployment grant. The approval stays open.");
+      return result;
     }
 
-    if (request && typeof request === "object" && "op" in request && request.op === "continue-rollback") {
-      const refuse = { ok: false, code: "APPLIER_ROLLBACK_UNPROVEN" };
-      if (
-        Object.keys(request).length !== 3 ||
-        !("stack" in request) ||
-        typeof request.stack !== "string" ||
-        !("region" in request) ||
-        typeof request.region !== "string" ||
-        !REGION.test(request.region) ||
-        !applierStackScope({ kind: "stack", name: request.stack }, request.region, region)
-      )
-        return refuse;
-      const scope = {
+    if (request && typeof request === "object" && "op" in request && request.op === "continue-rollback")
+      return await continueFailedRollback(request, {
         account,
-        region: request.region,
-        stack: request.stack,
+        installId,
+        homeRegion: region,
         role: deployRole,
-      };
-      const targetCfn = cfnIn(scope.region);
-      const founded = async () => {
-        const ledger = await readLedger();
-        const state = fold(ledger.input, ledger.now);
-        return state.status === "folded" && state.degraded === null && state.genesis !== null && !removalStarted(state);
-      };
-      if (!(await founded().catch(() => false))) return refuse;
-      const evidence = async (key: string) =>
-        (await readApplierJournalObject(s3, journalBucket, key, 1024))?.body ?? null;
-      const known = await rollbackTarget(targetCfn, evidence, scope);
-      if (known === null) return refuse;
-      const plan = serialDigest(["continue-rollback", known.stackId, known.token, known.beforeSha256]);
-      const window = await windowOf(plan, founded);
-      const execution = await applyWindowOf(window, {
-        ...(initialVersion ? { rollbackOwner: installId } : {}),
-        canDispatch: founded,
-        execute: (stackId, token) =>
-          executeRecordedRollback(
-            () => remember(rollbackAttemptKey(stackId, token), attemptProof(stackId, known.beforeSha256)),
-            founded,
-            () =>
-              guardedCloudFormationSend({
-                operation: "ContinueUpdateRollback",
-                target: stackId,
-                send: () => targetCfn.continueUpdateRollback(stackId, token, scope.role),
-                read: async () => {
-                  const live = (await targetCfn.describeStacks(scope.stack, null)).items[0];
-                  if (live?.stackId !== stackId) return null;
-                  return live.stackStatus === "UPDATE_ROLLBACK_IN_PROGRESS" ||
-                    live.stackStatus === "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS" ||
-                    live.stackStatus === "UPDATE_ROLLBACK_COMPLETE"
-                    ? { accepted: undefined }
-                    : null;
-                },
-                sleep: clock.sleep,
-              }),
-          ),
-        async read(ref) {
-          const live = (await targetCfn.describeStacks(ref.stack, null)).items[0];
-          return live ? { status: live.stackStatus, updated: live.lastUpdatedTime?.getTime() ?? null } : null;
-        },
-        regionOf: () => scope.region,
-      })();
-      if (!execution.ok) return refuse;
-      try {
-        await execution.execute(known.stackId, scope.stack, undefined, async () => {
-          const held = await rollbackTarget(targetCfn, evidence, scope);
-          if (
-            !(await founded()) ||
-            held?.stackId !== known.stackId ||
-            held.token !== known.token ||
-            held.beforeSha256 !== known.beforeSha256
-          )
-            throw new Error("rollback evidence changed");
-        });
-        return { ok: true };
-      } finally {
-        await execution.close();
-      }
-    }
+        serial: Boolean(initialVersion),
+        cfnIn,
+        readLedger,
+        windowOf,
+        evidence: async (key) => (await readApplierJournalObject(s3, journalBucket, key, 1024))?.body ?? null,
+        remember,
+        sleep: clock.sleep,
+      });
 
     if (
       request !== null &&
@@ -808,9 +755,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         if (state.status !== "folded" || state.degraded !== null || state.genesis === null || removalStarted(state))
           return null;
         const release = state.trust.adopted?.release_sha256;
-        const approval =
-          state.decisions.filter(({ kind, status }) => kind === "release.adopt" && status === "applied").at(-1)
-            ?.body_sha256 ?? state.genesis.commitment;
+        const approval = inEffectOrder(state.install_records.adoptions).at(-1)?.body_sha256 ?? state.genesis.commitment;
         return release === undefined ? null : { release, approval };
       };
       const current = await adopted().catch(() => null);
@@ -917,7 +862,9 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         undefined,
         closeProof,
       );
-      return result === "refused" ? { ok: false, code: "APPLIER_BOOTSTRAP_CLOSE_REFUSED" } : { ok: true };
+      return result === "applied" || result === "unchanged"
+        ? { ok: true }
+        : { ok: false, code: "APPLIER_BOOTSTRAP_CLOSE_REFUSED" };
     }
     if (
       request !== null &&
@@ -1051,14 +998,14 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
       if (
         repair &&
         repairStackId !== null &&
-        (result === "unchanged" || (result === "refused" && repairRowsRejected))
+        (result === "unchanged" || (result === "undeclared" && repairRowsRejected))
       ) {
         if (await stillApproved()) {
           return { ok: false, code: "APPLIER_REGIONAL_AUDIT_REBUILD_REQUIRED", stackId: repairStackId };
         }
         return { ok: false, code: "APPLIER_REGIONAL_AUDIT_REFUSED" };
       }
-      if (result === "refused" || (repair && result !== "applied"))
+      if (result !== "applied" && (repair || result !== "unchanged"))
         return { ok: false, code: "APPLIER_REGIONAL_AUDIT_REFUSED" };
       return { ok: true, state: result };
     }
@@ -1115,7 +1062,11 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         template_sha256: template,
         parameters: intent.parameters,
       });
-      await remember(signedConfigurationKey(stackId, after), signedConfiguration(stackId, after));
+      // Setup made the first state of most stacks. The approval names that state and the claim just read it on the live
+      // stack, so it is recorded too: without it, the first failed rollback of a stack could never be continued.
+      const states = vacantStart(intent) ? [after] : [intent.before_sha256, after];
+      for (const state of states)
+        await remember(signedConfigurationKey(stackId, state), signedConfiguration(stackId, state));
       await remember(rollbackAttemptKey(stackId, token), attemptProof(stackId, intent.before_sha256));
       await remember(deploymentAttemptKey(deploymentIntentSha256(intent)), deploymentAttempt(stackId, token, after));
     }
@@ -1128,37 +1079,15 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
       const held = await readApplierJournalObject(s3, journalBucket, key, maxBytes);
       return held === null ? null : Buffer.from(held.body);
     }
-    const proposalReceipt = (key: string) => journalObject(key, 512 * 1024);
-    async function acknowledgedProposal(key: string): Promise<{ arn: string; stackId: string } | undefined> {
-      const body = await journalObject(`${key}.accepted`);
-      if (body === null) return undefined;
-      const parsed: unknown = JSON.parse(body.toString());
-      if (
-        !parsed ||
-        typeof parsed !== "object" ||
-        !("arn" in parsed) ||
-        !("stackId" in parsed) ||
-        typeof parsed.arn !== "string" ||
-        typeof parsed.stackId !== "string"
-      )
-        throw new Error("The accepted proposal receipt could not be read.");
-      return { arn: parsed.arn, stackId: parsed.stackId };
-    }
+    const proposals = vacantProposals({
+      cfnIn,
+      sleep: clock.sleep,
+      read: journalObject,
+      remember,
+    });
     async function signedStartingState(intent: DeploymentIntent) {
-      const cloud = cfnIn(intent.region);
-      const before = await readStartingState(cloud, intent);
-      if (before || !deploymentRecord || !vacantStart(intent)) return before;
-      const key = proposalKey(deploymentRecord, intent);
-      const proposal = vacantProposalName(await proposalReceipt(key));
-      if (!proposal) return null;
-      await reconcileVacantChangeSet(
-        cloud,
-        intent,
-        { StackName: intent.target.name, ChangeSetName: proposal, ClientToken: proposal },
-        clock.sleep,
-        await acknowledgedProposal(key),
-      );
-      return vacantStart(intent);
+      const before = await readStartingState(cfnIn(intent.region), intent);
+      return before || !deploymentRecord ? before : proposals.startingState(intent, deploymentRecord);
     }
     async function readStagedStack(intent: DeploymentIntent, createOnly: boolean): Promise<string | null> {
       if (!deploymentRecord || intent.target.kind !== "stack") return null;
@@ -1192,18 +1121,22 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
       return exactDefendStackEvent(live.stack_id, name, read.token, events.items, createOnly) ? live.stack_id : null;
     }
 
-    async function readPrepared(intent: DeploymentIntent, planId: string) {
-      if (!deploymentRecord) return false;
-      const applied = await readStagedStack(intent, true);
-      if (applied === null) return false;
+    async function rememberPreparation(planId: string, stackId: string) {
       const stack = await readDefend();
       const outputs = readDefendAllocations(stack, defendScope);
-      if (!stack || outputs === null || stack.stackId !== applied) return false;
+      if (!deploymentRecord || !stack || outputs === null || stack.stackId !== stackId) return false;
       await remember(
         defendPreparationKey(deploymentRecord),
-        defendPreparationBytes(defendScope, planId, applied, outputs),
+        defendPreparationBytes(defendScope, planId, stackId, outputs),
       );
       return true;
+    }
+
+    async function readPrepared(intent: DeploymentIntent, { plan_id: planId, retained_stack_id: kept }: PrepareStage) {
+      if (!deploymentRecord) return false;
+      // A new network settles with its create. A kept network settles with an update, or needs none.
+      const applied = await readStagedStack(intent, kept === undefined);
+      return applied !== null && (await rememberPreparation(planId, applied));
     }
 
     async function activationIsCurrent(
@@ -1272,9 +1205,19 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           intent.parameters.GenesisCommitment !== before.parameters.GenesisCommitment
         )
           return null;
-        return before === null ? null : startingStateSha256(before);
+        if (before === null) return null;
+        const signed = intent.before_sha256;
+        return (await holdsState(before, intent.release_sha256, signed, journalObject))
+          ? signed
+          : startingStateSha256(before);
       },
     });
+    /** Where a signed change of the running release starts: see src/install/upgraded-stack.ts. */
+    async function settingStart(intent: DeploymentIntent, template: Json, install?: string) {
+      const live = await readStartingState(cfnIn(intent.region), intent, install);
+      const running = { sha256: intent.release_sha256, name: release?.text.release ?? "" };
+      return live && (await upgradedState(live, template, running, journalObject));
+    }
     const closed = async () => {
       if (!deploymentRecord) return false;
       const bytes = await journalObject(closureKey(deploymentRecord), closureLimit);
@@ -1303,6 +1246,13 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
     };
     if (await closed()) return await closedResult();
     const approvalClosed = new Error("Approval closed to further sends");
+    let failedCreate: string | undefined;
+    /** Closes the approval a stack write ended. The window of that write is sealed by now. */
+    async function closeEnded(intent: DeploymentIntent, ended: "failed" | "undeclared"): Promise<never> {
+      if (ended === "undeclared") return await closeApproval(intent, "APPLIER_CHANGE_SET_REFUSED");
+      failedCreate = deploymentIntentSha256(intent);
+      return await closeApproval(intent, "APPLIER_CHANGE_SET_FAILED");
+    }
     async function closeApproval(intent: DeploymentIntent, code: ClosingCode): Promise<never> {
       if (!signedDeployment) throw Error("missing signed approval");
       const bytes = await readForClosure(outcomeIndexKey(signedDeployment.approval_sha256), 64 * 1024);
@@ -1324,9 +1274,13 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         remember,
         denied,
         (hash) => hasLegacy(signedDeployment.approval_sha256, hash),
+        undefined,
+        failedCreate === deploymentIntentSha256(intent),
       );
       throw approvalClosed;
     }
+    const liveStack = async (name: string) =>
+      (await cfn.describeStacks(name, null).catch(() => null))?.items[0] ?? null;
     let scopeHashes: readonly string[] | undefined;
     const signedIntent = signedDeployment && readDeploymentIntent(signedDeployment.intent);
     return await applyDeploymentRequest(
@@ -1368,7 +1322,22 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           return true;
         },
         readLedger,
-        async verifiedRelease(hash) {
+        returns: {
+          facts: async (hash) => {
+            const held = await stocked(hash);
+            return held.ok ? releaseFacts(held.release) : null;
+          },
+          async console() {
+            if (hosting !== "ecs") return undefined;
+            const live = await liveStack(STACK_NAMES.runtime);
+            return live?.parameters.some(({ key, value }) => key === "InstallId" && value === installId)
+              ? live.stackStatus
+              : null;
+          },
+          installed: async () =>
+            (await liveStack(STACK_NAMES.gate))?.parameters.find(({ key }) => key === "GateZipSha256")?.value ?? null,
+        },
+        async verifiedRelease(hash, use) {
           const ledger = await readLedger();
           const state = ledger.folded();
           if (state.status !== "folded" || state.degraded !== null || state.trust.adopted?.release_sha256 !== hash)
@@ -1382,20 +1351,22 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
             stocked,
           );
           if (seq === null) return null;
-          const signedCandidate = state.install_records.params.find(
-            ({ stack, name }) => stack === "gate" && name === ALLOW_CANDIDATE,
-          );
-          const { date } = await stsClient(client).getCallerIdentity();
-          const checked = await applierRelease(
-            store,
-            {
-              release_sha256: hash,
-              now: date.getTime(),
-              builtInRoot: root,
-              allowCandidate: candidateAllowed(signedCandidate?.value_sha256 ?? null),
-            },
-            seq,
-          );
+          const candidate = state.install_records.params.find((p) => p.stack === "gate" && p.name === ALLOW_CANDIDATE);
+          const now = use === "move" ? (await stsClient(client).getCallerIdentity()).date.getTime() : null;
+          const signed = async () => stocked(hash).then((held) => (held.ok ? held.release : null));
+          const checked =
+            use === "close"
+              ? await signed()
+              : await applierRelease(
+                  store,
+                  {
+                    release_sha256: hash,
+                    now,
+                    builtInRoot: root,
+                    allowCandidate: candidateAllowed(candidate?.value_sha256 ?? null),
+                  },
+                  seq,
+                );
           release = checked !== null && !("state" in checked) ? checked : null;
           return checked;
         },
@@ -1509,7 +1480,23 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           if (reconcile || (await claimState(intent, approval)) !== "submission") return null;
           const hash = deploymentIntentSha256(intent);
           const item = await readApplierJournalObject(s3, journalBucket, outcomeAttemptKey(approval, hash), 512 * 1024);
-          if (!item) return null;
+          if (!item) {
+            const failed = await proposals.failed(intent, approval);
+            if (!failed) return null;
+            // An earlier call recorded this proposal and stopped. It can have left its window open, so the approval
+            // closes only after a window of this call finds the proposal deleted and seals with no grant left.
+            const verify = async () => (await stillApproved()) && !(await closed());
+            const discarded = await writeStack(
+              intent.region,
+              verify,
+              (writer) => discardFailedProposal(writer.cfn, failed),
+              undefined,
+              undefined,
+              { id: approval, verify },
+            );
+            if (discarded !== "failed" && discarded !== "undeclared") return { ok: false, code: "APPLIER_BUSY" };
+            return await closeEnded(intent, discarded);
+          }
           const recorded = unpackAttempt(item.body, approval, intent);
           if (!recorded || !item.lastModified || recorded.held.slot >= writerSlot())
             return { ok: false, code: "APPLIER_ATTEMPT_UNSETTLED" };
@@ -1517,12 +1504,12 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           const early = async () =>
             (await trustedLedgerBounds(() => stsClient(client).getCallerIdentity(), account)).early;
           const at = item.lastModified.getTime();
-          const check = async () => retryEvidence(cloud, intent, recorded, at, await early());
+          const check = async () => retryEvidence(cloud, intent, recorded, at, await early(), journalObject);
           const status = await readOutcome(cloud, approval, intent, recorded.evidence, (bytes) =>
             remember(outcomeKey(approval, hash), bytes),
           );
           if (status === "applied" || status === "already-current") {
-            if (stage?.stage === "prepare" && !stage.retained_stack_id && !(await readPrepared(intent, stage.plan_id)))
+            if (stage?.stage === "prepare" && !(await readPrepared(intent, stage)))
               return { ok: false, code: "APPLIER_ATTEMPT_UNSETTLED" };
             return { ok: false, code: "APPLIER_ALREADY_APPLIED" };
           }
@@ -1632,7 +1619,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           );
         },
         async readPrepared(intent, { defendDeployment }) {
-          return defendDeployment?.stage === "prepare" && (await readPrepared(intent, defendDeployment.plan_id));
+          return defendDeployment?.stage === "prepare" && (await readPrepared(intent, defendDeployment));
         },
         async activationReady(intent, { defendDeployment }) {
           return defendDeployment?.stage === "activate" && (await activationIsCurrent(intent, defendDeployment));
@@ -1663,7 +1650,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           return held?.current === true && held.before === intent.before_sha256;
         },
         async settingsMatch(intent, template, changes) {
-          const before = await readStartingState(cfnIn(intent.region), intent);
+          const before = await settingStart(intent, template);
           if (!before) throw new Error("could not read the starting state of the signed setting");
           edgeSwitch = changes.some((change) => change.stack === "edge" && change.name === "EdgeEnabled");
           return (
@@ -1677,7 +1664,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
         async policySettingsMatch(intent, template, changes) {
           const global = intent.target.name === STACK_NAMES.hubGlobal;
           if (global && intent.parameters.HubRegion !== region) return false;
-          const before = await readStartingState(cfnIn(intent.region), intent, global ? installId : undefined);
+          const before = await settingStart(intent, template, global ? installId : undefined);
           if (!before) throw new Error("could not read the starting state of the signed policy");
           if (!policySettingMatches(before, intent, sha256(canonicalJson(template)), changes)) return false;
           // When one scope review owns both routes, the global route can switch on only after the Hub admits it.
@@ -1725,7 +1712,8 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           const name = intent.target.name;
           if (name === STACK_NAMES.defend) {
             const before = await signedStartingState(intent);
-            if (!before || !permitsDefendStackTransition(before, intent, stage)) return "refused";
+            if (!before || !permitsDefendStackTransition(before, intent, stage, release?.text.release))
+              return "refused";
             if (stage?.stage === "prepare" && stage.retained_stack_id) {
               const ledger = await readLedger();
               const state = fold(ledger.input, ledger.now);
@@ -1747,19 +1735,22 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
               if (
                 !held ||
                 held.stack_id !== stage.retained_stack_id ||
-                held.template_sha256 !== canon.sha256 ||
                 startingStateSha256(held) !== intent.before_sha256 ||
                 !outputs ||
                 !deploymentRecord ||
                 !(await stillApproved())
               )
                 return "refused";
-              await remember(
-                defendPreparationKey(deploymentRecord),
-                defendPreparationBytes(defendScope, stage.plan_id, held.stack_id, outputs),
-              );
-              await rememberOutcome(intent, held.stack_id, null, canon.sha256);
-              return "unchanged";
+              if (held.template_sha256 === canon.sha256) {
+                await remember(
+                  defendPreparationKey(deploymentRecord),
+                  defendPreparationBytes(defendScope, stage.plan_id, held.stack_id, outputs),
+                );
+                await rememberOutcome(intent, held.stack_id, null, canon.sha256);
+                return "unchanged";
+              }
+              // An upgrade leaves a prepared network on the earlier template. The change set below moves it to this one.
+              if (held.parameters.DeploymentStage !== "prepare") return "refused";
             }
           }
           const activates = stage?.stage === "activate" ? stage : undefined;
@@ -1890,38 +1881,19 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
           )
             return "refused";
           const globalRecon = name === STACK_NAMES.hubGlobal ? approval.policySettings?.ReconHubRegion : undefined;
-          const vacancy = deploymentRecord && vacantStart(intent) ? proposalKey(deploymentRecord, intent) : null;
-          const previous = vacancy ? await proposalReceipt(vacancy) : null;
-          const priorName = vacantProposalName(previous);
-          const acknowledged = vacancy && previous ? await acknowledgedProposal(vacancy) : undefined;
+          const creates = deploymentRecord ? await proposals.writer(intent, deploymentRecord) : null;
           const applied = await writeStack(
             intent.region,
             staged,
             (writer) =>
               applyVerifiedStack(
-                vacancy
-                  ? {
+                creates
+                  ? creates(writer)
+                  : {
                       ...writer,
-                      reconcileVacantCreate: (request) =>
-                        reconcileVacantChangeSet(cfnIn(intent.region), intent, request, clock.sleep, acknowledged),
-                      proposalNonce: priorName ? Buffer.from(priorName.slice(-32), "hex") : undefined,
-                      cfn: {
-                        ...writer.cfn,
-                        createChangeSet: vacantChangeSetWriter(
-                          writer.cfn,
-                          previous,
-                          async (receipt) => {
-                            await remember(vacancy, receipt);
-                            if (!(await proposalReceipt(vacancy))?.equals(receipt))
-                              throw Error("vacant proposal changed");
-                          },
-                          (request) =>
-                            reconcileVacantChangeSet(cfnIn(intent.region), intent, request, clock.sleep, acknowledged),
-                          (result) => remember(`${vacancy}.accepted`, Buffer.from(canonicalJson(result))),
-                        ),
-                      },
-                    }
-                  : { ...writer, reviewedWebhookHosts: approval.channelSettings?.webhookHosts },
+                      reviewedWebhookHosts: approval.channelSettings?.webhookHosts,
+                      releaseDeployment: approval.releaseDeployment === true,
+                    },
                 intent,
                 { file, canon, bytes, version: pinned.version },
                 durable,
@@ -1945,9 +1917,6 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
                             row.replacement !== "True",
                         )
                     : undefined,
-                async () => {
-                  await closeApproval(intent, "APPLIER_CHANGE_SET_REFUSED");
-                },
               ),
             async (stackId, token, arn) => {
               if (!deploymentRecord) throw new Error("missing deployment record");
@@ -1964,19 +1933,23 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
             deploymentRecord ? submissionToken(deploymentRecord, intent) : undefined,
             deploymentRecord ? { id: deploymentRecord, verify: remainsApproved } : undefined,
           );
+          // Closing the approval inside the window would leave no authority to seal it.
+          if (applied === "failed" || applied === "undeclared") return await closeEnded(intent, applied);
           if (applied === "unchanged") {
             const held = await readStartingState(cfnIn(intent.region), intent, intent.install_id, true);
-            if (
-              held?.stack_id == null ||
-              held.template_sha256 !== canon.sha256 ||
-              canonicalJson(held.parameters) !== canonicalJson(intent.parameters) ||
-              !(await remainsApproved())
-            )
-              return "refused";
-            await rememberOutcome(intent, held.stack_id, null, canon.sha256);
+            const kept = held !== null && keepsPreparedNetwork(held, stage);
+            const keepsTemplate = kept || approval.releaseDeployment === true;
+            const asSigned = held && unchangedAsSigned(held, intent, canon.sha256, keepsTemplate);
+            if (!held?.stack_id || !asSigned || !(await remainsApproved())) return "refused";
+            // The second approval needs the receipt of this preparation, and no update will write it.
+            if (kept && !(await rememberPreparation(stage.plan_id, held.stack_id))) return "refused";
+            const signed = { ...held, template_sha256: canon.sha256, parameters: intent.parameters };
+            const retained = retainedRecord(held, intent.release_sha256, signed);
+            if (retained) await remember(retained.key, retained.bytes);
+            await rememberOutcome(intent, held.stack_id, null, held.template_sha256);
           }
           if (stage?.stage !== "prepare" || applied !== "applied") return applied;
-          return (await readPrepared(intent, stage.plan_id)) ? "applied" : "refused";
+          return (await readPrepared(intent, stage)) ? "applied" : "refused";
         },
       },
       signedRequest,
@@ -1991,6 +1964,7 @@ async function handler(request: unknown, configured: "eks" | "ecs", context?: Ap
     if (error instanceof CloudFormationOutcomeUnknown)
       return { ok: false, code: "APPLIER_CFN_OUTCOME_UNKNOWN", detail: error.operation };
     if (error instanceof SignedArchiveRefused) return { ok: false, code: error.code, detail: error.message };
+    logApplierFailure(error);
     return unavailable;
   } finally {
     await releaseWriter?.().catch(() => undefined);

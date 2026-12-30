@@ -18,7 +18,7 @@ import {
 import { type LedgerDelivery, NOT_PUSHED } from "../../model/ledger.js";
 import type { IsoDateTime, Tid } from "../../model/primitives.js";
 import { EnrolmentId, type InstanceId } from "../../model/primitives.js";
-import type { CollectorReceipt } from "../../model/receipt.js";
+import { type CollectorReceipt, receiptExpected } from "../../model/receipt.js";
 import { rollResolvedIndex, rollRevocations } from "../../model/resolved.js";
 import { RunDeliveries, RunDeliveryRecord } from "../../model/run-delivery.js";
 import { signedModelRuleDeclared } from "../../model/scanner-route.js";
@@ -34,7 +34,7 @@ import {
   writeCaseNoticeIntent,
 } from "../../notify/case-outbox.js";
 import { gateWebhook, withheldText } from "../../notify/deliver.js";
-import { bookSha256, DeliveryRound, freshBook } from "../../notify/delivery.js";
+import { bookSha256, DeliveryRound, EMAIL_TARGET, freshBook } from "../../notify/delivery.js";
 import { SEND_TEST_DRAFT } from "../../notify/destination.js";
 import { caseDigestDraft, caseDigestDue, caseDigestFacts } from "../../notify/digest.js";
 import { digestShape } from "../../notify/digest-shape.js";
@@ -56,7 +56,7 @@ import type { ObsLog } from "../../obs/log.js";
 import { heldOnBoard } from "../../policy/effective.js";
 import type { EnrolmentAnchor, EnrolmentSet } from "../../policy/enrolments.js";
 import { letterAssuranceOf } from "../../posture/assurance.js";
-import { cellsOf, type PlannedCell, wantedReads } from "../../rules/coverage/cells.js";
+import { cellStatus, cellsOf, isGap, type PlannedCell, wantedReads } from "../../rules/coverage/cells.js";
 import { RULEPACK_VERSION } from "../../rules/index.js";
 import {
   coverageHash,
@@ -68,10 +68,28 @@ import {
 } from "../../state/index.js";
 import { optionalWrite } from "../../state/optional-details.js";
 import { sealRun } from "../../state/rc.js";
+import { soundMarks } from "../../state/refused-report.js";
 import { VERSION } from "../../version.js";
-import { installSeal } from "../../witness/courier/mail.js";
-import { type DeliveryStatement, deliveryTally, sendMail } from "../../witness/courier/run.js";
-import { type CourierSigner, courierKeyId, courierPublicKeyPem } from "../../witness/courier/webhook.js";
+import { chatFrame, installSeal, type MailDraft, type MailFrame } from "../../witness/courier/mail.js";
+import {
+  type DeliveryStatement,
+  deliveryTally,
+  type MailMemory,
+  type PriorRun,
+  recoversKnownGap,
+  recoveryMailDraft,
+  repeatsKnownGap,
+  runMailReasons,
+  sendMail,
+  sendWebhooks,
+} from "../../witness/courier/run.js";
+import {
+  type CourierSigner,
+  courierKeyId,
+  courierPublicKeyPem,
+  newDeliveryId,
+  within,
+} from "../../witness/courier/webhook.js";
 import { hubStackOf } from "../agents/ports.js";
 import { chainedBlock, chainedMemory, chainIntel } from "../agents/result.js";
 import { canaryStrings } from "../analyse.js";
@@ -114,7 +132,9 @@ import { agentsLoggingFor, postureReadsOf } from "../posture-live.js";
 import { livePostureFor, persistPosture } from "../posture-step.js";
 import { recordedPqReadiness } from "../pq-readiness-record.js";
 import {
+  alarmWebhooks,
   allowedLinks,
+  caseWebhookBody,
   courierRound,
   defendEnablesSince,
   gateRunNotification,
@@ -133,6 +153,7 @@ import {
   triggerFindings,
   WEBHOOK_BUDGET_MS,
   type WebhookRound,
+  webhookLine,
   webhookTransport,
 } from "../push.js";
 import type { RunQuietRecord } from "../quiet.js";
@@ -170,6 +191,21 @@ import {
 import { exportCommittedFindings, signedExportTargets } from "./exports/index.js";
 
 const DELIVERY_WRITE_MS = 1_000;
+// A second try in the same run waits out a short provider blip. With less left of the wall, the exports and the delivery
+// receipt come first: a retry may take the wait, a whole Slack round and its storage calls.
+const QUICK_RETRY_WAIT_MS = 5_000;
+const QUICK_RETRY_FLOOR_MS = 30_000;
+// What the retry leaves of the wall once it has waited: a step past its wall fails the post and the agents never start.
+const QUICK_RETRY_LEAVES_MS = 15_000;
+const QUICK_RETRY_MIN_MS = 2_000;
+// Kept from a retry's time to write down what its last request did, once nothing more may be sent.
+const QUICK_RETRY_SETTLE_MS = 1_000;
+
+/** When a retry stops: past `until`, or once `signal` aborts, nothing is sent and a request in flight ends. */
+interface SendLimit {
+  readonly until: number;
+  readonly signal: AbortSignal;
+}
 
 /** The cases this run decided closed, decided again or carried: any close, signed or quiet. */
 export function closedCaseIds(cases: CasesResult | null): string[] {
@@ -185,6 +221,20 @@ export function closedCaseIds(cases: CasesResult | null): string[] {
 function unreadScopesOf(planned: readonly PlannedCell[], receipts: readonly CollectorReceipt[]): number {
   const { ok, wanted } = wantedReads(cellsOf(planned, receipts));
   return wanted - ok;
+}
+
+// One key per read a run missed: which collector, where, how and why. A throttle's error codes vary from run to run, so a
+// throttled read is known by its place alone. A gap the estate or a signed decision explains does not make a run partial.
+function gapKeysOf(receipts: readonly CollectorReceipt[]): ReadonlySet<string> {
+  return new Set(
+    receipts.flatMap((r) => {
+      const status = cellStatus(r);
+      if (!isGap(status) || receiptExpected(r)) return [];
+      const why =
+        status === "STARVED" ? [] : [r.reason ?? "", ...new Set(r.errors.map((e) => `${e.api}:${e.code}`))].sort();
+      return [JSON.stringify([r.collector, r.account, r.region ?? "", r.cluster ?? "", status, ...why])];
+    }),
+  );
 }
 
 // null with no store (never sent at risk of sending twice), no fold, a degraded fold, or no genesis.
@@ -274,6 +324,23 @@ export function stage(deps: StageDeps = {}): Stage {
         ctx.log.warn("push.notify.undelivered", { destination: "webhook", reason: "PROXY_REFUSED" });
       deliveries.record(statement);
     };
+    // Every message says which install sent it, and which account it is about when it names none itself.
+    const mailFrame: MailFrame = {
+      install_seal: installSeal(c.authority?.state.install?.genesis_hash),
+      install_id: config.config.instance_id,
+      account: hub.account,
+      consoleHost: config.config.console?.enabled === true ? (config.config.console.hostname ?? null) : null,
+    };
+    // Derived once, when the first signed webhook needs it.
+    let courier: Promise<CourierSigner | null> | undefined;
+    const courierKey = () => {
+      courier ??= (async () => (await deps.courierSigner?.(ctx, watchSigner(c.authority))) ?? null)().catch((e) => {
+        ctx.log.warn("push.notify.undelivered", { destination: "courier_key", error: errorInfo(e) });
+        return null;
+      });
+      return courier;
+    };
+    const inChat = (d: MailDraft) => chatFrame(d, mailFrame);
     const env = ctx.run.env;
     const network = deps.slackTransport ?? webhookTransport(env);
     const now = new Date(ctx.run.clock.now()).toISOString();
@@ -388,6 +455,9 @@ export function stage(deps: StageDeps = {}): Stage {
       setCases(c, decided);
     }
     let caseIndexObject = caseIndex === null ? null : await writeCaseIndex(store, ctx.log, caseIndex);
+    // An index over its size limit is never sent, so the store cannot say that it was lost.
+    if (caseIndex !== null && caseIndexObject === null)
+      store.runWrites.lose({ prefix: store.prefix, key: stateKeys.runCases(store.scope, ctx.run.run_id) });
     let caseIntentObject: Awaited<ReturnType<typeof writeCaseNoticeIntent>> | null = null;
     let casePlans: ReadonlyMap<string, PlanView> = new Map();
     if (
@@ -430,6 +500,7 @@ export function stage(deps: StageDeps = {}): Stage {
               now: nowMs,
             });
           },
+          a.hub?.account,
         );
         caseIntentObject = await writeCaseNoticeIntent(store, intent);
       } catch (e) {
@@ -456,7 +527,11 @@ export function stage(deps: StageDeps = {}): Stage {
               { get: (t: string) => containEvents.get(t as Tid) },
               new Map(cited.filter((r) => !ownEids.has(r.eid)).map((r) => [r.eid as string, r])),
               {
-                carried: { made: c.made, contain: c.baselineShown?.contain ?? new Map() },
+                carried: {
+                  made: c.made,
+                  contain: c.baselineShown?.contain ?? new Map(),
+                  ...(c.baselineShown == null ? {} : { names: c.baselineShown.names }),
+                },
                 ...(config.config.scan.profile === "full" ? { fullIamWhole: iamWhole } : {}),
                 changes: targetChangesOf({
                   events: containEvents.values(),
@@ -624,6 +699,9 @@ export function stage(deps: StageDeps = {}): Stage {
               ),
               summary: c.dashboard.summary,
               input: c.dashboard.input,
+              seal_input:
+                c.onlyReportRefused &&
+                soundMarks([...c.notes, ...a.degraded_by].filter((mark) => mark !== "REDACTION_FAILURE")),
               ...(c.proposals === undefined
                 ? {}
                 : { proposals: c.proposals, proposalGeneration: config.config.authority.generation }),
@@ -643,23 +721,29 @@ export function stage(deps: StageDeps = {}): Stage {
           const fold = c.authority;
           const prior = c.heads?.head;
           // the assurance panel's facts, from this run's fold, for the console, the CLI and the letter's one line.
-          const live = await livePostureFor({
-            store: instanceStore(c),
-            full: config.config.scan.profile === "full",
-            reads: (readSensor) => postureReadsOf(ctx, c, a, readSensor ? deps.readFlowLogs : undefined),
-            run_id: ctx.run.run_id,
-            nowMs: ctx.run.clock.now(),
-            log: ctx.log,
-          });
-          const posture = await persistPosture({
-            store: instanceStore(c),
-            authority: fold,
-            run_id: ctx.run.run_id,
-            nowMs: ctx.run.clock.now(),
-            live,
-            ...(ctx.run.config.hosting === undefined ? {} : { hosting: ctx.run.config.hosting }),
-            log: ctx.log,
-          });
+          // They only feed one line of the letter, so a failure here never holds the mail.
+          let posture: Awaited<ReturnType<typeof persistPosture>> | null = null;
+          try {
+            const live = await livePostureFor({
+              store: instanceStore(c),
+              full: config.config.scan.profile === "full",
+              reads: (readSensor) => postureReadsOf(ctx, c, a, readSensor ? deps.readFlowLogs : undefined),
+              run_id: ctx.run.run_id,
+              nowMs: ctx.run.clock.now(),
+              log: ctx.log,
+            });
+            posture = await persistPosture({
+              store: instanceStore(c),
+              authority: fold,
+              run_id: ctx.run.run_id,
+              nowMs: ctx.run.clock.now(),
+              live,
+              ...(ctx.run.config.hosting === undefined ? {} : { hosting: ctx.run.config.hosting }),
+              log: ctx.log,
+            });
+          } catch (e) {
+            ctx.log.warn("push.notify.undelivered", { destination: "posture", error: errorInfo(e) });
+          }
           const notices =
             fold === null || fold.state.degraded !== null || prior == null
               ? []
@@ -689,6 +773,7 @@ export function stage(deps: StageDeps = {}): Stage {
                 ),
                 deps: () => ({
                   gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
+                  frame: inChat,
                   ...network,
                   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
                   release: VERSION,
@@ -701,14 +786,7 @@ export function stage(deps: StageDeps = {}): Stage {
             }
           }
           // the courier key, derived in the pod from the staged webhook_signing_key.
-          let signer: CourierSigner | null = null;
-          if (deps.courierSigner !== undefined) {
-            try {
-              signer = await deps.courierSigner(ctx, watchSigner(fold));
-            } catch (e) {
-              ctx.log.warn("push.notify.undelivered", { destination: "courier_key", error: errorInfo(e) });
-            }
-          }
+          const signer = await courierKey();
           let webhook: WebhookRound | null = null;
           const signedJson = jsonChannelIds(watchChannels(fold));
           if (signedJson.length > 0 && fold !== null) {
@@ -761,11 +839,28 @@ export function stage(deps: StageDeps = {}): Stage {
             };
           }
           // one delivery round over the book the scope step read.
-          const round = new DeliveryRound(
-            c.delivery ?? freshBook(ctx.run.clock.now(), prior?.delivery),
-            ctx.run.clock.now(),
-            recordDelivery,
-          );
+          const book = c.delivery ?? freshBook(ctx.run.clock.now(), prior?.delivery);
+          // Read before the round takes the queue and adds its own sends.
+          const mailed: MailMemory = {
+            history: [...(book.targets[EMAIL_TARGET]?.history ?? [])],
+            waiting: book.pending.some((p) => p.route === "email" && p.message === "run"),
+          };
+          const round = new DeliveryRound(book, ctx.run.clock.now(), recordDelivery);
+          const before: PriorRun | null =
+            prior == null
+              ? null
+              : {
+                  state: prior.state,
+                  finished: prior.finished,
+                  gaps:
+                    baseline.manifest?.run_id === prior.run_id ? gapKeysOf(baseline.manifest.coverage.receipts) : null,
+                };
+          const watchReduced = pageWatchWarning(fold?.watch);
+          const triggers = triggerFindings(a.findings);
+          const otherwiseQuiet = pagerLoss === 0 && !watchReduced && runMailReasons("COMPLETE", triggers).length === 0;
+          const quietRepeat =
+            otherwiseQuiet &&
+            repeatsKnownGap({ state, finished: now, gaps: gapKeysOf(coverage.receipts) }, before, mailed);
           const fullOpen = config.config.scan.profile === "log" && c.fullHead != null ? c.fullHead.counts : null;
           const mailCounts =
             fullOpen === null
@@ -775,6 +870,62 @@ export function stage(deps: StageDeps = {}): Stage {
                   open_critical: Math.max(estateCounts.open_critical, fullOpen.open_critical),
                   open_high: Math.max(estateCounts.open_high, fullOpen.open_high),
                 };
+          const mail: Parameters<typeof courierRound>[0]["mail"] = {
+            profile: config.config.scan.profile,
+            // With no other trigger, this state only decides that no run mail goes. It is never printed.
+            state: quietRepeat ? "COMPLETE" : state,
+            finished: now,
+            counts: mailCounts,
+            findings: triggers,
+            pagerLoss,
+            license: [...runLicenseLines(fold), ...watchScopeWords(fold?.watch, true)],
+            ...(watchReduced ? { watchReduced: true } : {}),
+            // A pause in force during this run or since the previous start goes in the run mail; every pause of the
+            // day in the letter.
+            pause: pauseLines(
+              fold?.state ?? null,
+              prior == null ? null : Date.parse(prior.started),
+              ctx.run.clock.now(),
+            ),
+            // the ledger records the scope step read; the letter takes each chain head's seal from these.
+            letterSealed: c.chainRecords,
+            letterPause: pauseLines(
+              fold?.state ?? null,
+              Date.parse(c.delivery?.tally.since ?? now),
+              ctx.run.clock.now(),
+            ),
+            notices,
+            defendEnables:
+              fold === null || fold.state.degraded !== null || prior == null
+                ? []
+                : defendEnablesSince(fold.state.defend.pending, prior.authority?.head_seq),
+            frame: mailFrame,
+            gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
+            topic: {
+              topicArn: topic,
+              hold: holdIfUnconfirmed,
+              // A notice for the owner says so in an attribute. No address filters on it.
+              publish: async (TopicArn, Subject, Message, audience) => {
+                await subscriptions;
+                const published = await noticeClient().send(
+                  pagerPublishCommand({
+                    TopicArn,
+                    Subject,
+                    Message,
+                    ...(audience === undefined
+                      ? {}
+                      : { MessageAttributes: { audience: { DataType: "String", StringValue: audience } } }),
+                  }),
+                );
+                if (!published.MessageId) throw new Error("Provider did not return a message ID");
+                noticePublished++;
+                await recordNotice(store, ctx.run.clock.now(), "run", published.MessageId).catch((e) =>
+                  ctx.log.warn("push.notify.undelivered", { destination: "email", error: errorInfo(e) }),
+                );
+              },
+            },
+            log: ctx.log,
+          };
           await courierRound({
             round,
             tally: {
@@ -785,66 +936,7 @@ export function stage(deps: StageDeps = {}): Stage {
               // the scopes this run wanted and did not read, from its plan and receipts.
               unread_scopes: unreadScopesOf(plan.cells, coverage.receipts),
             },
-            mail: {
-              profile: config.config.scan.profile,
-              state,
-              finished: now,
-              counts: mailCounts,
-              findings: triggerFindings(a.findings),
-              pagerLoss,
-              license: [...runLicenseLines(fold), ...watchScopeWords(fold?.watch, true)],
-              ...(pageWatchWarning(fold?.watch) ? { watchReduced: true } : {}),
-              // A pause in force during this run or since the previous start goes in the run mail; every pause of the
-              // day in the letter.
-              pause: pauseLines(
-                fold?.state ?? null,
-                prior == null ? null : Date.parse(prior.started),
-                ctx.run.clock.now(),
-              ),
-              // the ledger records the scope step read; the letter takes each chain head's seal from these.
-              letterSealed: c.chainRecords,
-              letterPause: pauseLines(
-                fold?.state ?? null,
-                Date.parse(c.delivery?.tally.since ?? now),
-                ctx.run.clock.now(),
-              ),
-              notices,
-              defendEnables:
-                fold === null || fold.state.degraded !== null || prior == null
-                  ? []
-                  : defendEnablesSince(fold.state.defend.pending, prior.authority?.head_seq),
-              frame: {
-                install_seal: installSeal(fold?.state.install?.genesis_hash),
-                install_id: config.config.instance_id,
-                account: hub.account,
-                consoleHost: config.config.console?.enabled === true ? (config.config.console.hostname ?? null) : null,
-              },
-              gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
-              topic: {
-                topicArn: topic,
-                hold: holdIfUnconfirmed,
-                // a notice narrowed to the owner carries the one attribute the derived slots filter out.
-                publish: async (TopicArn, Subject, Message, audience) => {
-                  await subscriptions;
-                  const published = await noticeClient().send(
-                    pagerPublishCommand({
-                      TopicArn,
-                      Subject,
-                      Message,
-                      ...(audience === undefined
-                        ? {}
-                        : { MessageAttributes: { audience: { DataType: "String", StringValue: audience } } }),
-                    }),
-                  );
-                  if (!published.MessageId) throw new Error("Provider did not return a message ID");
-                  noticePublished++;
-                  await recordNotice(store, ctx.run.clock.now(), "run", published.MessageId).catch((e) =>
-                    ctx.log.warn("push.notify.undelivered", { destination: "email", error: errorInfo(e) }),
-                  );
-                },
-              },
-              log: ctx.log,
-            },
+            mail,
             slack,
             assurance: posture === null ? null : letterAssuranceOf(posture),
             webhook,
@@ -859,6 +951,12 @@ export function stage(deps: StageDeps = {}): Stage {
             ),
             log: ctx.log,
           });
+          if (otherwiseQuiet && recoversKnownGap({ state, finished: now }, before, mailed)) {
+            const draft = recoveryMailDraft(config.config.scan.profile, now);
+            const sent = await sendMail(draft, "run", now, mailDeps(mail));
+            round.record(sent, { route: "email", draft, finished: now });
+            ctx.log.info("push.mail", { ...deliveryTally([sent]).email });
+          }
           // Send test.
           const testChannel = ctx.run.send_test;
           if (testChannel !== undefined && webhook !== null && fold !== null && signedJson.includes(testChannel)) {
@@ -887,6 +985,7 @@ export function stage(deps: StageDeps = {}): Stage {
                 targets.length > 0
                   ? await sendSlackNotices(targets, [SEND_TEST_DRAFT], {
                       gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
+                      frame: inChat,
                       ...network,
                       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
                       release: VERSION,
@@ -1188,18 +1287,57 @@ export function stage(deps: StageDeps = {}): Stage {
       }
     } else if (decided !== null) holdCasePublication(c);
 
-    let baselineNoticesFinished = false;
+    // Case alerts, the hourly digest and the advisory notices each fail alone: one that is held never stops the others.
+    const undelivered = (destination: "case_outbox" | "case_digest" | "advisory_notice", e: unknown) =>
+      ctx.log.warn("push.notify.undelivered", {
+        destination,
+        ...(e instanceof CaseNoticeWriterUnproved ? { reason: "CASE_NOTICE_WRITER_UNPROVED" } : {}),
+        error: errorInfo(e),
+      });
+    const topicArn = noticeTopicArn(config.config.partition, ctx.run.home_region, hub.account);
+    const caseMail = (singleAttempt: boolean, scanEnd = false, limit?: SendLimit) =>
+      mailDeps({
+        frame: mailFrame,
+        gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
+        topic: {
+          topicArn,
+          ...(scanEnd ? { hold: holdIfUnconfirmed } : {}),
+          publish: async (TopicArn, Subject, Message) => {
+            const sns = ctx.clients.client(
+              "sns",
+              { account: hub.account, region: ctx.run.home_region },
+              singleAttempt ? { singleAttempt: true } : undefined,
+            );
+            // The reads before a digest may have used up its time.
+            if (limit !== undefined && (limit.signal.aborted || ctx.run.clock.now() >= limit.until))
+              throw new Error("Out of time to publish");
+            const command = pagerPublishCommand({ TopicArn, Subject, Message });
+            const result = await (limit === undefined
+              ? sns.send(command)
+              : sns.send(command, { abortSignal: limit.signal }));
+            if (!result.MessageId) throw new Error("Provider did not return a message ID");
+            await recordNotice(store, ctx.run.clock.now(), "case", result.MessageId).catch((e) =>
+              ctx.log.warn("push.notify.undelivered", { destination: "email", error: errorInfo(e) }),
+            );
+          },
+        },
+      });
     // A sweep can recover earlier commits even if this run could not commit. Case notices use the existing topic
     // and gate. A provider acknowledgement is deliberately separate from the ordinary run mail delivery book.
+    let sweep: ((retry?: SendLimit & { retryFailedSince: number }) => Promise<void>) | undefined;
+    const sweepStarted = ctx.run.clock.now();
+    let failedFirst = 0;
     try {
-      const topicArn = noticeTopicArn(config.config.partition, ctx.run.home_region, hub.account);
       const legacySlackPending = c.delivery?.pending.some((p) => p.route === "slack" && p.message === "notice");
       const ownership = () => (legacySlackPending ? Promise.resolve(false) : proveCaseNoticeWriter(ctx, c, deps));
       const owned = await ownership();
       if (!owned && (caseIntentObject !== null || decided?.notices.length))
         ctx.log.warn("push.notify.undelivered", { destination: "case_outbox", reason: "CASE_NOTICE_WRITER_UNPROVED" });
       const channels = watchChannels(c.authority);
-      const signed = channels?.filter((x) => x.kind === "webhook" && x.format === "chat" && x.role !== "notice");
+      const alarms = alarmWebhooks(channels);
+      const signed = channels?.filter(
+        (x) => alarms.includes(x) || (x.kind === "webhook" && x.format === "chat" && x.role !== "notice"),
+      );
       let staged: readonly string[] = [];
       if (owned && signed?.length && deps.slackWebhooks !== undefined) {
         try {
@@ -1208,62 +1346,97 @@ export function stage(deps: StageDeps = {}): Stage {
           ctx.log.warn("push.notify.undelivered", { destination: "slack", error: errorInfo(e) });
         }
       }
-      const caseMail = (singleAttempt: boolean, scanEnd = false) =>
-        mailDeps({
-          frame: {
-            install_seal: installSeal(c.authority?.state.install?.genesis_hash),
-            install_id: config.config.instance_id,
-            account: hub.account,
-            consoleHost: config.config.console?.enabled === true ? (config.config.console.hostname ?? null) : null,
-          },
-          gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
-          topic: {
-            topicArn,
-            ...(scanEnd ? { hold: holdIfUnconfirmed } : {}),
-            publish: async (TopicArn, Subject, Message) => {
-              const sns = ctx.clients.client(
-                "sns",
-                { account: hub.account, region: ctx.run.home_region },
-                singleAttempt ? { singleAttempt: true } : undefined,
-              );
-              const result = await sns.send(pagerPublishCommand({ TopicArn, Subject, Message }));
-              if (!result.MessageId) throw new Error("Provider did not return a message ID");
-              await recordNotice(store, ctx.run.clock.now(), "case", result.MessageId).catch((e) =>
-                ctx.log.warn("push.notify.undelivered", { destination: "email", error: errorInfo(e) }),
-              );
-            },
-          },
-        });
-      await sweepCaseNotices({
-        store: instanceStore(c) ?? store.withProfile("full"),
-        ledger,
-        now: () => ctx.run.clock.now(),
-        mail: caseMail(true),
-        owned,
-        stillOwned: ownership,
-        activeRunMs: RUN_ACTIVE_DEADLINE_MS,
-        ...(deps.slackWebhooks === undefined
-          ? {}
+      const key = owned && alarms.length > 0 ? await courierKey() : null;
+      const hooks: NonNullable<Parameters<typeof sweepCaseNotices>[0]["slack"]>["hooks"] =
+        key === null
+          ? undefined
           : {
-              slack: {
-                signed: channels === null ? null : (signed ?? []).map(({ channel_id, fp }) => ({ channel_id, fp })),
-                staged: slackTargets(channels, staged),
-                record: recordDelivery,
-                deps: {
-                  gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
-                  ...network,
-                  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-                  release: VERSION,
-                  now: () => ctx.run.clock.now(),
-                  deadline: ctx.run.clock.now() + SLACK_NOTICE_BUDGET_MS,
-                },
+              targets: jsonWebhookTargets(alarms, staged),
+              send: async (target, entry, draft, fixed, deadline, signal) => {
+                const id = newDeliveryId();
+                const input = { entry, draft, account: hub.account, spki: key.spki };
+                const [statement] = await sendWebhooks(
+                  [target],
+                  caseWebhookBody(input, target.target_id, id),
+                  "notice",
+                  {
+                    ...network,
+                    signer: key,
+                    release: VERSION,
+                    now: () => ctx.run.clock.now(),
+                    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+                    deadline,
+                    ...(signal === undefined ? {} : { signal }),
+                    // The alert's own tries are the retries, so one try is one request.
+                    singleAttempt: true,
+                    newId: () => id,
+                    gate: (body) =>
+                      gateWebhook(body, {
+                        packs: config.policy.detectors.packs,
+                        canaries: canaryStrings(c),
+                        allowed_links: [],
+                      }),
+                    withheld: () => webhookLine(fixed, hub.account),
+                  },
+                );
+                if (statement === undefined) throw new Error("A webhook send left no statement");
+                // The run's receipt files a signed webhook's sends under the run report's kind.
+                recordDelivery({ ...statement, message: "run" });
+                return statement;
               },
+            };
+      sweep = async (retry) => {
+        await sweepCaseNotices({
+          store: instanceStore(c) ?? store.withProfile("full"),
+          ledger,
+          now: () => ctx.run.clock.now(),
+          mail: caseMail(true, false, retry),
+          onShed: (count) =>
+            ctx.log.warn("push.notify.undelivered", {
+              destination: "case_outbox",
+              reason: "CASE_ALERT_RECORD_FULL",
+              count,
             }),
-        ...(committed && caseIntentObject !== null
-          ? { current: { run_id: ctx.run.run_id, profile: config.config.scan.profile } }
-          : {}),
-      });
-      if (committed && decided !== null && !casePublicationHeld(c)) {
+          onFailedFirst: () => {
+            failedFirst++;
+          },
+          // The first sweep may have ended because the proof failed, so a second one takes its own.
+          owned: retry === undefined ? owned : await ownership(),
+          stillOwned: ownership,
+          activeRunMs: RUN_ACTIVE_DEADLINE_MS,
+          ...(deps.slackWebhooks === undefined
+            ? {}
+            : {
+                slack: {
+                  signed: channels === null ? null : (signed ?? []).map(({ channel_id, fp }) => ({ channel_id, fp })),
+                  staged: slackTargets(channels, staged),
+                  record: recordDelivery,
+                  deps: {
+                    gate: { packs: config.policy.detectors.packs, canaries: canaryStrings(c) },
+                    frame: inChat,
+                    ...network,
+                    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+                    release: VERSION,
+                  },
+                  budgetMs: SLACK_NOTICE_BUDGET_MS,
+                  ...(hooks === undefined ? {} : { hooks }),
+                },
+              }),
+          ...(committed && caseIntentObject !== null
+            ? { current: { run_id: ctx.run.run_id, profile: config.config.scan.profile } }
+            : {}),
+          ...retry,
+        });
+      };
+      await sweep();
+    } catch (e) {
+      undelivered("case_outbox", e);
+    }
+    // True when a digest was due and its publish failed, which a second try can mend. A digest that could not be built,
+    // or that its queue would not hold, would fail the same way again. A held digest waits in that queue.
+    const sendDigest = async (limit?: SendLimit): Promise<boolean> => {
+      try {
+        if (!committed || decided === null || casePublicationHeld(c)) return false;
         const hourly = caseDigestDue(now, c.heads?.head?.finished ?? null)
           ? caseDigestFacts({
               since: new Date(Date.parse(now) - 3_600_000).toISOString(),
@@ -1279,9 +1452,51 @@ export function stage(deps: StageDeps = {}): Stage {
           profile: config.config.scan.profile,
           finished: now,
         });
-        if (digest !== null) await sendMail(digest, "notice", null, caseMail(false, true));
+        if (digest === null) return false;
+        const sent = await sendMail(digest, "notice", null, caseMail(false, true, limit));
+        if (sent.outcome !== "failed") return false;
+        const published = sent.attempts > 0;
+        ctx.log.warn("push.notify.undelivered", {
+          destination: "case_digest",
+          ...(published ? {} : { reason: "FIRST_NOTICE_HOLD_FAILED" }),
+        });
+        return published;
+      } catch (e) {
+        undelivered("case_digest", e);
+        return false;
       }
-      baselineNoticesFinished = true;
+    };
+    const digestFailed = await sendDigest();
+    // One more try in this run for what just failed, so a short fault at the provider does not hold an alert until the
+    // next scan. It comes before the advisory notices, which never go ahead of a case alert.
+    if ((failedFirst > 0 || digestFailed) && !ctx.signal.aborted && ctx.deadline.remaining() > QUICK_RETRY_FLOOR_MS) {
+      await ctx.run.clock.sleep(QUICK_RETRY_WAIT_MS);
+      // The wait, and then each retry, may have used more of the wall than planned, so what is left is read again. The
+      // sends stop first, and the rest of the time goes to writing down what they did.
+      const inTime = async (
+        destination: "case_outbox" | "case_digest",
+        work: (limit: SendLimit) => Promise<unknown>,
+      ) => {
+        const ms = ctx.deadline.remaining() - QUICK_RETRY_LEAVES_MS;
+        const sendMs = ms - QUICK_RETRY_SETTLE_MS;
+        if (ctx.signal.aborted || sendMs < QUICK_RETRY_MIN_MS) return;
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), sendMs);
+        const signal = AbortSignal.any([ctx.signal, stop.signal]);
+        try {
+          await within(work({ until: ctx.run.clock.now() + sendMs, signal }), ms);
+        } catch (e) {
+          undelivered(destination, e);
+        } finally {
+          clearTimeout(timer);
+          stop.abort();
+        }
+      };
+      if (failedFirst > 0)
+        await inTime("case_outbox", async (limit) => sweep?.({ ...limit, retryFailedSince: sweepStarted }));
+      if (digestFailed) await inTime("case_digest", sendDigest);
+    }
+    try {
       if (committed && decided !== null && !casePublicationHeld(c) && ctx.deadline.remaining() > 0) {
         const advisory = decided.decideAdvisory?.(ctx) ?? [];
         if (advisory.length > 0) {
@@ -1307,11 +1522,7 @@ export function stage(deps: StageDeps = {}): Stage {
         }
       }
     } catch (e) {
-      ctx.log.warn("push.notify.undelivered", {
-        destination: baselineNoticesFinished ? "advisory_notice" : "case_outbox",
-        ...(e instanceof CaseNoticeWriterUnproved ? { reason: "CASE_NOTICE_WRITER_UNPROVED" } : {}),
-        error: errorInfo(e),
-      });
+      undelivered("advisory_notice", e);
     }
 
     // The case digest can only be built after the case commit. Keep the queue open until that publisher has

@@ -16,9 +16,16 @@ const log = createObsLogger({ level: "silent" });
 
 async function run(read?: () => Promise<unknown>) {
   const out: string[] = [];
+  const err: string[] = [];
   const handler = read === undefined ? assuranceCommand : assuranceCommandWith({ read });
-  const r = await handler({ command: parseArgv(["assurance"]), log, env: {}, stdout: (t) => void out.push(t) });
-  return { code: r.kind === "exit" ? r.code : -1, text: out.join("") };
+  const r = await handler({
+    command: parseArgv(["assurance"]),
+    log,
+    env: {},
+    stdout: (t) => void out.push(t),
+    stderr: (t) => void err.push(t),
+  });
+  return { code: r.kind === "exit" ? r.code : -1, text: out.join(""), err: err.join("") };
 }
 
 describe("warden assurance", () => {
@@ -31,6 +38,7 @@ describe("warden assurance", () => {
   it("prints every row with its sentence and step up, and exits 0", async () => {
     const r = await run(async () => baselineFacts());
     expect(r.code).toBe(0);
+    expect(r.err).toBe("");
     expect(r.text.startsWith("Every row is as signed.\n")).toBe(true);
     expect(r.text).toContain("Ana: synced passkey.");
     expect(r.text).toContain("Step up: Add a spare passkey");
@@ -44,11 +52,20 @@ describe("warden assurance", () => {
     expect(r.text.split("\n")[0]).toBe("1 row departed from what was signed: Records kept.");
   });
 
-  it("says not read and exits 1 with no reader, a throw or a malformed answer", async () => {
+  it("stops on stderr and exits 1 with no reader, a throw or a malformed answer", async () => {
     for (const read of [undefined, () => Promise.reject(new Error("x")), async () => ({ nope: 1 })]) {
       const r = await run(read);
       expect(r.code).toBe(1);
-      expect(r.text).toContain("Assurance: not read.");
+      expect(r.text).toBe("");
+      expect(r.err).toBe(
+        [
+          "COMMAND_FAILED: Warden could not read how this install is set up.",
+          "The scheduled check stores this. On a new install, wait for the first one.",
+          "Next:",
+          "  warden assurance",
+          "",
+        ].join("\n"),
+      );
     }
   });
 
@@ -97,6 +114,7 @@ describe("the panel the run wrote", () => {
           env: { AWS_REGION: "us-east-1" },
           config,
           stdout: (t) => void out.push(t),
+          stderr: () => undefined,
         });
         return { code: r.kind === "exit" ? r.code : -1, text: out.join("") };
       };

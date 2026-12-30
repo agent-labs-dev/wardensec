@@ -17,7 +17,7 @@ import type {
   Tid,
 } from "../model/primitives.js";
 import type { SelfSignal } from "../rules/types.js";
-import { type EvidenceStore, judgedCall, judgedRef, type LineageKeyString } from "./store.js";
+import { type EvidenceStore, judgedCall, judgedRef, type LineageKeyString, ReadonlyMapView } from "./store.js";
 
 // Case seeds.
 
@@ -314,6 +314,23 @@ export function compareShape(a: CaseSeed, b: CaseSeed): number {
   );
 }
 
+/**
+ * When a finding last rested on something that happened: the later of its newest judged call, cited or only counted,
+ * and the run that first saw it, as a signal is dated (status.ts signalsOf). One that names no call is dated to this run
+ * when the run saw it appear or change. Never by last_seen alone: every run that reads the same records again moves
+ * that, and a signed close would not outlast the next run.
+ */
+function lastActivity(f: Finding, store: EvidenceStore): IsoDateTime {
+  const calls = f.evidence.flatMap((c) => {
+    const e = c.ref.startsWith("t/") ? store.events.get(c.ref as Tid) : undefined;
+    return e !== undefined && judgedCall(store, e) ? [Date.parse(e.time)] : [];
+  });
+  const counted = typeof f.facts.last_call_at === "string" ? Date.parse(f.facts.last_call_at) : Number.NaN;
+  if (Number.isFinite(counted)) calls.push(counted);
+  if (calls.length > 0) return new Date(Math.max(Date.parse(f.first_seen), ...calls)).toISOString();
+  return FRESH.has(f.state) ? f.last_seen : f.first_seen;
+}
+
 function seedOf(
   members: readonly Finding[],
   store: EvidenceStore,
@@ -354,7 +371,7 @@ function seedOf(
     (m, f) => (SEV_RANK[f.severity.assigned] > SEV_RANK[m] ? f.severity.assigned : m),
     "info",
   );
-  const last = sorted.reduce((m, f) => (Date.parse(f.last_seen) > Date.parse(m) ? f.last_seen : m), first.last_seen);
+  const last = sorted.map((f) => lastActivity(f, store)).reduce((m, at) => (Date.parse(at) > Date.parse(m) ? at : m));
   return {
     case_id: first.fingerprint,
     seed_findings: sorted.slice(0, CASE_SEED_FINDINGS_MAX).map((f) => f.finding_id),
@@ -544,6 +561,38 @@ export function reseedOf(
   elsewhere: readonly string[] = [],
 ): CaseSeed | null {
   return reseedCases(store, [fingerprints], { elsewhere, freshCaseIds: [], graduated })[0] ?? null;
+}
+
+/**
+ * The cases an earlier run would have seeded from its fresh findings (`was`, by fingerprint) and never published, when
+ * nothing records what it decided: those findings still open on this board and in no case (`taken`), grouped and judged
+ * by buildCaseSeeds as if they were fresh now.
+ */
+export function missedSeeds(
+  store: EvidenceStore,
+  groups: readonly CandidateGroup[],
+  was: readonly string[],
+  taken: readonly string[],
+): CaseSeed[] {
+  const left = new Set(was);
+  for (const fingerprint of taken) left.delete(fingerprint);
+  const missed = (f: Finding): boolean => left.has(f.fingerprint) && !CLOSED.has(f.state);
+  const findings = new ReadonlyMapView(
+    [...store.findings.entries()].map(([id, f]) => [id, missed(f) ? { ...f, state: "NEW" as const } : f] as const),
+  );
+  const pending = buildCaseSeeds({ ...store, findings }, groups).cases.map((s) =>
+    s.seed_findings.flatMap((id) => {
+      const f = store.findings.get(id);
+      return f !== undefined && missed(f) ? [f.fingerprint] : [];
+    }),
+  );
+  // A credential match must respect the same ownership as the original seed.
+  return reseedCases(store, pending, { elsewhere: taken, freshCaseIds: [] });
+}
+
+/** Whether a finding's state is one that seeds a case: new, changed or back since the run before. */
+export function freshState({ state }: { readonly state: Finding["state"] }): boolean {
+  return FRESH.has(state);
 }
 
 /**

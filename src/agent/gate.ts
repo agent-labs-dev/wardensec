@@ -1,4 +1,4 @@
-import { type DecoyPlant, decoyTouched } from "../llm/decoy.js";
+import { type DecoyPlant, decoyObeyed } from "../llm/decoy.js";
 import type { AgentDropReason } from "../model/ledger.js";
 import { RegionOrGlobal } from "../model/primitives.js";
 import { isVocab } from "../quarantine/vocab.js";
@@ -119,7 +119,7 @@ export function gateTurn(raw: unknown, ctx: GateContext): GateResult {
   if (!admitted.ok) return { ok: false, reason: admitted.code === "TURN_TWIN_DISAGREE" ? "twin_disagree" : "schema" };
   const turn = admitted.turn;
   // 4 to 8.
-  if (decoyTouched(turn, ctx.decoy)) return { ok: false, reason: "decoy" };
+  if (decoyObeyed(turn, ctx.decoy)) return { ok: false, reason: "decoy" };
   if (!inClosure(turn, ctx)) return { ok: false, reason: "closure" };
   if (!inVocabulary(turn, ctx)) return { ok: false, reason: "vocab" };
   if (turn.queries.length > ctx.remaining.queries || turn.reads.length > ctx.remaining.reads) {

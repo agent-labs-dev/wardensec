@@ -18,6 +18,10 @@ export class FakeS3 implements Pick<S3Client, "getObject" | "putObjectIfAbsent" 
   readFails = false;
   /** A read by version answers with this version id instead of the one asked for. */
   answerVersion: string | null = null;
+  /** Reads answer with S3's time, as S3 does. */
+  dated = true;
+  /** Reads say when the object was last written, as S3 does. */
+  modifiedSent = true;
   private n = 0;
   constructor(readonly clock: { now: number }) {}
 
@@ -38,13 +42,13 @@ export class FakeS3 implements Pick<S3Client, "getObject" | "putObjectIfAbsent" 
       body,
       versionId,
       etag,
-      lastModified: modified === null ? null : new Date(modified),
+      lastModified: modified === null || !this.modifiedSent ? null : new Date(modified),
       storageClass: "STANDARD",
       contentType: "application/json",
       checksumSha256: null,
       objectLockMode: null,
       objectLockRetainUntil: null,
-      date: null,
+      date: this.dated ? new Date(this.clock.now) : null,
     };
   }
 

@@ -1,15 +1,20 @@
 // `warden assurance`: the assurance panel as text, the same rows as /assurance.
 
 import { s3ClientOf } from "../aws/s3-client.js";
-import { ownStdout } from "../obs/stdio-guard.js";
+import { ExitCode } from "../model/exit.js";
+import { ownStderr, ownStdout } from "../obs/stdio-guard.js";
 import { assuranceOf, assuranceText, parsePosture } from "../posture/assurance.js";
 import { displayAssuranceRow } from "../posture/assurance-display.js";
 import { storedPosture } from "../posture/store.js";
+import { shortCommand } from "../release/command.js";
 import { StateStore } from "../state/s3.js";
 import { readRefusalOf } from "./read-refusal.js";
+import { writeCommandFailure } from "./stop-format.js";
 import type { CommandContext, CommandHandler } from "./types.js";
 
-export const ASSURANCE_NOT_READ_LINE = "Assurance: not read. Warden could not read how this install is set up.";
+// The cause, then what to wait for.
+const ASSURANCE_NOT_READ = `Warden could not read how this install is set up.
+The scheduled check stores this. On a new install, wait for the first one.`;
 
 export interface AssuranceCliDeps {
   // The panel's facts; parsed by src/posture/assurance.ts. Absent: not wired in this build.
@@ -25,13 +30,14 @@ export function assuranceCommandWith(deps: AssuranceCliDeps): CommandHandler {
         facts = parsePosture(await deps.read());
       } catch (error) {
         if (readRefusalOf(error) !== null) throw error;
-        // A failed read is said on stdout as "not read" and in the exit code; it carries no text of its own.
+        // A failed read is said in the stop and in the exit code; it carries no text of its own.
         facts = null;
       }
     }
     if (facts === null) {
-      write(`${ASSURANCE_NOT_READ_LINE}\n`);
-      return { kind: "exit", code: 1 };
+      const [cause = "", ...detail] = ASSURANCE_NOT_READ.split("\n");
+      const stop = { code: "COMMAND_FAILED", cause, detail, next: shortCommand("assurance") } as const;
+      return { kind: "exit", code: writeCommandFailure(ctx.stderr ?? ownStderr, stop, ExitCode.FAILED) };
     }
     write(`${assuranceText(assuranceOf(facts).map(displayAssuranceRow)).join("\n")}\n`);
     return { kind: "exit", code: 0 };

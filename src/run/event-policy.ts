@@ -109,7 +109,7 @@ export function projectEventPolicy(
         networks.set(cidrs, ranges);
       }
       const ip = obs == null ? null : parseIp(obs.address.trim());
-      const inside = ip !== null && ranges.some((cidr) => cidr !== null && inCidr(ip, cidr));
+      const inside = ip !== null && obs?.foreign === false && ranges.some((cidr) => cidr !== null && inCidr(ip, cidr));
       const outside =
         ip?.v === 4 && obs != null && !obs.endpoint && !isPrivateAddress(obs.address) && src.ip_class !== "org_egress";
       const signedNetwork =

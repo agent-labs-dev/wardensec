@@ -157,11 +157,11 @@ for (const shell of SHELLS) {
     });
 
     it.each([
-      [["--deployment", CODE.slice(0, -1)], "copy the deployment code"],
-      [["--deployment", CODE.replace("0", "O")], "copy the deployment code"],
-      [["--deployment"], "copy the deployment code"],
-      [["--deployment", CODE, "--license", "local.license"], "use either --deployment"],
-      [["--license", "local.license", "--deployment", CODE], "use either --deployment"],
+      [["--deployment", CODE.slice(0, -1)], "Copy the deployment code"],
+      [["--deployment", CODE.replace("0", "O")], "Copy the deployment code"],
+      [["--deployment"], "Copy the deployment code"],
+      [["--deployment", CODE, "--license", "local.license"], "Use either --deployment"],
+      [["--license", "local.license", "--deployment", CODE], "Use either --deployment"],
     ])("rejects invalid options before fetching a release or running a container (%#)", (args, message) => {
       const w = fresh();
       const result = setup(w, shell, args);

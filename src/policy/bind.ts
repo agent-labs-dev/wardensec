@@ -14,11 +14,13 @@ import type {
   FindingId,
   IsoDateTime,
   JsonValue,
+  Sev,
   Sha256Hex,
   Suppression,
   SuppressionId,
 } from "../model/index.js";
-import { citedFieldsChanged, sevRank, sha256Hex } from "../model/index.js";
+import { citedFieldsChanged, sevRank, sha256Hex, withoutChange } from "../model/index.js";
+import { cappedChanges, SEVERITY_PATH, severityRise } from "../model/severity-rise.js";
 import { leafPaths } from "../normalise/canonical.js";
 import { isDerivedLeaf } from "../normalise/derived.js";
 
@@ -128,9 +130,27 @@ function lapsedChange(f: Finding, s: Suppression, ctx: SuppressionContext): Find
   return [{ path: field, from_hash: s.ahash_at_suppression, to_hash: materialAhashOf(f, ctx.records) }];
 }
 
+// Whether the board held the finding silenced: SUPPRESSED, or unread since and still carrying its decision.
+function silenced(b: Finding | undefined): b is Finding {
+  return b?.state === "SUPPRESSED" || (b?.state === "UNOBSERVED" && b.suppression !== undefined);
+}
+
+// The change a finding returns with when it rose above the severity its decision covers.
+function overCap(f: Finding, before: Finding, cap: Sev): FindingChange {
+  const rise = severityRise(f, before);
+  if (rise !== undefined) return rise;
+  const to = f.severity.assigned;
+  return { path: SEVERITY_PATH, from_hash: sha256Hex(cap), to_hash: sha256Hex(to), from: cap, to };
+}
+
+function returned(f: Finding, change: readonly FindingChange[]): Finding {
+  const { suppression: _dropped, ...rest } = withoutChange(f);
+  return { ...rest, state: "CHANGED", ...cappedChanges(change) };
+}
+
 // Applies signed suppressions to calibrated findings. An expired entry leaves the finding in its lifecycle state (NEW
-// on expiry comes from diff/lifecycle.ts); a hash mismatch on a finding the baseline held SUPPRESSED is CHANGED with
-// the cited change, never a silent PERSISTING.
+// on expiry comes from diff/lifecycle.ts); one the baseline held silenced that its entry does not bind, for its cited
+// material or for a severity above the cap, is CHANGED with what moved, never a silent PERSISTING.
 export function applySuppressions(
   findings: readonly Finding[],
   suppressions: readonly Suppression[],
@@ -151,22 +171,22 @@ export function applySuppressions(
     const candidates = byFingerprint.get(f.fingerprint) ?? [];
     let result = f;
     let mismatched: Suppression | undefined;
+    let exceeded: Suppression | undefined;
     for (const s of candidates) {
       matchedIds.add(s.id);
       const outcome = bind(f, s, nowMs, ctx.records);
       decisions.push({ finding_id: f.finding_id, suppression_id: s.id, outcome });
       if (outcome === "applied" && result.state !== "SUPPRESSED") {
-        result = { ...f, state: "SUPPRESSED", suppression: { id: s.id, expires: s.expires } };
+        result = { ...withoutChange(f), state: "SUPPRESSED", suppression: { id: s.id, expires: s.expires } };
         applied += 1;
       }
       if (outcome === "ahash_mismatch" && mismatched === undefined) mismatched = s;
+      if (outcome === "severity_exceeds" && exceeded === undefined) exceeded = s;
     }
-    if (result.state !== "SUPPRESSED" && mismatched !== undefined && suppressible(f) && f.state !== "CHANGED") {
-      const wasSuppressed = ctx.baseline?.get(f.fingerprint)?.state === "SUPPRESSED";
-      if (wasSuppressed) {
-        const { suppression: _dropped, ...rest } = f;
-        result = { ...rest, state: "CHANGED", change: lapsedChange(f, mismatched, ctx) };
-      }
+    const before = ctx.baseline?.get(f.fingerprint);
+    if (result.state !== "SUPPRESSED" && suppressible(f) && f.state !== "CHANGED" && silenced(before)) {
+      if (mismatched !== undefined) result = returned(f, lapsedChange(f, mismatched, ctx));
+      else if (exceeded !== undefined) result = returned(f, [overCap(f, before, exceeded.max_severity)]);
     }
     return result;
   });
@@ -230,16 +250,39 @@ export function classAcceptable(f: Pick<Finding, "rule_id" | "facts">): boolean 
 // Console class decisions: a finding whose rule and whole facts map equal an active class's, at or
 // under its severity cap, is SUPPRESSED under the class's id. Whole-map equality is the binding: a second feature
 // turned off, a flag flipped, a fact the rule newly measures — any of them leaves the class, and the finding is back.
-// Meta findings, the states a suppression may not silence and the refused checks above are never touched.
+// Meta findings, the states a suppression may not silence and the refused checks above are never touched. One the
+// baseline held silenced under a class still in force, which it has now left, is CHANGED with what moved.
 /** A finding id as a pass names it: without the `f/` prefix. */
 export function bareFindingId(id: string): string {
   return id.startsWith("f/") ? id.slice(2) : id;
+}
+
+// What took a finding out of the class it was silenced under: a severity above the cap, the facts that differ, else the
+// class's own terms. A text fact is told by its hashes alone: the class's side is a signed record's, not this run's.
+function leftClass(f: Finding, before: Finding, c: ClassAcceptance): FindingChange[] {
+  const out = sevRank(f.severity.assigned) > sevRank(c.max_severity) ? [overCap(f, before, c.max_severity)] : [];
+  const hash = (v: JsonValue | undefined) => sha256Hex(canonicalize(v) ?? "null");
+  const plain = (v: JsonValue | undefined) => typeof v === "number" || typeof v === "boolean";
+  for (const key of [...new Set([...Object.keys(c.facts), ...Object.keys(f.facts)])].sort()) {
+    const from = Object.hasOwn(c.facts, key) ? c.facts[key] : undefined;
+    const to = Object.hasOwn(f.facts, key) ? f.facts[key] : undefined;
+    if (from === to) continue;
+    out.push({
+      path: `facts.${key}`,
+      from_hash: hash(from),
+      to_hash: hash(to),
+      ...(plain(from) ? { from } : {}),
+      ...(plain(to) ? { to } : {}),
+    });
+  }
+  return out.length > 0 ? out : [{ path: "suppression.id", from_hash: hash(c.id), to_hash: hash(null) }];
 }
 
 export function applyClassAcceptances(
   findings: readonly Finding[],
   classes: readonly ClassAcceptance[],
   now: IsoDateTime,
+  baseline?: ReadonlyMap<Sha256Hex, Finding>,
 ): ClassReport {
   const nowMs = Date.parse(now);
   const live = classes.filter((c) => Date.parse(c.expires) > nowMs);
@@ -258,9 +301,14 @@ export function applyClassAcceptances(
         keys.length === Object.keys(c.facts).length &&
         keys.every((k) => Object.hasOwn(c.facts, k) && c.facts[k] === f.facts[k]),
     );
-    if (match === undefined) return f;
+    if (match === undefined) {
+      const before = baseline?.get(f.fingerprint);
+      const left = silenced(before) ? live.find((c) => c.id === before.suppression?.id) : undefined;
+      if (before === undefined || left === undefined || f.state !== "PERSISTING") return f;
+      return returned(f, leftClass(f, before, left));
+    }
     applied += 1;
-    return { ...f, state: "SUPPRESSED", suppression: { id: match.id, expires: match.expires } };
+    return { ...withoutChange(f), state: "SUPPRESSED", suppression: { id: match.id, expires: match.expires } };
   });
   return { findings: out, applied };
 }

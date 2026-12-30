@@ -11,6 +11,7 @@ import type { AccountId, ApiName, IsoDateTime, JsonValue, KeyedHash, Region, Tok
 import { netPrefix } from "../../normalise/ipclass.js";
 import { untrusted } from "../../obs/untrusted.js";
 import { ReceiptBuilder } from "../receipt.js";
+import type { DenialCause } from "./errors.js";
 import {
   bytesBucket,
   EgressPeerRow,
@@ -29,7 +30,7 @@ import {
   shapeRow,
 } from "./flowlogs-queries.js";
 import { jsonReady, pageBytes, pageDigest } from "./json.js";
-import { STOP_REASON, type StopReason, sendOnce } from "./paginate.js";
+import { noteDenied, pollQuery, STOP_REASON, type StopReason, sendOnce, stopQuery } from "./paginate.js";
 import type { CollectorResult, PageSink, ScopeContext } from "./types.js";
 
 // flowlogs collector (flowlogs row): the estate's own network sensor, read from the VPC flow logs it already delivers
@@ -97,7 +98,10 @@ const ResultsOut = z.looseObject({
 
 type QueryOutcome =
   | { ok: true; rows: ResultRow[]; bytes_scanned: number }
-  | { ok: false; stop: StopReason; code: Token; cut?: boolean };
+  | { ok: false; stop: StopReason; code: Token; cause?: DenialCause; cut?: boolean };
+
+// The states Athena bills nothing after.
+const ENDED: ReadonlySet<string> = new Set(["SUCCEEDED", "FAILED", "CANCELLED"]);
 
 function hoursBefore(to: IsoDateTime, hours: number): IsoDateTime {
   return new Date(Date.parse(to) - hours * 3_600_000).toISOString();
@@ -210,6 +214,7 @@ export async function collectFlowLogs(
       },
     });
     if (!started.ok) {
+      noteDenied(receipt, started, "athena:StartQueryExecution");
       // An InvalidRequestException is Athena refusing the setup, not the identity: a denial is already named.
       const fault = started.code === "InvalidRequestException" ? setupFault(refusal) : undefined;
       if (fault !== undefined) receipt.error("athena:StartQueryExecution", fault);
@@ -221,50 +226,51 @@ export async function collectFlowLogs(
       return { ok: false, stop: "Error", code: "QueryIdMissing" };
     }
     const wall = ctx.clock.now() + QUERY_WALL_MS;
-    const stopQuery = async (): Promise<void> => {
-      await sendOnce(ctx, receipt, bucket, {
-        api: "athena:StopQueryExecution",
-        send: () => client.send(new StopQueryExecutionCommand({ QueryExecutionId: id })),
-        exemptFromDeadline: true,
-      });
-    };
+    // The most the query has reported scanning, billed however its polling ends.
     let scanned = 0;
-    for (;;) {
-      await ctx.clock.sleep(POLL_MS);
-      const now = ctx.clock.now();
-      if (ctx.budget.deadline_ms !== undefined && now >= ctx.budget.deadline_ms) {
-        await stopQuery();
-        receipt.error("athena:GetQueryExecution", "StepDeadline");
-        return { ok: false, stop: "SecondsBudget", code: "StepDeadline" };
+    // Athena bills the query until it ends, so a poll that leaves before a terminal state stops it, whatever ended the
+    // poll.
+    let running = true;
+    try {
+      for (;;) {
+        const r = await pollQuery<z.infer<typeof ExecutionOut>>(ctx, receipt, bucket, {
+          api: "athena:GetQueryExecution",
+          wait_ms: POLL_MS,
+          wall_ms: wall,
+          send: async (abortSignal) =>
+            ExecutionOut.parse(
+              await client.send(new GetQueryExecutionCommand({ QueryExecutionId: id }), { abortSignal }),
+            ),
+        });
+        if (!r.ok) return r;
+        const status = r.out.QueryExecution?.Status;
+        const state = status?.State ?? "UNKNOWN";
+        scanned = Math.max(scanned, Math.round(r.out.QueryExecution?.Statistics?.DataScannedInBytes ?? 0));
+        if (state === "QUEUED" || state === "RUNNING") {
+          if (scanned < opts.scan_budget_bytes) continue;
+          receipt.error("athena:GetQueryExecution", "ScanCutoff");
+          return { ok: false, stop: "ByteBudget", code: "ScanCutoff", cut: true };
+        }
+        running = !ENDED.has(state);
+        if (state === "SUCCEEDED") break;
+        const cut = state === "CANCELLED" && cutByCap(status?.StateChangeReason);
+        const code: Token = cut ? "ScanCutoff" : `Query${state}`;
+        receipt.error("athena:GetQueryExecution", code);
+        const fault = cut ? undefined : setupFault(status?.StateChangeReason);
+        if (fault !== undefined) receipt.error("athena:GetQueryExecution", fault);
+        return { ok: false, stop: cut ? "ByteBudget" : "Error", code, cut };
       }
-      if (now >= wall) {
-        await stopQuery();
-        receipt.error("athena:GetQueryExecution", "QueryWall");
-        return { ok: false, stop: "Timeout", code: "QueryWall" };
-      }
-      const r = await sendOnce<z.infer<typeof ExecutionOut>>(ctx, receipt, bucket, {
-        api: "athena:GetQueryExecution",
-        send: async () => ExecutionOut.parse(await client.send(new GetQueryExecutionCommand({ QueryExecutionId: id }))),
-      });
-      if (!r.ok) return r;
-      const status = r.out.QueryExecution?.Status;
-      const state = status?.State ?? "UNKNOWN";
-      scanned = Math.round(r.out.QueryExecution?.Statistics?.DataScannedInBytes ?? 0);
-      if (state === "QUEUED" || state === "RUNNING") {
-        if (scanned < opts.scan_budget_bytes) continue;
-        await stopQuery();
-        bytesScanned += scanned;
-        receipt.error("athena:GetQueryExecution", "ScanCutoff");
-        return { ok: false, stop: "ByteBudget", code: "ScanCutoff", cut: true };
-      }
+    } finally {
       bytesScanned += scanned;
-      if (state === "SUCCEEDED") break;
-      const cut = state === "CANCELLED" && cutByCap(status?.StateChangeReason);
-      const code: Token = cut ? "ScanCutoff" : `Query${state}`;
-      receipt.error("athena:GetQueryExecution", code);
-      const fault = cut ? undefined : setupFault(status?.StateChangeReason);
-      if (fault !== undefined) receipt.error("athena:GetQueryExecution", fault);
-      return { ok: false, stop: cut ? "ByteBudget" : "Error", code, cut };
+      if (running)
+        await stopQuery(ctx, receipt, bucket, {
+          api: "athena:StopQueryExecution",
+          // Athena's answer is empty: having one is the confirmation.
+          send: async (abortSignal) => {
+            await client.send(new StopQueryExecutionCommand({ QueryExecutionId: id }), { abortSignal });
+            return true;
+          },
+        });
     }
     // The results, a page at a time; the header row names the columns.
     let columns: string[] | undefined;
@@ -273,14 +279,19 @@ export async function collectFlowLogs(
     for (;;) {
       const r = await sendOnce<z.infer<typeof ResultsOut>>(ctx, receipt, bucket, {
         api: "athena:GetQueryResults",
-        send: async () =>
+        send: async (abortSignal) =>
           ResultsOut.parse(
             await client.send(
               new GetQueryResultsCommand({ QueryExecutionId: id, MaxResults: RESULTS_PAGE, NextToken: token }),
+              { abortSignal },
             ),
           ),
+        interruptible: true,
       });
-      if (!r.ok) return r;
+      if (!r.ok) {
+        noteDenied(receipt, r, "athena:GetQueryResults");
+        return r;
+      }
       const raw = (r.out.ResultSet?.Rows ?? []).map((row) => (row.Data ?? []).map((d) => d.VarCharValue));
       if (columns === undefined) {
         const meta = (r.out.ResultSet?.ResultSetMetadata?.ColumnInfo ?? []).map((c) => c.Name ?? "");
@@ -300,7 +311,6 @@ export async function collectFlowLogs(
       return;
     }
     const reason = STOP_REASON[r.stop];
-    if (r.stop === "AccessDenied") receipt.deniedAction("athena:StartQueryExecution");
     receipt.fail(reason);
     ctx.log.debug("collect.flowlogs.incomplete", {
       stop: r.stop,

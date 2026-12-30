@@ -1,7 +1,12 @@
 import { defendConfig, defendPending } from "../authority/kernel/defend-on.js";
 import type { FoldState } from "../authority/kernel/fold.js";
 import { entitlementsOf } from "../authority/kernel/licstate.js";
-import { type DefendDeployment, defendDeployRemedy, isDefendNetworkLimit } from "../gate/defend-deployment.js";
+import {
+  type DefendDeployment,
+  defendDeployRemedy,
+  isDefendNetworkLimit,
+  PROTECTED_LIST_REMEDY,
+} from "../gate/defend-deployment.js";
 import { defendEvidenceUnavailable } from "../install/defend-plan-request.js";
 import { statePrefix } from "../model/manifest.js";
 import { escHtml } from "../render/html-escape.js";
@@ -44,6 +49,10 @@ export interface ObservedDefend {
   readonly words: string;
   readonly stacks?: DefendDeployment["stacks"];
   readonly issue?: string;
+  /** The protected list is too long to deploy: Limits, where it is shortened, stays open whatever the state. */
+  readonly listTooLong?: true;
+  /** What the install service told about a Defend that is running: shown beside the state, never in place of it. */
+  readonly notices?: readonly string[];
   readonly heartbeat?: number;
   readonly next?: TerminalCommand;
   readonly readCause?: ReadCause;
@@ -244,6 +253,8 @@ export async function observedDefend(
   const matches = record === read.record && (cfg?.since_ms == null || cfg.since_ms <= at);
   if (wanted && matches && read.issue !== undefined) {
     const { code, detail } = read.issue;
+    // The detail names its own way out: nothing is deployed again for it.
+    const listTooLong = detail.endsWith(PROTECTED_LIST_REMEDY);
     const readFailed = stacks === "unread" || (code === "GATE_PARAM_NOT_READ" && !isDefendNetworkLimit(detail));
     return {
       ...obsProv,
@@ -251,14 +262,17 @@ export async function observedDefend(
       state: readFailed ? "read_failed" : "deploying",
       stacks,
       at,
+      ...(listTooLong ? { listTooLong } : {}),
       ...(readFailed ? { readCause: "unavailable" as const } : {}),
       words: readFailed
         ? `${DEFEND_DEPLOYMENT_WORDS.read_failed("unavailable", dateTimeWords(at), formatLastKnown(lastKnown))} A Defend deployment input could not be read. The stack check returned no usable result. Review the deployment in Install.`
         : stacks === "absent"
           ? "Defend is not deployed. The install service refused deployment."
           : "Defend deployment was refused. Deployment is incomplete.",
-      issue: `${code}: ${detail} ${isDefendNetworkLimit(detail) ? defendDeployRemedy(detail) : DEFEND_DEPLOYMENT_WORDS.stack_retry}`,
-      ...(!isDefendNetworkLimit(detail) && { next: ["defend", "on"] as const }),
+      issue: listTooLong
+        ? `${code}: ${detail}`
+        : `${code}: ${detail} ${isDefendNetworkLimit(detail) ? defendDeployRemedy(detail) : DEFEND_DEPLOYMENT_WORDS.stack_retry}`,
+      ...(!listTooLong && !isDefendNetworkLimit(detail) && { next: ["defend", "on"] as const }),
     };
   }
   if (stacks === "unread")
@@ -328,6 +342,7 @@ export async function observedDefend(
           at,
           words: `Defend deployment verified — ${DEFEND_DEPLOYMENT_WORDS.running(dateTimeWords(tick))}`,
           heartbeat: tick,
+          ...(read.notices === undefined || read.notices.length === 0 ? {} : { notices: read.notices }),
         };
       return {
         ...makeUnread("unavailable"),
@@ -465,5 +480,8 @@ export function deploymentLine(s: ObservedDefend | null): string {
       attrs: ` data-defend-deployment="${s.kind}" data-defend-state="${state}"`,
     });
   }
-  return `<p data-defend-deployment="${s.kind}" data-defend-state="${state}">${inner}</p>`;
+  const notices = (s.notices ?? [])
+    .map((n) => noticeBox({ tone: "warn", messageHtml: escHtml(n), attrs: " data-defend-notice" }))
+    .join("");
+  return `<p data-defend-deployment="${s.kind}" data-defend-state="${state}">${inner}</p>${notices}`;
 }

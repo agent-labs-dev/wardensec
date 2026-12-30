@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Warden architecture</title>
+<style>
+  @font-face {
+    font-family: "Geist Variable";
+    src: url("fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "Geist Mono Variable";
+    src: url("fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+  }
+  :root {
+    --bg: #0e131b; --card: #111722; --line: #273143; --text: #ece8df; --muted: #a4aab6;
+    --blue: #8cc8f5; --gold: #c9a45c;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f6f8; --card: #ffffff; --line: #d3d8e0; --text: #0e1320; --muted: #4c5364;
+    --blue: #1f6fb2; --gold: #8a6a2f;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 1280px; height: 610px; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "Geist Variable", sans-serif;
+    padding: 40px 28px;
+  }
+  h1 { font-size: 33px; font-weight: 620; letter-spacing: -0.015em; }
+  .sub { margin-top: 10px; font-size: 19px; color: var(--muted); }
+  .boxes { margin-top: 30px; display: flex; align-items: stretch; gap: 0; }
+  .box {
+    flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+    padding: 18px 14px 20px;
+  }
+  .box .t { font-size: 20px; font-weight: 640; line-height: 1.3; }
+  .box .t .tag { color: var(--blue); }
+  .box .one { margin-top: 8px; font-size: 17px; line-height: 1.45; }
+  .box ul { margin-top: 12px; list-style: none; }
+  .box li { font-size: 17px; line-height: 1.45; color: var(--muted); padding-left: 16px; position: relative; margin-top: 8px; }
+  .box li::before { content: "–"; position: absolute; left: 0; }
+  .conn {
+    flex: 0 0 144px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    padding: 0 14px;
+  }
+  .conn .lab { font-family: "Geist Mono Variable", monospace; font-size: 17px; line-height: 1.35; color: var(--muted); text-align: center; }
+  .conn .arr { font-size: 20px; color: var(--gold); }
+  .strip { margin-top: 26px; font-size: 18px; line-height: 1.5; color: var(--muted); }
+  .strip strong { color: var(--text); font-weight: 600; }
+  .io { margin-top: 16px; display: flex; gap: 48px; font-size: 17px; line-height: 1.5; color: var(--muted); }
+  .io strong { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+  <h1>What runs where, and who can write</h1>
+  <p class="sub">Everything below runs inside your AWS account, on ECS/Fargate or EKS. Releases are checked before they run.</p>
+  <div class="boxes">
+    <div class="box">
+      <p class="t"><span class="tag">Watch</span> (read-only)</p>
+      <p class="one">Collects evidence and runs fixed rules.</p>
+      <ul>
+        <li>Checks every 5 minutes; full scan daily</li>
+        <li>Unread scope is reported as a gap, never as clean</li>
+      </ul>
+    </div>
+    <div class="conn"><span class="lab">plan</span><span class="arr">&rarr;</span></div>
+    <div class="box">
+      <p class="t">Passkey signing</p>
+      <p class="one">A person signs each plan or standing order.</p>
+      <ul>
+        <li>Two approvers when two exist</li>
+        <li>Signing page cannot write to AWS</li>
+      </ul>
+    </div>
+    <div class="conn"><span class="lab">signed record</span><span class="arr">&rarr;</span></div>
+    <div class="box">
+      <p class="t">Approval ledger</p>
+      <p class="one">Records every signed decision.</p>
+      <ul>
+        <li>One writer; every reader checks the chain</li>
+        <li>Locked for 10 years (S3 Object Lock)</li>
+      </ul>
+    </div>
+    <div class="conn"><span class="lab">verified record</span><span class="arr">&rarr;</span></div>
+    <div class="box">
+      <p class="t"><span class="tag">Defend</span> (optional, commercial)</p>
+      <p class="one">Runs small, reversible steps.</p>
+      <ul>
+        <li>76 permitted AWS actions; destroy actions denied</li>
+        <li>Re-checks each target live, with undo</li>
+      </ul>
+    </div>
+  </div>
+  <p class="strip"><strong>Optional AI investigation in Amazon Bedrock is off by default</strong> and can only describe evidence. No model can approve or act.</p>
+  <div class="io">
+    <p><strong>Inbound:</strong> releases checked offline (Ed25519 + ML-DSA-87). See the trust record.</p>
+    <p><strong>Outbound:</strong> evidence stays in your account; exports go only where approvers sign.</p>
+  </div>
+</body>
+</html>

@@ -1,8 +1,8 @@
 import { formatStop } from "../cli/stop-format.js";
 import { GO_RESUME_EXIT } from "./go-plan.js";
 import { raiseSetupRefusal } from "./refusal.js";
-import { MAX_INSTALLER_WINDOW_SECONDS } from "./session.js";
-import { classifySource, effectiveLifetime, renewable, type SourceMode } from "./session-budget.js";
+import { MAX_INSTALLER_WINDOW_SECONDS, ssoLoginCommand } from "./session.js";
+import { classifySource, effectiveLifetime, renewable, type SourceMode, stepOutlastsSignIn } from "./session-budget.js";
 
 // Design S3: a fresh sign-in is taken ONLY at a safe checkpoint, through ONE port that setup, upgrade, uninstall
 // (its --wait included), alerts confirm, footprint and defend on share. The order is fixed: (a) the last operation's
@@ -45,6 +45,8 @@ export type IssueResult =
 
 export interface SessionRenewPort {
   readonly mode: SourceMode;
+  /** How long one fresh issuance lasts, where it is known before one is asked for. */
+  readonly issuanceMs?: number;
   /** (a) "settled" when every operation this run started has a known outcome; anything else holds the renewal. */
   reconcile(): Promise<"settled" | "unknown">;
   /** (b) Closes every deploy-window lease this run holds by the existing close protocol; answers how many stay open. */
@@ -89,6 +91,32 @@ export function rebindMismatch(bound: BoundRun, fresh: BoundRun): string | null 
   return null;
 }
 
+/** The container sees the caller, but the source profile and its cache live on the host. */
+export function freshAwsSession(mode: SourceMode, expiry: number | null, profile: string | null = null): string {
+  switch (mode) {
+    case "refreshable_sso": {
+      const login =
+        profile === "warden-session"
+          ? "run `aws sso login` with the profile you used to launch Warden"
+          : `run \`${ssoLoginCommand(profile)}\``;
+      return `Run \`aws sso logout\` to clear cached sessions for all Identity Center profiles on this machine, then ${login}.`;
+    }
+    case "chained_role_1h_cap":
+    case "refreshable_role": {
+      const refreshAt =
+        expiry === null ? "the session has less than 15 minutes left" : new Date(expiry - 15 * 60_000).toISOString();
+      return `If the AWS CLI assumes the role for your profile, retry after ${refreshAt}, when its cache can refresh. If your credentials came from another tool, issue a new session there and make it available to Warden.`;
+    }
+    case "iam_user_mfa":
+      return "Enter a fresh MFA code when you resume.";
+    case "static_no_refresh":
+      return "Issue fresh temporary credentials at their source and make them available to Warden before resuming.";
+  }
+}
+
+export const OWN_SESSION_MFA_HINT =
+  "If your AWS policy requires MFA, sign in with an MFA-backed AWS session or an authorized IAM Identity Center role, then rerun this command with that session.";
+
 /** The one checkpoint renewal. `resume` is the exact same-plan command every stop prints; no stop asks for approval. */
 export async function renewAtCheckpoint(
   port: SessionRenewPort,
@@ -99,12 +127,8 @@ export async function renewAtCheckpoint(
     const s = formatStop({ code, cause, detail: [detail], next: o.resume }, o.columns);
     return { state: "stopped", code, lines: s.lines, exit: s.exit };
   };
-  const refused = (cause: string) =>
-    stop(
-      raiseSetupRefusal("GO_SESSION_RENEW_REFUSED", "APPROVED"),
-      cause,
-      "Nothing was renewed. Resume this approved plan with the command below.",
-    );
+  const refused = (cause: string, detail = "Resume this approved plan with the command below.") =>
+    stop(raiseSetupRefusal("GO_SESSION_RENEW_REFUSED", "APPROVED"), cause, detail);
   const reconciled = await port.reconcile().catch(() => "unknown" as const);
   if (reconciled !== "settled")
     return refused("The last operation's outcome is not known yet, so the sign-in was not renewed.");
@@ -119,8 +143,11 @@ export async function renewAtCheckpoint(
     return stop(
       raiseSetupRefusal("GO_SESSION_ENDED", "APPROVED"),
       "The approved AWS session cannot be renewed here: its keys are temporary and have no source to renew from.",
-      "Sign in to AWS again, then resume. The plan stays approved.",
+      freshAwsSession(port.mode, null),
     );
+  // A fresh sign-in that cannot carry the step would only stop at it again, and an MFA code would be asked for each time.
+  const short = port.issuanceMs === undefined ? null : stepOutlastsSignIn(o.neededMs, port.issuanceMs);
+  if (short !== null) return stop(raiseSetupRefusal("GO_SESSION_ENDED", "APPROVED"), short.cause, short.remedy);
   const issued = await port.issue(o.neededMs).catch((e: unknown) => ({
     kind: "failed" as const,
     why: e instanceof Error ? e.message : "The issuer did not answer.",
@@ -130,9 +157,10 @@ export async function renewAtCheckpoint(
     return stop(
       raiseSetupRefusal("GO_SESSION_ENDED", "APPROVED"),
       "The approved AWS session has ended and no fresh sign-in can be taken here.",
-      port.mode === "iam_user_mfa" ? "Enter a fresh MFA code when you resume." : "Sign in to AWS again, then resume.",
+      freshAwsSession(port.mode, null),
     );
-  if (issued.kind === "failed") return refused(`The fresh sign-in was not issued: ${issued.why}`);
+  if (issued.kind === "failed")
+    return refused(`The fresh sign-in was not issued: ${issued.why}`, freshAwsSession(port.mode, null));
   const mismatch = rebindMismatch(bound, issued.issuance);
   if (mismatch !== null) return refused(mismatch);
   const fresh = issued.issuance.expiresAtMs;
@@ -140,7 +168,7 @@ export async function renewAtCheckpoint(
     return stop(
       raiseSetupRefusal("GO_SESSION_ENDED", "APPROVED"),
       `The fresh sign-in lasts ${Math.max(0, Math.floor((fresh - o.now()) / 60_000))} min; the next checkpoint needs about ${Math.ceil(o.neededMs / 60_000)} min.`,
-      "Sign in with a longer-lived source, then resume.",
+      `${freshAwsSession(port.mode, fresh)} If a newly issued session is still too short, sign in with a longer-lived source.`,
     );
   return { state: "renewed", expiresAtMs: fresh };
 }
@@ -181,6 +209,8 @@ export function setupCheckpoint(o: {
   readonly launched: boolean;
   /** The end of an IAM user's MFA window (the stage's deadline), or null for a role source. */
   readonly mfaDeadline: number | null;
+  /** How long the installer accepts one MFA code (the approved trust window). */
+  readonly mfaWindowSeconds?: number;
   /** The installer session rides a source session that ends at `sourceExpiry` (a role source), else null. */
   readonly sourceExpiry: number | null;
   /** When the session this process holds ends. */
@@ -203,6 +233,7 @@ export function setupCheckpoint(o: {
       : classifySource({ arn: o.bound.principal, expiresAtMs: o.sourceExpiry ?? o.expires, nowMs: o.now() });
   const port: SessionRenewPort = {
     mode,
+    ...(o.mfaDeadline === null || o.mfaWindowSeconds === undefined ? {} : { issuanceMs: o.mfaWindowSeconds * 1000 }),
     reconcile: async () => ((await o.closure?.unresolved?.())?.length ? "unknown" : "settled"),
     closeLeases: async () => ((await o.closure?.pending()) == null ? 0 : 1),
     issue: async () => ({ kind: "handoff", exit: GO_RENEW_EXIT }),

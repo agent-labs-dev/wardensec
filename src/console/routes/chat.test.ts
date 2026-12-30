@@ -501,7 +501,7 @@ describe.each(["/chat", "/api/chat"])("deterministic Chat answers on %s", (path)
       ],
     });
     const hit = await f.words("coverage");
-    expect(hit).toContain("blocked 4 planned scopes");
+    expect(hit).toContain("blocked 4 service checks");
     accounts.mockRejectedValue(new Error("unread"));
     expect(await f.words("coverage")).toContain("account read totals could not be read");
   });
@@ -659,7 +659,7 @@ describe.each(["/chat", "/api/chat"])("deterministic Chat answers on %s", (path)
     expect(hit).toContain("The full scan of");
     expect(hit).toMatch(/did not complete|refused|blocked/);
     f.fromStore.mockResolvedValueOnce({ ...f.board, coverage: { ...f.board.coverage, receipts: [] } });
-    expect(await f.words(q)).toContain("No coverage receipts in the record.");
+    expect(await f.words(q)).toContain("No coverage data recorded yet.");
     expect((await f.ask(q, VIEWER)).status).toBe(403);
   });
 

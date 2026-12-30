@@ -36,6 +36,7 @@ import type { ObsLog } from "../obs/log.js";
 import { setUntrustedKey, untrusted } from "../obs/untrusted.js";
 import type { SelfSignal } from "../rules/types.js";
 import { OptionalWrites } from "../state/optional-details.js";
+import { RunWrites } from "../state/run-writes.js";
 import { type LocalClocks, systemClocks } from "../time/trusted.js";
 import { VERSION } from "../version.js";
 import { type CourierSigner, stagedCourierSigner } from "../witness/courier/webhook.js";
@@ -98,6 +99,7 @@ import {
 } from "./tick.js";
 import { productionTick } from "./tick-build.js";
 import { RULE_ERROR_NAMES, type TickWorkResult } from "./tick-work.js";
+import { logUnread } from "./unread-lines.js";
 import { sdkAdvisories, sdkVendorPacks } from "./vuln-chain.js";
 
 // The runner follows the order in steps/registry.ts, applies each step's deadline and combines states by severity.
@@ -127,6 +129,8 @@ export interface RunContext {
   home_region: Region;
   salt: Uint8Array;
   canary_nonces: readonly string[];
+  // What became of this run's writes: one record per run, read before persist seals (state/run-writes.ts).
+  state_writes: RunWrites;
   env: ProxyEnv;
   // The run's clock: AWS time from boot on (src/run/self.ts readRunTime), the node's only when no AWS answer had one.
   clock: Clock;
@@ -278,6 +282,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   // Command-wide hard shutdown cutoff; bounds commit settlement waits and disposes stage timers immediately on expiry.
   hardSignal?: AbortSignal;
+  // Told of every stage as it starts: the run goes on without one that outlives its grace, which may still be writing.
+  onWork?: (work: Promise<unknown>) => void;
   graceMs?: number;
   random?: (n: number) => Uint8Array;
   // How each step's heap is read (run/heap.ts). Defaults to the heap as it stands; a test that bounds what a step holds
@@ -346,6 +352,9 @@ function installUntrustedKey(config: LoadedConfig): void {
 }
 
 // The run.summary line: the summary as closed fields.
+/** One of the product's own code words as it reads; any other text as its hash. */
+const ownCode = (code: string) => logId("warden_code", code) ?? untrusted(code);
+
 function summaryFields(s: RunSummary) {
   return {
     run_id: logId("run_id", s.run_id),
@@ -362,8 +371,8 @@ function summaryFields(s: RunSummary) {
       wall_ms: r.wall_ms,
       outcome: r.outcome,
       state: r.state,
-      error_code: r.error_code === undefined ? null : untrusted(r.error_code),
-      note: r.note === undefined ? null : untrusted(r.note),
+      error_code: r.error_code === undefined ? null : ownCode(r.error_code),
+      note: r.note === undefined ? null : ownCode(r.note),
       heap_mb: r.heap_mb ?? null,
       rss_mb: r.rss_mb ?? null,
       peak_heap_mb: r.peak_heap_mb ?? null,
@@ -484,6 +493,7 @@ async function runWithCapture(options: RunOptions, capture: CapturePoints, write
     home_region,
     salt: random(32),
     canary_nonces: Array.from({ length: CANARY_NONCES }, () => Buffer.from(random(16)).toString("hex")),
+    state_writes: new RunWrites(),
     env,
     clock,
     time,
@@ -732,7 +742,11 @@ async function runWithCapture(options: RunOptions, capture: CapturePoints, write
       try {
         const { value, breached } = await underDeadline(
           deadline,
-          () => stage(ctx, artifacts),
+          () => {
+            const work = stage(ctx, artifacts);
+            options.onWork?.(work);
+            return work;
+          },
           options.graceMs,
           budget.name === "persist_post"
             ? () =>
@@ -893,6 +907,7 @@ async function runWithCapture(options: RunOptions, capture: CapturePoints, write
       state,
       note: `exit:${summary.exit_code}`,
     });
+    logUnread(log, [...(artifacts.plan?.receipts ?? []), ...artifacts.receipts]);
     log.info("run.summary", {
       summary: summaryFields(summary),
       ...(firstScanTriggeredAt === null ? {} : { firstScanTriggeredAt }),
@@ -939,7 +954,7 @@ export interface RunCommandDeps {
   // Where the cadence keeps its last answered mark and overrun streak (state `cadence/state.json`). Absent: the state
   // bucket's when the install watches AWS; null: none, and `no_tick` and the cross-pod streak go unmeasured.
   cadenceStore?: CadenceStore | null;
-  // Optional external cancellation signal combined with the command's SIGTERM/SIGINT listeners.
+  // Optional external cancellation signal combined with the context's and the command's SIGTERM/SIGINT listeners.
   signal?: AbortSignal;
   // Bounded cleanup window after termination begins before an unresponsive run item is cut off.
   shutdownGraceMs?: number;
@@ -1147,14 +1162,23 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
     };
     process.on("SIGTERM", onStop);
     process.on("SIGINT", onStop);
-    if (deps.signal !== undefined) {
-      if (deps.signal.aborted) onStop();
-      else deps.signal.addEventListener("abort", onStop, { once: true });
+    const cancels = [deps.signal, ctx.signal].filter((s) => s !== undefined);
+    for (const cancel of cancels) {
+      if (cancel.aborted) onStop();
+      else cancel.addEventListener("abort", onStop, { once: true });
     }
     // The deployed tick and cadence store, for an install that watches AWS and that no caller stood in for.
     const awsOn = config.config.aws?.enabled === true;
     let deployed: ReturnType<typeof productionTick> | null = null;
     const tickWrites = new OptionalWrites();
+    // Everything the command started that has not ended, whether or not it is still waited for.
+    const underWay = new Set<Promise<unknown>>();
+    const started = <T>(work: Promise<T>): Promise<T> => {
+      underWay.add(work);
+      const ended = () => underWay.delete(work);
+      work.then(ended, ended);
+      return work;
+    };
     // What the ticks find about the lane (LANE_STALLED) before the sweep begins, filed with the sweep's self signals.
     const tickSignals: SelfSignal[] = [];
     // The newest trigger a tick raised that no log item has taken yet.
@@ -1197,9 +1221,10 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
             observedTick = null;
             let outcome: TickOutcome = "ok";
             let work: TickWorkResult | null = null;
+            let failure: ReturnType<typeof errorInfo> | null = null;
             if (tickWork !== null) {
               try {
-                work = await tickWrites.run(() => tickWork(call));
+                work = await tickWrites.run(() => started(tickWork(call)));
                 // Work that outlived its wall is the failed tick it was cut off as: its signals and trigger still count,
                 // and its result is never recorded as that tick's quick look.
                 if (call.signal.aborted) outcome = "failed";
@@ -1208,19 +1233,23 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
                   outcome = work.outcome;
                 }
                 tickSignals.push(...work.signals);
-              } catch {
+              } catch (e) {
                 outcome = "failed";
+                failure = errorInfo(e);
               }
             } else if (awsOn) {
               outcome = "partial";
             }
-            ctx.log.info("cadence.tick", {
+            const said = {
               mark: isoTime(call.mark),
               late_s: Math.max(0, Math.round((began - call.mark) / 1000)),
               in_process: call.in_process,
               outcome,
               ...(work === null ? {} : tickFields(work)),
-            });
+            };
+            if (outcome === "failed")
+              ctx.log.warn("cadence.tick", { ...said, ...(failure === null ? {} : { error: failure }) });
+            else ctx.log.info("cadence.tick", { ...said });
             const fresh = work?.trigger?.fresh ?? 0;
             if (work !== null && tickAsks(work))
               pendingTrigger = mergeTriggers(pendingTrigger, {
@@ -1235,7 +1264,9 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
             ? {}
             : {
                 recordTick: (tick) =>
-                  tickDeployed.record(tick, observedTick?.mark === tick.mark ? observedTick.work : null, stop.signal),
+                  started(
+                    tickDeployed.record(tick, observedTick?.mark === tick.mark ? observedTick.work : null, stop.signal),
+                  ),
               }),
           take_trigger: () => {
             const t = pendingTrigger;
@@ -1262,6 +1293,7 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
                     ...resident,
                     signal,
                     hardSignal: hardStop.signal,
+                    onWork: started,
                     graceMs,
                     cadence_signals,
                     tick_signals: [...tickSignals],
@@ -1284,6 +1316,7 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
                   ...resident,
                   signal,
                   hardSignal: hardStop.signal,
+                  onWork: started,
                   graceMs,
                   ...(trigger === undefined ? {} : { lane: trigger }),
                 }),
@@ -1304,11 +1337,15 @@ export function makeRunCommand(deps: RunCommandDeps = {}): CommandHandler {
       if (cadence.settled) cadenceSignals = cadence.value.signals;
     } finally {
       await tickWrites.drain(hardStop.signal);
+      // Before the lease is given up, a stopped run waits for the work it cut off, until the shutdown deadline.
+      while (ctx.undrained !== undefined && stop.signal.aborted && underWay.size > 0 && !hardStop.signal.aborted)
+        await awaitUntilHardStop(Promise.allSettled(underWay), hardStop.signal);
       commandDone.abort();
       process.removeListener("SIGTERM", onStop);
       process.removeListener("SIGINT", onStop);
-      deps.signal?.removeEventListener("abort", onStop);
+      for (const cancel of cancels) cancel.removeEventListener("abort", onStop);
       deployed?.close();
+      if (hardStop.signal.aborted || underWay.size > 0) ctx.undrained?.();
     }
     for (const s of cadenceSignals) {
       ctx.log.warn("cadence.signal", {

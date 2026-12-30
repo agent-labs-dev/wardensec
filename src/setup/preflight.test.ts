@@ -1203,7 +1203,9 @@ describe("A00 preflight: the cluster prerequisites", () => {
     );
     expect(unread.verdict).toBe("go");
     expect(unread.rows.find((r) => r.id === "CLUSTER_APIS")).toMatchObject({ status: "unread" });
-    expect(unread.rows.find((r) => r.id === "CLUSTER_APIS")?.sentence).toContain("A11's plan names either one");
+    expect(unread.rows.find((r) => r.id === "CLUSTER_APIS")?.sentence).toContain(
+      "the later step that deploys Warden to the cluster names either one if it is missing",
+    );
     expect(ids(facts(), "unread")).toContain("CLUSTER_APIS");
   });
 

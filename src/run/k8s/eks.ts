@@ -2,12 +2,14 @@ import type { ProxyEnv } from "../../awslite/proxy.js";
 import type { Credentials } from "../../awslite/sigv4.js";
 import type { Cluster } from "../../awslite/svc/eks.js";
 import {
+  abortError,
   assertReadablePath,
   buildQuery,
   decodeResponse,
   K8sByteBudgetError,
   type K8sGetOptions,
   type K8sTransport,
+  MAX_RESPONSE_BYTES,
 } from "../../collectors/k8s/client.js";
 import { eksEndpointUrl } from "../../install/kube/endpoint.js";
 import { clusterOfArn, tokenSource } from "../../install/kube/token.js";
@@ -15,7 +17,6 @@ import { createAgents, HttpError, request } from "../../net/http.js";
 import { USER_AGENT } from "../../version.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
-const MAX_PAGE_BYTES = 64 * 1024 * 1024;
 
 interface EksEndpoint {
   url: URL;
@@ -92,7 +93,11 @@ export function httpsK8sTransport(
     clusterCa: ca,
     async get(path: string, query?: Readonly<Record<string, string>>, opts: K8sGetOptions = {}) {
       assertReadablePath(path);
+      if (opts.signal?.aborted) throw abortError(opts.signal.reason);
+      const bearer = await token();
+      if (opts.signal?.aborted) throw abortError(opts.signal.reason);
       try {
+        opts.onDispatch?.();
         const res = await request(
           new URL(`${path}${buildQuery(query)}`, origin),
           {
@@ -100,17 +105,18 @@ export function httpsK8sTransport(
             ca,
             rejectUnauthorized: true,
             headers: {
-              Authorization: `Bearer ${await token()}`,
+              Authorization: `Bearer ${bearer}`,
               Accept: opts.accept ?? "application/json",
               "User-Agent": USER_AGENT,
             },
             timeoutMs: REQUEST_TIMEOUT_MS,
-            maxBytes: Math.min(opts.maxBytes ?? MAX_PAGE_BYTES, MAX_PAGE_BYTES),
+            maxBytes: Math.min(opts.maxBytes ?? MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES),
             ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+            ...(opts.onData === undefined ? {} : { onData: opts.onData }),
           },
           env,
         );
-        return decodeResponse(res.status, res.headers["content-type"] ?? "", res.body);
+        return decodeResponse(res.status, res.headers, res.body);
       } catch (error) {
         if (error instanceof HttpError && error.code === "BodyTooLarge") throw new K8sByteBudgetError(path);
         throw error;

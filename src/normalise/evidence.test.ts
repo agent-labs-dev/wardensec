@@ -12,6 +12,7 @@ import {
 } from "../model/index.js";
 import { keyedHasher, seededRng } from "./__fixtures__/ctx.js";
 import { AssetClassifier } from "./assets.js";
+import { completeArn } from "./every-resource.js";
 import {
   evidenceIndexOf,
   type NormaliseContext,
@@ -19,7 +20,9 @@ import {
   normaliseEvidence,
   normalisePolicyDocument,
 } from "./evidence.js";
+import { newGlobRegistries } from "./globs.js";
 import { HandleTable } from "./handles.js";
+import { policyDocumentsStated } from "./iam-posture-fields.js";
 
 const keyed = keyedHasher();
 
@@ -127,11 +130,13 @@ describe("normaliseEvidence — trust allowlist", () => {
     expect(record.material.CreateDate).toBe("2026-01-02T03:04:05.000Z");
     // OwnerTagged (V-035): the user's tags carry an owner key; only that boolean leaves, in volatile.
     expect(record.volatile).toEqual({
+      AtRootPath: true,
       PasswordLastUsed: "2026-09-07T12:00:00.000Z",
       OwnerTagged: true,
       BoundaryAttachmentComplete: true,
       GroupMembershipComplete: true,
       PolicyInventoryComplete: true,
+      PolicyEntriesRead: true,
     });
     // Names, path parts, tags, group names, Sids: handles only.
     expect(record.untrusted["material.UserName"]).toMatch(/^STR#\d{4,}$/);
@@ -181,7 +186,7 @@ describe("normaliseEvidence — trust allowlist", () => {
       AttachedManagedPolicies: member.material.AttachedManagedPolicies,
       GroupPolicyList: member.material.UserPolicyList,
     });
-    expect(record.volatile).toEqual({ PolicyInventoryComplete: true });
+    expect(record.volatile).toEqual({ PolicyInventoryComplete: true, PolicyEntriesRead: true });
     expect(Object.keys(record.untrusted).sort()).toEqual([
       "material.AttachedManagedPolicies[0].PolicyName",
       "material.AttachedManagedPolicies[1].PolicyName",
@@ -208,20 +213,188 @@ describe("normaliseEvidence — trust allowlist", () => {
     const Statement = [
       { ...deny, Condition: { StringEquals: { "aws:PrincipalTag/Cost Center": "x" } } },
       { ...deny, Condition: { "bad operator": { "aws:SourceAccount": ACCOUNT } } },
+      { ...deny, Condition: { StringEquals: { "aws:SourceAccount": [] } } },
+      { ...deny, Condition: { StringEquals: { "aws:SourceAccount": null } } },
       { ...deny, Action: ["*", "bad action"] },
       { Effect: "Deny", NotAction: ["bad action", "s3:GetObject"], Resource: "*" },
       deny,
     ];
     const result = normalisePolicyDocument(JSON.stringify({ Statement }), "Policy", keyed);
-    expect(result?.dropped).toHaveLength(4);
+    const valueless = [{ op: "StringEquals", key: "aws:SourceAccount", values: [] }];
+    expect(result?.dropped).toHaveLength(6);
     const complete = { Effect: "Deny", Action: ["*"], Resource: ["*"] };
     expect(result?.policy.Statement).toEqual([
       { ...complete, Condition: [], incomplete: true },
       { ...complete, Condition: [], incomplete: true },
+      { ...complete, Condition: valueless, incomplete: true },
+      { ...complete, Condition: valueless, incomplete: true },
       { ...complete, incomplete: true },
       { Effect: "Deny", NotAction: ["s3:GetObject"], Resource: ["*"], incomplete: true },
       complete,
     ]);
+  });
+
+  it("marks a Deny that names no resource, but where the policy never names one", () => {
+    const read = (statement: Record<string, unknown>) =>
+      normalisePolicyDocument(JSON.stringify({ Statement: statement }), "Policy", keyed);
+    const deny = { Effect: "Deny", Action: "s3:PutObject", Principal: "*" };
+    const denied = read(deny);
+    expect(denied?.dropped).toEqual([]);
+    expect(denied?.policy.Statement).toMatchObject([{ Effect: "Deny", incomplete: true }]);
+    for (const whole of [
+      { ...deny, Resource: "*" },
+      { ...deny, NotResource: "arn:aws:s3:::a/*" },
+      { ...deny, Effect: "Allow" },
+    ])
+      expect(JSON.stringify(read(whole)?.policy)).not.toContain("incomplete");
+
+    const trust = { Statement: { Effect: "Deny", Action: "sts:AssumeRole", Principal: { AWS: ACCOUNT } } };
+    const role = ok("iam.role", {
+      RoleName: "a",
+      RoleId: "AROAEXAMPLE0000000001",
+      Arn: `arn:aws:iam::${ACCOUNT}:role/a`,
+      AssumeRolePolicyDocument: JSON.stringify(trust),
+    }).record.material;
+    expect(role.AssumeRolePolicyDocument).toMatchObject({ Statement: [{ Effect: "Deny" }] });
+    expect(JSON.stringify(role)).not.toContain("incomplete");
+  });
+
+  it("says what a NotResource leaves out every one of, and that it was asked where that is none", () => {
+    const read = (statement: Record<string, unknown>) =>
+      normalisePolicyDocument({ Statement: { Effect: "Deny", Action: "kms:*", ...statement } }, "Policy", keyed)?.policy
+        .Statement;
+    const keys = `arn:aws:kms:us-west-2:${ACCOUNT}:key/*`;
+    const every = {
+      every_kind: "kms:key",
+      every_partition: "aws",
+      every_account: ACCOUNT,
+      every_region: "us-west-2",
+    };
+    expect(read({ NotResource: keys })).toEqual([
+      { Effect: "Deny", Action: ["kms:*"], NotResource: [expect.stringMatching(/^wild:/)], NotResourceEvery: [every] },
+    ]);
+    expect(read({ NotResource: [keys, "arn:aws:s3:::a/*"] })).toMatchObject([{ NotResourceEvery: [every] }]);
+    expect(read({ NotResource: "arn:aws:s3:::a/*" })).toMatchObject([{ NotResourceEvery: [] }]);
+    const role = (name: string) => `arn:aws:iam::${ACCOUNT}:role/${name}`;
+    expect(read({ NotResource: [role("app-*"), role("one"), `arn:aws:iam::*:user/\${aws:username}`] })).toMatchObject([
+      {
+        NotResource: expect.arrayContaining([keyed(role("one"))]),
+        NotResourceEvery: [],
+        NotResourceSome: [{ some_kind: "iam:role", some_account: ACCOUNT }],
+        NotResourceSelf: [{ self_kind: "user", self_path: "root" }],
+      },
+    ]);
+    expect(read({ Resource: keys })).toEqual([
+      { Effect: "Deny", Action: ["kms:*"], Resource: [expect.stringMatching(/^wild:/)], ResourceEvery: [every] },
+    ]);
+  });
+
+  it("says what the patterns of a grant may name, and that it was asked where that is nothing", () => {
+    const of = (Resource: string | string[], over: Record<string, unknown> = {}) => {
+      const Statement = { Effect: "Allow", Action: "kms:Sign", Resource, ...over };
+      const read = normalisePolicyDocument({ Statement }, "Policy", keyed)?.policy.Statement;
+      return (read as Record<string, unknown>[])[0];
+    };
+    const west = `arn:aws:kms:eu-west-3:${ACCOUNT}`;
+    const some = { some_kind: "kms:key", some_partition: "aws", some_account: ACCOUNT, some_region: "eu-west-3" };
+    expect(of("arn:aws:s3:::a/*")).toMatchObject({ ResourceSome: [] });
+    expect(of([`${west}:key/12*`, "arn:aws:s3:::a/*"])).toMatchObject({ ResourceSome: [some] });
+    // Every key of a place is said apart.
+    expect(of(west)).toMatchObject({ ResourceEvery: [{ every_region: "eu-west-3" }], ResourceSome: [] });
+    for (const none of [
+      of("*"),
+      of(`${west}:key/12`),
+      of(`${west}:key/12*`, { Effect: "Deny" }),
+      ok("kms.key", {
+        KeyId: "a",
+        Arn: `${west}:key/a`,
+        Policy: JSON.stringify({ Statement: { Effect: "Allow", Action: "kms:*", Resource: `${west}:key/12*` } }),
+      }).record.material.Policy,
+    ])
+      expect(JSON.stringify(none)).not.toContain("ResourceSome");
+  });
+
+  it("reads a short ARN of an identity policy as AWS completes it, and leaves one of a resource policy", () => {
+    const short = `arn:aws:kms:us-east-1:${ACCOUNT}`;
+    for (const field of ["Resource", "NotResource"]) {
+      const read = (on: string) => {
+        const seen: string[] = [];
+        const Statement = { Effect: "Deny", Action: "kms:*", [field]: on };
+        const out = normalisePolicyDocument({ Statement }, "Policy", keyed, (p) => seen.push(p.raw));
+        return { policy: out?.policy, seen };
+      };
+      expect(read(short), field).toEqual(read(`${short}:*`));
+      expect(read(short).seen).toEqual([`${short}:*`]);
+      expect(read("arn:aws:s3:::").seen).toEqual([]);
+    }
+    // Neither its entries nor what is said beside them is of every key.
+    const said = (on: Record<string, string>) => {
+      const Policy = JSON.stringify({ Statement: { Effect: "Deny", Action: "kms:*", ...on } });
+      return ok("kms.key", { KeyId: "a", Arn: `${short}:key/a`, Policy }).record.material.Policy;
+    };
+    const kept = { Effect: "Deny", Action: ["kms:*"] };
+    expect(said({ Resource: short })).toEqual({ Statement: [{ ...kept, Resource: [keyed(short)] }] });
+    expect(said({ NotResource: short })).toEqual({
+      Statement: [{ ...kept, NotResource: [keyed(short)], NotResourceEvery: [] }],
+    });
+    const every = [expect.objectContaining({ every_kind: "kms:key" })];
+    expect(said({ Resource: `${short}:*` })).toMatchObject({ Statement: [{ ResourceEvery: every }] });
+    for (const [field, beside] of [
+      ["Resource", "ResourceEvery"],
+      ["NotResource", "NotResourceEvery"],
+    ] as const) {
+      const Statement = { Effect: "Deny", Action: "kms:*", [field]: short };
+      expect(normalisePolicyDocument({ Statement }, "Policy", keyed)?.policy).toMatchObject({
+        Statement: [{ [beside]: every }],
+      });
+    }
+  });
+
+  it("says the same of what a short pattern leaves out as of the ARN AWS completes it to", () => {
+    const read = (NotResource: string) =>
+      normalisePolicyDocument({ Statement: { Effect: "Deny", Action: "*", NotResource } }, "Policy", keyed)?.policy
+        .Statement;
+    for (const short of ["arn:aws:iam::*", `arn:aws:iam::${ACCOUNT}`, "arn:aws:kms:us-*", "arn:aws:*", "arn:aws*"])
+      expect(read(short), short).toEqual(read(completeArn(short)));
+    expect(JSON.stringify(read("arn:aws:iam::*"))).not.toMatch(/NotResourceSome|kms:key/);
+  });
+
+  it("says whether a user's ARN has a path, and nothing where there is no ARN", () => {
+    const user = (Arn?: string) =>
+      ok("iam.user", { UserName: "a", UserId: "AIDAEXAMPLE0000000001", ...(Arn && { Arn }) }).record.volatile;
+    expect(user(`arn:aws:iam::${ACCOUNT}:user/a`).AtRootPath).toBe(true);
+    expect(user(`arn:aws:iam::${ACCOUNT}:user/teams/a`).AtRootPath).toBe(false);
+    expect(user()).not.toHaveProperty("AtRootPath");
+  });
+
+  it("records an empty or null statement member as lost, and never as one that was not there", () => {
+    const whole = { Effect: "Deny", Action: "*", Resource: "*" };
+    const kept = { Effect: "Deny", Action: ["*"], Resource: ["*"] };
+    const { Resource: _, ...unscoped } = kept;
+    const read = (statement: Record<string, unknown>) =>
+      normalisePolicyDocument(JSON.stringify({ Statement: statement }), "Policy", keyed);
+    for (const value of [[], null]) {
+      for (const [member, stored] of [
+        ["Resource", unscoped],
+        ["NotResource", kept],
+      ] as const) {
+        const name = `${member} ${JSON.stringify(value)}`;
+        const denied = read({ ...whole, [member]: value });
+        expect(denied?.dropped, name).toEqual([`Policy.Statement[0].${member}`]);
+        expect(denied?.policy.Statement, name).toEqual([{ ...stored, incomplete: true }]);
+        // The grant beside a lost member is still a grant, and the loss is still on record.
+        const allowed = read({ ...whole, Effect: "Allow", [member]: value });
+        expect(allowed?.dropped, name).toEqual([`Policy.Statement[0].${member}`]);
+        expect(allowed?.policy.Statement, name).toEqual([{ ...stored, Effect: "Allow" }]);
+      }
+      for (const member of ["Action", "NotAction", "Principal", "NotPrincipal", "Condition"]) {
+        const denied = read({ ...whole, [member]: value });
+        expect(denied?.dropped, member).toContain(`Policy.Statement[0].${member}`);
+        expect(denied?.policy.Statement, member).toMatchObject([{ incomplete: true }]);
+      }
+      expect(read({ ...whole, Effect: value })?.dropped).toEqual(["Policy.Statement[0].Effect"]);
+    }
+    expect(read(whole)).toMatchObject({ dropped: [], policy: { Statement: [kept] } });
   });
 
   it("retains a shared source account without keeping the ARN or trusting mixed alternatives", () => {
@@ -244,6 +417,73 @@ describe("normaliseEvidence — trust allowlist", () => {
     });
     expect(JSON.stringify(source([arn]))).not.toContain("abc123");
     expect(JSON.stringify(source([arn, "*"]))).not.toContain("arn_scope");
+  });
+
+  it("says a GitHub subject is limited to repositories only where each one is spelled out", () => {
+    const scoped = (sub: unknown, issuer = "token.actions.githubusercontent.com") => {
+      const doc = normalisePolicyDocument(
+        {
+          Statement: {
+            Effect: "Allow",
+            Action: "sts:AssumeRoleWithWebIdentity",
+            Condition: { StringLike: { [`${issuer}:sub`]: sub } },
+          },
+        },
+        "Policy",
+        keyed,
+      );
+      const text = JSON.stringify(doc?.policy);
+      expect(text).not.toContain("acme");
+      return text.includes('"sub_scope":"repo"');
+    };
+    for (const sub of [
+      "repo:acme/app:*",
+      "repo:acme/app:ref:refs/heads/*",
+      "repo:acme@123/app@456:*",
+      ["repo:acme/app:*", "repo:acme/api:environment:prod"],
+    ])
+      expect(scoped(sub), String(sub)).toBe(true);
+    for (const sub of [
+      "*",
+      "repo:*",
+      "repo:acme/*",
+      "repo:acme*/app:*",
+      "repo:acme/app*",
+      "repo:acme/app*:*",
+      "repo:acme/ap?:*",
+      "repo:*:ref:refs/heads/main",
+      `repo:\${aws:PrincipalTag/repo}/app:*`,
+      "repo:acme/app",
+      ["repo:acme/app:*", "repo:acme/*"],
+      ["repo:acme/app:*", 7],
+      [],
+    ])
+      expect(scoped(sub), String(sub)).toBe(false);
+    expect(scoped("repo:acme/app:*", "github.example.test")).toBe(false);
+  });
+
+  it("names the account whose log folder a bucket policy opens, and only where it is spelled out", () => {
+    const shape = (key: string) => {
+      const doc = normalisePolicyDocument(
+        { Statement: { Effect: "Allow", Action: "s3:PutObject", Resource: `arn:aws:s3:::logs/${key}` } },
+        "Policy",
+        keyed,
+      );
+      return /"s3_log_account":"([^"]*)"/.exec(JSON.stringify(doc?.policy))?.[1];
+    };
+    for (const key of [`AWSLogs/${ACCOUNT}/*`, `lb/prod/AWSLogs/${ACCOUNT}/*`, `AWSLogs/${ACCOUNT}/a.gz`])
+      expect(shape(key), key).toBe(ACCOUNT);
+    for (const key of [
+      "*",
+      "AWSLogs/*",
+      `AWSLogs/${ACCOUNT}*`,
+      `AWSLogs/${ACCOUNT}`,
+      `*/AWSLogs/${ACCOUNT}/*`,
+      `\${aws:PrincipalAccount}/AWSLogs/${ACCOUNT}/*`,
+      `myAWSLogs/${ACCOUNT}/*`,
+      "AWSLogs/12345/*",
+    ])
+      expect(shape(key), key).toBeUndefined();
   });
 
   it("normalises policy documents: literal actions, hashed resources/condition values, structured principals", () => {
@@ -304,6 +544,7 @@ describe("normaliseEvidence — trust allowlist", () => {
           { s3_entry: `wild:${keyed("arn:aws:s3:::bucket/*")}`, s3_bucket_h: keyed("bucket"), s3_key: "all" },
           { s3_entry: keyed("arn:aws:s3:::bucket"), s3_bucket_h: keyed("bucket"), s3_key: "bucket" },
         ].sort((a, b) => a.s3_entry.localeCompare(b.s3_entry)),
+        ResourceSome: [],
         Condition: [
           {
             op: "StringLike",
@@ -342,6 +583,23 @@ describe("normaliseEvidence — trust allowlist", () => {
     expect(normalisePolicyDocument("not json", "P", keyed)).toBeNull();
     const bad = normalisePolicyDocument({ Statement: [{ Effect: "Maybe", Action: ["s3:*", "rm -rf /"] }] }, "P", keyed);
     expect(bad?.dropped).toEqual(["P.Statement[0].Effect", "P.Statement[0].Action"]);
+  });
+
+  it("records every principal it refuses, and none for a list it kept", () => {
+    const lost = (Principal: unknown): string[] | undefined =>
+      normalisePolicyDocument({ Statement: [{ Effect: "Allow", Principal, Action: "sts:AssumeRole" }] }, "P", keyed)
+        ?.dropped;
+    const root = `arn:aws:iam::${ACCOUNT}:root`;
+    for (const type of ["AWS", "Service", "Federated", "CanonicalUser"]) {
+      expect(lost({ [type]: [root, 7] }), type).toEqual([`P.Statement[0].Principal.${type}`]);
+      expect(lost({ [type]: [] }), type).toEqual([`P.Statement[0].Principal.${type}`]);
+    }
+    expect(lost({})).toEqual(["P.Statement[0].Principal"]);
+    expect(lost({ AWS: root, Robot: "x" })).toEqual(["P.Statement[0].Principal"]);
+    expect(lost({ AWS: root, aws: "*" })).toEqual(["P.Statement[0].Principal"]);
+    for (const kept of ["*", { AWS: "*" }, { AWS: [root, ACCOUNT] }, { aws: root }, { Service: "ec2.amazonaws.com" }]) {
+      expect(lost(kept)).toEqual([]);
+    }
   });
 
   it("a principal list is a set: the same trust document with its entries in another order normalises to the same material and ahash", () => {
@@ -560,6 +818,34 @@ describe("normaliseEvidence — kinds", () => {
     ).toBe("audit_log");
   });
 
+  it("hashes a network once for the record and the run's registry, and keeps one entry for each distinct one", () => {
+    const globs = newGlobRegistries();
+    const hashed: string[] = [];
+    const counting = (v: string) => {
+      hashed.push(v);
+      return keyed(v);
+    };
+    const NET = "203.0.113.0/24";
+    const read = () =>
+      ok(
+        "eks.cluster",
+        {
+          name: "reference",
+          arn: `arn:aws:eks:us-west-2:${ACCOUNT}:cluster/reference`,
+          version: "1.33",
+          resourcesVpcConfig: { publicAccessCidrs: [NET, "0.0.0.0/0"] },
+        },
+        ctx({ region: "us-west-2", keyed: counting, globs }),
+      );
+    read();
+    expect(hashed.filter((v) => v === NET)).toHaveLength(1);
+    const first = globs.networks.networkOf(keyed(NET));
+    expect(first).toMatchObject({ v: 4, bits: 24 });
+    read();
+    expect(globs.networks.size).toBe(1);
+    expect(globs.networks.networkOf(keyed(NET))).toBe(first);
+  });
+
   it("eks clusters: 0.0.0.0/0 stays literal, other CIDRs hash, audit logging structure survives", () => {
     const { record } = ok(
       "eks.cluster",
@@ -767,6 +1053,159 @@ describe("normaliseEvidence — idle and dangling identity evidence (V-041)", ()
     ...over,
   });
 
+  it("marks nothing complete where a list or a boundary is something else, as returned or as saved", () => {
+    const text = (statement: unknown) => encodeURIComponent(JSON.stringify({ Statement: [statement] }));
+    const document = text({ Effect: "Allow", Action: "ec2:DescribeInstances", Resource: "*" });
+    const PolicyArn = `arn:aws:iam::${ACCOUNT}:policy/reads`;
+    const whole = role({
+      AttachedManagedPolicies: [{ PolicyName: "reads", PolicyArn }],
+      RolePolicyList: [{ PolicyName: "reads", PolicyDocument: document }],
+      InstanceProfileList: [{ Arn: `arn:aws:iam::${ACCOUNT}:instance-profile/app` }],
+      PermissionsBoundary: { PermissionsBoundaryType: "Policy", PermissionsBoundaryArn: PolicyArn },
+    });
+    const { record } = ok("iam.role", whole);
+    expect(record.volatile.PolicyDocumentsComplete).toBe(true);
+    expect(policyDocumentsStated("iam.role", record.material)).toBe(true);
+    const lists = ["AttachedManagedPolicies", "RolePolicyList", "InstanceProfileList"];
+    const other = [null, {}, false, "unknown"];
+    for (const [field, value] of [
+      ...lists.flatMap((field) => [...other, [null], [{}], ["unknown"]].map((value) => [field, value] as const)),
+      ...[...other, []].map((value) => ["PermissionsBoundary", value] as const),
+    ]) {
+      const name = `${field} ${JSON.stringify(value)}`;
+      const raw = ok("iam.role", { ...whole, [field]: value }).record;
+      expect(raw.volatile, name).not.toHaveProperty("PolicyDocumentsComplete");
+      expect(policyDocumentsStated("iam.role", { ...record.material, [field]: value }), `${name}, saved`).toBe(false);
+    }
+    // GetRole returns no profile list, and an empty list leaves no key in the material.
+    const { InstanceProfileList: _, ...unlisted } = whole;
+    expect(ok("iam.role", unlisted).record.volatile.PolicyDocumentsComplete).toBe(true);
+    const { AssumeRolePolicyDocument } = record.material;
+    expect(policyDocumentsStated("iam.role", { AssumeRolePolicyDocument } as Record<string, unknown>)).toBe(true);
+
+    const group = { GroupId: "AGPAEXAMPLE0000000001", GroupName: "ops", Arn: `arn:aws:iam::${ACCOUNT}:group/ops` };
+    for (const value of other) {
+      const name = JSON.stringify(value);
+      const marks = (field: string) => ok("iam.user", user({ [field]: value })).record.volatile;
+      expect(marks("UserPolicyList").PolicyInventoryComplete, name).toBe(false);
+      expect(marks("AttachedManagedPolicies").PolicyInventoryComplete, name).toBe(false);
+      expect(marks("GroupList").GroupMembershipComplete, name).toBe(false);
+      expect(marks("PermissionsBoundary").BoundaryAttachmentComplete, name).toBe(false);
+      for (const field of ["GroupPolicyList", "AttachedManagedPolicies"])
+        expect(ok("iam.group", { ...group, [field]: value }).record.volatile.PolicyInventoryComplete, name).toBe(false);
+    }
+  });
+
+  it("marks an inventory incomplete when a policy in it lost a piece, though the rest was kept", () => {
+    const st = { Effect: "Allow", Action: ["ec2:DescribeInstances"], Resource: ["*"] };
+    const text = (...Statement: unknown[]) => encodeURIComponent(JSON.stringify({ Statement }));
+    const group = { GroupId: "AGPAEXAMPLE0000000001", GroupName: "ops", Arn: `arn:aws:iam::${ACCOUNT}:group/ops` };
+    const lists = [
+      ["iam.user", user(), "UserPolicyList"],
+      ["iam.role", role({ AttachedManagedPolicies: [] }), "RolePolicyList"],
+      ["iam.group", group, "GroupPolicyList"],
+    ] as const;
+    const partial: [string, string][] = [
+      ["a statement", text(st, null)],
+      ["an action", text({ ...st, Action: [...st.Action, "not an action!"] })],
+      ["a resource", text({ ...st, Resource: ["*", ""] })],
+      ["a condition value", text({ ...st, Condition: { StringEquals: { "aws:RequestedRegion": ["us-east-1", {}] } } })],
+    ];
+    for (const [kind, raw, list] of lists) {
+      const read = (PolicyDocument: string) =>
+        ok(kind, { ...raw, [list]: [{ PolicyName: "a", PolicyDocument }] }).record.volatile;
+      expect(read(text(st)).PolicyInventoryComplete, kind).toBe(kind === "iam.role" ? undefined : true);
+      for (const [name, document] of partial)
+        expect(read(document).PolicyInventoryComplete, `${kind}, ${name}`).toBe(false);
+    }
+  });
+
+  it("marks no role or policy complete when a statement in it names an empty or null resource", () => {
+    const text = (statement: unknown) => encodeURIComponent(JSON.stringify({ Statement: [statement] }));
+    const holders = (document: string) => [
+      ok("iam.role", role({ AttachedManagedPolicies: [], RolePolicyList: [{ PolicyDocument: document }] })),
+      ok("iam.policy", {
+        PolicyId: "ANPAEXAMPLE0000000001",
+        PolicyName: "p",
+        Arn: `arn:aws:iam::${ACCOUNT}:policy/p`,
+        DefaultVersionId: "v1",
+        PolicyVersionList: [{ VersionId: "v1", IsDefaultVersion: true, Document: document }],
+      }),
+    ];
+    for (const Effect of ["Allow", "Deny"]) {
+      const st = { Effect, Action: "*", Resource: "*" };
+      for (const { record } of holders(text(st))) expect(record.volatile.PolicyDocumentsComplete, Effect).toBe(true);
+      for (const lost of [{ NotResource: [] }, { NotResource: null }, { Resource: [] }, { Resource: null }])
+        for (const { record, dropped } of holders(text({ ...st, ...lost }))) {
+          const name = `${record.kind} ${Effect} ${JSON.stringify(lost)}`;
+          expect(dropped, name).toEqual([expect.stringMatching(/\.Statement\[0\]\.(?:Not)?Resource$/)]);
+          expect(record.volatile.PolicyDocumentsComplete === true, name).toBe(false);
+        }
+    }
+  });
+
+  it("stores what stood in for a list or a boundary as null, and an empty list as nothing", () => {
+    const group = { GroupId: "AGPAEXAMPLE0000000001", GroupName: "ops", Arn: `arn:aws:iam::${ACCOUNT}:group/ops` };
+    const cases = [
+      ["iam.user", user(), ["AttachedManagedPolicies", "UserPolicyList", "MFADevices"]],
+      ["iam.role", role(), ["AttachedManagedPolicies", "RolePolicyList", "InstanceProfileList"]],
+      ["iam.group", group, ["AttachedManagedPolicies", "GroupPolicyList"]],
+    ] as const;
+    for (const [kind, raw, fields] of cases)
+      for (const field of fields) {
+        const stored = (value: unknown) => ok(kind, { ...raw, [field]: value }).record.material;
+        for (const value of [null, {}, false, "unknown"])
+          expect(stored(value)[field], `${kind} ${field} ${JSON.stringify(value)}`).toBeNull();
+        for (const value of [[null], [{}], ["unknown"]])
+          expect(stored(value)[field], `${kind} ${field} ${JSON.stringify(value)}`).toEqual([null]);
+        for (const value of [[], undefined]) expect(stored(value), `${kind} ${field}`).not.toHaveProperty(field);
+      }
+    // Spaces name nothing: hashed, they would read as a device, a policy or a boundary that is there.
+    const named = [
+      ["iam.user", user(), "MFADevices", "SerialNumber"],
+      ["iam.user", user(), "AttachedManagedPolicies", "PolicyArn"],
+      ["iam.role", role(), "AttachedManagedPolicies", "PolicyArn"],
+      ["iam.role", role(), "InstanceProfileList", "Arn"],
+      ["iam.group", group, "AttachedManagedPolicies", "PolicyArn"],
+    ] as const;
+    for (const blank of ["", "   ", "\t"]) {
+      for (const [kind, raw, field, member] of named) {
+        const name = `${kind} ${field} ${JSON.stringify(blank)}`;
+        const { record, dropped } = ok(kind, { ...raw, [field]: [{ [member]: blank }] });
+        expect(record.material[field], name).toEqual([null]);
+        expect(dropped, name).toContain(`material.${field}[0].${member}`);
+        if (member === "PolicyArn") expect(record.volatile.PolicyInventoryComplete, name).toBe(false);
+      }
+      const { material, volatile } = ok("iam.user", user({ GroupList: [blank] })).record;
+      expect([material.GroupList_h, volatile.GroupMembershipComplete]).toEqual([[null], false]);
+      const PermissionsBoundary = { PermissionsBoundaryArn: blank };
+      const bounded = ok("iam.user", user({ PermissionsBoundary })).record;
+      expect([bounded.material.PermissionsBoundary, bounded.volatile.BoundaryAttachmentComplete]).toEqual([
+        null,
+        false,
+      ]);
+      expect(ok("iam.role", role({ PermissionsBoundary })).record.material.PermissionsBoundary).toBeNull();
+    }
+    const groups = (GroupList: unknown) => ok("iam.user", user({ GroupList })).record.material.GroupList_h;
+    expect(groups(null)).toBeNull();
+    expect(groups(["admins", 7])).toHaveLength(2);
+    expect(groups(["admins", 7])).toContain(null);
+    expect(groups([])).toBeUndefined();
+    for (const kind of ["iam.user", "iam.role"] as const) {
+      const raw = kind === "iam.user" ? user() : role();
+      const stored = (value: unknown) => ok(kind, { ...raw, PermissionsBoundary: value }).record.material;
+      for (const value of [null, {}, false, "unknown", { PermissionsBoundaryArn: 7 }, { PermissionsBoundaryArn: "" }])
+        expect(stored(value).PermissionsBoundary, `${kind} ${JSON.stringify(value)}`).toBeNull();
+      expect(stored(undefined)).not.toHaveProperty("PermissionsBoundary");
+    }
+    const [kept, lost] = ok(
+      "iam.role",
+      role({ RolePolicyList: [{ PolicyName: "a", PolicyDocument: INLINE_POLICY }, { PolicyName: "b" }] }),
+    ).record.material.RolePolicyList as JsonValue[];
+    expect(kept).toHaveProperty("PolicyDocument");
+    expect(lost).toBeNull();
+  });
+
   it("RoleLastUsedRead tells a role IAM answered for from one it never did; the date stays volatile", () => {
     const empty = ok("iam.role", role({ RoleLastUsed: {} })).record;
     expect(empty.material.RoleLastUsedRead).toBe(true);
@@ -776,7 +1215,10 @@ describe("normaliseEvidence — idle and dangling identity evidence (V-041)", ()
       role({ RoleLastUsed: { LastUsedDate: new Date("2026-09-01T00:00:00Z"), Region: "us-west-2" } }),
     ).record;
     expect(dated.material.RoleLastUsedRead).toBe(true);
-    expect(dated.volatile).toEqual({ RoleLastUsed: { LastUsedDate: "2026-09-01T00:00:00.000Z", Region: "us-west-2" } });
+    expect(dated.volatile).toEqual({
+      RoleLastUsed: { LastUsedDate: "2026-09-01T00:00:00.000Z", Region: "us-west-2" },
+      PolicyEntriesRead: true,
+    });
     const unread = ok("iam.role", role()).record;
     expect(unread.material.RoleLastUsedRead).toBe(false);
     // A use tick moves vhash alone; whether the question was answered is material.
@@ -817,9 +1259,30 @@ describe("normaliseEvidence — idle and dangling identity evidence (V-041)", ()
     // A day that does not exist is no schedule: the timestamp normaliser would have rolled it to 2 March.
     expect(tagged([{ Key: "delete-after", Value: "2026-02-30" }]).material.QuarantineDeleteAfter).toBeUndefined();
     expect(tagged([{ Key: "delete-after", Value: "2026-13-01" }]).material.QuarantineDeleteAfter).toBeUndefined();
+    for (const Value of ["2026-09-26 (unknown)", "2026-09-26T00:00:00Z (unknown)", "2026-09-26T"])
+      expect(tagged([{ Key: "delete-after", Value }]).material.QuarantineDeleteAfter, Value).toBeUndefined();
     expect(tagged([{ Key: "delete-after", Value: "2028-02-29" }]).material.QuarantineDeleteAfter).toBe(
       "2028-02-29T00:00:00.000Z",
     );
+    const dueAt = (Value: string) => tagged([{ Key: "delete-after", Value }]).material.QuarantineDeleteAfter;
+    // A time counts only when it exists, names its zone and lands in a year a date can be written in.
+    for (const value of [
+      "2026-09-13T24:00:00Z",
+      "2026-09-13T23:60:00Z",
+      "2026-09-13T23:59:60Z",
+      "2026-09-14T00:00:00",
+      "2026-09-14T00:00Z",
+      "2026-09-14T00:00:00.Z",
+      "2026-09-14T00:00:00+24:00",
+      "2026-09-14T00:00:00+05:60",
+      "9999-12-31T23:00:00-05:00",
+      "0000-01-01T00:00:00+05:00",
+    ])
+      expect(dueAt(value), value).toBeUndefined();
+    expect(dueAt("2026-09-13T23:59:59Z")).toBe("2026-09-13T23:59:59.000Z");
+    expect(dueAt("2026-09-14T00:00:00.25Z")).toBe("2026-09-14T00:00:00.250Z");
+    expect(dueAt("2026-09-13T20:00:00-05:00")).toBe("2026-09-14T01:00:00.000Z");
+    expect(dueAt("9999-12-31T23:00:00Z")).toBe("9999-12-31T23:00:00.000Z");
   });
 
   it("an access key says whether its last-use read answered, and whether that answer is a use", () => {

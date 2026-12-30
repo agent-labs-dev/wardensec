@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { S3_APIS, S3_CONTROL_UNROUTED } from "../../collectors/aws/s3.js";
+import {
+  DETAIL_BUDGET_EXHAUSTED,
+  REGION_OUTSIDE_SCOPE,
+  S3_APIS,
+  S3_CONTROL_UNROUTED,
+} from "../../collectors/aws/s3.js";
 import { type EvidenceRecord, type Finding, Finding as FindingSchema } from "../../model/index.js";
 import { keyedHasher } from "../../normalise/__fixtures__/ctx.js";
 import { normalisePolicyDocument } from "../../normalise/evidence.js";
@@ -38,7 +43,7 @@ import { buildRuleCtx, type RuleCtxInput as Input, RuleCtxInput } from "../ctx.j
 import { runEngine } from "../engine.js";
 import { loadRuleFixture, repoRoot, runFixture } from "../fixtures.js";
 import { ruleContractViolations } from "../invariants.js";
-import { ACL_API, CHECK, POLICY_API, policyView, TITLES, V015 } from "./V-015.js";
+import { ACL_API, CHECK, DETAIL_SCAN_CODE, POLICY_API, policyView, TITLES, V015 } from "./V-015.js";
 import { TITLES as V015A_TITLES } from "./V-015a.js";
 
 type Ctx = Partial<Input> & { policy?: Record<string, unknown> };
@@ -92,6 +97,7 @@ describe("V-015 S3 public exposure", () => {
     expect(catalogMismatches(V015, catalogEntry(loadCatalog(), "V-015"))).toEqual([]);
     // The detail APIs it names are the collector's own strings.
     expect([POLICY_API, ACL_API]).toEqual([S3_APIS.policy, S3_APIS.acl]);
+    expect(DETAIL_SCAN_CODE).toEqual({ budget: DETAIL_BUDGET_EXHAUSTED, region: REGION_OUTSIDE_SCOPE });
     // Adds to the slice, never repeats it: no title of V-015a's.
     for (const t of Object.values(V015A_TITLES)) expect(Object.values(TITLES)).not.toContain(t);
   });
@@ -308,6 +314,37 @@ describe("V-015 S3 public exposure", () => {
       receipts: receiptsWithS3(unroutedS3Receipt()),
     });
     expect(one(weak.findings, CHECK.bucket_detail_unread).facts.reason).toBe(S3_CONTROL_UNROUTED);
+  });
+
+  it("says why the daily scan left each bucket unread: the Region it is in, or the scan's own limit", () => {
+    const far = `${REGION_OUTSIDE_SCOPE}.us-west-2`;
+    const errors = [
+      { api: S3_APIS.list, code: DETAIL_BUDGET_EXHAUSTED, count: 1 },
+      { api: S3_APIS.list, code: far, count: 1 },
+    ];
+    const away = detailBucket(SITE_BUCKET, SITE_BUCKET_H, { reads: READS_NONE }, { handle: "res-2", str: "STR#1" });
+    away.material.Location = "us-west-2";
+    const waiting = detailBucket(DATA_BUCKET, DATA_BUCKET_H, { reads: READS_NONE }, { handle: "res-4", str: "STR#3" });
+    const reasonOf = (record: EvidenceRecord) =>
+      one(
+        run({
+          evidence: [accountPabRecord(PAB_NONE), record],
+          receipts: receiptsWithS3({ ...unroutedS3Receipt(), errors }),
+        }).findings,
+        CHECK.bucket_detail_unread,
+      ).facts.reason;
+    expect(reasonOf(away)).toBe(far);
+    expect(reasonOf(waiting)).toBe(DETAIL_BUDGET_EXHAUSTED);
+    const both = one(
+      run({
+        evidence: [accountPabRecord(PAB_NONE), away, waiting],
+        receipts: receiptsWithS3({ ...unroutedS3Receipt(), errors }),
+      }).findings,
+      CHECK.bucket_detail_unread,
+    );
+    expect(both.facts.buckets).toBe(2);
+    expect(both.coverage_note).toContain(far);
+    expect(both.coverage_note).toContain(DETAIL_BUDGET_EXHAUSTED);
   });
 
   it("keeps a standing finding UNOBSERVED under its own fingerprint when the next run cannot read the bucket", () => {

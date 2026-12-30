@@ -1,9 +1,9 @@
-import { z } from "zod";
 import type { FoldState } from "../authority/kernel/fold.js";
 import { removalStackDigest } from "../authority/kernel/kinds/removal-stacks.js";
 import type { Transport } from "../awslite/http.js";
 import { FOOTPRINT_WORDS } from "../cli/words.js";
 import { UNINSTALL_WORDS } from "../console/words/uninstall.js";
+import { ORG_POLICIES_STAY, organizationEndLines } from "../footprint/organization-words.js";
 import { defendStacksAbsent, neverEnabledDefend, readPlanHolds } from "../footprint/plan-holds.js";
 import { FootprintReadError, footprintReadReason, newestInventory } from "../footprint/read.js";
 import { type InstallInventory, parseInventory } from "../footprint/record.js";
@@ -11,31 +11,27 @@ import { RETIRE_PREVIEW_REFRESH_MS } from "../footprint/retire-preview.js";
 import { type RestorationReceipt, readRetainedAuthority, SURVIVOR_READS } from "../footprint/survivor-report.js";
 import { decommissionRunId } from "../footprint/uninstall-id.js";
 import { replaceChartInventory, withChartInventory } from "../footprint/uninstall-kube.js";
-import { staysText, type UninstallPlan, uninstallPlanLines, uninstallPlanText } from "../footprint/uninstall-plan.js";
+import {
+  organizationOf,
+  staysText,
+  type UninstallPlan,
+  uninstallPlanLines,
+  uninstallPlanText,
+} from "../footprint/uninstall-plan.js";
 import { readProgress } from "../footprint/uninstall-progress.js";
 import { ProgressWriteError } from "../footprint/uninstall-progress-write.js";
 import { summaryLine } from "../gate/retire/freeze-attempt.js";
 import { RETIRE_STACK_ORDER } from "../gate/retire/index.js";
-import { KubeDeleter } from "../gate/retire/kube.js";
-import {
-  AwsCallError,
-  type AwsCaller,
-  type CredentialSnapshot,
-  runtimeAwsCaller,
-  type SdkLoader,
-} from "../install/aws-call.js";
+import { type AwsCaller, type CredentialSnapshot, runtimeAwsCaller, type SdkLoader } from "../install/aws-call.js";
 import type { ReadOnlyAws } from "../install/checks/types.js";
 import { readStack } from "../install/context.js";
 import { edgeLogBucketName, RELEASE_FOUNDATION_STACK, RELEASE_STACK, STACK_NAMES } from "../install/contract.js";
 import { DEPLOY_ROLE_NAME, WindowDiagnostic } from "../install/deploy-window.js";
 import { callerWindowPort } from "../install/deploy-window-caller.js";
 import { fenceArn } from "../install/fence-policy.js";
-import { endpointOf, kubeTransport } from "../install/kube/address.js";
 import { KUBE_CLUSTER } from "../install/kube/identity.js";
-import { clusterOfArn, tokenSource } from "../install/kube/token.js";
 import { localWindowWrites } from "../install/local-window-writes.js";
 import {
-  AwsWriterUnverified,
   checkRemovalWindow,
   guardedRemovalWindow,
   RemovalWindowEnded,
@@ -71,13 +67,7 @@ import {
   removalCompleted,
   stackEventAttributed,
 } from "../install/stack-removal.js";
-import {
-  stoppedCluster,
-  stoppedClusterFailure,
-  trailFactsOf,
-  UNINSTALL_ACTIONS,
-  uninstallPortsOf,
-} from "../install/uninstall-ports.js";
+import { trailFactsOf, UNINSTALL_ACTIONS, uninstallPortsOf } from "../install/uninstall-ports.js";
 import {
   readValidationRecords,
   removalDelegationNotice,
@@ -94,6 +84,7 @@ import type { SetupAws } from "./aws.js";
 import { recordCleanup } from "./cleanup-receipt.js";
 import { dnsChangeJournal } from "./dns-change-journal.js";
 import { installOfStateBucket } from "./footprint.js";
+import { frozenClusterCheck } from "./frozen-cluster.js";
 import type { LocalRelease } from "./gate-client.js";
 import { windowSettlingLines } from "./go-output.js";
 import { raiseSetupRefusal } from "./refusal.js";
@@ -102,8 +93,10 @@ import type { ReleaseDirBytes } from "./release-dir.js";
 import { removalWaitSession, type SessionRenewPort } from "./session-renew.js";
 import { baselineCommitted, generationProblem, SharedEvidenceError, sharedProblem } from "./shared-baseline.js";
 import { reviewShared, sharedRemoval } from "./shared-restoration.js";
+import { decoyGuard } from "./uninstall/decoys.js";
 import { defendReferences } from "./uninstall/defend.js";
 import { ASK_AGAIN_MS, confirmUninstall, executeUninstall, STACKS_WAIT_MS } from "./uninstall/execute.js";
+import { expiredSearch } from "./uninstall/expired-search.js";
 import { removeExpiredSignedStorage } from "./uninstall/expired-storage.js";
 import { frontDoorRemovalOf } from "./uninstall/front-door.js";
 import { removalStatusOf, type UninstallCommandResult, uninstallCommand } from "./uninstall/index.js";
@@ -145,6 +138,7 @@ import {
   serialAdminRemovalWindow,
   serialWindowHeldAfterRelease,
   settleRetirementWindow,
+  signedRetirement,
   verifySignedSettleGuard,
   windowDiagnosticMessage,
 } from "./uninstall/serial-removal.js";
@@ -369,7 +363,7 @@ export async function installedRecords(
       if (stackTargets === null || stackTargets[STACK_NAMES.hub] !== hub.id) {
         throw new FootprintReadError(FOOTPRINT_WORDS.removalStacksUnread);
       }
-      return uninstallPlanLines(inv, { defend, stackTargets });
+      return uninstallPlanLines(inv, { defend, stackTargets, ...organizationOf(hub.parameters) });
     },
   };
 }
@@ -475,42 +469,7 @@ export function stoppedDepsOf(d: UninstallEntryDeps, release: LocalRelease | nul
     release,
     fold,
     spoolLocked: (install) => gateFor(install).spoolLocked(),
-    async verifyFrozenCluster(name, scope, controls) {
-      const arn = `arn:${scope.partition}:eks:${scope.region}:${scope.account}:cluster/${name}`;
-      const subject = `Kubernetes writers in ${name}`;
-      try {
-        const { cluster } = await admin.call(
-          "eks",
-          "DescribeCluster",
-          { name },
-          z.object({
-            cluster: z.object({
-              arn: z.literal(arn),
-              endpoint: z.string(),
-              certificateAuthority: z.object({ data: z.string() }),
-            }),
-          }),
-        );
-        const endpoint = endpointOf(cluster.endpoint, cluster.certificateAuthority.data);
-        const kube = new KubeDeleter({
-          host: endpoint.host,
-          transport: kubeTransport(endpoint, process.env),
-          token: tokenSource(uninstallCredentials(d), clusterOfArn(arn)),
-        });
-        if (!controls) throw new AwsWriterUnverified(subject);
-        await stoppedCluster(kube, scope.install, controls, d);
-      } catch (error) {
-        if (
-          error instanceof AwsCallError &&
-          error.service === "eks" &&
-          error.action === "DescribeCluster" &&
-          error.code === "ResourceNotFoundException" &&
-          error.httpStatus === 404
-        )
-          return;
-        throw stoppedClusterFailure(error, name);
-      }
-    },
+    verifyFrozenCluster: frozenClusterCheck(admin, d),
     stopUnsigned: (install, hub, receipts) => gateFor(install).stopUnsigned(hub, receipts),
     ...(d.gateStatus === undefined ? {} : { gateStatus: d.gateStatus }),
     ask: d.ask,
@@ -661,12 +620,15 @@ async function resumeAfterHub(
       // Every removal step settled (the closing readback is no removal): what the signed removal kept under lock goes
       // only once every version's lock has ended.
       if (left.open.length === 0) {
+        const search = await expiredSearch(d, session, admin, scope, saved);
+        if ("stop" in search) return search.stop;
         const state = saved.inventory.rows.find((r) => r.kind === "AWS::S3::Bucket" && r.name === "StateBucket")?.id;
         const authority = binding.authority;
         // The stopped removal's administrator caller: the same session, allowed the lock reads its expiry cleanup uses.
         const aws = stoppedDepsOf(d, null).aws;
         const args = { aws, scope, authority, state, io, dir, now: d.now(), print: d.print, ask: d.ask };
         const kept = await removeExpiredSignedStorage(args);
+        if (search.organization !== undefined) d.print(organizationEndLines(search.organization));
         return kept === "removed"
           ? { exit: 0, code: null }
           : {
@@ -674,7 +636,7 @@ async function resumeAfterHub(
               code: kept === "unread" ? raiseSetupRefusal("UNINSTALL_NOT_READ", "APPROVED") : null,
             };
       }
-      d.print(left.lines);
+      d.print([...left.lines, ...(saved.plan.handoff === undefined ? [] : [ORG_POLICIES_STAY])]);
       return { exit: 1, code: raiseSetupRefusal("UNINSTALL_NOT_SIGNED", "APPROVED") };
     };
     if (d.now() >= saved.until_ms) return await expired();
@@ -743,11 +705,9 @@ async function resumeAfterHub(
       verifyDeployRole,
     );
     const fresh = scope.deployRoleSuffix === "V2";
+    const retirement = () => ({ ref: binding.ref, until: saved.until_ms });
     const window = fresh
-      ? serialAdminRemovalWindow(legacyWindow, signedAdmin, scope, d, () => saved.run, beforeWrite, {
-          ref: binding.ref,
-          until: saved.until_ms,
-        })
+      ? serialAdminRemovalWindow(legacyWindow, signedAdmin, scope, d, () => saved.run, beforeWrite, retirement)
       : legacyWindow;
     const confirmAttempt = async () => {
       await confirmedSessionReport(admin, scope, saved.run, local.confirmedAttempt(saved.run));
@@ -782,6 +742,7 @@ async function resumeAfterHub(
       retire: () => Promise.reject(new Error("the hub was removed")),
       decommissionRef: null,
       inventory: saved.inventory,
+      organization: saved.plan.handoff !== undefined,
       targets,
       afterHub: true,
       confirmAdminDelete: confirmAttempt,
@@ -808,6 +769,12 @@ async function resumeAfterHub(
       now: d.now,
       sleep: d.sleep,
     });
+    // Read before anything below changes the account: while the guards hold, AWS refuses the window's own close too.
+    const held = await base.organizationHold();
+    if (held !== null) {
+      d.print([held]);
+      return { exit: 1, code: raiseSetupRefusal("UNINSTALL_STEP_FAILED", "APPROVED") };
+    }
     if (
       fresh &&
       (live[STACK_NAMES.runtime] ||
@@ -896,6 +863,7 @@ async function resumeAfterHub(
             ...(summary ? [summary] : []),
             ...staysText(saved.plan, saved.inventory, {
               ...(r.search === undefined ? {} : { search: r.search }),
+              ...(r.organization === undefined ? {} : { organization: r.organization }),
               namespace: r.progress?.namespace ?? null,
               validation: saved.validation ? [] : null,
             }),
@@ -1115,7 +1083,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
     return { exit: 1, code: null };
   }
   const owned = scope;
-  const hubId = hub.id;
+  const currentHub = hub;
   if (!d.preview && hub.status === "DELETE_IN_PROGRESS" && d.journalDir !== undefined) {
     const going = await resumeWhileHubDeletes(d, admin, d.journalDir, owned, hub.id, session);
     if (going !== null) return going;
@@ -1200,36 +1168,36 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
   const signed = removalInForce(first);
   const clusterHints = { inventory: scanned, clusters: first.defend.on?.scope.clusters ?? [] };
   const prior = signed?.stack_targets && Object.fromEntries(signed.stack_targets.map(([name, , , id]) => [name, id]));
+  const decoys = decoyGuard(d, uninstallCredentials(d), owned, faults, notRead, admin, currentHub.id);
   const liveStacks =
     independent && !clusterHints.clusters.length && !signed?.stack_targets?.some(([name]) => isDefendClusterStack(name))
       ? independent
       : await independentInventory(admin, owned, independent !== null, prior, previewStack, clusterHints);
   if (d.preview) {
-    const live = liveStacks;
     try {
       const release = first.trust.adopted?.release_sha256;
-      if (!live.targets || release === undefined) {
-        failedStackInventory = live.lines;
+      if (!liveStacks.targets || release === undefined) {
+        failedStackInventory = liveStacks.lines;
         return notRead();
       }
-      const references = await checkReferences(live.targets);
+      const references = await checkReferences(liveStacks.targets);
       if (references) {
         d.print(references.lines);
         if (references.code === "DefendNetworkUnread")
           return { exit: 1, code: raiseSetupRefusal("UNINSTALL_NOT_READ", "APPROVED") };
       }
-      const receipt = await gate.refreshPreview(JSON.stringify(live.targets), release);
+      const receipt = await gate.refreshPreview(JSON.stringify(liveStacks.targets), release);
       reviewShared(d, owned.install);
-      return issuedPreview(d, live, receipt.expires);
+      await decoys.preview(first);
+      return issuedPreview(d, liveStacks, receipt.expires);
     } catch {
-      if (live.regionalReviews?.length) return localPreview(d, live);
+      if (liveStacks.regionalReviews?.length) return localPreview(d, liveStacks);
       faults.add("The install service could not issue a fresh removal preview receipt.");
       return notRead();
     }
   }
-  const incompatible = await protocolRefusal(d, session);
+  const incompatible = (await decoys.refusal(first)) ?? (await protocolRefusal(d, session));
   if (incompatible) return incompatible;
-  const credentials = uninstallCredentials(d);
   const io = d.namesIo ?? nodeNamesIo();
   const journal = d.journalDir === undefined ? null : targetsJournal(io, d.journalDir, owned);
   let targets: RemovalTargets | undefined;
@@ -1275,6 +1243,9 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
   }
   const previouslyApproved = saved?.run === runId() && (saved?.until_ms ?? 0) > d.now();
   const chartApproval = previouslyApproved ? saved : null;
+  // Once an approval asks for the organization's policies, every later run does, one signed afresh too: the member
+  // stacks that showed the organization may be gone by then, whatever the hub names.
+  const organization = saved?.plan.handoff === undefined ? organizationOf(hub.parameters) : { organization: true };
   const hosting = hub.parameters.Hosting;
   const cluster = hub.parameters.ClusterName ?? "";
   const chartInventory = async (inv: InstallInventory): Promise<InstallInventory | null> => {
@@ -1325,7 +1296,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
       faults.add("The scanner inventory is needed to account for this install's Defend resources.");
       return false;
     }
-    const stack = await readRemovalStack(admin, owned, STACK_NAMES.hub, hubId);
+    const stack = await readRemovalStack(admin, owned, STACK_NAMES.hub, currentHub.id);
     const org = stack?.Parameters?.filter((p) => p.ParameterKey === "OrgId");
     if (org?.length !== 1 || org[0]?.ParameterValue !== "" || (await readRemovalStack(admin, owned, STACK_NAMES.org))) {
       faults.add("The scanner inventory is needed unless the install is verified to cover only this account.");
@@ -1436,7 +1407,6 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
     }
     beforeWrite();
   };
-  const currentHub = hub;
   const signedUntil = (): number | null => record()?.until_ms ?? saved?.until_ms ?? null;
   // What Defend holds: read when the run plans, and again just before Defend's stacks are deleted (execute.ts).
   const readHolds = async () => {
@@ -1494,8 +1464,9 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
       verifyDeployRole,
     );
     const fresh = owned.deployRoleSuffix === "V2";
+    const retirement = () => signedRetirement(record());
     const window = fresh
-      ? serialAdminRemovalWindow(legacyWindow, signedAdmin, owned, d, runId, beforeWrite)
+      ? serialAdminRemovalWindow(legacyWindow, signedAdmin, owned, d, runId, beforeWrite, retirement)
       : legacyWindow;
     const base = uninstallPortsOf({
       admin: signedAdmin,
@@ -1542,6 +1513,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
         if (!local) throw new Error("missing removal approval");
         await confirmedSessionReport(admin, owned, runId(), local.confirmedAttempt(runId()));
       },
+      beforeRetirement: () => decoys.beforeRetirement(checkedState ?? first),
       async settleRetirement() {
         if (!fresh) return;
         const approval = record();
@@ -1589,7 +1561,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
           return gate.retire({ ...request, kube_objects: pinned });
         return gate.retire(request);
       },
-      credentials,
+      credentials: uninstallCredentials(d),
       ...(d.transport === undefined ? {} : { transport: d.transport }),
       account: d.account,
       region: d.region,
@@ -1651,6 +1623,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
               ),
           }
         : {}),
+      ...organization,
       priorApproval: previouslyApproved || (saved === null && journal?.read() != null),
       stateVersion: () => local?.stateVersion(runId()),
       observeNamespace: (row) => local?.observe(runId(), row),
@@ -1807,6 +1780,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
       ...(terminal ? await readRetainedAuthority(survivorReader(d), owned, authority, d.now) : []),
     ],
     continuing: previouslyApproved,
+    earlierSteps: previouslyApproved && saved?.earlierSteps === true,
     ...(stackBased ? { stackInventory: liveStacks.lines } : {}),
     validationRecords: async () => {
       validation = previouslyApproved
@@ -1844,6 +1818,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
           })(),
         }),
     stateNotification: currentHub.parameters.DefendEnabled === "yes",
+    ...organization,
     decommission: async () => decommissionInForce(first) !== null,
     unreadReport,
     wait: d.wait === true,
@@ -1873,7 +1848,6 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
       );
       if (stackBased && !(await verifyStackFallback(checkedState)))
         throw new Error("the stack-based plan is no longer supported by the live install");
-      const who = owned;
       await verifyDeployRole();
       journal.approve(targets);
       if (!local) throw new Error("local approval unavailable");
@@ -1883,7 +1857,7 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
       shared = await sharedRemoval(
         d,
         owned,
-        hubId,
+        currentHub.id,
         { authority, ref: approval.body_sha256 },
         {
           aws: installer,
@@ -1905,8 +1879,8 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
         ref: approval.body_sha256,
         from: approval.from_ms,
       });
-      const rows = namesOfPlan(plan, d.region).filter((r) => nameAccepted(r, who));
-      const saved = await writeNamesWithRetry(io, d.journalDir, { ...who, read: "", rows }, d.now(), d.sleep);
+      const rows = namesOfPlan(plan, d.region).filter((r) => nameAccepted(r, owned));
+      const saved = await writeNamesWithRetry(io, d.journalDir, { ...owned, read: "", rows }, d.now(), d.sleep);
       if (saved.state !== "written") throw new Error(namesWriteFault(saved));
     },
     afterRemoval: async (plan) => {
@@ -1997,4 +1971,4 @@ async function signedEntry(d: UninstallEntryDeps, session: RemovalSession): Prom
 }
 
 export type { StepRun } from "./uninstall/execute.js";
-export { namesOfPlan, removalStatusOf, serialAdminRemovalWindow, settleRetirementWindow };
+export { namesOfPlan, removalStatusOf, serialAdminRemovalWindow, settleRetirementWindow, signedRetirement };

@@ -23,6 +23,7 @@
 
 import type { ObsLine } from "../../obs/line.js";
 import { HISTORY_PREFIX } from "../../rules/clauses/creation-history.js";
+import { own } from "../../rules/clauses/event-fields.js";
 import { fanoutReads } from "../../rules/clauses/LR-04.js";
 import type { PagerTopic } from "../echo.js";
 import { triggerName } from "../follow/match.js";
@@ -43,8 +44,8 @@ export interface IntakeMessage {
 export interface IntakeQueue {
   /** Up to `max` messages without waiting; an empty answer means the queue is drained for now. */
   receive(max: number): Promise<readonly IntakeMessage[]>;
-  /** Deletes by receipt handle; answers how many it could not delete. */
-  delete(handles: readonly string[]): Promise<number>;
+  /** Deletes by receipt handle, asking `canStartBatch` before each batch; answers how many it did not delete. */
+  delete(handles: readonly string[], canStartBatch?: () => boolean): Promise<number>;
 }
 
 export interface IntakePorts {
@@ -71,7 +72,9 @@ export interface IntakeOptions {
 }
 
 export const INTAKE_MAX_MESSAGES = 10_000;
-export const INTAKE_RECEIVE_BUDGET_MS = 40_000;
+export const INTAKE_RECEIVE_BUDGET_MS = 25_000;
+// The deployed intake has a 60 s timeout. Its last 10 s are for in-flight work and the caller.
+const INTAKE_START_WINDOW_MS = 50_000;
 export const INTAKE_MAX_CHECK_MINUTES = 30;
 /** How far back the lane is read for an event CloudTrail delivered late. */
 const LANE_LOOKBACK_MAX_MS = 6 * 3_600_000;
@@ -110,11 +113,7 @@ export interface IntakeResult {
 }
 
 function succeeded(detail: unknown): boolean {
-  const e =
-    typeof detail === "object" && detail !== null && Object.hasOwn(detail, "errorCode")
-      ? (detail as Record<string, unknown>).errorCode
-      : undefined;
-  return e === undefined || e === null;
+  return (own(detail, "errorCode") ?? null) === null;
 }
 
 /** The page for a capped bodies object: closed fields only. */
@@ -135,7 +134,9 @@ export async function runIntake(
   opts: IntakeOptions = {},
 ): Promise<IntakeResult> {
   const maxMessages = Math.min(opts.maxMessages ?? INTAKE_MAX_MESSAGES, events.INDEX_MAX_ENTRIES);
-  const budget = opts.receiveBudgetMs ?? INTAKE_RECEIVE_BUDGET_MS;
+  const budget = Math.min(opts.receiveBudgetMs ?? INTAKE_RECEIVE_BUDGET_MS, INTAKE_RECEIVE_BUDGET_MS);
+  const lastStart = now() + INTAKE_START_WINDOW_MS;
+  const canStartBatch = () => now() <= lastStart;
   const rejected: Partial<Record<IntakeReject, number>> = {};
   const base = {
     drained: false,
@@ -151,12 +152,7 @@ export async function runIntake(
     bodies_capped: 0,
   };
 
-  let scope: IntakeScope | null;
-  try {
-    scope = await ports.scope();
-  } catch {
-    scope = null;
-  }
+  const scope = await ports.scope().catch(() => null);
   if (scope === null) return { ...base, outcome: "no_scope" };
 
   // 1-2. Receive and hold each body to step 3.
@@ -168,11 +164,9 @@ export async function runIntake(
   const mutations: string[] = [];
   let extraBytes = 0;
   let outcome: IntakeOutcome = "ok";
-  while (handles.length < maxMessages && now() - start < budget) {
-    let batch: readonly IntakeMessage[];
-    try {
-      batch = await ports.queue.receive(Math.min(10, maxMessages - handles.length));
-    } catch {
+  while (handles.length < maxMessages && canStartBatch() && now() - start < budget) {
+    const batch = await ports.queue.receive(Math.min(10, maxMessages - handles.length)).catch(() => null);
+    if (batch === null) {
       outcome = "receive_failed";
       break;
     }
@@ -237,18 +231,14 @@ export async function runIntake(
     }
   }
   if (deletable.length > 0) {
-    let failed: number;
-    try {
-      failed = await ports.queue.delete(deletable);
-    } catch {
-      failed = deletable.length;
-    }
+    const failed = await ports.queue.delete(deletable, canStartBatch).catch(() => deletable.length);
     base.deleted = deletable.length - failed;
     base.delete_failed = failed;
     if (failed > 0 && outcome === "ok") outcome = "delete_failed";
   }
 
   // 4. The lane comparison.
+  if (!canStartBatch()) return { ...base, outcome };
   const check = await compareWithLane(ports, memo, now(), opts.maxCheckMinutes ?? INTAKE_MAX_CHECK_MINUTES);
   return { ...base, outcome, ...check };
 }
@@ -472,17 +462,21 @@ export function sqsIntakeQueue(sqs: IntakeSqs, url: string): IntakeQueue {
       });
       return got.map((m) => ({ receiptHandle: m.receiptHandle, body: m.body }));
     },
-    async delete(handles) {
-      let failed = 0;
-      for (let i = 0; i < handles.length; i += 10) {
-        const entries = handles.slice(i, i + 10).map((h, n) => ({ id: `m${n}`, receiptHandle: h }));
-        try {
-          failed += (await sqs.deleteMessageBatch(url, entries)).failed.length;
-        } catch {
-          failed += entries.length;
+    async delete(handles, canStartBatch) {
+      let next = 0;
+      let deleted = 0;
+      const worker = async () => {
+        while (next < handles.length && (canStartBatch?.() ?? true)) {
+          const batch = handles.slice(next, next + 10).map((receiptHandle, n) => ({ id: `m${n}`, receiptHandle }));
+          next += batch.length;
+          // SQS redelivers every message whose deletion the answer does not confirm.
+          const answer = await sqs.deleteMessageBatch(url, batch).catch(() => null);
+          deleted += batch.filter(({ id }) => answer?.deleted.includes(id)).length;
         }
-      }
-      return failed;
+      };
+      // Four batches at once under a deadline. A caller without one keeps the serial order.
+      await Promise.all(Array.from({ length: canStartBatch === undefined ? 1 : 4 }, worker));
+      return handles.length - deleted;
     },
   };
 }

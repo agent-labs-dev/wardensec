@@ -29,7 +29,7 @@ const LAUNCHER = `arn:aws:iam::${HUB}:role/aws-reserved/sso.amazonaws.com/AWSRes
 export const VECTOR_AT = "2026-11-01T00:00:00Z";
 const ORDER_SEQ = 40;
 const SEAL_SEQ = 57;
-const [UP, UV, BE, BS, AT] = [0x01, 0x04, 0x08, 0x10, 0x40];
+const [UP, UV, BE, BS, AT, ED] = [0x01, 0x04, 0x08, 0x10, 0x40, 0x80];
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [k: string]: Json };
 type Mutable = Record<string, unknown>;
@@ -222,6 +222,8 @@ export interface SignOpts {
   readonly rpId?: string;
   readonly counter?: number;
   readonly authExtra?: number;
+  /** Extension outputs after the fixed header, with the flag that says they are there. */
+  readonly extensions?: Uint8Array;
   /** The client data object, or exact text, in place of the honest one. */
   readonly client?: Mutable | string;
   readonly challengeText?: string;
@@ -236,8 +238,9 @@ export interface SignOpts {
 export function assertion(k: TestKey | ForgedKey, body: string, o: SignOpts = {}): KeeperSig {
   const counter = Buffer.alloc(4);
   counter.writeUInt32BE(o.counter ?? (k.synced ? 0 : 7));
-  const flags = o.flags ?? UP | UV | (k.synced ? BE | BS : 0);
-  const auth = Buffer.concat([sha(o.rpId ?? RP_ID), Buffer.from([flags]), counter, Buffer.alloc(o.authExtra ?? 0)]);
+  const flags = o.flags ?? UP | UV | (k.synced ? BE | BS : 0) | (o.extensions === undefined ? 0 : ED);
+  const tail = o.extensions ?? Buffer.alloc(o.authExtra ?? 0);
+  const auth = Buffer.concat([sha(o.rpId ?? RP_ID), Buffer.from([flags]), counter, tail]);
   const honest = {
     type: "webauthn.get",
     challenge: bodyChallenge(o.challengeText ?? body),
@@ -538,6 +541,23 @@ export interface ValidCase {
   readonly opts: FileOpts;
 }
 
+/** A short CBOR text string. */
+const cborText = (text: string): Buffer => Buffer.from([0x60 + text.length, ...Buffer.from(text)]);
+/** Entries of an extension map, `"appid": true` and `"credBlob"` with two bytes, in the order the map must hold them. */
+const APPID = Buffer.concat([cborText("appid"), Buffer.from([0xf5])]);
+const CRED_BLOB = Buffer.concat([cborText("credBlob"), Buffer.from([0x42, 1, 2])]);
+const extensionMap = (...entries: Uint8Array[]): Buffer =>
+  Buffer.concat([Buffer.from([0xa0 + entries.length]), ...entries]);
+/** An otherwise valid map that takes the authenticator data to `total` bytes, by one long byte string. */
+export const extensionsOfLength = (total: number): Buffer => {
+  const value = Buffer.alloc(total - 37 - 1 - 9 - 3, 7);
+  return extensionMap(
+    Buffer.concat([cborText("credBlob"), Buffer.from([0x59, value.length >> 8, value.length & 255]), value]),
+  );
+};
+/** A detection-only run after a record of its own: the file whose signatures carry the extension outputs below. */
+const EXTENDED = { orderHeader: { link: { prev: { seq: ORDER_SEQ, hash: hex("record before extensions") } } } };
+
 /** The valid files, before their expected verdicts are filled in (the test fills them from the product verifier). */
 export function validCases(): ValidCase[] {
   const eks = baseStatement();
@@ -590,6 +610,15 @@ export function validCases(): ValidCase[] {
       name: "valid: client data with fields a browser may add (other_keys_can_be_added_here, tokenBinding) and no crossOrigin",
       st: bound(eks),
       opts: { orderSign: { client: honestClient(eks, { extra: true }) } },
+    },
+    {
+      name: "valid: signed extension outputs in both records' authenticator data (one entry, then two)",
+      st: bound(defendOff(), EXTENDED),
+      opts: {
+        ...EXTENDED,
+        orderSign: { extensions: extensionMap(APPID) },
+        sealSign: { extensions: extensionMap(APPID, CRED_BLOB) },
+      },
     },
   ];
 }
@@ -1070,6 +1099,29 @@ export function failingCases(): {
     {
       name: "bad authenticator data: attested credential data flagged",
       input: fileText(base, { orderSign: { flags: UP | UV | AT } }),
+      expect: no("bad_authenticator_data", "order"),
+    },
+    ...(
+      [
+        ["extension outputs flagged and missing", Buffer.alloc(0)],
+        ["an extension map cut short", extensionMap(APPID, CRED_BLOB).subarray(0, -1)],
+        ["extension outputs that are not a map", Buffer.from("81f5", "hex")],
+        ["an extension named twice", extensionMap(APPID, APPID)],
+        ["extensions out of order", extensionMap(CRED_BLOB, APPID)],
+        ["a byte after the extension map", Buffer.concat([extensionMap(APPID), Buffer.from([0])])],
+        ["1025 bytes with a well-formed extension map", extensionsOfLength(1025)],
+      ] as const
+    ).map(([what, extensions]) => ({
+      name: `bad authenticator data: ${what}`,
+      input: fileText(bound(defendOff(), EXTENDED), { ...EXTENDED, orderSign: { extensions } }),
+      expect: no("bad_authenticator_data", "order"),
+    })),
+    {
+      name: "bad authenticator data: an extension map with its flag clear",
+      input: fileText(bound(defendOff(), EXTENDED), {
+        ...EXTENDED,
+        orderSign: { extensions: extensionMap(APPID), flags: UP | UV },
+      }),
       expect: no("bad_authenticator_data", "order"),
     },
     {

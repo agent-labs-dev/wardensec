@@ -2,29 +2,29 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { shippedTemplate } from "../../../tools/release/shipped.js";
 import { templateParameterDefaults } from "../../footprint/plan-inventory.js";
 import { WindowWorld } from "../../install/__fixtures__/deploy-window.js";
 import { regionalWindow } from "../../install/__fixtures__/regional-window.js";
 import { AwsCallError, type AwsCaller, runtimeAwsCaller } from "../../install/aws-call.js";
 import { CloudFormationOutcomeUnknown } from "../../install/cfn-reconciliation.js";
-import { deployPolicyArns, fusePolicyArn, WINDOW_CLOSURE_SETTLEMENT_MS } from "../../install/deploy-window.js";
+import {
+  deployPolicyArns,
+  fusePolicyArn,
+  openWindow,
+  WINDOW_CLOSURE_SETTLEMENT_MS,
+} from "../../install/deploy-window.js";
 import { callerWindowPort, WindowCleanupError } from "../../install/deploy-window-caller.js";
 import { tokenSource } from "../../install/kube/token.js";
 import { WATCH_RULES } from "../../install/regional-audit.js";
 import { serialAdmissionVersion } from "../../install/serial-window-authority.js";
 import { WALK_STACK_PROOFS, type WalkProofClass, type WalkStackOperation } from "../../install/setup-walk-proof.js";
-import { closeCredentialDigest } from "../../install/window-close-authority.js";
 import { dispatchCloudFormation, serialStackRequest, serialStackRequestBytes } from "../../install/window-context.js";
 import { CREDS, Fake, jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
-import { makeTempDir } from "../../testing/__fixtures__/temp.js";
 import { fakeAws, hubAct, memoryJournal, rowSaying } from "../__fixtures__/acts.js";
 import { hashOf } from "../__fixtures__/registry-journeys.js";
 import { memoryNamesIo } from "../__fixtures__/retained-estate.js";
-import { verifiedWith } from "../__fixtures__/verified.js";
-import { type A02Values, a02Blocker, a02Plan, bootstrapPortOf, runEcsA02, serialSetupGrant, walkA02 } from "../a02.js";
+import { a02Blocker } from "../a02.js";
 import { applyBootstrapStackChange } from "../a06c.js";
-import { Answers } from "../answers.js";
 import { regionalAuditIntent } from "../audit-regions.js";
 import { setupCredentialScope } from "../credentials.js";
 import type { SetupDeps } from "../dispatch.js";
@@ -34,7 +34,6 @@ import { executeAct, preparePlan } from "../execute.js";
 import { type LocalStackOps, lambdaGateInvoke } from "../gate-client.js";
 import * as go from "../go.js";
 import { type GoPort, runGo, type WholePlan } from "../go.js";
-import { a02Commits, ecsA02Commits } from "../go-commits.js";
 import { SetupHeldSession } from "../held-session.js";
 import { verifyJournal } from "../journal.js";
 import { HELD_PLAN } from "../plan.js";
@@ -53,6 +52,7 @@ import {
   SERIAL_START_MS,
   serialAccount,
 } from "./__fixtures__/serial-account.js";
+import { between, CALL_CAP, DEPLOY_V2, freshA02, freshRelease, tally } from "./__fixtures__/serial-install.js";
 import { initialStackParameters } from "./initial-plan.js";
 import { setupHistoryReader, setupSerialWindow, setupStackHistory } from "./serial-window.js";
 
@@ -64,245 +64,19 @@ import { setupHistoryReader, setupSerialWindow, setupStackHistory } from "./seri
 // as the administrator under the approved custodian, and the foundation is stocked. Live, the run stopped right after wardensec-base-deploy: the guard's own reads re-entered the
 // guard until the lease ran out, ~20 IAM and CloudFormation reads a second and no write.
 
-// The fixture's hard stop, so a loop fails the run instead of hanging it, and the budgets a correct run stays under.
-const CALL_CAP = 20_000;
-// Measured: about 8,900 calls in all, 1,200 to open the first window and 3,200 for each window's operation and close.
-const JOURNEY_CAP = 11_000;
-const OPENING_CAP = 1_500;
-const WINDOW_CAP = 4_000;
-const DEPLOY_V2 = "Wardensec-DeployV2";
-const enc = (s: string) => new TextEncoder().encode(s);
-
-function freshRelease(generation: "V2" | "legacy") {
-  const foundation = shippedTemplate(readFileSync("infra/cloudformation/wardensec-release-foundation.yaml"));
-  const cfn = (name: string) => readFileSync(`infra/cloudformation/${name}`);
-  const files: Record<string, Uint8Array> = {
-    "wardensec-base.yaml": shippedTemplate(cfn("wardensec-base.yaml")),
-    "wardensec-base-sign-in.yaml": shippedTemplate(cfn("wardensec-base-sign-in.yaml")),
-    "wardensec-boundaries.yaml": shippedTemplate(cfn("wardensec-boundaries.yaml")),
-    "wardensec-base-deploy.yaml": cfn("wardensec-base-deploy.yaml"),
-    "wardensec-base-deploy-ecs.yaml": cfn("wardensec-base-deploy-ecs.yaml"),
-    // The release carries the signed foundation in the store template's metadata; an earlier release does not.
-    "wardensec-release.yaml":
-      generation === "V2"
-        ? Buffer.concat([
-            cfn("wardensec-release.yaml"),
-            Buffer.from(`\nMetadata:\n  WardensecReleaseFoundation: "${foundation.toString("base64")}"\n`),
-          ])
-        : cfn("wardensec-release.yaml"),
-    "wardensec-gate.yaml": cfn("wardensec-gate.yaml"),
-    "wardensec-gate.zip": enc("PK gate zip bytes"),
-    "wardensec-applier.yaml": shippedTemplate(cfn("wardensec-applier.yaml")),
-    "wardensec-applier.zip": enc("PK applier zip bytes"),
-    ...Object.fromEntries(
-      [
-        "hub",
-        "cluster",
-        "ecs",
-        "edge",
-        "defend",
-        "address",
-        "org",
-        "hub-global",
-        "defend-cluster",
-        "member",
-        "member-defend",
-      ].map((name) => [`wardensec-${name}.yaml`, cfn(`wardensec-${name}.yaml`)]),
-    ),
-    "wardensec-notary.zip": enc("notary archive"),
-    "wardensec-checks.zip": enc("checks archive"),
-    "wardensec-advisories.zip": enc("advisories archive"),
-  };
-  const verified = verifiedWith(
-    Object.fromEntries(
-      Object.entries(files).map(([name, bytes]) => [
-        name,
-        { bytes, delivery: [name.endsWith(".yaml") && name !== "wardensec-gate.yaml" ? "inline" : "bucket"] },
-      ]),
-    ),
-  );
-  return { verified, read: (name: string) => files[name] ?? null };
-}
-
-function approvedValues(hosting: "ecs" | "eks"): Extract<A02Values, { ok: true }> {
-  const eks = {
-    ClusterName: "demo",
-    ClusterSecurityGroupId: "sg-0123456789abcdef0",
-    VpcId: "vpc-0123456789abcdef0",
-    PrivateSubnetIds: "subnet-0123456789abcdef0",
-  };
-  return {
-    ok: true,
-    // The values readA02Values reads for a this-account install with no public zone and the operator roles made.
-    base: {
-      ConsoleHostname: "console.example.com",
-      SigningHostname: "signing.example.com",
-      ApprovedTrailLogGroupArn: "",
-      ApprovedEksAuditLogGroupArn: "",
-      PublicZoneName: "",
-      ExistingPublicZoneId: "",
-      InstallerTrust: "iam-role",
-      InstallerPrincipals: SERIAL_ADMIN,
-      DefendProduct: "watch",
-      SbomSourceAccount: SERIAL_ACCOUNT,
-      OrgId: "",
-      NodeRoleArn: "",
-      ...(hosting === "eks"
-        ? {
-            InstallerClusterName: "demo",
-            ApprovedEksNetwork: JSON.stringify({
-              vpcId: eks.VpcId,
-              securityGroupId: eks.ClusterSecurityGroupId,
-              subnets: [eks.PrivateSubnetIds],
-              routes: ["rtb-0123456789abcdef0"],
-            }),
-          }
-        : {}),
-      OperatorRoles: "create",
-      OperatorPermissionSets: "",
-      PolicyCheckSubjects: "",
-      GitHubOidcProviderArn: "",
-    },
-    gate: {
-      ...(hosting === "ecs"
-        ? { Hosting: "ecs", ClusterName: "", ClusterSecurityGroupId: "", VpcId: "", PrivateSubnetIds: "" }
-        : eks),
-      S3PrefixListId: "pl-6ea54007",
-      OwnerEmail: "owner@example.com",
-      PagerEmail: "owner@example.com",
-      NodeRoleArn: "",
-    },
-    applierReservation: "no",
-    principalArn: SERIAL_ADMIN,
-    notes: [],
-  };
-}
-
-/** A02 as setup runs it on a fresh account: approved plan, walk, grant and port as dispatch.ts a02Run supplies them. */
-async function freshA02(
-  hosting: "ecs" | "eks",
-  generation: "V2" | "legacy" = "V2",
-  before?: (world: ReturnType<typeof serialAccount>) => void,
-  continuous = false,
-  approvalSha = "d".repeat(64),
-) {
-  const world = serialAccount(hosting, continuous ? 120_000 : CALL_CAP, generation);
-  before?.(world);
-  const release = freshRelease(generation);
-  const values = approvedValues(hosting);
-  const plan = a02Plan(release.verified, values, {
-    release,
-    region: SERIAL_REGION,
-    account: SERIAL_ACCOUNT,
-    partition: "aws",
-    generation,
-  });
-  if (!plan.ok) throw new Error(plan.unread);
-  expect(plan.changes).toMatchObject({ release_store: { role: generation === "V2" ? DEPLOY_V2 : "Wardensec-Deploy" } });
-  const walk = {
-    approval: "c".repeat(64),
-    approvalSha,
-    installId: SERIAL_INSTALL,
-    account: SERIAL_ACCOUNT,
-    region: SERIAL_REGION,
-    committed: hosting === "ecs" ? ecsA02Commits(plan.changes) : a02Commits(plan.changes),
-  };
-  const credentials = { accessKeyId: "ASIAEXAMPLEEXAMPLE01", sessionToken: "session-token" };
-  const serialGrant = serialSetupGrant({
-    walk,
-    credentials,
-    sessionExpires: SERIAL_START_MS + 8 * 3_600_000,
-    approvalExpires: SERIAL_START_MS + 24 * 3_600_000,
-    account: SERIAL_ACCOUNT,
-    arn: SERIAL_SESSION,
-    source: () => ({
-      credentialDigest: closeCredentialDigest(credentials.accessKeyId, credentials.sessionToken),
-      issuedAt: SERIAL_START_MS - 1000,
-    }),
-  });
-  if (serialGrant === undefined) throw new Error("the fixture session gave no setup grant");
-  const settles: number[] = [];
-  const port = bootstrapPortOf({
-    region: SERIAL_REGION,
-    account: SERIAL_ACCOUNT,
-    partition: "aws",
-    releaseDir: { release },
-    journalDir: makeTempDir("serial-journey-"),
-    loader: world.loader,
-    now: world.now,
-    sleep: world.sleep,
-    settling: (until) => void settles.push(until),
-  });
-  if (port === null) throw new Error("no bootstrap port");
-  // Setup's own door, which reads the session back for the grant.
-  const read = runtimeAwsCaller({ region: SERIAL_REGION, allow: [["sts", "GetCallerIdentity"]], loader: world.loader });
-  const said: string[] = [];
-  const heldSession = continuous
-    ? new SetupHeldSession(walk.approvalSha, SERIAL_INSTALL, world.now, SERIAL_START_MS + 3_600_000)
-    : undefined;
-  const io = {
-    heldSession,
-    plannedInstallId: SERIAL_INSTALL,
-    walk,
-    ask: async () => "A02",
-    say: (lines: readonly string[]) => void said.push(...lines),
-    drawBytes: (n: number) => new Uint8Array(n),
-    sleep: world.sleep,
-  };
-  let resume: (() => ReturnType<typeof walkA02>) | undefined;
-  let result: Awaited<ReturnType<typeof walkA02>> | Error;
-  try {
-    if (hosting === "ecs") {
-      const answers = Answers.parse({
-        v: 2,
-        region: SERIAL_REGION,
-        zone: "wardensec.example.com",
-        cluster: "demo",
-        whereDnsLives: "elsewhere",
-        firstOperatorEmail: "owner@example.com",
-        stateRetentionDays: "30",
-        watchScope: "this-account",
-      });
-      result = await runEcsA02(
-        { port, read, answers, account: SERIAL_ACCOUNT, callerArn: SERIAL_SESSION },
-        { ok: true, values, sha: walk.approvalSha, changes: plan.changes, lines: [] },
-        { ...io, serialGrant },
-      );
-    } else {
-      // dispatch.ts a02Run: the grant's approval, verified by reading the session back with setup's own door.
-      const serialApproval = {
-        ...serialGrant.approval,
-        async verify() {
-          return serialGrant.check(
-            await read.call("sts", "GetCallerIdentity", {}, z.object({ Account: z.string(), Arn: z.string() })),
-          );
-        },
-      };
-      resume = () => walkA02({ port, values, account: SERIAL_ACCOUNT, read, serialApproval, ...io });
-      result = await resume();
-    }
-  } catch (error) {
-    result = error instanceof Error ? error : new Error(String(error));
-  }
-  return { world, result, said, settles, heldSession, port, serialGrant, resume };
-}
-
-function tally(calls: readonly string[]) {
-  return Object.fromEntries([...new Set(calls)].map((name) => [name, calls.filter((c) => c === name).length]));
-}
-
-/** The SDK calls from one CloudFormation write to the next one named, both by the stack they name. */
-function between(world: ReturnType<typeof serialAccount>, from: string, to: string): string[] {
-  const start = world.writes.find((w) => `${w.action} ${w.stack}` === from);
-  const end = world.writes.find((w) => `${w.action} ${w.stack}` === to && w.at > (start?.at ?? -1));
-  if (start === undefined || end === undefined) return [`missing ${start === undefined ? from : to}`];
-  return world.calls.slice(start.at + 1, end.at);
-}
+// The budgets a correct run stays under. CALL_CAP, the fixture's own hard stop, is far above them.
+// Measured: about 1,220 calls in all and 380 to open the window. A person far from their Region waits for each one.
+const JOURNEY_CAP = 1_500;
+/** The earlier window, which only a release without the foundation still opens: about 1,930 calls. */
+const LEGACY_CAP = 2_300;
+const OPENING_CAP = 450;
+const WINDOW_CAP = 400;
 
 describe("fresh serial A02, end to end, past wardensec-base-deploy", () => {
   for (const hosting of ["ecs", "eks"] as const) {
     it(`${hosting}: creates the release store and the gate under ${DEPLOY_V2}, the applier, stocks the foundation, closes the window`, async () => {
-      const { world, result, said, settles } = await freshA02(hosting);
+      const { world, result, said, settles, plan } = await freshA02(hosting);
+      expect(plan.changes).toMatchObject({ release_store: { role: DEPLOY_V2 } });
       const { calls, estate } = world;
       const why = JSON.stringify({
         result: result instanceof Error ? result.message : result,
@@ -446,16 +220,28 @@ describe("fresh serial A02, end to end, past wardensec-base-deploy", () => {
         code: "GATE_DEPLOY_WINDOW_BUSY",
         detail: expect.stringContaining("Resume setup at or after"),
       });
+      const scope = { account: SERIAL_ACCOUNT, install: SERIAL_INSTALL, region: SERIAL_REGION, partition: "aws" };
+      const another = () =>
+        setupSerialWindow(port.aws, scope, port.window, {
+          ...serialGrant.approval,
+          verify: async () => serialGrant.check({ Account: scope.account, Arn: SERIAL_SESSION }),
+        });
+      // The refusal itself says who holds it and until when, so no caller has to guess at access.
+      const refused = await openWindow(await another(), "admin", null, true);
+      expect(refused).toMatchObject({
+        ok: false,
+        code: "GATE_DEPLOY_WINDOW_BUSY",
+        holder: { opener: "admin", plan, own: true },
+      });
+      const until = !refused.ok && refused.holder ? refused.holder.untilMs : 0;
+      expect(until - world.now()).toBeGreaterThan(15 * 60_000);
+      expect(until - world.now()).toBeLessThanOrEqual(21 * 60_000);
       await world.sleep(21 * 60_000);
       expect(await a02Blocker(port, "b".repeat(64))).toMatchObject({ code: "GATE_DEPLOY_WINDOW_BUSY" });
       expect(await a02Blocker(port)).toMatchObject({ code: "GATE_DEPLOY_WINDOW_BUSY" });
       expect(await a02Blocker(port, plan)).toBeNull();
       expect(world.journal()).toEqual(before);
-      const scope = { account: SERIAL_ACCOUNT, install: SERIAL_INSTALL, region: SERIAL_REGION, partition: "aws" };
-      const resumed = await setupSerialWindow(port.aws, scope, port.window, {
-        ...serialGrant.approval,
-        verify: async () => serialGrant.check({ Account: scope.account, Arn: SERIAL_SESSION }),
-      });
+      const resumed = await another();
       const writer = await resumed.openingPort();
       await writer.serialWindow.now();
       expect(world.journal()).toMatchObject({ phase: "released", lease: null, claims: [], pending: null });
@@ -541,12 +327,13 @@ describe("fresh serial A02, end to end, past wardensec-base-deploy", () => {
   );
 
   it("legacy Wardensec-Deploy (a release without the foundation): the same act runs to the end on the earlier window", async () => {
-    const { world, result } = await freshA02("eks", "legacy");
+    const { world, result, plan } = await freshA02("eks", "legacy");
+    expect(plan.changes).toMatchObject({ release_store: { role: "Wardensec-Deploy" } });
     const why = JSON.stringify({
       result: result instanceof Error ? result.message : result,
       tally: tally(world.calls),
     });
-    expect(world.calls.length, why).toBeLessThan(JOURNEY_CAP);
+    expect(world.calls.length, why).toBeLessThan(LEGACY_CAP);
     expect(result, why).toMatchObject({ state: "done", installId: SERIAL_INSTALL });
     const legacy = `arn:aws:iam::${SERIAL_ACCOUNT}:role/Wardensec-Deploy`;
     expect(

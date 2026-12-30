@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Json } from "../../authority/kernel/strictjson.js";
+import { ACT_MAIL_WORDS } from "../../defend/words.js";
 import { s3Error } from "../../testing/__fixtures__/awslite-bucket.js";
 import { pagerMail } from "../echo.js";
 import { MemoryStore } from "../intake/testing.js";
 import { DEFAULT_LIMITS } from "../judge/limits.js";
 import { type DefendEntry, loadLedger, sealEntry } from "../ledger.js";
 import { readEntry } from "../parse.js";
-import { reconcile } from "../reconcile.js";
-import { revertDue } from "../revert.js";
-import { mailInputFor } from "../steps.js";
+import { reassertLive } from "../reassert.js";
+import { type ItemView, itemViews, reconcile, runItem } from "../reconcile.js";
+import { revertDue, revertNow } from "../revert.js";
+import { mailInputFor, publishActMail } from "../steps.js";
 import { chainSteps, type SweepContext, type Step as SweepStep } from "../sweep.js";
 import { hashOf, makePlan, PlanWorld, type StepSpec } from "../testing/plan-world.js";
 import { planAtRest } from "./at-rest.js";
@@ -122,6 +124,155 @@ describe("plan execution", () => {
     for (const n of [1, 2, 4, 5]) expect(w.stepEffect(n, 2)).toBe("on");
     expect(liveSteps(ledger.state, plan_hash).map((a) => a.item)).toEqual([1, 2, 4, 5]);
     expect(kinds(w, "plan_done")[0]?.done).toMatchObject({ state: "partial", contained: 4, steps: 5 });
+  });
+
+  describe("when AWS also refuses the undo of a failed step", () => {
+    async function stuck() {
+      const { plan, w, plan_hash } = setup([{}, {}]);
+      w.errors.set(
+        1,
+        new Map([
+          ["tag_role", "LimitExceeded"],
+          ["untag_role", "AccessDenied"],
+          ["detach_role_policy", "AccessDenied"],
+        ]),
+      );
+      await run(plan, w, plan_hash);
+      const sweep = async (ms = 60_000) => {
+        w.t += ms;
+        const ctx = w.context(await w.ledger());
+        await reconcile(ctx, w.entries());
+        const due = await revertDue(ctx, w.entries());
+        const [report] = await recoverPlans(ctx, w.entries(), () => Promise.resolve(plan));
+        return { due, report };
+      };
+      const tries = () => w.callOrder.filter((c) => c.op === "detach_role_policy").length;
+      const live = async () => liveSteps((await w.ledger()).state, plan_hash).map((a) => a.item);
+      return { plan, w, plan_hash, sweep, tries, live };
+    }
+
+    it("stops retrying after ten minutes, pages once, and never says nothing is left in place", async () => {
+      const x = await stuck();
+      expect(x.w.stepEffect(1, 2)).toBe("mixed");
+      for (let n = 0; n < 9; n++) {
+        await x.sweep();
+        expect(outcomeOf(x.w, 1)).toBeUndefined();
+        expect(kinds(x.w, "revert_failed")).toEqual([]);
+      }
+      for (let n = 0; n < 5; n++) await x.sweep();
+      expect(kinds(x.w, "revert_failed")).toHaveLength(1);
+      const entry = kinds(x.w, "revert_failed")[0] as DefendEntry;
+      expect(entry.call).toMatchObject({ item: 1, step: 0, op: "detach_role_policy", outcome: "AccessDenied" });
+      expect(await mailInputFor(entry, x.w.entries(), { act: () => Promise.resolve(null) })).toMatchObject({
+        kind: "revert_failed",
+        op: "detach_role_policy",
+      });
+      expect(outcomeOf(x.w, 1)?.outcome).toBe("not_confirmed");
+      const [tries, written] = [x.tries(), x.w.entries().length];
+      expect(tries).toBeLessThanOrEqual(12);
+      for (let n = 0; n < 20; n++) await x.sweep();
+      expect([x.tries(), x.w.entries().length]).toEqual([tries, written]);
+      // The step is still in place and still counted, and a signed undo ends it once AWS allows it.
+      expect(await x.live()).toEqual([1, 2]);
+      x.w.errors.delete(1);
+      await (await x.w.ledger()).append({
+        kind: "revert_accepted",
+        act_hash: x.plan_hash,
+        request_hash: "a".repeat(64),
+      });
+      await x.sweep();
+      expect(x.w.stepEffect(1, 2)).toBe("off");
+      expect(await x.live()).toEqual([]);
+    });
+
+    it("says the step failed only once its undo has landed", async () => {
+      const x = await stuck();
+      await x.sweep();
+      expect(outcomeOf(x.w, 1)).toBeUndefined();
+      x.w.errors.delete(1);
+      const { report } = await x.sweep();
+      expect(x.w.stepEffect(1, 2)).toBe("off");
+      expect(outcomeOf(x.w, 1)).toEqual({ n: 1, outcome: "failed", code: "LimitExceeded" });
+      expect(report?.state).toBe("partial");
+      expect(await x.live()).toEqual([2]);
+    });
+
+    it("still tries the undo when the first sweep after an outage comes past the ten minutes", async () => {
+      const x = await stuck();
+      x.w.errors.delete(1);
+      await x.sweep(6 * 3_600_000);
+      expect(kinds(x.w, "revert_failed")).toEqual([]);
+      expect(x.w.stepEffect(1, 2)).toBe("off");
+      expect(outcomeOf(x.w, 1)?.outcome).toBe("failed");
+    });
+
+    it("does not give up when the first try after an outage could not get a session", async () => {
+      const x = await stuck();
+      x.w.errors.delete(1);
+      const none = async () => {
+        const ctx = x.w.context(await x.w.ledger());
+        await reconcile({ ...ctx, hands: { ...ctx.hands, session: () => Promise.reject(new Error("throttled")) } }, [
+          ...x.w.entries(),
+        ]);
+      };
+      x.w.t += 25 * 60_000;
+      await none();
+      expect(kinds(x.w, "revert_failed")).toEqual([]);
+      // A person is told that it is late, once, however long no session can be had.
+      for (let n = 0; n < 5; n++) {
+        x.w.t += 5 * 60_000;
+        await none();
+      }
+      expect(kinds(x.w, "revert_failed")).toEqual([]);
+      const late = kinds(x.w, "revert_held");
+      expect(late.map((e) => (e.call as Obj).outcome)).toEqual(["UndoDeferred"]);
+      const input = await mailInputFor(late[0] as DefendEntry, x.w.entries(), { act: () => Promise.resolve(null) });
+      expect(input).toEqual({ kind: "act_alert", act_hash: x.plan_hash, alert: "UndoDeferred" });
+      await x.sweep();
+      expect(kinds(x.w, "compensated")).toHaveLength(1);
+      expect(outcomeOf(x.w, 1)?.outcome).toBe("failed");
+      expect(await x.live()).toEqual([2]);
+    });
+
+    it.each([
+      ["moot", "TargetIdentityMissing", { failed: true }],
+      ["revert_failed", null, { failed: false, cleanupFailed: true, readBack: true }],
+    ] as const)("leaves the item's view as a cold start would read it after %s", async (end, refusal, want) => {
+      const x = await stuck();
+      x.w.t += 3_600_000;
+      const ledger = await x.w.ledger();
+      const active = new Set(ledger.state.active.keys());
+      const mine = () => itemViews(x.w.entries(), active).find((v) => v.item === 1) as ItemView;
+      const view = mine();
+      const ctx = x.w.context(ledger);
+      const hands = {
+        ...ctx.hands,
+        inverse: (h: string, f: Obj) => {
+          const d = ctx.hands.inverse(h, f);
+          return d && { ...d, resource_arn: "arn:aws:iam::444455556666:role/ci-deployer" };
+        },
+        identityRefusal: () => Promise.resolve(refusal),
+      };
+      expect(await runItem({ ...ctx, hands }, view)).toBe("go");
+      expect(x.w.entries().at(-1)?.kind).toBe(end);
+      expect(view).toMatchObject(want);
+      const cold = mine();
+      expect([view.failed, view.readBack, view.cleanupFailed]).toEqual([
+        cold.failed,
+        cold.readBack,
+        cold.cleanupFailed,
+      ]);
+    });
+
+    it("does not give up while the sweep has no time left to try", async () => {
+      const x = await stuck();
+      x.w.t += 3_600_000;
+      await reconcile(
+        x.w.context(await x.w.ledger(), () => false),
+        x.w.entries(),
+      );
+      expect(kinds(x.w, "revert_failed")).toEqual([]);
+    });
   });
 
   it("is failed when no step held", async () => {
@@ -277,6 +428,129 @@ describe("plan execution", () => {
   });
 });
 
+describe("an undo AWS keeps refusing", () => {
+  /** One sweep in its order: recovery, a recorded deviation's revert, then what is due, then the plan. */
+  async function pass(w: PlanWorld, plan: ResponsePlan, plan_hash: string, ms: number, deviated = false) {
+    w.t += ms;
+    const before = w.callOrder.length;
+    const ctx = w.context(await w.ledger());
+    await reconcile(ctx, w.entries());
+    if (deviated) await revertNow(ctx, w.entries(), plan_hash);
+    const due = await revertDue(ctx, w.entries());
+    await recoverPlans(ctx, w.entries(), () => Promise.resolve(plan));
+    return { due, calls: w.callOrder.slice(before).map((c) => c.op) };
+  }
+  const refuseDetach = (w: PlanWorld) => w.errors.set(1, new Map([["detach_role_policy", "AccessDenied"]]));
+  const deviate = async (w: PlanWorld, plan_hash: string) => {
+    const call = kinds(w, "applied")[0]?.call as Obj;
+    expect((await (await w.ledger()).append({ kind: "deviation", act_hash: plan_hash, call })).ok).toBe(true);
+  };
+
+  it("settles a step cut off part way as not confirmed, and keeps what is in place live", async () => {
+    const { plan, w, plan_hash } = setup([{}]);
+    refuseDetach(w);
+    await run(plan, w, plan_hash, all(plan), () => w.callOrder.length === 0);
+    expect(w.stepEffect(1, 2)).toBe("mixed");
+    for (const ms of [11, 9, 1, 39, 61, 60].map((m) => m * 60_000)) await pass(w, plan, plan_hash, ms);
+    expect(kinds(w, "step_failed")).toEqual([]);
+    expect(kinds(w, "revert_failed")).toHaveLength(1);
+    expect(outcomeOf(w, 1)?.outcome).toBe("not_confirmed");
+    expect(kinds(w, "plan_done")).toHaveLength(1);
+    expect(liveSteps((await w.ledger()).state, plan_hash).map((a) => a.item)).toEqual([1]);
+  });
+
+  it.each([
+    ["with no deviation", false],
+    ["after a recorded deviation", true],
+  ])("sends one inverse a sweep at most, and none once given up on, %s", async (_name, deviated) => {
+    const { plan, w, plan_hash } = setup([{ calls: 1 }]);
+    refuseDetach(w);
+    await run(plan, w, plan_hash);
+    if (deviated) await deviate(w, plan_hash);
+    let given = false;
+    for (let n = 0; n < 130; n++) {
+      const { calls } = await pass(w, plan, plan_hash, 60_000, deviated);
+      expect(calls.length, `minute ${n + 1}`).toBeLessThanOrEqual(given ? 0 : 1);
+      given = kinds(w, "revert_failed").length > 0;
+    }
+    expect(kinds(w, "revert_failed")).toHaveLength(1);
+    expect(liveSteps((await w.ledger()).state, plan_hash)).toHaveLength(1);
+    // A person's undo opens it again.
+    w.errors.clear();
+    const act = { act_hash: plan_hash, request_hash: "a".repeat(64) };
+    await (await w.ledger()).append({ kind: "revert_accepted", ...act });
+    expect((await pass(w, plan, plan_hash, 60_000, deviated)).calls).toEqual(["detach_role_policy"]);
+    expect(liveSteps((await w.ledger()).state, plan_hash)).toEqual([]);
+  });
+
+  it("leaves a failed step's undo alone after giving up, though its plan deviated", async () => {
+    const { plan, w, plan_hash } = setup([{}]);
+    refuseDetach(w);
+    w.errors.get(1)?.set("tag_role", "LimitExceeded");
+    await run(plan, w, plan_hash);
+    await deviate(w, plan_hash);
+    for (let n = 0; n < 15; n++) await pass(w, plan, plan_hash, 60_000, true);
+    expect(kinds(w, "revert_failed")).toHaveLength(1);
+    for (const m of [1, 1, 77]) expect((await pass(w, plan, plan_hash, m * 60_000, true)).calls).toEqual([]);
+  });
+});
+
+describe("a plan's steps someone keeps undoing", () => {
+  it("gives each step its own three rounds, and mails every one by the plan's reference", async () => {
+    const { plan, w, plan_hash } = setup([{ calls: 1 }, { calls: 1 }]);
+    await run(plan, w, plan_hash);
+    let cursor = w.entries().length;
+    const memo = new Map<string, number>();
+    const undo = async (n: number) => {
+      w.t += 60_000;
+      w.effects.set(`${n}/0`, false);
+      const undoneBy = () => Promise.resolve("unnamed" as const);
+      const ctx = { ...w.context(await w.ledger()), undoneBy, neverFought: () => false, memo };
+      return reassertLive(ctx, w.entries());
+    };
+    for (let n = 0; n < 3; n++) expect(await undo(1)).toMatchObject({ checked: 2, reasserted: 1, contested: [] });
+    expect(await undo(1)).toMatchObject({ checked: 2, reasserted: 0, contested: [plan_hash] });
+    // The other step still has all of its own, and the first one stays undone.
+    expect(await undo(2)).toMatchObject({ checked: 2, reasserted: 1, contested: [] });
+    expect([w.stepEffect(1, 1), w.stepEffect(2, 1)]).toEqual(["off", "on"]);
+
+    const sent: string[] = [];
+    const silent = () => undefined;
+    const report = await publishActMail({
+      entries: () => Promise.resolve(w.entries()),
+      cursor: {
+        deliver: (_seq, send) => send(),
+        read: () => Promise.resolve(cursor),
+        write: (seq) => {
+          cursor = seq;
+          return Promise.resolve();
+        },
+      },
+      act: () => Promise.resolve(null),
+      topic: { publish: (subject, text) => Promise.resolve(void sent.push(`${subject}\n${text}`)) },
+      mail: {},
+      log: { debug: silent, info: silent, warn: silent, error: silent } as never,
+    });
+    expect(report).toEqual({ sent: 5, failed: 0, unworded: 0 });
+    expect(cursor).toBe(w.entries().at(-1)?.seq);
+    const p12 = plan_hash.slice(0, 12);
+    const put = [
+      `Warden UNDONE ${p12}`,
+      "UNDONE",
+      ACT_MAIL_WORDS.reasserted,
+      `Plan: ${p12}`,
+      "Open Defend in your console.",
+    ];
+    expect(sent[0]?.split("\n\n")[0]).toBe(put.join("\n"));
+    expect(sent[3]?.split("\n").slice(0, 4)).toEqual([
+      `Warden ALERT ${p12}`,
+      "ALERT",
+      ACT_MAIL_WORDS.held_contested,
+      `Plan: ${p12}`,
+    ]);
+  });
+});
+
 describe("undo this plan, renew this plan", () => {
   it("undo is critical with the 30-minute hold and reverts every live step; renew moves every box", async () => {
     const { plan, w, plan_hash } = setup([{}, { class: "critical" }, {}]);
@@ -383,7 +657,7 @@ describe("plan ledger kinds", () => {
 });
 
 describe("the sweep's plan parts", () => {
-  const sctx = { mayStartEffect: () => true } as unknown as SweepContext;
+  const sctx = { mayStartEffect: () => true, tally: { failed: () => "failed" } } as unknown as SweepContext;
   const step =
     (o: Awaited<ReturnType<SweepStep>>): SweepStep =>
     () =>
@@ -546,7 +820,7 @@ it.each([false, true])("keeps a failed whole-item read unconfirmed (cold recover
   }
   const input = await mailInputFor(done, w.entries(), { act: () => Promise.resolve(null) });
   if (!input) throw new Error("expected the tranche result");
-  const mail = pagerMail(input, { console_origin: "https://console.example.test" });
+  const mail = pagerMail(input, {});
   expect(mail.text).toContain("Steps not confirmed: 1.");
   expect(mail.subject).toContain("ALERT");
 });

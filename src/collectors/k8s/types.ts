@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FieldPolicy } from "../../fieldpolicy/index.js";
+import { AbortedError } from "../../model/aborted.js";
 import {
   AccountId,
   ApiName,
@@ -18,7 +19,8 @@ import {
   Sha256Hex,
   Token,
 } from "../../model/index.js";
-import type { K8sTransport } from "./client.js";
+import type { Clock } from "../aws/clock.js";
+import type { K8sTransport, SharedBytes } from "./client.js";
 
 // What the resident collector hands to the normaliser (stage 2 → 3): one item per observed object with the field policy
 // already applied.
@@ -105,7 +107,8 @@ export const DEFAULT_SELF: Readonly<K8sSelf> = {
 };
 
 export interface K8sBudget {
-  // budget.bytes_per_collector: response bytes across every list of this run.
+  // budget.bytes_per_collector: response bytes across every list of this run but the ConfigMaps', which have the same
+  // amount again to themselves.
   bytes: number;
   // wall budget for the whole k8s stage.
   wall_ms: number;
@@ -135,6 +138,7 @@ export interface K8sCollectorOptions {
   security_relevant_crd_groups?: readonly string[];
   budget?: Partial<K8sBudget>;
   now?: () => Date;
+  clock?: Pick<Clock, "sleep">;
   emit: (item: K8sItem) => void;
   signal?: AbortSignal;
 }
@@ -155,6 +159,9 @@ export interface ListStats {
   exhausted: boolean;
   // Records dropped by the field policy (stage 3): each one is PARTIAL(FieldPolicy) on the receipt.
   dropped: number;
+  // The stable ids of the first records whose item was refused, for the run to log as hashes: estate names, so never on
+  // the receipt.
+  dropped_ids: string[];
   // Records dropped because the API served a shape this build does not accept — counted apart because the two are
   // different facts about the run and the receipt must not report one as the other.
   malformed: number;
@@ -165,8 +172,21 @@ export interface ListStats {
   absent?: boolean;
 }
 
+export const DROPPED_IDS_MAX = 20;
+
 export function emptyStats(api: ApiName): ListStats {
-  return { api, pages: 0, items: 0, bytes: 0, api_calls: 0, exhausted: true, dropped: 0, malformed: 0, errors: [] };
+  return {
+    api,
+    pages: 0,
+    items: 0,
+    bytes: 0,
+    api_calls: 0,
+    exhausted: true,
+    dropped: 0,
+    dropped_ids: [],
+    malformed: 0,
+    errors: [],
+  };
 }
 
 export function countError(errors: K8sError[], api: ApiName, code: string): void {
@@ -175,15 +195,48 @@ export function countError(errors: K8sError[], api: ApiName, code: string): void
   else errors.push({ api, code, count: 1 });
 }
 
-// Shared per-run byte budget: charging beyond the limit fails and the caller stops listing (caps).
-export class ByteBudget {
+// Shared per-run byte budget. Each request holds the bytes it may take before it leaves and settles what it took, so
+// requests side by side never take more than the limit together.
+export class ByteBudget implements SharedBytes {
   used = 0;
+  #held = 0;
+  readonly #waiting = new Set<() => void>();
   constructor(readonly limit: number) {}
-  charge(n: number): boolean {
-    this.used += n;
-    return this.used <= this.limit;
+
+  async reserve(most: number, signal?: AbortSignal): Promise<number> {
+    // What a request ahead leaves unused comes back, so a short allowance is given only when none is out.
+    while (this.#held > 0 && !this.spent && this.limit - this.used - this.#held < most) {
+      if (signal?.aborted) throw new AbortedError();
+      await this.#settled(signal);
+    }
+    const held = Math.max(0, Math.min(most, this.limit - this.used - this.#held));
+    this.#held += held;
+    return held;
   }
+
+  settle(held: number, used: number): void {
+    this.#held -= held;
+    this.used += used;
+    for (const wake of [...this.#waiting]) wake();
+  }
+
+  /** Resolves at the next settlement, or at the abort. */
+  #settled(signal: AbortSignal | undefined): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = (): void => {
+        this.#waiting.delete(wake);
+        signal?.removeEventListener("abort", wake);
+        resolve();
+      };
+      this.#waiting.add(wake);
+      signal?.addEventListener("abort", wake, { once: true });
+    });
+  }
+
   get exhausted(): boolean {
     return this.used > this.limit;
+  }
+  get spent(): boolean {
+    return this.used >= this.limit;
   }
 }

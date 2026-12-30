@@ -388,7 +388,40 @@ export type EcrReadRequest =
       running: ReadonlySet<string>;
       maxCalls: number;
     }
-  | { mode: "sweep"; running: ReadonlySet<string>; maxCalls: number };
+  | {
+      mode: "sweep";
+      running: ReadonlySet<string>;
+      // Repository to the digests that run from it. They and their findings are read first, so a large registry never
+      // uses up the calls or the time before the images that serve something.
+      runningIn?: ReadonlyMap<string, ReadonlySet<string>>;
+      maxCalls: number;
+      // Where given, each listed repository raises maxCalls by ECR_REPOSITORY_CALLS, up to this ceiling.
+      callCeiling?: number;
+    };
+
+// The calls one more repository adds to a sweep that may grow: its image list, and one further page.
+const ECR_REPOSITORY_CALLS = 2;
+// Reads in the air at once within one registry.
+const ECR_READS_AT_ONCE = 4;
+
+const NOT_FOUND: ReadonlySet<string> = new Set([
+  "RepositoryNotFoundException",
+  "ScanNotFoundException",
+  "ImageNotFoundException",
+]);
+// The account's signed call budget is spent, or the step's time ended the call (aws/ratelimit.ts): not a failed read.
+const BUDGET_SPENT: ReadonlySet<string> = new Set(["BudgetExhaustedError", "AbortError"]);
+
+/** Runs `read` over the items, `ECR_READS_AT_ONCE` at a time, and answers in the items' order. */
+async function side<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    for (let i = next++; i < items.length; i = next++) out[i] = await read(items[i] as T);
+  };
+  await Promise.all(Array.from({ length: Math.min(ECR_READS_AT_ONCE, items.length) }, lane));
+  return out;
+}
 
 function errName(e: unknown): string {
   return typeof e === "object" && e !== null && typeof (e as { name?: unknown }).name === "string"
@@ -396,15 +429,21 @@ function errName(e: unknown): string {
     : "";
 }
 
-export async function readEcr(reads: EcrReads, req: EcrReadRequest): Promise<EcrRead> {
+/** `expired` says the reading time is over: no further call is made, and the gap says `budget`. */
+export async function readEcr(
+  reads: EcrReads,
+  req: EcrReadRequest,
+  expired: () => boolean = () => false,
+): Promise<EcrRead> {
   const gaps = new Map<EcrGapReason, number>();
   const gap = (r: EcrGapReason, n = 1): void => {
     gaps.set(r, (gaps.get(r) ?? 0) + n);
   };
   let calls = 0;
   let denied = false;
+  let maxCalls = req.maxCalls;
   const take = (): boolean => {
-    if (calls >= req.maxCalls) return false;
+    if (calls >= maxCalls || expired()) return false;
     calls += 1;
     return true;
   };
@@ -420,14 +459,10 @@ export async function readEcr(reads: EcrReads, req: EcrReadRequest): Promise<Ecr
     } catch (e) {
       const n = errName(e);
       if (n === "AccessDeniedException") {
+        if (!denied) gap("denied");
         denied = true;
-        gap("denied");
-      } else if (
-        notFound !== undefined &&
-        (n === "RepositoryNotFoundException" || n === "ScanNotFoundException" || n === "ImageNotFoundException")
-      ) {
-        gap(notFound);
-      } else gap("error");
+      } else if (notFound !== undefined && NOT_FOUND.has(n)) gap(notFound);
+      else gap(BUDGET_SPENT.has(n) ? "budget" : "error");
       return undefined;
     }
   };
@@ -462,6 +497,8 @@ export async function readEcr(reads: EcrReads, req: EcrReadRequest): Promise<Ecr
       repositories.push(...p.repos);
       tok = p.next;
     } while (tok !== undefined);
+    if (req.callCeiling !== undefined)
+      maxCalls = Math.max(maxCalls, Math.min(req.callCeiling, maxCalls + ECR_REPOSITORY_CALLS * repositories.length));
   }
   const scanOnPush = new Map(repositories.map((r) => [r.name, r.scanOnPush]));
   // Stated only from what was read: ENHANCED scans every repository; otherwise the repository's own scan-on-push
@@ -473,72 +510,113 @@ export async function readEcr(reads: EcrReads, req: EcrReadRequest): Promise<Ecr
   };
 
   const images: EcrImage[] = [];
-  const readImages = async (repo: string, digests: readonly string[] | undefined): Promise<void> => {
+  const held = new Set<string>();
+  const keyOf = (i: EcrImage): string => `${i.repository}@${i.digest}`;
+  const keep = (found: readonly EcrImage[]): void => {
+    for (const i of found) {
+      if (held.has(keyOf(i))) continue;
+      held.add(keyOf(i));
+      images.push(i);
+    }
+  };
+  const readImages = async (repo: string, digests: readonly string[] | undefined): Promise<EcrImage[]> => {
+    const found: EcrImage[] = [];
     let t: string | undefined;
     do {
       const out = await call(() => reads.describeImages(repo, digests, t), "repository_gone");
-      if (out === undefined) return;
+      if (out === undefined) return found;
       const p = projectImages(out, scanning);
-      images.push(...p.images);
+      found.push(...p.images);
       t = p.next;
     } while (t !== undefined);
+    return found;
   };
-  if (req.mode === "tick") {
-    for (const [repo, set] of [...req.pushed].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const all = [...set].sort();
-      for (let i = 0; i < all.length; i += ECR_IMAGE_IDS_MAX)
-        await readImages(repo, all.slice(i, i + ECR_IMAGE_IDS_MAX));
-    }
-  } else {
-    for (const r of repositories) await readImages(r.name, undefined);
-  }
+  // ECR refuses a whole list that names one deleted image, so a refused list is halved until the rest answers. An image
+  // deleted from its repository while it runs has nothing left here to read.
+  const readRunning = async (repo: string, digests: readonly string[]): Promise<EcrImage[]> => {
+    const out = await call(() =>
+      reads.describeImages(repo, digests, undefined).catch((e: unknown) => {
+        if (NOT_FOUND.has(errName(e))) return null;
+        throw e;
+      }),
+    );
+    if (out === undefined) return [];
+    if (out !== null) return projectImages(out, scanning).images;
+    if (digests.length < 2) return [];
+    const half = Math.ceil(digests.length / 2);
+    return [...(await readRunning(repo, digests.slice(0, half))), ...(await readRunning(repo, digests.slice(half)))];
+  };
 
   const findings: EcrRead["findings"] = new Map();
-  // Basic registries may omit scan metadata from DescribeImages. Ask for the scan by running digest.
-  // An ENHANCED registry's findings are Inspector's (its source reads them); asking basic scanning for them answers
-  // enhancedFindings, which is never read here, so every running image would be a gap that is not one.
-  const wanted =
-    registry.scanType === "ENHANCED"
-      ? []
-      : images.filter(
-          (i) => req.running.has(i.digest) && (registry.scanType === "BASIC" || i.scanStatus === "COMPLETE"),
-        );
-  for (const img of wanted) {
+  // One image's findings; null when they were not all read (the gap is recorded).
+  const readScan = async (img: EcrImage): Promise<{ list: EcrFinding[]; completedAt: string | undefined } | null> => {
     const list: EcrFinding[] = [];
     let t: string | undefined;
-    let ok = true;
     let completedAt: string | undefined;
     do {
       const out = await call(() => reads.describeImageScanFindings(img.repository, img.digest, t), "no_scan");
-      if (out === undefined) {
-        ok = false;
-        break;
-      }
+      if (out === undefined) return null;
       const p = projectFindings(out);
       // Principle 7: a page that failed the schema, a scan not COMPLETE, or results in enhancedFindings are findings
       // never read; recording an empty list here would claim the scanner reports none.
       if (!p.parsed || p.status !== "COMPLETE" || p.enhanced) {
         gap("findings_unread");
-        ok = false;
-        break;
+        return null;
       }
       completedAt ??= p.completedAt;
       t = p.next;
       const size = list.length + p.findings.length;
       if (size > ECR_FINDINGS_MAX || (size === ECR_FINDINGS_MAX && t !== undefined)) {
         gap("findings_truncated");
-        ok = false;
-        break;
+        return null;
       }
       list.push(...p.findings);
     } while (t !== undefined);
-    if (ok) {
+    return { list, completedAt };
+  };
+  const asked = new Set<string>();
+  const readFindings = async (): Promise<void> => {
+    // Basic registries may omit scan metadata from DescribeImages. Ask for the scan by running digest.
+    // An ENHANCED registry's findings are Inspector's (its source reads them); asking basic scanning for them answers
+    // enhancedFindings, which is never read here, so every running image would be a gap that is not one.
+    if (registry.scanType === "ENHANCED") return;
+    const wanted = images.filter(
+      (i) =>
+        req.running.has(i.digest) &&
+        !asked.has(keyOf(i)) &&
+        (registry.scanType === "BASIC" || i.scanStatus === "COMPLETE"),
+    );
+    for (const i of wanted) asked.add(keyOf(i));
+    const scans = await side(wanted, readScan);
+    for (const [n, img] of wanted.entries()) {
+      const scan = scans[n] ?? null;
+      if (scan === null) continue;
       img.scanStatus = "COMPLETE";
-      if (completedAt !== undefined) img.scanCompletedAt = completedAt;
+      if (scan.completedAt !== undefined) img.scanCompletedAt = scan.completedAt;
       const prior = findings.get(img.digest);
       if (prior === undefined || (img.scanCompletedAt ?? "") > (prior.completedAt ?? ""))
-        findings.set(img.digest, { rows: list, completedAt: img.scanCompletedAt });
+        findings.set(img.digest, { rows: scan.list, completedAt: img.scanCompletedAt });
     }
+  };
+
+  const named = req.mode === "tick" ? req.pushed : (req.runningIn ?? new Map<string, ReadonlySet<string>>());
+  const lists = [...named]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .flatMap(([repo, set]) => {
+      const all = [...set].sort();
+      const parts: { repo: string; digests: string[] }[] = [];
+      for (let i = 0; i < all.length; i += ECR_IMAGE_IDS_MAX)
+        parts.push({ repo, digests: all.slice(i, i + ECR_IMAGE_IDS_MAX) });
+      return parts;
+    });
+  const first = await side(lists, ({ repo, digests }) =>
+    req.mode === "tick" ? readImages(repo, digests) : readRunning(repo, digests),
+  );
+  for (const found of first) keep(found);
+  await readFindings();
+  if (req.mode === "sweep") {
+    for (const found of await side(repositories, (r) => readImages(r.name, undefined))) keep(found);
+    await readFindings();
   }
 
   const list = [...gaps].map(([reason, count]) => ({ reason, count }));

@@ -29,7 +29,14 @@ import { kubeDetail } from "../install/kube/status-words.js";
 import { sha256Hex } from "../model/primitives.js";
 import { recordedReleaseCommand, releaseCommand, shortCommand } from "../release/command.js";
 import { usesInstallImage } from "../release/image-source.js";
-import { applyBootstrapStackChange, type InitialGateDeployment, readStack, type StackRead } from "./a06c.js";
+import {
+  applyBootstrapStackChange,
+  bootstrapChangeAttempt,
+  type InitialGateDeployment,
+  readStack,
+  type StackRead,
+  stuckGateLines,
+} from "./a06c.js";
 import { awsReadFailure } from "./aws-failure-words.js";
 import { allRefusals, type GateClient, type HeadKubePlanView, type Ledger, readImagesPolicy } from "./gate-client.js";
 import { performedDoLine } from "./performed.js";
@@ -419,8 +426,16 @@ export async function closeBootstrap(deps: CloseDeps): Promise<CloseResult> {
 
 async function closeBootstrapFromRead(deps: CloseDeps, live: StackRead | null): Promise<CloseOutcome> {
   const stack = "wardensec-gate";
-  if (live === null || !/_COMPLETE$/.test(live.status) || /ROLLBACK/.test(live.status)) {
-    return { state: "unread", detail: `a settled ${stack} stack could not be verified` };
+  const act = deps.ecs === undefined ? "a11" : "a11e";
+  const set = { GateBootstrap: "no" };
+  const attempt = live === null ? null : await bootstrapChangeAttempt(deps.aws, live, act, deps.initial, set);
+  if (live === null || attempt === null) {
+    return {
+      state: "unread",
+      detail: [`a settled ${stack} stack could not be verified`, ...stuckGateLines(live, deps.initial?.region)].join(
+        "\n",
+      ),
+    };
   }
   if (!["yes", "no"].includes(live.parameters.GateBootstrap ?? ""))
     return { state: "unread", detail: "GateBootstrap could not be read as yes or no" };
@@ -446,7 +461,6 @@ async function closeBootstrapFromRead(deps: CloseDeps, live: StackRead | null): 
   }
   if (closed) return { state: "already" };
   if (deps.initial !== undefined) {
-    const set = { GateBootstrap: "no" };
     let changedProof: string | null = null;
     const result = await applyBootstrapStackChange(
       {
@@ -469,7 +483,7 @@ async function closeBootstrapFromRead(deps: CloseDeps, live: StackRead | null): 
         },
       },
       deps.initial,
-      ecs === undefined ? "a11" : "a11e",
+      act,
       live.parameters,
       set,
       async (rows, token) => {
@@ -485,6 +499,7 @@ async function closeBootstrapFromRead(deps: CloseDeps, live: StackRead | null): 
         changedProof = await proof();
         return changedProof ?? true;
       },
+      { stack, type: "UPDATE", attempt },
     );
     if (changedProof !== null) return { state: ecs === undefined ? "not_narrowed" : "not_proven", detail: result };
     return result === "done"

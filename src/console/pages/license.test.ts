@@ -75,7 +75,8 @@ describe("Settings › Licence, where /license moved", () => {
   async function page(status: LicenseStatus | null, k: readonly unknown[] | null = keys) {
     const h = await consoleHarness();
     h.deps.license = async () => (status === null ? null : { status, now, keys: k as typeof keys | null });
-    const res = await h.get(VIEWER, "/settings");
+    // Settings opens as an index now, so this is read on its section page.
+    const res = await h.get(VIEWER, "/settings?tab=licence");
     expect(res.status).toBe(200);
     return res.body;
   }

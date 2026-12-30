@@ -192,6 +192,8 @@ describe("the responder's AWS allowlist", () => {
     // The stopped uninstall's cluster removal (moved out of uninstall-ports.ts): the administrator's tree, loaded by no
     // responder source.
     "stopped-cluster.ts",
+    // The uninstall's read of each stack before its first delete: the administrator's tree, loaded by no responder source.
+    "uninstall-preflight.ts",
   ];
   const sources = all.filter((path) => !ADMIN.includes(relative(INSTALL, path)));
   const literalPairs = (text: string): string[] =>
@@ -224,7 +226,7 @@ describe("the responder's AWS allowlist", () => {
   it("keeps the removal identity reads and guarded caller outside the responder", () => {
     for (const file of sources)
       expect(readFileSync(file, "utf8"), relative(ROOT, file)).not.toMatch(
-        /["'][^"']*\/(?:stack-removal|removal-evidence|retirement-manifest|tag-states)\.js["']/,
+        /["'][^"']*\/(?:stack-removal|removal-evidence|retirement-manifest|tag-states|uninstall-preflight)\.js["']/,
       );
     expect(allowed.has("cloudformation:ListStackResources")).toBe(false);
     const adapter = readFileSync(join(INSTALL, "removal-evidence.ts"), "utf8");
@@ -249,7 +251,10 @@ describe("the responder's AWS allowlist", () => {
     const door = new Set(WINDOW_ACTIONS.map(([service, action]) => `${service}:${action}`));
     const pairs = literalPairs(text);
     expect(pairs.length).toBe([...text.matchAll(/\.call\(/g)].length);
-    expect(new Set(pairs)).toEqual(door);
+    // Recovery alone reads a saved change set, so its callers grant that read by name and the shared list leaves it out.
+    const recovery = "cloudformation:DescribeChangeSet";
+    expect(door.has(recovery)).toBe(false);
+    expect(new Set(pairs)).toEqual(new Set([...door, recovery]));
     // The responder reads; the window's writes on role/Wardensec-Deploy are never its own.
     for (const pair of ["iam:TagRole", "iam:UntagRole", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]) {
       expect(door.has(pair), pair).toBe(true);

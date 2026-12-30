@@ -10,7 +10,7 @@ import {
 } from "./adoption-proof.js";
 import type { GateCode } from "./api.js";
 import { DEFEND_CREATE_STACKS, type DefendCreateFailure } from "./defend-create-failure.js";
-import type { DefendDeployment } from "./defend-deployment.js";
+import { type DefendDeployment, MAX_DEFEND_DETAIL, MAX_DEFEND_NOTICES } from "./defend-deployment.js";
 import { GATE_DRIFT_PARAMS } from "./derived/index.js";
 import type { DoorRow } from "./door.js";
 import type { GateStack, GuidedStep } from "./effective.js";
@@ -325,15 +325,23 @@ export interface JournalSource {
 const DEPLOYMENT_STACK_ARN =
   /^arn:aws:cloudformation:[a-z0-9-]+:[0-9]{12}:stack\/wardensec-(?:hub|defend|member-defend)\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-/** The newest observation only. A degraded, unread or older-format record does not prove current deployment. */
+/**
+ * The newest completed run's observation, looked for past degraded and unreadable journals. A completed run without a
+ * valid one does not prove current deployment, and no older run is asked. Judge its age by `at_ms`.
+ */
 export async function readDefendDeployment(source: JournalSource): Promise<DefendDeployment | null> {
-  const key = (await source.list(JOURNAL_PREFIX, JOURNAL_LOOKBACK)).find((k) => runOf(JOURNAL_PREFIX, k) !== null);
-  if (key === undefined) return null;
-  const j = readJournal(await source.get(key));
-  const d = j?.defend_deployment;
+  for (const key of await source.list(JOURNAL_PREFIX, JOURNAL_LOOKBACK)) {
+    const seq = runOf(JOURNAL_PREFIX, key);
+    if (seq === null) continue;
+    const j = readJournal(await source.get(key));
+    if (j?.outcome === "ran" && j.seq === seq) return deploymentOf(j);
+  }
+  return null;
+}
+
+function deploymentOf(j: ReconcileJournal): DefendDeployment | null {
+  const d = j.defend_deployment;
   if (
-    j?.outcome !== "ran" ||
-    j.seq !== runOf(JOURNAL_PREFIX, key) ||
     d == null ||
     !Number.isSafeInteger(d.at_ms) ||
     d.at_ms < 0 ||
@@ -354,16 +362,15 @@ export async function readDefendDeployment(source: JournalSource): Promise<Defen
       d.stack_ids.some((id) => typeof id !== "string" || !DEPLOYMENT_STACK_ARN.test(id)))
   )
     return null;
+  const text = (v: unknown) => typeof v === "string" && v.length <= MAX_DEFEND_DETAIL && !/[\p{Cc}\p{Cf}]/u.test(v);
   const issue = d.issue;
   if (
     issue !== undefined &&
-    (issue === null ||
-      typeof issue.code !== "string" ||
-      !CODE.test(issue.code) ||
-      typeof issue.detail !== "string" ||
-      issue.detail.length > 500 ||
-      /[\p{Cc}\p{Cf}]/u.test(issue.detail))
+    (issue === null || typeof issue.code !== "string" || !CODE.test(issue.code) || !text(issue.detail))
   )
+    return null;
+  const notices = d.notices;
+  if (notices !== undefined && (!Array.isArray(notices) || notices.length > MAX_DEFEND_NOTICES || !notices.every(text)))
     return null;
   return d;
 }

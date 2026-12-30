@@ -442,7 +442,7 @@ export const BOOK_WORDS = Object.freeze({
   fed_no_case: "No case yet: no case has used a finding of this rule.",
   varies: "Set by the match",
   sev_range: (lo: string, hi: string) => `${lo} to ${hi}`,
-  off_record: "Turned off. Its signed record is in the ledger.",
+  off_record: "Turned off. Ledger shows the signed change.",
   // Each live-event rule's name on the Rules page, for what it catches; the test holds it to every lane rule id.
   lane_titles: Object.freeze({
     "LR-01": "Logging or detection change attempted or completed",
@@ -582,7 +582,7 @@ export const RULE_UNAVAILABLE_WORDS = Object.freeze({
     readonly lane: number;
     readonly off: number;
   }) =>
-    `${c.total} rules: ${c.ran} scheduled ${c.ran === 1 ? "rule" : "rules"} can run, ${c.unavailable} could not run (an input is missing), ${c.notAdopted} ${c.notAdopted === 1 ? "is" : "are"} in rule sets not adopted, ${c.lane} live-event ${c.lane === 1 ? "rule" : "rules"} wait for events${c.off === 0 ? "" : `, ${c.off} ${c.off === 1 ? "is" : "are"} off`}.`,
+    `${c.total} rules: ${c.ran} scheduled ${c.ran === 1 ? "rule" : "rules"} can run, ${c.unavailable} missing an input, ${c.notAdopted} ${c.notAdopted === 1 ? "is" : "are"} in rule sets not adopted, ${c.lane} live-event ${c.lane === 1 ? "rule" : "rules"} wait for events${c.off === 0 ? "" : `, ${c.off} ${c.off === 1 ? "is" : "are"} off`}.`,
 });
 
 // Rules › Updates: optional built-in rule sets and the vendor's signed rule sets, in plain words, and Adopt.
@@ -601,7 +601,7 @@ export const UPDATE_WORDS = Object.freeze({
   none_newer: "No newer vendor rule set is waiting.",
   optional_heading: "Optional rule sets waiting to be adopted",
   optional_lede: "These built-in rule sets are already in this release and can be adopted now.",
-  optional_unread: failureCopy`The ledger did not supply a current list of rule sets. Reload in a few seconds.`,
+  optional_unread: failureCopy`The signed record did not supply a current list of rule sets. Reload in a few seconds.`,
   optional_effect: (count: number, reads: string, waitHours: number) =>
     `+${count} ${count === 1 ? "rule" : "rules"}; reads ${reads}; louder: in effect once signed; undoing waits ${waitHours} ${waitHours === 1 ? "hour" : "hours"}.`,
   adopt_optional: (name: string) => `Adopt ${name} rule set`,

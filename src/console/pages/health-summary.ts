@@ -107,14 +107,6 @@ export function defendRefusalNote(deployment: ObservedDefend | null): string {
   return deployment?.kind === "refused" ? deploymentLine(deployment) : "";
 }
 
-/** Steady-state or read-failed Defend status line rendered when Defend is not surfaced as a Needs-a-person row. */
-export function defendHealthLine(deployment: ObservedDefend | null): string {
-  if (deployment === null) return `<p>${escHtml(OBSERVED_WORDS.defend_unread)}</p>`;
-  return deployment.kind === "active" || deployment.kind === "absent" || deployment.kind === "read_failed"
-    ? deploymentLine(deployment)
-    : "";
-}
-
 export interface HealthDetailLike {
   readonly runs: readonly {
     readonly steps: readonly {
@@ -159,15 +151,10 @@ export function wrapDiagnosticsFold(html: string, alreadyFolded: boolean): strin
 
 export function checkSummary(rows: readonly NeedRow[]) {
   const open = rows.filter((row) => row.kind !== "not_due");
-  const grades = Object.keys(NEED_PRIORITY) as NeedKind[];
   const labels = HEALTH_ROW_WORDS.kinds;
-  const parts = grades.flatMap((kind) => {
-    const count = open.filter((row) => row.kind === kind).length;
-    return count ? [`${count} ${labels[kind]}`] : [];
-  });
   const first = open[0];
   return {
-    line: first ? `Self checks · ${open.length} open · ${parts.join(" · ")}` : "",
+    line: first ? `${open.length} health ${open.length === 1 ? "check needs" : "checks need"} attention` : "",
     grade: first && first.kind !== "not_due" ? labels[first.kind] : null,
     first: first?.check,
   };

@@ -38,7 +38,9 @@ export const technique: Technique = {
           InstanceCreateTime: "2026-04-01T00:00:00.000Z",
         });
       },
-      expect: [{ rule: "V-014", title: "Publicly accessible database open to the internet on its port" }],
+      expect: [
+        { rule: "V-014", title: "Publicly accessible database open to the internet on its port", min: "critical" },
+      ],
     },
   ],
 };

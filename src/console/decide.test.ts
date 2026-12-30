@@ -27,6 +27,7 @@ import {
 } from "../testing/authority-ledger.js";
 import { licensedLedger } from "../testing/policy-change.js";
 import { contested, fix, suppressionRow, tighten, withHarden } from "./__fixtures__/harden.js";
+import { everySection } from "./__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, HIGH, NOW, signedFields, tail, VIEWER } from "./__fixtures__/signing.js";
 import { SignOutcomes } from "./authority/decide.js";
 import { AUTHORITY_DRAFT_FORM } from "./authority/draft.js";
@@ -175,7 +176,7 @@ describe("exception records accepted from their console forms", () => {
       if (variant === "renewal") {
         t.L.wait(DAY);
         t.h.clock.now = new Date(t.L.t);
-        const settings = await t.h.get(ALICE, "/settings");
+        const settings = await everySection(t.h, ALICE);
         const renewed = await checkDraft(
           t,
           "suppress",
@@ -225,7 +226,7 @@ describe("exception records accepted from their console forms", () => {
       quietBasis: () =>
         Promise.resolve({ run_id: "run-2026-10-05", report_hash: "e".repeat(64), quiets: [], quiets_total: 0 }),
     };
-    const settings = await t.h.get(ALICE, "/settings");
+    const settings = await everySection(t.h, ALICE);
     expect(settings.status).toBe(200);
     const expires = new Date(t.L.t + 14 * DAY).toISOString().slice(0, 10);
     // Settings holds many policy forms; the browser submits this candidate's own form, as rendered.
@@ -259,7 +260,7 @@ describe("exception records accepted from their console forms", () => {
     );
     t.L.wait(DAY);
     t.h.clock.now = new Date(t.L.t);
-    const settings = await t.h.get(ALICE, "/settings");
+    const settings = await everySection(t.h, ALICE);
     const kind = variant === "renew" ? "accept_class" : "revoke";
     const after = await checkDraft(
       t,
@@ -287,7 +288,7 @@ describe("exception records accepted from their console forms", () => {
     if (variant === "plain" || variant === "contested") return;
     t.L.wait(DAY);
     t.h.clock.now = new Date(t.L.t);
-    const settings = await t.h.get(ALICE, "/settings");
+    const settings = await everySection(t.h, ALICE);
     expect(settings.status).toBe(200);
     const kind = variant === "renew" ? "suppress" : "revoke";
     const renewed = await checkDraft(

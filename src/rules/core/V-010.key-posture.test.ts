@@ -946,6 +946,42 @@ describe("administrative key posture through Watch and the operator view", () =>
     expect(result.finding?.facts).not.toHaveProperty("posture_layer");
   });
 
+  it.each([
+    { Resource: `arn:aws:iam::${ACCOUNT}:role/*` },
+    { Resource: `arn:aws:iam::${ACCOUNT}:user/\${aws:username}` },
+    { NotResource: `arn:aws:iam::${ACCOUNT}:role/*` },
+    { NotResource: `arn:aws:iam::${ACCOUNT}:role/app` },
+    { NotResource: [`arn:aws:iam::${ACCOUNT}:role/app-*`, `arn:aws:iam::${ACCOUNT}:user/\${aws:username}`] },
+    { Resource: "arn:aws:s3:::site/*" },
+    { NotResource: ["arn:aws:s3:::*", "arn:aws:s3:::site"] },
+  ])("reads a statement whose resources the record says more of as any other: %j", (on) => {
+    const { finding } = assess({ statements: [grant, { Effect: "Allow", Action: "iam:TagRole", ...on }] });
+    expect(finding?.facts).toEqual(assess({ statements: [grant] }).finding?.facts);
+  });
+
+  it.each([
+    [`arn:aws:iam::${ACCOUNT}`, `arn:aws:iam::${ACCOUNT}:*`, "high"],
+    ["arn:aws:iam::*", "arn:aws:iam::*:*", "high"],
+    ["arn:aws:iam:", "arn:aws:iam::*:*", "high"],
+    ["arn:aws:iam", "arn:aws:iam:*:*:*", "high"],
+    // An account that is there and empty is no account's.
+    ["arn:aws:iam::", "arn:aws:iam:::*", "info"],
+    [`arn:aws:iam::${OTHER_ACCOUNT}`, `arn:aws:iam::${OTHER_ACCOUNT}:*`, "info"],
+  ])("reads %s in a NotResource as %s", (short, whole, severity) => {
+    const but = (NotResource: string) =>
+      assess({ statements: [grant, { Effect: "Deny", Action: "iam:EnableMFADevice", NotResource }] });
+    const [one, other] = [but(short), but(whole)];
+    expect(one.finding?.facts).toEqual(other.finding?.facts);
+    for (const { row, finding } of [one, other]) {
+      expect(row?.severity).toBe(severity);
+      expect(finding?.facts).toMatchObject(
+        severity === "high"
+          ? { key_posture: "unknown", mfa_absent: "allowed" }
+          : { key_posture: "restricted", mfa_absent: "restricted" },
+      );
+    }
+  });
+
   it("proves a creation restriction when a deny covers the whole virtual MFA device namespace", () => {
     const result = assess({
       statements: [
@@ -1230,9 +1266,9 @@ describe("administrative key posture through Watch and the operator view", () =>
       output: corpus.finish(),
     }).toMatchInlineSnapshot(`
       {
-        "fields": 538,
+        "fields": 626,
         "inputs": 112,
-        "output": "wkYALIdUnsxjVI-Kgdx8PtZUl0IB7tbY7Q_33LIXWgg",
+        "output": "UilBIGoqEGYLa1y-u3IFLTkwTDux9uCeOVKMEbfJVoY",
       }
     `);
   }, 180_000);

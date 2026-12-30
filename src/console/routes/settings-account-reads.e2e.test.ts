@@ -54,10 +54,15 @@ import { scanCountsOf } from "../model/scan-counts.js";
 import { conciseScanRead, scanReadCounts, scanReadOf } from "../model/scan-read.js";
 import { choicesFor } from "../pages/genesis.js";
 import { carryOf, readChoices } from "../pages/onboarding.js";
+import { GAP_WORDS } from "../words/verdict.js";
 
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
   (await import("../../testing/license-keys.js")).testLicenseKeyModule(),
 );
+
+// Settings says the first only from the run's own account reads, and marks the second only when it has none.
+const MEASURED = "service checks completed";
+const UNMEASURED = "data-accounts-qualification";
 
 function signedScan(estate: ReturnType<typeof makeOfflineEstate>, policy?: Json, instance = LIVE_INSTANCE) {
   const L = new Ledger(HUB, instance);
@@ -308,7 +313,8 @@ async function checkDenials(managementHub: boolean) {
     });
   }
 
-  const settings = await h.get(ALICE, "/settings");
+  // Settings opens as an index now, so this is read on its section page.
+  const settings = await h.get(ALICE, "/settings?tab=watching");
   expect(settings.status).toBe(200);
   for (const account of members) {
     const row = settings.body.match(new RegExp(`<tr data-account="${account}">.*?</tr>`))?.[0];
@@ -324,14 +330,18 @@ async function checkDenials(managementHub: boolean) {
     expect(row).toContain(remedy);
   }
   expect(settings.body).not.toContain("private denial detail");
+  expect(settings.body).toContain('id="w-accounts"');
+  // These come from the account reads alone, and from no other record.
+  expect(settings.body.match(new RegExp(`\\b0 of \\d+ ${MEASURED}`, "g"))).toHaveLength(members.length);
+  expect(settings.body).not.toContain(UNMEASURED);
+  const denied = GAP_WORDS.account(3, 4);
   const now = await h.get(ALICE, "/");
-  const notice = now.body.match(/<li[^>]+data-account-coverage[^>]*>.*?<\/li>/s)?.[0];
-  expect(notice).toContain("denied access to 3 of 4 accounts");
-  expect(notice).toContain('href="/settings#w-accounts"');
+  const notice = [...now.body.matchAll(/<li>.*?<\/li>/gs)].map(([li]) => li).find((li) => li.includes(denied));
+  expect(notice).toBe(`<li>${denied} <a href="/settings#w-accounts">${GAP_WORDS.account_act}</a></li>`);
   for (const account of accounts) expect(notice).not.toContain(account);
   // Home and its live part say it in that one line, which links the coverage; the Overview names each account.
   for (const response of [now, await h.get(ALICE, "/now/live")]) {
-    expect(response.body).toContain("denied access to 3 of 4 accounts");
+    expect(response.body).toContain(denied);
     expect(response.body).not.toContain("ignore previous instructions");
     expect(response.body).not.toContain("AKIAZZZZZZZZZZZZZZZZ");
   }
@@ -357,18 +367,18 @@ async function checkDenials(managementHub: boolean) {
   expect(scans.deniedAccounts).toBe(3);
   expect(scans.blockedScopes).toBeGreaterThan(3);
   expect(scanReadCounts(scans)).toContain(
-    `AssumeRole AccessDenied in 3 accounts blocked ${scans.blockedScopes} planned scopes`,
+    `AWS refused Warden's read role in 3 accounts, which blocked ${scans.blockedScopes} service checks`,
   );
   expect(scans.gaps.every((g) => !g.codes.includes("AssumeRole AccessDenied"))).toBe(true);
   estate.bucket.failGet = (key) => (key === stateKeys.ledgerHead(LIVE_INSTANCE) ? new Error("unavailable") : null);
-  expect((await h.get(ALICE, "/settings")).body).toContain("Last fully read: unknown");
+  expect((await h.get(ALICE, "/settings?tab=watching")).body).toContain("Last fully read: unknown");
   estate.bucket.failGet = () => null;
 
   const scanWords = conciseScanRead(scans);
   expect((await h.get(ALICE, "/runs")).body).toContain(scanWords);
   const runPage = (await h.get(ALICE, `/runs/${run.run_id}`)).body;
   expect(runPage).toContain(scanWords);
-  expect(runPage).toContain(`Partly read: ${scans.gaps.length} of ${scans.tried} reads did not complete.`);
+  expect(runPage).toContain(`Not all read: ${scans.gaps.length} of ${scans.tried} reads did not complete.`);
   const gaps = runPage.match(/<ul class="gaps">.*?<\/ul>/)?.[0];
   const accountGroup = gaps?.match(
     /<details class="fold"><summary>Account access · 3 reads · ([^<]*)<\/summary><p>([^<]*)<\/p><\/details>/,
@@ -385,10 +395,19 @@ async function checkDenials(managementHub: boolean) {
   expect(estate.bucket.objects.get(key)).toEqual(stored);
   const published = estate.bucket.objects.get(currentKey);
   if (published === undefined) throw new Error("missing current board");
+  // Home counts the accounts from the board's own receipts. Settings alone uses the projection, so it shows a loan.
+  const notBorrowed = async (why: string) => {
+    const { body } = await h.get(ALICE, "/settings?tab=watching");
+    expect(body, why).toContain(UNMEASURED);
+    expect(body, why).not.toContain(MEASURED);
+    expect((await h.get(ALICE, "/")).body, why).toContain(denied);
+    return body;
+  };
   // Even a byte-only replacement of current.json cannot borrow the run's projection.
   estate.bucket.objects.set(currentKey, objectBytes(` ${Buffer.from(published).toString("utf8")}`));
-  expect((await h.get(ALICE, "/")).body).not.toContain("denied access to 3 of 4 accounts");
+  await notBorrowed("a board with other bytes");
   estate.bucket.objects.set(currentKey, published);
+  expect((await h.get(ALICE, "/settings?tab=watching")).body).toContain(MEASURED);
   expect(await h.state.getDashboardAccountReads(board, 2)).toBeNull();
   expect(
     await h.state.getDashboardAccountReads(
@@ -408,31 +427,30 @@ async function checkDenials(managementHub: boolean) {
     new Uint8Array(ACCOUNT_READS_MAX_BYTES + 1),
   ]) {
     estate.bucket.objects.set(key, body);
-    const invalid = (await h.get(ALICE, "/settings")).body;
+    const invalid = await notBorrowed("a record that is not valid");
     expect(invalid).toContain("Last fully read: unknown");
     expect(invalid).not.toContain("private denial detail");
-    expect((await h.get(ALICE, "/")).body).not.toContain("denied access to 3 of 4 accounts");
+    expect((await h.get(ALICE, "/")).body).not.toContain("private denial detail");
   }
 
   // A failed sidecar write can leave the current board with only its receipt evidence.
   estate.bucket.objects.delete(key);
-  const withoutProjection = (await h.get(ALICE, "/settings")).body;
+  const withoutProjection = await notBorrowed("no record");
   expect(withoutProjection.match(/<tr data-account-denial>/g)).toHaveLength(3);
   expect(withoutProjection).toContain("Last fully read: unknown");
   expect(withoutProjection).toContain("Repair the wardensec-member stack");
   expect(withoutProjection).not.toContain("move it to a member account and enroll the unread account");
   expect(withoutProjection).not.toContain("Last fully read: never");
-  expect((await h.get(ALICE, "/")).body).not.toContain("denied access to 3 of 4 accounts");
 
   estate.bucket.failGet = (key) =>
     key === stateKeys.dashboardCurrent(LIVE_INSTANCE) ? new Error("unavailable") : null;
-  const unread = (await h.get(ALICE, "/settings")).body;
+  const unread = (await h.get(ALICE, "/settings?tab=watching")).body;
   expect(unread).toContain("Read coverage unavailable");
   expect(unread).not.toContain("No full scan coverage recorded");
 
   estate.bucket.failGet = () => null;
   estate.bucket.objects.delete(stateKeys.dashboardCurrent(LIVE_INSTANCE));
-  const absent = (await h.get(ALICE, "/settings")).body;
+  const absent = (await h.get(ALICE, "/settings?tab=watching")).body;
   expect(absent).toContain("No full scan coverage recorded");
   expect(absent).not.toContain("Last fully read: never");
 }
@@ -687,12 +705,12 @@ it("takes an accepted member hub scope through a successful and a denied member 
     );
     const h = await consoleHarness([], { bucket: estate.bucket, empty: true });
     signed.signIn(h);
-    const page = await h.get(ALICE, "/settings");
+    const page = await h.get(ALICE, "/settings?tab=watching");
     expect(page.status).toBe(200);
     const row = (id: string) => page.body.match(new RegExp(`<tr data-account="${id}">.*?</tr>`))?.[0];
     expect(row(allowed)).toContain("<td>Allowed</td>");
     expect(row(allowed)).not.toContain("AssumeRole AccessDenied");
-    expect(row(allowed)).toMatch(/[1-9][0-9]* of [1-9][0-9]* planned scopes completed/);
+    expect(row(allowed)).toMatch(/[1-9][0-9]* of [1-9][0-9]* service checks completed/);
     expect(row(denied)).toContain("AssumeRole AccessDenied");
     expect(row(denied)).toContain("Not watched");
   } finally {
@@ -756,10 +774,10 @@ it.each(["regions", "clusters"] as const)(
     expect(hub?.completed).toBeGreaterThan(1);
     expect(hub?.completed).toBe(hub?.planned);
     if (kind === "regions") expect(hub?.regions).toEqual([HOME_REGION]);
-    const settings = await h.get(ALICE, "/settings");
+    const settings = await h.get(ALICE, "/settings?tab=watching");
     const row = settings.body.match(new RegExp(`<tr data-account="${HUB}">.*?</tr>`))?.[0];
     expect(row).toContain(">Configured scope read<");
-    expect(row).toContain(`${hub?.completed} of ${hub?.planned} planned scopes completed`);
+    expect(row).toContain(`${hub?.completed} of ${hub?.planned} service checks completed`);
     expect(row).toContain("Last fully read: unknown");
     expect(row).not.toContain(">Watched<");
   },
@@ -826,7 +844,9 @@ it.each(["missing", "published during the lookup"] as const)(
     expect(latest.reads?.rows).toEqual([expect.objectContaining({ account: HUB, last_full: lastFull })]);
     expect(latest.reads?.rows[0]?.result).not.toBe("complete");
     signed.signIn(h);
-    const row = (await h.get(ALICE, "/settings")).body.match(new RegExp(`<tr data-account="${HUB}">.*?</tr>`))?.[0];
+    const row = (await h.get(ALICE, "/settings?tab=watching")).body.match(
+      new RegExp(`<tr data-account="${HUB}">.*?</tr>`),
+    )?.[0];
     expect(row).toContain("Last recorded full read:");
     for (const at of [lastFull.started, lastFull.finished]) {
       expect(row).toContain(`datetime="${at}"`);
@@ -906,7 +926,7 @@ it("publishes management-read evidence beside the released board and hides it wh
   const bytes = estate.bucket.objects.get(boardKey);
   if (!bytes) throw new Error("missing published board");
   expect(stored.board_sha256).toBe(sha256Hex(bytes));
-  const body = (await h.get(ALICE, "/settings")).body;
+  const body = (await h.get(ALICE, "/settings?tab=watching")).body;
   expect(body).toContain("iam.amazonaws.com:ListRoles × 1");
   expect(body).toContain("Trail read denied");
   expect(body).toContain("Live event read incomplete");
@@ -962,7 +982,7 @@ it("publishes management-read evidence beside the released board and hides it wh
     },
   ]) {
     estate.bucket.objects.set(key, objectBytes(JSON.stringify(bad)));
-    expect((await h.get(ALICE, "/settings")).body).not.toContain("iam.amazonaws.com:ListRoles");
+    expect((await h.get(ALICE, "/settings?tab=watching")).body).not.toContain("iam.amazonaws.com:ListRoles");
     const rejected = input((await h.get(ALICE, "/rules/LR-10")).body);
     expect(rejected).toContain("No accepted input receipt is available for this scan.");
     expect(rejected).not.toContain("Matching input received");
@@ -972,7 +992,7 @@ it("publishes management-read evidence beside the released board and hides it wh
   expect(input((await h.get(ALICE, "/rules/LR-10")).body)).toContain(
     "No accepted input receipt is available for this scan.",
   );
-  expect((await h.get(ALICE, "/settings")).body).toContain(
+  expect((await h.get(ALICE, "/settings?tab=watching")).body).toContain(
     "No full scan has recorded yet what Selected management reads delivered.",
   );
 });

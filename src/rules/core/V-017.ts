@@ -196,10 +196,19 @@ function regionSweeps(rule: Rule, ctx: RuleCtx): Finding[] {
     const ipClass = CLASS_ORDER.find((c) => classes.has(c as EventRecord["src"]["ip_class"])) ?? "unknown";
     const nets = new Set(events.flatMap((e) => (e.src.net_h === undefined ? [] : [e.src.net_h])));
     const hostileFact = ctx.facts.reach.callerHostileIp(events);
+    // Inventory and posture tools read every region within a minute. Width raises the grade unless every call the
+    // principal made in that minute, and within a minute on either side of it, was recorded as a read. The window above
+    // ends at the last new region, so a write in a region already read comes after it. A refused write is still one.
+    const from = Date.parse(first.time) - SWEEP_WINDOW_MS;
+    const to = Date.parse((events.at(-1) as EventRecord).time) + SWEEP_WINDOW_MS;
+    const other = [...all].sort(byTime).find((e) => {
+      const t = Date.parse(e.time);
+      return t >= from && t <= to && (!e.read_only || e.request.readOnlyUnknown === true);
+    });
     const wideOrWriteFact = verified(
       "reach",
       "region_sweep_wide_or_write",
-      regions >= SWEEP_REGIONS_CRITICAL || written >= SWEEP_REGIONS,
+      (regions >= SWEEP_REGIONS_CRITICAL && other !== undefined) || written >= SWEEP_REGIONS,
       { source: "cloudtrail.event", kind: "event", observed_at: first.time, refs: [first.tid] },
     );
     const graded = ctx.facts.grade({
@@ -212,7 +221,11 @@ function regionSweeps(rule: Rule, ctx: RuleCtx): Finding[] {
         { when: hostileFact, to: "critical" },
       ],
     });
-    const cited = events.slice(0, MAX_CITED);
+    // The call that raised the grade is cited even where it lies outside the window.
+    const cited =
+      other === undefined || events.slice(0, MAX_CITED).includes(other)
+        ? events.slice(0, MAX_CITED)
+        : [...events.slice(0, MAX_CITED - 1), other];
     const resource: FindingResource = {
       handle: first.principal.handle,
       type: first.principal.type,

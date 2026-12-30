@@ -1,4 +1,5 @@
 import {
+  type BucketLocationConstraint,
   GetBucketAclCommand,
   GetBucketLifecycleConfigurationCommand,
   GetBucketLocationCommand,
@@ -24,14 +25,17 @@ import { HandleTable } from "../../normalise/handles.js";
 import { baseInput, healthyReceipts } from "../../rules/__fixtures__/estate.js";
 import { healthyEvidence } from "../../rules/__fixtures__/V-002.js";
 import { V002 } from "../../rules/core/V-002.js";
+import { V011 } from "../../rules/core/V-011.js";
 import { buildRuleCtx, RuleCtxInput } from "../../rules/ctx.js";
 import { runEngine } from "../../rules/engine.js";
-import { V015 } from "../../rules/posture/V-015.js";
+import { CHECK, V015 } from "../../rules/posture/V-015.js";
 import { V015A } from "../../rules/posture/V-015a.js";
+import type { Rule } from "../../rules/types.js";
 import { digestItems, ledgerCounts } from "../../run/digest.js";
 import { S3Join } from "../../run/pages/s3.js";
 import { ACCOUNT, accessDenied, HOME_REGION, makeCtx, throttled } from "./__fixtures__/context.js";
 import {
+  ACL_OWNER_ONLY,
   ACL_PUBLIC_READ,
   noOwnershipControls,
   noSuchBucket,
@@ -42,13 +46,21 @@ import {
   OWNER,
   offlineS3,
   PAB_ALL_TRUE,
+  PAB_PARTIAL,
   permanentRedirect,
   THIRD_BUCKET,
   TRAIL_BUCKET,
   TRAIL_BUCKET_POLICY,
   TRAIL_BUCKET_REGION,
 } from "./__fixtures__/s3.js";
-import { collectS3, regionOfLocationConstraint, S3_APIS } from "./s3.js";
+import {
+  collectS3,
+  DETAIL_BUDGET_EXHAUSTED,
+  type DetailScan,
+  REGION_OUTSIDE_SCOPE,
+  regionOfLocationConstraint,
+  S3_APIS,
+} from "./s3.js";
 import { ApiCallBudget, type RawPage } from "./types.js";
 
 type Stub = AwsClientStub<S3Client>;
@@ -860,5 +872,339 @@ describe("s3 collector", () => {
     expect(r.trail_bucket?.status).toBe("invalid_name");
     expect(fx.requested).toEqual([{ account: ACCOUNT, region: HOME_REGION }]);
     expect(commandsSent(remote)).toEqual([]);
+  });
+});
+
+const PAB_OFF = {
+  BlockPublicAcls: false,
+  IgnorePublicAcls: false,
+  BlockPublicPolicy: false,
+  RestrictPublicBuckets: false,
+};
+const DETAIL: DetailScan = { max_buckets: 200 };
+const DETAIL_COMMANDS = [
+  "GetPublicAccessBlockCommand",
+  "GetBucketPolicyStatusCommand",
+  "GetBucketPolicyCommand",
+  "GetBucketOwnershipControlsCommand",
+  "GetBucketAclCommand",
+];
+const publicPolicy = (name: string): string =>
+  JSON.stringify({
+    Version: "2012-10-17",
+    Statement: [{ Effect: "Allow", Principal: "*", Action: "s3:GetObject", Resource: `arn:aws:s3:::${name}/*` }],
+  });
+
+// Private buckets with no block of their own, under an account block that is off unless the test says otherwise.
+function detailMocks(buckets: Bucket[], account = PAB_OFF): Mocks {
+  const fx = offlineS3(() => Promise.resolve({ PublicAccessBlockConfiguration: account }));
+  const { home, remote } = happyMocks(fx);
+  home.on(ListBucketsCommand).resolves({ Buckets: buckets, Owner: OWNER });
+  home.on(GetPublicAccessBlockCommand).rejects(noSuchPab());
+  home.on(GetBucketPolicyStatusCommand).rejects(noSuchBucketPolicy());
+  home.on(GetBucketPolicyCommand).rejects(noSuchBucketPolicy());
+  home.on(GetBucketAclCommand).resolves(ACL_OWNER_ONLY);
+  return { fx, home, remote };
+}
+
+const named = (n: number): string[] => Array.from({ length: n }, (_, i) => `bucket-${String(i).padStart(2, "0")}`);
+const atHome = (names: string[]): Bucket[] => names.map((n) => bucket(n, HOME_REGION));
+
+function bucketsRead(stub: Stub): string[] {
+  return stub
+    .commandCalls(GetPublicAccessBlockCommand)
+    .map((c) => String(c.args[0].input.Bucket))
+    .sort();
+}
+
+// What V-015 says of the collected pages, the same way a run joins, normalises and judges them.
+function judged(pages: RawPage[], receipt: CollectorReceipt, rule: Rule = V015) {
+  const join = new S3Join();
+  const evidence = [...pages.flatMap((page) => join.absorb(page)), ...join.finish()].map((item) => {
+    const r = normaliseEvidence(item.kind, item.raw, {
+      run_id: "01J9Q3ZK2M7HX8ABCDEFGHJKMN",
+      account: item.source.account,
+      region: item.source.region,
+      observed_at: item.observed_at,
+      source: item.source,
+      keyed: KEYED,
+      handles: new HandleTable({ rng: seededRng(5) }),
+    });
+    if (!r.ok) throw new Error(`${item.kind} did not normalise`);
+    return r.record;
+  });
+  const out = runEngine(
+    [rule],
+    buildRuleCtx(
+      RuleCtxInput.parse(
+        baseInput({ evidence, receipts: [...healthyReceipts().filter((r) => r.collector !== "s3"), receipt] }),
+      ),
+    ),
+    "detect",
+  );
+  expect(out.errors).toEqual([]);
+  expect(out.rejected).toEqual([]);
+  const nameOf = (eid: unknown) => {
+    const h = evidence.find((e) => e.eid === eid)?.resource.stable_id_h;
+    return (name: string) => h === KEYED(name);
+  };
+  return {
+    findings: out.findings,
+    unobserved: out.unobserved,
+    of: (check: string, name: string) =>
+      out.findings.filter((f) => f.facts.check === check && nameOf(f.facts.bucket_ref)(name)),
+    unread: out.findings.find((f) => f.facts.check === CHECK.bucket_detail_unread),
+  };
+}
+
+describe("s3 collector: the daily read of every bucket's exposure", () => {
+  it("catches a public bucket that is not the trail's when the account block is off", async () => {
+    const { fx, home } = detailMocks([
+      bucket(TRAIL_BUCKET, TRAIL_BUCKET_REGION),
+      ...atHome(["public-site", "private-app"]),
+    ]);
+    home
+      .on(GetBucketPolicyCommand, { Bucket: "public-site" })
+      .resolves({ Policy: publicPolicy("public-site") })
+      .on(GetBucketPolicyStatusCommand, { Bucket: "public-site" })
+      .resolves({ PolicyStatus: { IsPublic: true } });
+    const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, {
+      trail_bucket: TRAIL,
+      detail: DETAIL,
+    });
+    expect(r.receipt).toMatchObject({ status: "OK", errors: [] });
+    expect(r.detail).toEqual({ read: 2, over_budget: 0, outside_scope: 0 });
+    const v015 = judged(pages, r.receipt);
+    expect(v015.of(CHECK.public_read, "public-site")).toMatchObject([
+      { state: "NEW", severity: { floor: "critical" }, facts: { policy_public: true, policy_basis: "statements" } },
+    ]);
+    expect(v015.of(CHECK.public_read, "private-app")).toEqual([]);
+    expect(v015.of(CHECK.bucket_pab, "private-app")).toHaveLength(1);
+    expect(v015.unread).toBeUndefined();
+    for (const c of commandsSent(home)) expect(ALLOWED_COMMANDS.has(c)).toBe(true);
+  });
+
+  it("reads only each bucket's policy when the account block is fully on, and V-015 still decides them all", async () => {
+    const { fx, home } = detailMocks(atHome(["shared", "private-app"]), PAB_ALL_TRUE);
+    const policy = JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::111111111111:root" },
+          Action: "s3:GetObject",
+          Resource: "arn:aws:s3:::shared/*",
+        },
+      ],
+    });
+    home.on(GetBucketPolicyCommand, { Bucket: "shared" }).resolves({ Policy: policy });
+    const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+    expect(commandsSent(home).slice(1)).toEqual(["GetBucketPolicyCommand", "GetBucketPolicyCommand"]);
+    expect(r.receipt).toMatchObject({ status: "OK", errors: [], api_calls: 4 });
+    expect(r.detail).toEqual({ read: 2, over_budget: 0, outside_scope: 0 });
+    expect(judged(pages, r.receipt).findings).toEqual([]);
+    // The block stops public access, not the grant to a named account.
+    expect(judged(pages, r.receipt, V011).findings).toMatchObject([
+      { severity: { floor: "high" }, facts: { check: "bucket_policy", shape: "external", external_accounts: 1 } },
+    ]);
+  });
+
+  it("reads only the policy past a bucket's own block when it and the account's hold all four settings together", async () => {
+    const { fx, home } = detailMocks(atHome(["blocked", "open"]), PAB_PARTIAL);
+    home.on(GetPublicAccessBlockCommand, { Bucket: "blocked" }).resolves({
+      PublicAccessBlockConfiguration: { ...PAB_OFF, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+    });
+    const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+    const sent = (name: string) =>
+      home
+        .calls()
+        .filter((c) => (c.args[0].input as { Bucket?: string }).Bucket === name)
+        .map((c) => c.args[0].constructor.name);
+    expect(sent("blocked")).toEqual(["GetPublicAccessBlockCommand", "GetBucketPolicyCommand"]);
+    expect(sent("open")).toEqual(DETAIL_COMMANDS);
+    const v015 = judged(pages, r.receipt);
+    expect(v015.of(CHECK.bucket_pab, "blocked")).toEqual([]);
+    expect(v015.of(CHECK.bucket_pab, "open")).toHaveLength(1);
+    expect(v015.unread).toBeUndefined();
+  });
+
+  it("reads details only when asked: a call without the option costs the listing and the account block", async () => {
+    const { fx, home } = detailMocks(atHome(["public-site"]));
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink);
+    expect(bucketReads(home)).toBe(0);
+    expect(r.detail).toBeNull();
+  });
+
+  it("stops at the bucket cap on an OK receipt, reports the rest as unread, and reaches every bucket over the days", async () => {
+    const names = named(5);
+    const seen = new Set<string>();
+    for (let day = 0; day < 3; day += 1) {
+      const { fx, home } = detailMocks(atHome(names));
+      const { ctx, sink, pages, clock } = makeCtx({ region: HOME_REGION });
+      clock.advance(day * 86_400_000);
+      const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: { max_buckets: 2 } });
+      const read = bucketsRead(home);
+      expect(read).toHaveLength(2);
+      for (const n of read) seen.add(n);
+      expect(r.detail).toEqual({ read: 2, over_budget: 3, outside_scope: 0 });
+      expect(r.receipt).toMatchObject({
+        status: "OK",
+        errors: [{ api: S3_APIS.list, code: DETAIL_BUDGET_EXHAUSTED, count: 3 }],
+      });
+      expect(judged(pages, r.receipt).unread).toMatchObject({
+        state: "UNOBSERVED",
+        facts: { buckets: 3, reason: DETAIL_BUDGET_EXHAUSTED },
+      });
+    }
+    expect([...seen].sort()).toEqual(names);
+  });
+
+  it("reads the buckets declared sensitive and those with an open finding first, in at most half the cap", async () => {
+    const names = named(12);
+    const { fx, home } = detailMocks(atHome(names));
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, {
+      detail: {
+        max_buckets: 4,
+        sensitive: ["bucket-11", "not-listed"],
+        held: new Set(["bucket-07", "bucket-08", "bucket-09"].map(KEYED)),
+      },
+    });
+    const read = bucketsRead(home);
+    expect(read).toHaveLength(4);
+    expect(read).toEqual(expect.arrayContaining(["bucket-07", "bucket-11"]));
+  });
+
+  it("leaves the calls set aside for other reads, and a bucket the budget cut is unread, never clear", async () => {
+    const { fx, home } = detailMocks(atHome(named(4)));
+    // ACLs count on these, so no bucket is settled before its last read.
+    home.on(GetBucketOwnershipControlsCommand).resolves({
+      OwnershipControls: { Rules: [{ ObjectOwnership: "ObjectWriter" }] },
+    });
+    const budget = new ApiCallBudget(20);
+    const { ctx, sink, pages } = makeCtx({ region: HOME_REGION, budget: { api_calls: budget } });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, {
+      detail: { max_buckets: 200, keep_calls: 10 },
+    });
+    expect(budget.remaining).toBeGreaterThanOrEqual(10);
+    expect(bucketReads(home)).toBe(8);
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "BudgetExhausted" });
+    expect(r.receipt.errors).toContainEqual({
+      api: S3_APIS.list,
+      code: DETAIL_BUDGET_EXHAUSTED,
+      count: r.detail?.over_budget,
+    });
+    expect(r.detail).toEqual({ read: 0, over_budget: 4, outside_scope: 0 });
+    const v015 = judged(pages, r.receipt);
+    expect(v015.unread).toMatchObject({ state: "UNOBSERVED", facts: { buckets: 4, reason: DETAIL_BUDGET_EXHAUSTED } });
+  });
+
+  it("stops starting reads before the step's deadline", async () => {
+    const { fx, home } = detailMocks(atHome(named(3)));
+    const t = makeCtx({ region: HOME_REGION });
+    t.ctx.budget.deadline_ms = t.clock.now() + 5_000;
+    const r = await collectS3(t.ctx, { clients: fx.clients, keyed: KEYED }, t.sink, { detail: DETAIL });
+    expect(bucketReads(home)).toBe(0);
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "BudgetExhausted" });
+    expect(r.detail).toEqual({ read: 0, over_budget: 3, outside_scope: 0 });
+  });
+
+  it("sends nothing to a Region this install has no S3 route to, and names the Region", async () => {
+    const { fx } = detailMocks([...atHome(["private-app"]), bucket("far-away", "ap-southeast-2")]);
+    const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+    expect(fx.requested.map((x) => x.region)).not.toContain("ap-southeast-2");
+    const code = `${REGION_OUTSIDE_SCOPE}.ap-southeast-2`;
+    expect(r.receipt).toMatchObject({ status: "OK", errors: [{ api: S3_APIS.list, code, count: 1 }] });
+    expect(r.detail).toEqual({ read: 1, over_budget: 0, outside_scope: 1 });
+    const { unread } = judged(pages, r.receipt);
+    expect(unread).toMatchObject({ facts: { buckets: 1, reason: code } });
+    expect(unread?.coverage_note).toContain("ap-southeast-2");
+  });
+
+  it("asks the home endpoint where a bucket is when the listing does not say", async () => {
+    const { fx, home } = detailMocks([bucket("unplaced")]);
+    home.on(GetBucketLocationCommand).resolves({ LocationConstraint: HOME_REGION as BucketLocationConstraint });
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+    expect(commandsSent(home).slice(1)).toEqual(["GetBucketLocationCommand", ...DETAIL_COMMANDS]);
+    expect(r.detail).toEqual({ read: 1, over_budget: 0, outside_scope: 0 });
+  });
+
+  it("keeps one bucket's own refusal to that bucket, and calls it a missing permission only when every bucket refuses", async () => {
+    const one = detailMocks(atHome(["locked", "private-app"]));
+    one.home.on(GetBucketPolicyCommand, { Bucket: "locked" }).rejects(accessDenied("AccessDenied"));
+    const a = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(a.ctx, { clients: one.fx.clients, keyed: KEYED }, a.sink, { detail: DETAIL });
+    expect(r.receipt).toMatchObject({
+      status: "OK",
+      expected_actions_denied: [],
+      errors: [{ api: S3_APIS.policy, code: "AccessDenied", count: 1 }],
+    });
+    expect(judged(a.pages, r.receipt).unread).toMatchObject({ facts: { buckets: 1, reason: "AccessDenied" } });
+
+    const all = detailMocks(atHome(["locked", "private-app"]));
+    all.home.on(GetBucketPolicyCommand).rejects(accessDenied("AccessDenied"));
+    const b = makeCtx({ region: HOME_REGION });
+    const denied = await collectS3(b.ctx, { clients: all.fx.clients, keyed: KEYED }, b.sink, { detail: DETAIL });
+    expect(denied.receipt).toMatchObject({
+      status: "PARTIAL",
+      reason: "AccessDenied",
+      expected_actions_denied: ["s3:GetBucketPolicy"],
+    });
+  });
+
+  it("is partial when a refused policy sits behind a full block, where V-015 has nothing to report", async () => {
+    const own = { PublicAccessBlockConfiguration: PAB_ALL_TRUE };
+    for (const [account, block] of [
+      [PAB_ALL_TRUE, null],
+      [PAB_OFF, own],
+    ] as const) {
+      const { fx, home } = detailMocks(atHome(["locked", "private-app"]), account);
+      if (block !== null) home.on(GetPublicAccessBlockCommand).resolves(block);
+      home.on(GetBucketPolicyCommand, { Bucket: "locked" }).rejects(accessDenied("AccessDenied"));
+      const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
+      const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+      // The other bucket's answer shows the permission is there: the refusal is the bucket's own.
+      expect(r.receipt).toMatchObject({
+        status: "PARTIAL",
+        reason: "AccessDenied",
+        expected_actions_denied: [],
+        errors: [{ api: S3_APIS.policy, code: "AccessDenied", count: 1 }],
+      });
+      expect(r.detail).toEqual({ read: 2, over_budget: 0, outside_scope: 0 });
+      for (const rule of [V011, V015]) {
+        const v = judged(pages, r.receipt, rule);
+        expect(v.unread).toBeUndefined();
+        expect(v.unobserved).toContainEqual(
+          expect.objectContaining({ rule_id: rule.id, need: "s3.bucket", status: "PARTIAL", reason: "AccessDenied" }),
+        );
+      }
+    }
+  });
+
+  it("is partial when AWS refused to say where one bucket behind the account's full block is", async () => {
+    const { fx, home } = detailMocks([bucket("elsewhere"), bucket("unplaced")], PAB_ALL_TRUE);
+    home
+      .on(GetBucketLocationCommand)
+      .resolves({ LocationConstraint: HOME_REGION as BucketLocationConstraint })
+      .on(GetBucketLocationCommand, { Bucket: "unplaced" })
+      .rejects(accessDenied("AccessDenied"));
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "AccessDenied" });
+  });
+
+  it("asks a bucket deleted since the listing nothing more", async () => {
+    const { fx, home } = detailMocks(atHome(["gone"]));
+    home.on(GetPublicAccessBlockCommand).rejects(noSuchBucket());
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    const r = await collectS3(ctx, { clients: fx.clients, keyed: KEYED }, sink, { detail: DETAIL });
+    expect(bucketReads(home)).toBe(1);
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "ReadFailed" });
   });
 });

@@ -18,13 +18,13 @@ export type { LedgerRefusalCall } from "../authority/snapshot.js";
 export const SETUP_PROGRESS_WORDS = Object.freeze({
   done: EXIT_WORDS[ExitCode.OK],
   executed: "unverified",
-  now: "> NOW",
+  now: "running",
   later: "queued",
   handoff: "hand-off",
   skipped: "skipped",
-  blocked: "queued",
-  adoption: "queued",
-  upgrade: "queued",
+  blocked: "blocked",
+  adoption: "to adopt",
+  upgrade: "to upgrade",
   inactive: "off",
 });
 
@@ -35,49 +35,48 @@ export const SIGN_OFFLINE_COMMAND = "warden authority sign-offline <body>";
 
 export const REFRESH_WORDS = Object.freeze({
   noGate: (detail: string) =>
-    `${REFRESH_COMMAND}: this build cannot reach the install service, and a refresh is the install service's reconcile. ${detail} Nothing was read and nothing was changed.`,
-  ringing:
-    "Asking the install service to re-apply the effective state to every stack, the console endpoint included. It takes the shared lease itself.",
+    `${REFRESH_COMMAND}: this build cannot reach the install service, which does the refresh. ${detail} Nothing was read and nothing was changed.`,
+  ringing: "Re-applying everything your approvers signed, the console endpoint included. This can take a few minutes.",
   reconciled: (seq: number | null) =>
     seq === null
-      ? "The install service's reconcile ran; it had nothing to journal."
-      : `The install service's reconcile ran and journaled run ${seq} (Install › Version reads it).`,
+      ? "Done. Everything already matched what your approvers signed, so nothing changed."
+      : `Done. What changed is recorded as run ${seq} under Install › Version in the console.`,
   queued:
-    "Another reconcile holds the lease (the 15-minute schedule, a ring, or the hourly check). It runs once more for this ring before it lets go.",
-  drift: (detail: string) => `Drift, overwritten with the effective state: ${detail}`,
-  refused: "The install service refused the reconcile. Nothing was applied by this command.",
+    "A scheduled check was already running, so yours runs right after it. Run warden refresh again in a few minutes to see the result.",
+  drift: (detail: string) => `Changed outside Warden and put back to what your approvers signed: ${detail}`,
+  refused: "The install service refused the refresh. This command changed nothing. The reason is below.",
   healthOk: "Console health: ok. Nothing to roll back.",
   healthUnproven:
-    "Console health could not be read, so nothing says the console is broken and nothing was rolled back (no proof, no step). Run the same command again in a few minutes.",
+    "Console health could not be read, so nothing was rolled back. Run warden refresh again in a few minutes.",
   healthFailed: (version: string) => `Console health: failed, on the adopted release ${version}.`,
   preGenesis: `There is no adopted release before the first signature, so there is nothing to roll back to. Setup puts the console back: ${releaseCommand("setup", undefined, [], "<release>")}.`,
   noPrevious:
-    "There is no previous adopted release the install service can name, so nothing was rolled back. Approvers decide with a new release.adopt; with no console, an approver whose key signs a raw challenge outside a browser signs it with `warden authority sign-offline <body>`; a passkey kept in a password manager signs only on the signing page.",
+    "There is no earlier adopted release to roll back to, so nothing was rolled back. An approver needs to sign the adoption of a working release. If the console is down, an approver whose key can sign outside a browser uses `warden authority sign-offline <body>`. A passkey kept in a password manager signs only on the signing page.",
   belowFloor: (previous: string, adopted: string, floor: number) =>
-    `ROLLBACK_BELOW_FLOOR: ${previous} is below the floor ${floor} that ${adopted} sets, so it is not rolled back. Approvers decide.`,
+    `ROLLBACK_BELOW_FLOOR: ${adopted} does not allow a rollback to ${previous}: the oldest release it allows has sequence ${floor}. Nothing was rolled back. An approver needs to sign the adoption of a working release.`,
   rollingBack: (previous: string) =>
-    `Rolling back to the previous adopted release ${previous}, through the install service: one step summary and one typed word per step.`,
+    `Rolling back to the previous adopted release ${previous}. Each step shows a summary and asks you to type one word.`,
   needsTerminal:
-    "Each rollback step is one step summary and one typed word, so this needs a terminal. The step summaries are printed above; nothing was applied.",
+    "Each rollback step asks you to type one word, so this needs a terminal. The steps are printed above and nothing was applied. Run warden refresh in a terminal to approve them.",
   healthAfter: (h: "ok" | "failed" | null) =>
     h === "ok"
       ? "Console health after the rollback: ok."
       : h === "failed"
-        ? "Console health after the rollback: still failed. Approvers decide; the install service's journal says what ran."
-        : "Console health after the rollback could not be read yet. Run the same command again in a few minutes.",
+        ? "Console health after the rollback: still failed. An approver needs to sign the adoption of a working release. Install › Version in the console lists what ran."
+        : "Console health after the rollback could not be read yet. Run warden refresh again in a few minutes.",
 });
 
 export const DOOR_WORDS = Object.freeze({
   usage: `${DOOR_REISSUE_COMMAND}: name the person's e-mail address. Nothing was changed.`,
   badAddress: `${DOOR_REISSUE_COMMAND}: that is not an e-mail address a sign-in can have (lower case, no spaces, at most 254 characters). Nothing was changed.`,
   noDoorFor:
-    "No sign-in in the console's user pool has that address. The install service makes a sign-in when the approver or people.set record that names the person is in effect: run warden refresh, then try again. Nothing was mailed.",
+    "No console sign-in has that address. Nothing was mailed. Add the person in Settings › People and have an approver sign the change. Then run warden refresh and try again.",
   foreign: (username: string) =>
-    `The user ${username} for that address is not a sign-in the install service keeps (wd- names only), so it is not touched. Nothing was mailed.`,
+    `Warden did not create the user ${username} for that address, so it was left alone. Nothing was mailed. Warden manages only sign-ins whose names start with wd-.`,
   rosterUnread: (why: string) =>
-    `The ledger could not be read (${why}), so nothing proves that an effective record names this door. Nothing was mailed.`,
+    `The signed approval records could not be read (${why}), so Warden cannot confirm this person still has access. Nothing was mailed. Run warden authority verify to see why.`,
   notNamed: (username: string) =>
-    `No effective approver or people.set record names the sign-in ${username} (removed, an invite that expired, or a reader set to none). The install service deletes it at its next reconcile. Nothing was mailed.`,
+    `The sign-in ${username} is no longer listed as an approver, an invited person or a viewer, so Warden will delete it. Nothing was mailed. If the person should have access, add them again in Settings › People, run warden refresh, then try again.`,
   signedIn: (username: string, status: string) =>
     `The sign-in ${username} has already signed in (${status}). After verifying the person’s identity, an AWS administrator can rerun this command with --reset-used. Nothing was changed.`,
   refused: (why: string) => `Cognito refused the resend: ${why}. No mail was sent and nothing was changed.`,
@@ -109,14 +108,14 @@ export const RECOVERY_PAGE = Object.freeze([
   Object.freeze({
     heading: "When the console is broken",
     lines: Object.freeze([
-      `Run ${REFRESH_COMMAND} with your AWS administrator credentials. It asks the install service to re-apply what approvers signed to every stack, the console endpoint included.`,
-      "When the adopted release fails console health, it rolls back to the previous adopted release, within the rollback floors, one step summary and one typed word per step.",
+      `Run ${REFRESH_COMMAND} with your AWS administrator credentials. It re-applies everything your approvers signed, the console endpoint included.`,
+      "When the adopted release fails console health, it rolls back to the previous adopted release, if the newer release allows it. Each step shows a summary and asks you to type one word.",
     ]),
   }),
   Object.freeze({
     heading: "When a person cannot sign in",
     lines: Object.freeze([
-      `Run ${DOOR_REISSUE_COMMAND}. Cognito mails a new temporary password, valid 7 days, to a person whose effective approver or people.set record names them, if they have not signed in yet.`,
+      `Run ${DOOR_REISSUE_COMMAND}. Cognito mails a new temporary password, valid 7 days, to a person who is listed in Settings › People and has not signed in yet.`,
     ]),
   }),
   Object.freeze({
@@ -132,14 +131,39 @@ export const RECOVERY_PAGE = Object.freeze([
 ]);
 
 /** The launcher's command table at launch, as words. */
-const onConsole = (cmd: string, page: string) =>
-  `${cmd} is on the console's ${page} page now; the terminal keeps only what AWS forces.`;
+const onConsole = (cmd: string, page: string) => `The ${cmd} command moved to the console: ${page}.`;
 export const CONSOLE_PAGE_OF = Object.freeze({
-  status: onConsole("status", "Install › Version"),
   doctor: onConsole("doctor", "Health"),
   values: onConsole("values", "Settings"),
   params: onConsole("params", "Install › Parameters"),
+  // Never commands, so nothing moved: a person types them looking for the list.
+  findings: `Findings are in the Warden console. To read one here, run ${shortCommand("show")} <id>.`,
+  cases: `Cases are in the Warden console. To read one finding here, run ${shortCommand("show")} <id>.`,
 } as const);
+
+/** What the deployed entry says to a command only the launcher has. */
+export const LAUNCHER_ONLY_WORDS = Object.freeze({
+  status: `Run \`${shortCommand("status")}\` on your own machine, not here.`,
+} as const);
+
+/** What `show` says in full sentences: what became of a delivery, what an exception did, and an id with no record. */
+export const SHOW_WORDS = {
+  notConfirmed: "not confirmed; the next run sends new findings again",
+  notSent: "nothing sent by the run itself; the ledger lists alert deliveries",
+  outcome: {
+    applied: "The exception applies from the next run.",
+    expired: "The exception has expired.",
+    ahash_mismatch: "The evidence changed after the exception was signed.",
+    rule_mismatch: "The exception is for another rule.",
+    severity_exceeds: "The finding is more severe than the exception covers.",
+    state_not_suppressible: "A finding in this state cannot be silenced.",
+  },
+  noRun: "No run is recorded yet, so no finding was matched.",
+  silencesNothing: "No current finding matches this exception, so it silences nothing.",
+  emptyGroup: "No findings in the latest run. The console keeps the history.",
+  exceptionElsewhere:
+    "not held by this configuration; suppressions are signed in the ledger: the console lists them under Settings, Exceptions",
+} as const;
 
 export const ADMIN_TREE_WORDS = Object.freeze({
   embersNeedsTerminal:
@@ -154,6 +178,11 @@ export const LOCAL_READ_WORDS = {
   count: (count: number, kind: "load balancer" | "Classic Load Balancer") =>
     `${count} ${kind}${count === 1 ? "" : "s"} seen.`,
   distributions: (count: number) => `${count} distribution configuration${count === 1 ? "" : "s"} read.`,
+  httpRedirects: (count: number) =>
+    `${count} HTTP ${count === 1 ? "listener redirects" : "listeners redirect"} to HTTPS by default. Other rules were not checked.`,
+  cloudfrontUnsupported: "CloudFront is not offered in this partition.",
+  readLimitReached: (limit: number) =>
+    `Read limit reached. This group allows up to ${limit} attempts. Warden follows AWS listing order and starts at the beginning on each run. Run warden help setup for broader coverage.`,
   gap: "Required inventory was unavailable.",
   noMatch: "No matching input was returned.",
   reads: (count: number) => `${count} successful read${count === 1 ? "" : "s"}.`,
@@ -193,7 +222,7 @@ export const READER_COMMAND_HELP = {
   cluster: ["cluster preflight <name> [--account <id>] [--region <region>]"],
   license: ["license", "license check <file> [--hub <12 digits>]"],
   selfplay: ["selfplay --verify [--map <file>]"],
-  show: ["show <id>"],
+  show: ["show <id> [--json]"],
   verify: ["verify --chain", 'verify --ledger [--expect-seal <count>:"<six words>"]', "verify --defend"],
 } as const;
 
@@ -237,6 +266,9 @@ export const DEFEND_VERIFY_PERMISSIONS = Object.freeze({
 const AUDITOR = "the auditor role of the hub account (wardensec-auditor by default)";
 export const AUDITOR_LEDGER_WORDS = `Use ${AUDITOR} in the Region of the install. It needs ${READ_LEDGER_WORDS}.`;
 const STATE_VERSION_READS = `${DEFEND_VERIFY_PERMISSIONS.stateBucket[0]} on the state bucket (listing wardensec/<id>/) and ${DEFEND_VERIFY_PERMISSIONS.stateBucket[1]} on the recorded objects`;
+/** A refusal names the role to switch to, then the least a different role needs. */
+const AUDITOR_STEP = "Use the hub account's auditor role (wardensec-auditor by default) in the install's Region.";
+const grantFor = (grant: string) => `To use another role, ask the hub account administrator to grant it ${grant}.`;
 const RUN_AUDITOR_WORDS = `Use ${AUDITOR} in the Region of the install. It needs ${STATE_VERSION_READS} and ${RUN_LOG_READ_WORDS}.`;
 const STORED_VERIFY_SOURCES = `--chain reads stored run manifests with wardensec-analyst. --ledger reads recorded objects. ${RUN_AUDITOR_WORDS} For --defend: ${AUDITOR_LEDGER_WORDS} It also needs ${STATE_VERSION_READS}.`;
 
@@ -252,7 +284,7 @@ export const READ_COMMAND_SOURCES = Object.freeze({
     "Read the install trust settings as the newest scheduled check stored them, with the analyst role of the hub account",
   "post-quantum": "Write a Watch report to a file name in the current directory",
   license: `Read the signed license record from AWS. ${AUDITOR_LEDGER_WORDS} The check command reads a file offline.`,
-  authority: `Inspect the signed records in AWS or read an export offline. ${AUDITOR_LEDGER_WORDS} The submit command hands a signed record to the ledger writer.`,
+  authority: `Inspect the signed records in AWS or read an export offline. ${AUDITOR_LEDGER_WORDS} Without --share, the verify command also compares the records with values you received separately: --expect-fingerprint <six-words-or-sha256> and --expect-head <seq>:<sha256>. The submit command hands a signed record to the ledger writer.`,
   selfplay: "Check the test cases this release carries, offline, with no AWS session",
   verify: `Verify the run chain by default. ${STORED_VERIFY_SOURCES}`,
   footprint:
@@ -270,91 +302,117 @@ export const READ_COMMAND_HEADLINES = Object.freeze({
   footprint: "Read the stored inventory, with your session",
 } as const);
 
+type UsageRow = readonly [form: string, words: string];
+
+const usageRows = (rows: readonly UsageRow[]): string =>
+  rows
+    .map(([form, words]) =>
+      form.length <= 36 ? `  ${form.padEnd(38)}${words}` : `  ${form}\n${" ".repeat(40)}${words}`,
+    )
+    .join("\n");
+
+const AUTHORITY_EXPECT_WORDS = {
+  fingerprint:
+    "Also compare the install fingerprint: six words joined by hyphens, or the SHA-256, which is the stronger check.",
+  head: "Also check that the records reach <seq>:<sha256>, a head you received separately.",
+} as const;
+
+// One line each: what the command is for, whose session it needs, and what exit 0 means.
+const OPERATOR_USAGE: readonly UsageRow[] = [
+  ["preflight", "Check this install's configuration, network and AWS identity. Exit 0: no gaps."],
+  [
+    "cluster preflight <name> [--account <id>] [--region <region>]",
+    "Show what one cluster still needs. Analyst role. Exit 0: no gaps.",
+  ],
+  ["verify --chain", "Check the stored run history for edits or gaps. Analyst role. Exit 0: verified."],
+  [
+    'verify --ledger [--expect-seal <count>:"<six words>"]',
+    "Check every recorded run against its log. Auditor role. Exit 0: verified or empty.",
+  ],
+  ["  --expect-seal", "Also compare the history with the chain line copied from a daily Warden email."],
+  ["verify --defend", "Check Defend actions against approvals. Auditor role. Exit 0: verified or empty."],
+  [
+    "defend undo --print <act-id>",
+    "Print the AWS commands left to undo one action. Warden never runs them. Auditor role. Exit 0: printed.",
+  ],
+  ["show <id> [--json]", "Show one finding, event, run, rule or other record. Analyst role. Exit 0: found."],
+  [
+    "authority verify [--from <export>]",
+    "Check the signed approval records. Auditor role. Exit 0: clean, with no high or critical alarm.",
+  ],
+  ["  --expect-fingerprint", AUTHORITY_EXPECT_WORDS.fingerprint],
+  ["  --expect-head", AUTHORITY_EXPECT_WORDS.head],
+  [
+    "authority show [--at <instant>] [--from <export>]",
+    "Show approvers, decisions, policy and license. Auditor role. Exit 0: everything was read and is clean.",
+  ],
+  [
+    "authority export [--out <file>]",
+    "Save the signed records to a file for offline checks. Auditor role. Exit 0: saved.",
+  ],
+  [
+    "authority export [--from <export>] --share <file>",
+    "Save a redacted receipt to share. Auditor role, or no AWS session with --from. Exit 0: saved.",
+  ],
+  [
+    "authority verify --from <file> --share <sha256>",
+    "Check a receipt against the SHA-256 you were sent. No AWS session. Exit 0: it matches.",
+  ],
+  [
+    "authority sign-offline <body> [--assertion <file> --out <file>] [--from <export>]",
+    "Prepare or finish a record signed outside the console. Auditor role. Exit 0: ready to sign, or signed.",
+  ],
+  ["authority submit <record>", "Send a signed record to the install. Your operator role. Exit 0: accepted."],
+  ["license", "Show the installed license. Auditor role. Exit 0: valid or expiring soon."],
+  [
+    "license check <file> [--hub <12 digits>]",
+    "Check a license file offline. No AWS session. Exit 0: valid or expiring soon, and for that account with --hub.",
+  ],
+  [
+    "post-quantum --regions <region[,region...]> --out <file-name> [--json]",
+    "Write a post-quantum readiness report. Your AWS session. Exit 0: written.",
+  ],
+  ["assurance", "Show your install choices and how to strengthen them. Analyst role. Exit 0: read."],
+  [
+    "footprint [--json | --uninstall-plan | --after-uninstall | --plain]",
+    "List every resource Warden runs and what it costs. Your AWS session. Exit 0: read.",
+  ],
+  [
+    "  --uninstall-plan, --after-uninstall",
+    "Print the removal order, or what a finished removal left (exit 1 if anything did).",
+  ],
+  ["  --json, --plain", "--json prints the data; --plain says where everything lives and who each identity is."],
+  [
+    "selfplay --verify [--map <file>]",
+    "Replay this release's detection tests offline. No AWS session. Exit 0: all match.",
+  ],
+  ["help, --help, -h", "Show this help."],
+  ["--version", "Print the version."],
+];
+
+const WORKER_USAGE: readonly UsageRow[] = [
+  ["run", "Runs the scheduled scan. The default when no command is given."],
+  ["console", "Serves the web console behind your sign-in."],
+  ["lane", "Reads live security events and passes on the urgent ones."],
+  ["preview [--watch]", "Previews one queued rule. With --watch, keeps checking for more."],
+  ["egress", "Lets Warden reach only the hosts on its allowlist."],
+];
+
 /** The text `warden` prints for help and for a usage error. */
 export const usageText = (SETUP_ENTRY: string): string => `usage: warden <command> [options]
 
-commands
-  run                                   scheduled scan; the default when no command is given (the CronJob passes none)
-  console                               the console behind this install's console endpoint: the load balancer's Cognito
-                                        sign-in, or Cloudflare Access where that is the chosen provider
-  preflight                             the prerequisite gaps for this config: config, placeholders, network shape, identity
-  cluster preflight <name> [--account <id>] [--region <r>]
-                                        the analyst role reads one cluster as the last run left it: the AWS-side
-                                        read, whether Warden runs inside it, and the one next step.
-                                        The same lines the console's /clusters screen shows, from a terminal
-  verify --chain                        recompute the run chain from the manifests in the state bucket, oldest to
-                                        newest (analyst role); exit 1 on a break or an unreadable manifest
-  verify --ledger [--expect-seal <count>:"<six words>"]
-                                        uses ${AUDITOR} to read the run log group
-                                        and recorded objects. Walk every run stream of the ledger group to its start,
-                                        in the order AWS ingested them: both chains, each objects list, each listed
-                                        object's single version and checksum. --expect-seal holds setup against a head
-                                        copied from a daily letter. Exit 0 only when the answer is verified or empty
-  verify --defend                       uses ${AUDITOR} to read the signed
-                                        approval records. Check every hash, link and signature on every accepted step
-                                        against the approvers at its signed-record anchor, and each step's effect and
-                                        revert. Exit 0 only when it verifies (or is empty)
-  defend undo --print <act12>           print the remaining undo of a Defend act as plain AWS commands, for a person
-                                        to run if the verifier is gone. Warden never runs them
-  show <id>                             a finding (f/), evidence (e/), event (t/), group (g-), suppression, run or rule id
-                                        from the latest bundle in the state bucket (analyst role)
-  authority verify [--from <export>]   fold the signed records with a session allowed to read their licence bodies, or
-                                        an export; print its head, alarms, refusals and state hash. Exit 0 only on a
-                                        clean fold with no critical or high alarm
-  authority show [--at <instant>] [--from <export>]
-                                        the folded state: approvers, decisions, freezes, policy and license; --at folds
-                                        only what existed at that UTC instant (YYYY-MM-DDTHH:MM:SSZ), judged then
-  authority export [--out <file>]       every object version and its bytes, as one hashed file a later
-                                        authority verify --from folds without AWS
-  authority export [--from <export>] --share <file>
-                                        write a redacted receipt from the ledger or a private export
-  authority verify --from <file> --share <sha256>
-                                        check a separately received fingerprint
-  authority sign-offline <body> [--assertion <file> --out <file>] [--from <export>]
-                                        check a drafted body against the ledger and print what the key must sign
-                                        (challenge, client data hash, relying party, the actor's live keys); with
-                                        --assertion, verify the key's answer and write the signed record to --out
-  authority submit <record>             hand a signed record to the ledger writer with your own operator role; prints
-                                        where it landed or the ledger writer's word for refusing it
-  license                               read the installed license from its signed record (requires access to licence bodies)
-  post-quantum --regions <region[,region...]> --out <file-name> [--json]
-                                        write a local Watch report to a file name in the current directory
-  assurance                             read the install choices with the analyst role: what each choice protects and
-                                        the step that makes it stronger; rows that departed from what was
-                                        signed come first. Exit 1 when it could not be read
-  footprint [--json | --uninstall-plan | --after-uninstall | --plain]
-                                        every resource the install runs, from the newest full scheduled check's inventory: PLACE
-                                        KIND NAME WHY $/MONTH UNINSTALL, then the drift. --json prints the inventory;
-                                        --uninstall-plan prints the ordered removal without doing anything;
-                                        --after-uninstall lists what the tag search still finds and names anything
-                                        that should not be there; --plain says where everything lives and who
-                                        each identity is. Exit 1 when the inventory could not be read
-  selfplay --verify [--map <file>]      replay the self-play corpus this image carries through its own pipeline,
-                                        offline, and hold each technique's recall band to the signed technique map:
-                                        the release's techniques.json baked into the image, or the copy --map names.
-                                        Exit 0 only when every band agrees
-  lane                                  the live-event reader worker (Deployment wardensec-lane): hold the lease, drain the
-                                        live-event reader queues in 5-minute cycles, hand high hits to the case code at once
-  preview [--watch]                     serve one queued rule preview and write previews/<key>.json once.
-                                        With --watch, poll every 60 seconds. By default, exit if the queue is empty
-  egress                                the egress proxy (Deployment wardensec-egress): CONNECT to the hosts on its
-                                        mounted allowlist, on 443, and nothing else
-  license check <file> [--hub <12 digits>]
-                                        verify a license file against this release's keys, offline; exit 0 only when
-                                        it is valid (or expiring) and, with --hub, bound to that account
-  help, --help, -h                      this text
-  --version                             print the version
+Operator commands
+${usageRows(OPERATOR_USAGE)}
 
-not a command here
-  setup                                 a different entry point with a different capability set: ${SETUP_ENTRY}.
-                                        Follow the signed setup instructions linked from https://wardensec.ai/install
-                                        on your own machine, under your own AWS session. This one is read-only for
-                                        life.
+  Roles are in the hub account. By default, analyst is wardensec-analyst and auditor is wardensec-auditor.
 
-what each read-only command reads
-${Object.entries(READ_COMMAND_SOURCES)
-  .map(([name, words]) => `  ${name.padEnd(38)}${words}`)
-  .join("\n")}
+Internal workers (started by the platform, not by hand)
+${usageRows(WORKER_USAGE)}
+
+Setup runs on your own machine, not here (${SETUP_ENTRY} is a separate program).
+Follow the signed setup instructions linked from https://wardensec.ai/install
+
+Run warden help <command> for what a command reads and the permissions it needs.
 
 ${EXIT_LEGEND}
 `;
@@ -373,21 +431,12 @@ export const SETUP_NOTES: readonly string[] = [
 export const SETUP_AUDIT_WORDS =
   "Your AWS session starts setup. CloudTrail records the caller, including the role used for delegated calls.";
 
-/** What the deployed entry says when it is handed `setup`: it names the other entry point, why, and how to run it. */
+/** What the deployed entry says when it is handed `setup`: where setup runs, and the command to type there. */
 export function wrongEntryWords(deployed: string, setup: string): string {
   return [
-    `setup is not a command of ${deployed}. This image carries two entry points with different powers.`,
-    "",
-    `  ${deployed}`,
-    "      the scanner, sink and console. Read-only for life: it holds no credential that can create,",
-    "      modify or delete anything in your environment, and asking it to does not change that.",
-    "",
-    `  ${setup}`,
-    "      setup runs on your machine and may create stacks.",
-    `      ${SETUP_AUDIT_WORDS}`,
-    "",
-    "Follow the signed setup instructions linked from https://wardensec.ai/install on your own machine, under your",
-    "own AWS session.",
+    `setup does not run from ${deployed}, the read-only scanner. It is a separate program, ${setup}.`,
+    "Run it on your own machine with your AWS session (full steps: https://wardensec.ai/install):",
+    `  ${shortCommand("setup")}`,
   ].join("\n");
 }
 
@@ -409,7 +458,7 @@ export function stateReadCause(
   logGroup: string | undefined,
 ): string {
   if (kind === "identity") {
-    return "AWS denied this session sts:GetCallerIdentity, so Warden could not identify the hub account to read the signed records. Check that this session is allowed sts:GetCallerIdentity, then repeat this command.";
+    return "AWS denied this session sts:GetCallerIdentity, so Warden cannot tell which account it is in. Allow sts:GetCallerIdentity for this session, then repeat this command.";
   }
   const state = `state bucket ${bucket ?? "for this install"}`;
   const target =
@@ -418,14 +467,14 @@ export function stateReadCause(
       : kind === "defend"
         ? `${state}, the signed-records bucket or the run log group ${logGroup ?? "for this install"}`
         : state;
-  const next =
-    kind === "state"
-      ? `It needs s3:ListBucket and s3:GetObject on that bucket. ${READER_ROLE}`
-      : kind === "ledger"
-        ? RUN_AUDITOR_WORDS
-        : `${AUDITOR_LEDGER_WORDS} It also needs ${STATE_VERSION_READS}.`;
-  const access = kind === "state" ? "" : " Ask the hub account administrator for a session with these reads.";
-  return `AWS denied this session access to the ${target}. ${next}${access}`;
+  if (kind === "state") {
+    return `AWS denied this session s3:ListBucket or s3:GetObject on the ${target}. ${READER_ROLE} ${grantFor("s3:ListBucket and s3:GetObject on that bucket")}`;
+  }
+  const grant =
+    kind === "ledger"
+      ? `${STATE_VERSION_READS}; and ${RUN_LOG_READ_WORDS}`
+      : `${READ_LEDGER_WORDS}; and ${STATE_VERSION_READS}`;
+  return `AWS denied this session access to the ${target}. ${AUDITOR_STEP} ${grantFor(grant)}`;
 }
 
 export const stateReadRefusal = stateReadCause;
@@ -464,10 +513,8 @@ export function ledgerRefusalPermission(call: LedgerRefusalCall): {
 
 export function ledgerRefusalNote(call: LedgerRefusalCall): string {
   const { resource, grant } = ledgerRefusalPermission(call);
-  if (call.service === "s3") {
-    return `${HUB_DENIED} AWS denied ${call.action} on ${resource}. Use ${AUDITOR}. This read needs ${grant}.`;
-  }
-  return `AWS denied ${call.action} on ${resource}. Use ${AUDITOR}. This read needs ${grant}.`;
+  const why = call.service === "s3" ? ` ${HUB_DENIED}` : "";
+  return `AWS denied ${call.action} on ${resource}.${why}\n  Next: ${AUDITOR_STEP} ${grantFor(grant)}`;
 }
 
 export function exportUnfetchedLine(count: number, shown: readonly string[], moreCount: number): string {
@@ -486,22 +533,19 @@ export function licenseUnreadLines(
     formatStop({ code: "LICENSE_UNREAD", cause, detail, next: shortCommand("license") }).lines;
   const s3Call = refused.find((c) => c.service === "s3");
   const otherCalls = refused.filter((c) => c.service !== "s3");
-  if (s3Call !== undefined) {
-    return stop(`${caller} could not read the license from ${bucket}; AWS denied ${s3Call.action} (${why}).`, [
-      `Open Settings › License in the console or use ${AUDITOR}. This read needs ${ledgerRefusalPermission(s3Call).grant}.`,
-      ...otherCalls.map(ledgerRefusalNote),
-    ]);
-  }
-  if (otherCalls.length > 0) {
-    const first = otherCalls[0] as LedgerRefusalCall;
+  const first = s3Call ?? otherCalls[0];
+  if (first !== undefined) {
     const { resource, grant } = ledgerRefusalPermission(first);
-    return stop(
-      `${caller} could not verify the ledger for the license because AWS denied ${first.action} on ${resource} (AccessDenied).`,
-      [
-        `Use ${AUDITOR}. This read needs ${grant}. You can also open Settings › License in the console.`,
-        ...otherCalls.slice(1).map(ledgerRefusalNote),
-      ],
-    );
+    const where = s3Call === undefined ? resource : `${resource}, ${bucket}`;
+    const code = s3Call === undefined ? "AccessDenied" : why;
+    return stop(`AWS denied ${first.action} on ${where} (${code}). ${caller} could not read the license.`, [
+      AUDITOR_STEP,
+      grantFor(grant),
+      "You can also open Settings › License in the console.",
+      ...otherCalls
+        .filter((c) => c !== first)
+        .map((c) => `AWS also denied ${c.action} on ${ledgerRefusalPermission(c).resource}.`),
+    ]);
   }
   return stop(`${caller} could not read the license from ${bucket} (${why}).`, [
     why === "AccessDenied"
@@ -527,7 +571,7 @@ export function defendVerifyUnread(reason?: string): string {
 export const STATE_READ_REFUSED = `Warden was refused access to the install’s records. ${READER_ROLE}`;
 
 export const HUB_DENIED =
-  "This session cannot read the signed approval records. They can contain licence bodies. The installed analyst role has no access to those records.";
+  "This session cannot read the signed approval records. They can contain license details, so the analyst role has no access to them.";
 
 /**
  * `warden defend confirm <token>` when SNS confirmed a subscription Warden does not keep. The topic named is the
@@ -580,6 +624,9 @@ export const ECS_START_WORDS = Object.freeze({
   deadline: "warden: ECS scanner: the run reached its one-hour limit and stops now\n",
   inProgress: "warden: ECS scanner: run in progress (another task holds the run lease); this task stops\n",
   leaseUnread: "warden: ECS scanner: the run lease could not be read or taken, so this run does not start\n",
+  leaseLost: "warden: ECS scanner: another task holds the run lease, or it could not be renewed; this run stops now\n",
+  leaseUnreleased: (why: string) =>
+    `warden: ECS scanner: the run lease could not be given up (${why}); the next run may wait a few minutes for it\n`,
 });
 
 export const FOOTPRINT_WORDS = Object.freeze({
@@ -592,7 +639,7 @@ export const FOOTPRINT_WORDS = Object.freeze({
     "The newest inventory has an unrecognized format. Open Install › Footprint, which reads it with the installed release.",
   notYetNext: "The first full scan after setup writes it; run warden footprint again then.",
   noHubNext:
-    "Use the signed setup instructions for your release to install here, or run warden footprint --after-uninstall after a removal.",
+    "To install here, follow the signed setup instructions at https://wardensec.ai/install, or run warden footprint --after-uninstall after a removal.",
   noHubWithBaseNext: "Setup stacks are still present. Run warden uninstall from the machine used for setup.",
   podsUnread: ", pods not read by this scan",
   scanSource: (at: string) => `Inventory from the full scan at ${at}. See Install › Footprint for the same scan.`,
@@ -816,6 +863,8 @@ export const RELOCATED_COMMAND_HELP = {
   doctor: "Open Health in the Warden console to see the install checks.",
   values: "Open Settings in the Warden console to see install values.",
   params: "Open Install › Parameters in the Warden console to see stack parameters.",
+  findings: "Open Findings in the Warden console to see the findings.",
+  cases: "Open Cases in the Warden console to see the cases.",
 } as const;
 
 // Grouped commands appear in operator help and the full catalogue.
@@ -853,17 +902,58 @@ export const REMOVAL_HELP = [
   "  --now Waive the 72-hour wait for the named release only.",
 ] as const;
 
+const TRY_SUMMARY = "Check AWS load balancer and CloudFront TLS from Linux";
+
+/** The first rows of `warden help`, in the same command and description order as the rest. */
 export const FIRST_STEPS = [
-  `Inspect once on Linux    ${shortCommand("try")}`,
-  `Start and save answers   ${shortCommand("setup")}`,
-  `Preview saved answers    ${shortCommand("setup", "plan")}`,
+  ["try", TRY_SUMMARY],
+  ["setup", "Start setup and save your answers"],
+  ["setup plan", "Preview the saved answers"],
+] as const;
+
+/** What each option of a setup subcommand takes and does. The answer options stand for the setup questions. */
+export const SETUP_OPTION_WORDS = {
+  "--to": ["<release>", "Use this release. --to=<release> also works."],
+  "--now": ["", "Use the release named by --to before its 72-hour wait ends."],
+  "--bundle": ["<file>", "Use a downloaded release bundle instead of the website."],
+  "--hosting": ["ecs|eks", "Choose where Warden runs."],
+  "--plan-sha": ["<hash>", "Approve only the plan with this 64-character hash."],
+  "--parameter": ["Name=Value", "Set one stack parameter that setup does not ask about."],
+  "--full": ["", "Show the full plan without applying it."],
+  "--verbose": ["", "Show each step in detail while it runs."],
+  "--step": ["<id>", "Choose one step, such as A02."],
+  "--long": ["", "Show every line of the step summary."],
+  "--yes": ["", "Confirm the step without a prompt."],
+  "--reason": ["<text>", "Record why the step is skipped."],
+  "--expert": ["", "Also show the values setup finds or defaults."],
+  "--set": ["<key>=<value>", "Change one answer."],
+} as const satisfies Record<string, readonly [value: string, words: string]>;
+
+/** `warden help setup`: what it does, three examples and the subcommands. `--all` prints every form. */
+export const setupGuide = (subcommands: readonly (readonly [verb: string, summary: string])[]): string[] => [
+  "Install Warden on Fargate in its own VPC, or continue setup.",
+  "",
+  "Examples",
+  `  ${shortCommand("setup").padEnd(20)}  Start setup, or continue where you stopped`,
+  `  ${shortCommand("setup", "plan").padEnd(20)}  Preview the plan from your saved answers`,
+  `  ${shortCommand("setup", "go").padEnd(20)}  Review the plan, then approve and apply it`,
+  "",
+  "Subcommands",
+  ...subcommands.map(([verb, summary]) => `  ${verb.padEnd(20)}  ${summary}`),
+  "",
+  "To pin the trust root from your signed setup instructions, put",
+  "--root-sha256=<root-sha256> directly after warden.",
+  "",
+  "More help",
+  `  ${`${shortCommand("help", "setup")} <subcommand>`.padEnd(30)}  Options for one subcommand`,
+  `  ${`${shortCommand("help", "setup")} --all`.padEnd(30)}  Every form and exit code`,
 ];
 
 export const LOCAL_REQUIREMENTS = [
   "Use Linux, Docker on PATH with a local Unix socket and Node.js 22.21+.",
   "Set DOCKER_HOST to choose a local socket. The look needs direct TLS to AWS.",
   "Select an AWS CLI v2 session and one Region.",
-  "Click Finish in the viewer or press Enter in the terminal for the setup command.",
+  "Click Finish in the report, or press Enter in the terminal and answer y, for the setup command.",
 ];
 
 export function localGuide(file: boolean) {
@@ -873,6 +963,7 @@ export function localGuide(file: boolean) {
       ...(file ? ["Write a report file", { form: READER_COMMAND_HELP["post-quantum"][0] }] : []),
       "Open the local viewer",
       { form: file ? "post-quantum --local [--region <region>]" : "try [--region <region>]" },
+      "The look reads TLS settings of load balancers in one Region and, where AWS offers it, of CloudFront across the account. It does not scan this machine.",
       ...LOCAL_REQUIREMENTS,
     ],
     finish: [
@@ -905,7 +996,7 @@ const MOVE_LICENSE_CHECK = "--license only checks the file. Add the license in t
 export const LAUNCHER_HELP: readonly HelpRow[] = [
   [
     "try [--region <region>] [--keep]",
-    "Check one account locally without installing Warden",
+    TRY_SUMMARY,
     [
       "try --region <region> --expect-account <account> --expect-partition aws",
       "try [--to <release> [--now]] [--bundle <file>]",
@@ -1021,7 +1112,7 @@ export const LAUNCHER_HELP: readonly HelpRow[] = [
   [
     "edge stop|start|remove",
     "Manage the console endpoint",
-    ["edge stop", "edge start", "edge remove [--address]"],
+    ["edge stop [--during-upgrade]", "edge start", "edge remove [--address]"],
     ADMIN,
   ],
   ["embers create", "Create decoys for keeper approval", [], ADMIN],
@@ -1036,8 +1127,13 @@ export const LAUNCHER_HELP: readonly HelpRow[] = [
   ],
   ["recover", "Get help if every approver passkey is lost", [], ADMIN],
   ["handoff org", "Export organization settings (EKS only)", [], ADMIN],
-  ["authority <verb>", READ_COMMAND_SOURCES.authority, READER_COMMAND_HELP.authority, READ],
-  ["show <id>", READ_COMMAND_SOURCES.show, [], READ],
+  [
+    "authority <verb>",
+    READ_COMMAND_SOURCES.authority,
+    [...READER_COMMAND_HELP.authority, "authority submit --closing <record>"],
+    READ,
+  ],
+  [READER_COMMAND_HELP.show[0], READ_COMMAND_SOURCES.show, [], READ],
   ["license [check <file>]", READ_COMMAND_SOURCES.license, READER_COMMAND_HELP.license, READ],
   [READER_COMMAND_HELP.assurance[0], READ_COMMAND_SOURCES.assurance, [], READ],
   [
@@ -1064,7 +1160,7 @@ export const SETUP_EKS_ACCESS_HELP =
   "Use the recorded release for a new install. Only upgrades take --to. For an offline or early upgrade, repeat its --bundle and --now options.";
 
 export const SETUP_TOPIC_SUMMARIES = {
-  whoami: "Show the AWS identity, account, Region and session expiry",
+  whoami: "Show AWS identity, account, Region and session expiry",
   plan: "Preview the plan after saving your setup answers",
   answers: "Read or write the setup answers",
   show: "Review one step and its approval command",
@@ -1076,8 +1172,8 @@ export const SETUP_TOPIC_SUMMARIES = {
   "eks-access-remove": "Remove recorded cluster access after uninstall",
   receipt: "Show the pending first-signature receipt",
   code: "Draw the setup words at a private terminal",
-  recover: "Recover an expired EKS installation window, or clear a stale deploy-window tag",
-  "window-status": "Show whether the deploy window holds anything pending",
+  recover: "Recover an expired or stale deployment window",
+  "window-status": "Show whether a deployment window is open",
 } as const;
 
 export const LAUNCHER_TOPIC_SUMMARIES: Readonly<Record<string, string>> = {
@@ -1086,7 +1182,7 @@ export const LAUNCHER_TOPIC_SUMMARIES: Readonly<Record<string, string>> = {
   "authority show": "Show the effective authority at a selected time",
   "authority sign-offline": "Prepare or assemble a record for offline signing",
   "authority submit": "Submit an already signed authority record",
-  "authority verify": "Verify the signed authority records",
+  "authority verify": "Check the signed approval records",
   "defend confirm": "Confirm one AWS alert subscription by token",
   "defend readback": "Read the deployment access and its digest",
   "defend undo": "Print the remaining commands to undo a verified Defend act",
@@ -1095,6 +1191,17 @@ export const LAUNCHER_TOPIC_SUMMARIES: Readonly<Record<string, string>> = {
   "edge start": "Open the console endpoint",
   "edge stop": "Stop the console endpoint",
   "license check": "Check an offline license file",
+};
+
+/** Options listed below a topic's forms. The heading names the form that takes them. */
+export const LAUNCHER_TOPIC_OPTIONS: Readonly<Record<string, { heading: string; options: readonly UsageRow[] }>> = {
+  "authority verify": {
+    heading: "Options for authority verify [--from <export>], not used with --share:",
+    options: [
+      ["--expect-fingerprint <six-words-or-sha256>", AUTHORITY_EXPECT_WORDS.fingerprint],
+      ["--expect-head <seq>:<sha256>", AUTHORITY_EXPECT_WORDS.head],
+    ],
+  },
 };
 
 export const CLI_FAILURE_CAUSES = {
@@ -1135,4 +1242,81 @@ export const CLI_FAILURE_CAUSES = {
 export const UNEXPECTED_CLI_FAILURE = "Warden could not finish this command. Read the run log for details.";
 
 export const LAUNCHER_SETUP_GUIDANCE = "Setup uses the launcher. Run warden help setup on your machine.\n";
-export const DEFEND_OFF_GUIDANCE = "In the console, sign defend.disable in Settings › Defend to turn Defend off.";
+export const LAUNCHER_TRY_GUIDANCE = "The try command uses the launcher. Run warden help try on your machine.\n";
+export const DEFEND_OFF_GUIDANCE =
+  "Turn Defend off in the console under Settings › Defend. An approver signs the change.";
+
+// What `warden authority verify` and `export` say about a file: what it proves, what is missing from it, and why it was
+// refused. Every interpolated value is a hash, a position or a closed word, or is escaped by the caller.
+
+/** What a file given to `--from` shows, for a person who holds the same values from somewhere else. */
+export const FILE_PROOF_WORDS = Object.freeze({
+  fingerprint: (words: string, hash: string) => `fingerprint: ${words} · ${hash}`,
+  head: (seq: number, hash: string) => `head: ${seq}:${hash}`,
+  compare:
+    "These values come from the file. Compare them with values you received separately. Records signed after this head are not in the file.",
+  noRecords: "This file holds no signed records. Export again with this release.",
+});
+
+export type ComparedSource = "file" | "ledger";
+
+export const EXPECTED_WORDS = Object.freeze({
+  repeated: (flag: string) => `--${flag} was given twice; give it once`,
+  fingerprintShape: "--expect-fingerprint takes the six words joined by hyphens, or the 64 character SHA-256",
+  headShape: "--expect-head takes <seq>:<sha256>, as authority verify --from prints it",
+  fingerprintMatches: "fingerprint matches",
+  fingerprintDiffers: (expected: string, words: string, hash: string) =>
+    `fingerprint does not match: expected ${expected}, found ${words} (${hash})`,
+  noFingerprint: (source: ComparedSource) => `the ${source} has no verified fingerprint to compare`,
+  headMatches: "head matches",
+  headExtends: "head extends the expected one",
+  headShort: (source: ComparedSource, ends: number, expected: number) =>
+    `the ${source} ends at ${ends}; records up to ${expected} are missing`,
+  headDiffers: (source: ComparedSource) => `the ${source} holds a different history`,
+  noHead: (source: ComparedSource) => `the ${source} has no verified head to compare`,
+});
+
+const AUTHORITY_PART_WORDS = Object.freeze({
+  hub: "The signed records were",
+  mailbox: "The approver mailbox was",
+  tags: "The hub role tags were",
+  checkpoint: "The signed checkpoint was",
+});
+
+export const EXPORT_WORDS = Object.freeze({
+  releaseFiles: "This export includes release files. Verify it with Warden v0.1.1 or later, even after a rollback.",
+  isPrivate:
+    "This file is private. It holds account IDs, approver details and the license text. To share proof without them, use --share.",
+  terminal: "This export is private, so Warden does not print it to a terminal. Save it to a file.",
+  terminalNext: `${shortCommand("authority", "export", ["--out"])} <file>`,
+  incomplete: "The file was written but is incomplete:",
+  noAnswer: "No answer came before the time limit for reading the ledger.",
+  partUnread: (part: keyof typeof AUTHORITY_PART_WORDS, why: string) =>
+    `${AUTHORITY_PART_WORDS[part]} not read (${why}).`,
+  capped: "Reading stopped at a size limit, so records are missing.",
+  historyUnread: "The run history was not read.",
+  degraded: (cause: string) => `The ledger could not be fully checked: ${cause}.`,
+  tooLarge: (mib: number) => `This export is larger than the ${mib} MiB Warden reads back, so it was not written.`,
+  releaseDenied: (actions: readonly string[], bucket?: string | null) => {
+    const where = bucket ? `release bucket ${bucket}` : "the release bucket";
+    return `AWS denied ${actions.join(" and ")} on ${where}. Its files judge the signed settings.\n  Next: Ask the hub account administrator to grant this role s3:GetObject and s3:ListBucket on ${where}.`;
+  },
+  notAdopted: "The signed records do not adopt the release this install runs, so it cannot be checked offline.",
+  unchecked: "The release files in it do not reproduce this result, so it cannot be checked offline.",
+});
+
+/** Why a file given to `--from` was refused. */
+export const EXPORT_REFUSAL_WORDS = Object.freeze({
+  notAnExport: "This is not an authority export.",
+  receipt: "This is a share receipt. Check it with --share <sha256>.",
+  changed: "The export was changed after it was written, or it is damaged.",
+  release: "The release this export names is not one its signed records and release files prove.",
+  newer: "A newer Warden release wrote this export. Read it with that release.",
+});
+
+/** Why a share receipt was refused. */
+export const RECEIPT_REFUSAL_WORDS = Object.freeze({
+  privateExport: "This is a private export, not a share receipt.",
+  digest: (found: string, expected: string) => `The file's SHA-256 is ${found}, not ${expected}.`,
+  root: "The receipt was made under a different release root.",
+});

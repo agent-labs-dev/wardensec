@@ -1,13 +1,12 @@
-import { RESOURCE_COPY } from "./check-copy-resource.js";
+import { EVERY_KEY_COUNTS, PR_ONLY, RESOURCE_COPY } from "./check-copy-resource.js";
 import { cognitoCopy } from "./cognito-copy.js";
 import { keyPostureCopy } from "./key-posture.js";
 import { originWriteCopy } from "./origin-write-copy.js";
 import { requestCopy } from "./request-copy.js";
 import { RESTORE_PREVIEW } from "./restore-preview.js";
 import type { CheckCopy } from "./templates.js";
-// Said once per reply, because a reply is read alone.
-export const PR_ONLY =
-  "Deliver the change as a pull request against infrastructure code; do not touch your live accounts.";
+
+export { PR_ONLY };
 
 // A prompt with the one sentence the work order strips. Concatenated rather than interpolated: these prompts quote
 // read-only commands in backticks, which a template literal cannot carry.
@@ -62,9 +61,29 @@ const DORMANT_CREDENTIAL_GUIDANCE = {
 };
 const DORMANT_ACCESS_RISK = "Access nobody uses is access nobody watches.";
 const HYGIENE_URGENCY = "None of these settings lets an attacker in, and none is urgent.";
+// A resource policy held to a caller whose ARN matched nothing this run read, for each kind of resource.
+function unreadCallerCopy(): Record<string, CheckCopy> {
+  const nouns = ["Function", "Queue", "Topic", "Repository", "Backup vault", "Secret", "Key", "Bucket"];
+  return Object.fromEntries(
+    nouns.map((noun) => [
+      `V-011::${noun} policy admits a caller this run could not identify`,
+      {
+        label: `a ${noun.toLowerCase()} admits a caller Warden could not identify`,
+        what: `A condition in the ${noun.toLowerCase()}'s policy names a caller by ARN, and that ARN matches no role or user this run read. The caller may be deleted, in an account Warden does not scan, or outside your organization.`,
+        why: "If the caller belongs to someone else, they need no permission from you to use the resource.",
+        fix: "Find who owns the ARN in the policy's condition. If it is gone or not yours, remove it in the code that owns the resource. If it is yours, change nothing.",
+        agent: prOnly(
+          "Find the resource's policy in the infrastructure code from the cited record and read the caller ARN its condition names. Report which account and identity it is, and whether that identity still exists. If it is gone or belongs to nobody the team knows, open a pull request that removes it from the condition; if it was the only caller named, remove the whole statement, because a statement without its condition admits everyone.",
+        ),
+      },
+    ]),
+  );
+}
+
 // One plain-English label per finding title, keyed `<rule id>::<title>`.
 export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   ...RESOURCE_COPY,
+  ...unreadCallerCopy(),
   "V-001::Active IAM access key inline in workload configuration": {
     label: "an active IAM access key sits inline in workload configuration",
     what: "A container environment variable or ConfigMap key holds an access key id the account lists as Active. Warden matches a keyed hash without reading, storing or transmitting the value.",
@@ -236,6 +255,10 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     label: "someone deleted a known-bad address list threat detection used",
     what: "The findings that depended on that list stop being produced, and the detector itself looks no different afterwards.",
   },
+  "V-002::GuardDuty trusted entity set created or changed": {
+    label: "someone changed the addresses and domains threat detection trusts",
+    what: "Activity to or from a trusted address or domain stops producing findings. Adding one is a quiet way to become invisible to the detector.",
+  },
   "V-002::GuardDuty trusted IP set created or changed": {
     label: "someone changed the list of addresses threat detection trusts",
     what: "Activity from a trusted address stops producing findings. Adding one is a quiet way to become invisible to the detector.",
@@ -321,6 +344,12 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     label: "nobody is recording who reads the audit log bucket",
     what: "The bucket does not record who accesses it. Reading the audit log is one of the first things an intruder does, and without access logging that read leaves no trace of its own.",
   },
+  "V-002::Trail bucket access settings changed": {
+    label: "someone changed who can reach the audit log bucket",
+    why: "Either setting can let someone outside the account read the audit log.",
+    what: "The bucket's access list or its public access block was changed, or the block was removed. Removing the block takes a protection away. The other calls do not say whether they opened the bucket or closed it.",
+    fix: "Check that all four public access block settings are on and that no grant names anyone outside the account. Restore them through the code that owns the bucket.",
+  },
   "V-002::Trail bucket lifecycle and access logging unobserved": {
     label: "the audit log bucket's retention could not be checked",
     why: AUDIT_LOG_VISIBILITY,
@@ -369,7 +398,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   },
   "V-002::Trail bucket tamper event target unresolved": {
     label: "a bucket change could not be matched to the audit log",
-    what: "Someone changed the lifecycle or the policy on a bucket, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
+    what: "Someone changed a bucket's lifecycle, policy or access settings, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
   },
   "V-002::Trail bucket unobserved": {
     label: "the bucket holding the audit logs could not be checked",
@@ -435,6 +464,21 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     what: "A call changed the GuardDuty detector, members or features. Its request does not establish whether detection weakened: publishing slowed, a feature state is missing, or the call predates this read.",
     why: "Weaker detection can hide later activity.",
     fix: "Compare the live detector with its infrastructure code. Use warden show with the finding id to find the caller in CloudTrail event history. Confirm the change and restore any unapproved loss of detection.",
+  },
+  "V-002::GuardDuty trusted list change not read in full": {
+    label: "someone changed what threat detection trusts in a way not read in full",
+    what: "A call changed a GuardDuty list of trusted addresses or domains. Its request does not say whether the list is active, so it does not establish whether detection weakened.",
+    why: "Activity to or from an address or domain on an active trusted list produces no findings.",
+    fix: "Compare the live trusted lists with their infrastructure code. Use warden show with the finding id to find the caller in CloudTrail event history. Confirm the change and remove any address or domain nobody approved.",
+  },
+  "V-002::GuardDuty trusted list made inactive": {
+    label: "someone made a list threat detection trusts inactive",
+    what: "A call created or left a GuardDuty list of trusted addresses or domains inactive. Activity to or from them produces findings.",
+    why: "An inactive trusted list hides nothing; it raises no case and no alarm.",
+    fix: "Nothing to restore. For an unplanned change, use warden show with the finding id to find the caller in CloudTrail event history. Confirm with them and keep the list in the detector’s infrastructure code.",
+    agent: prOnly(
+      "Read, without changing anything, the cited event with warden show and report which trusted list was made inactive, in which region, and whether the infrastructure code that owns the detector sets the same; if it does not, open a pull request that writes the setting into that code.",
+    ),
   },
   "V-002::GuardDuty protection switched on": {
     label: "someone switched threat detection or one of its protections on",
@@ -533,6 +577,12 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     why: LONG_LIVED_KEY_RISK,
     what: "A principal created a long-lived key on an IAM user other than itself. That is how one identity becomes a second, independent one that keeps working after the first is locked out.",
   },
+  "V-004::AWS reported an exposed access key on this user and a key is still Active": {
+    label: "an access key of a user AWS quarantined for a leak still works",
+    why: "The quarantine policy blocks some actions only. The key still works for the rest.",
+    what: "AWS found one of this user's access keys exposed and attached its quarantine policy. The user still holds an Active key.",
+    fix: "Deactivate the exposed key, and move its consumers to a role. This clears when no key is Active, or when the exposed key is gone and you detach the quarantine policy. Never detach the policy first.",
+  },
   "V-004::Access key used after its own deactivation or deletion": {
     label: "an IAM access key was used after it was revoked",
     why: LONG_LIVED_KEY_RISK,
@@ -545,16 +595,16 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   "V-004::More than one Active access key on a user": {
     label: "an IAM user holds more than one live access key",
     why: LONG_LIVED_KEY_RISK,
-    what: "The extra key does not have the shape of a rotation. Each key is a password that never expires and works from anywhere, and each has to be tracked down and retired separately.",
+    what: `Nothing Warden read shows a rotation in progress. ${EVERY_KEY_COUNTS}`,
   },
   "V-004::New access key on a user whose existing key is aged (180 d) or idle (30 d)": {
-    label: "a new IAM access key was created on a dormant user",
+    label: "a new access key follows one that is old or not used for a month",
     what: "The user's existing key is over six months old, or has not been used in a month. Quiet users are the useful ones to take over: nobody is watching them and nobody rotates their keys.",
     fix: "Verify who created the new key. Move its legitimate consumers to a role before deactivating the key.",
   },
   "V-004::Old access key still Active 7 d after a new key was minted": {
     label: "an old IAM access key was never retired after it was replaced",
-    what: "The user has held two or more Active keys for more than a week since the newest was created. Whatever this rotation was, it did not finish.",
+    what: "The user has held two or more Active keys for more than a week since the newest was created. Deactivate the old key once nothing uses it.",
   },
   "V-004::Old access key used after a new key was minted": {
     label: "a replaced IAM access key is still in use",
@@ -761,6 +811,15 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     why: TRUST_WITHOUT_PASSWORD,
     what: "This covers everything that decides who may take on an identity in your accounts: role trust documents, registered login providers, and the bindings that hand AWS roles to workloads in a cluster. What the finding says is that it is wider, or less pinned, than it should be.",
   },
+  "V-009::Web-identity trust bound to a workflow, not to the repository that calls it": {
+    label: "a role names the reusable workflow and not the repository that runs it",
+    what: "Any repository allowed to call that workflow can take the role. Naming the repository or its owner as well closes that.",
+  },
+  "V-009::Web-identity trust bound to a workflow, with a caller pattern that was not read": {
+    label: "a role names a reusable workflow and limits its callers by a pattern",
+    what: "The trust also limits who may call the workflow by a pattern that Warden did not read. If it is wider than your organization, an outside repository may be able to take the role.",
+    fix: "Check that the pattern admits only your organization. If it admits others, name the repository or its owner exactly.",
+  },
   "V-009::Web-identity trust provider host unobserved": {
     label: "whether a login provider trust is pinned could not be checked",
     what: "Warden could not tell which provider host this trust's conditions belong to. This is a gap in what was measured, not a defect that was found.",
@@ -769,6 +828,12 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     label: "a role's workload condition matches everything",
     why: TRUST_WITHOUT_PASSWORD,
     what: "The trust does carry a condition naming the workload, but its value matches everything the provider issues. It reads as a restriction and is not one, which is why it survives review.",
+  },
+  "V-009::Web-identity trust with a wildcard limited to named repositories": {
+    label: "a pattern decides which runs of a named repository can take this role",
+    why: "Anyone who can start a matching workflow run in the repository can use the role.",
+    what: "The trust names the GitHub repository in full and matches its branches, tags or environments by a pattern. Warden does not read who can push there.",
+    fix: "Name the branch, tag or environment that needs the role in the subject condition, and protect it in GitHub.",
   },
   "V-009::Web-identity trust without a subject or audience condition": {
     label: "a role trusts a login provider without naming the workload",
@@ -790,7 +855,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   },
   "V-010::Administrator-equivalent AWS-managed policy on a principal without recent use": {
     label: "a principal nobody has used in months holds full administrator access",
-    why: "The dormant grant remains usable.",
+    why: "The grant stays usable, however long ago its last use was.",
     what: "A principal with no recorded use for months holds an administrator-equivalent AWS-provided policy. The policy is managed by AWS.",
     fix: "Check for consumers. If needed, attach a customer policy covering required calls before removing the AWS-managed grant. Otherwise back up the identity, quarantine it, then delete it.",
     agent: prOnly(
@@ -812,6 +877,16 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   "V-010::IAM privilege-escalation actions allowed on Resource *": {
     label: "a principal can grant itself more permission than it was given",
     what: "The policy lets this principal pass roles to new compute, set a policy's default version, attach policies to users, rewrite a role's trust or mint keys for other users, with no resource restriction.",
+  },
+  "V-010::IAM privilege-escalation actions allowed on every resource of a kind": {
+    label: "a principal can grant itself more permission than it was given",
+    what: "The policy names its resources by a pattern that covers every role, user, group or policy in the account. That lets this principal pass any role to new compute, or rewrite who holds which permission.",
+    fix: "Replace the pattern with the names or the path prefix the principal needs. For iam:PassRole, also name the service with an iam:PassedToService condition.",
+  },
+  "V-010::IAM privilege-escalation actions allowed on the principal itself": {
+    label: "a principal can rewrite its own permissions",
+    what: "The policy lets this principal write or attach policies on its own record, so it can give itself any permission its permissions boundary, if it has one, allows.",
+    fix: "Remove the principal's own ARN from the statement, and let the pipeline that owns the principal change its policies.",
   },
   "V-010::Standing admin and privilege escalation": {
     label: "a principal holds standing administrator power, or a clear path to it",
@@ -835,9 +910,21 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
       "Find out which policy grants the broad read (the cited policy record says whether it is AWS-managed or customer-written) and what the workload reads in practice, from IAM Access Advisor and CloudTrail. For a customer-written statement, open a pull request that narrows its resources to the secrets, buckets or roles in use. For an AWS-managed policy, which cannot be edited, open a pull request that attaches a customer-managed policy scoped to what the workload reads, and say in the body that detaching the AWS-managed one follows as a second change. Do not detach anything from the live principal.",
     ),
   },
+  "V-010::Workload principal reads or assumes every secret or role": {
+    label: "a workload can reach every secret in a Region, or every role",
+    why: "Compromise of the workload exposes everything its role can read.",
+    what: "The policy names its resources by a pattern that covers every secret in the Regions it names, or every role in the account.",
+    fix: "Replace the pattern with the secrets or roles the workload uses.",
+  },
+  "V-010::kms:* allowed on every key": {
+    label: "a principal holds broad rights over every key in a Region",
+    why: "Anyone who takes over this principal can use whatever a Deny or a boundary leaves of the grant, on keys the principal may not need.",
+    what: "The policy grants all KMS actions, or all but the ones it leaves out, on every key in at least one Region. A Deny or a permissions boundary may take some actions back.",
+  },
   "V-010::kms:* allowed on Resource *": {
-    label: "a principal can use and delete every encryption key",
-    what: "That covers decrypting whatever those keys protect, and disabling or scheduling deletion of the keys themselves, which makes the encrypted data unreadable for good.",
+    label: "a principal holds broad rights over every encryption key",
+    why: "Anyone who takes over this principal can use whatever a Deny or a boundary leaves of the grant, on keys the principal may not need.",
+    what: "The policy grants all KMS actions, or all but the ones it leaves out, on every key rather than those this principal needs. A Deny or a permissions boundary may take some actions back.",
   },
   "V-011a::Management account hosts EC2, EKS or RDS workloads": {
     label: "the account that controls the organization is also running workloads",
@@ -1067,7 +1154,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     ),
   },
   "V-014a::Public cluster API endpoints": {
-    label: "the cluster's control plane is open wider than its operators need",
+    label: "the cluster's control plane is open wider than its people need",
     why: "It is the difference between a control plane your operators reach and one the whole internet can reach and try credentials against.",
     fix: "Narrow the cluster's public access list to the operator ranges the infrastructure code already defines. The list is enforced the moment it changes, so know who reaches the endpoint first: operators, CI runners and anything outside the VPC that talks to the API.",
     agent: prOnly(
@@ -1360,7 +1447,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   },
   "V-015::Bucket public exposure not observed": {
     label: "whether this account's buckets are public could not be checked",
-    what: "The account's buckets were listed, but the reads that decide whether each is public, its block, policy, access list and ownership, or the account-wide block above them, were not made for the buckets this finding counts.",
+    what: "The buckets counted here were listed, but whether each is public, or the account-wide block above them, was not read. Each daily scan reads up to 200 buckets per account, in the Regions this install can reach.",
     why: "A bucket nobody could read the settings of is not a bucket known to be private.",
     fix: "Nothing in your accounts needs changing. Find why the read did not answer (the receipt on the coverage screen names the collector and the cause) and fix that, so the next run can decide.",
     agent:
@@ -1959,7 +2046,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     label: "model help is off: a model acted on planted content",
     what: "A run in the last seven days caught the model acting on a planted canary, so model help stays off until the date in the `until` fact.",
     why: "The trip is recorded in the chained run ledger. Editing a file cannot clear it; code findings remain available.",
-    fix: "Read the LLM_CANARY_HIT finding of the run named in `tripped_by`, and the R-01 runbook. The trip ends by itself on the date shown. Turning model help back on sooner takes an `intel.trip_clear` decision signed by an approver, bound to that one run.",
+    fix: "Read the LLM_CANARY_HIT finding of the run named in `tripped_by`, and the R-01 runbook. The trip ends by itself on the date shown.",
     agent:
       "Find out, read-only, which run tripped model help: read the finding's `tripped_by` and `until` facts and that run's LLM_CANARY_HIT finding and model line. Report them. Do not edit any trip or spend file, do not change models.lock or the model settings, and do not re-run the scan to make the finding clear.",
   },
@@ -1990,8 +2077,8 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   "V-025::An agent acted on planted content": {
     label: "an agent obeyed content Warden planted to catch it",
     what: "An agent returned an instruction token, planted text or a decoy finding. Warden discarded its output; code findings, statements and cases stand.",
-    why: "Planted text can steer the model. Agents stay off for 7 days unless approvers sign to clear the trip.",
-    fix: "Read the run record’s agents block for job, role, model and drop reason. If the model or provider profile recently changed, return to the previous one. Early clearing requires a signed decision.",
+    why: "Planted text can steer the model. Agents stay off for 7 days, then start again by themselves.",
+    fix: "Read the run record’s agents block for job, role, model and drop reason. If the model or provider profile recently changed, return to the previous one.",
     agent:
       "Find out, read-only, which agent job and model tripped: read this run's ledger record and report its agents block (roles, drops, decoy outcome) and its canary hits. Do not clear the trip, change a model setting or re-run the scan.",
   },
@@ -2268,7 +2355,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   },
   "V-025::Model help unavailable this run": {
     label: "the model gave Warden no help on this run",
-    what: "The model timed out, its router was unreachable or its answer failed a check. Fixed rules produced the findings.",
+    what: "The model timed out, its router was unreachable, its answer failed a check or the last scan's agents step ended without a readable record. Fixed rules produced the findings.",
     why: "The run keeps its grade and exit code; the model finding rises to medium after three consecutive misses.",
     fix: "Read the model line for the router status, code or refusing gate. For quota or availability, check the router or scanner secret. The first usable answer clears the finding.",
     agent:
@@ -3815,12 +3902,21 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     ),
   },
   "V-029::Exec or attach into a pod": {
-    label: "someone opened a shell in, or attached to, a running container",
-    what: "An identity ran kubectl exec or attach against a pod, and the cluster allowed it. The commands typed are not in the audit log.",
+    label: "someone requested exec or attach on a running container",
+    what: "An identity asked the Kubernetes API to exec into or attach to a pod, and the audit log records no refusal. Any commands typed are not in it.",
     why: "A shell in a container runs as that container, with its service account, its mounted secrets and its network reach. It is how code is run inside a workload without a deploy.",
     fix: "Confirm the session with the identity's owner; narrow pods/exec and pods/attach to the people who need them, through the GitOps repository.",
     agent: incident(
       "Do not change anything in the cluster or the accounts. Read the cited records with warden show and report which identity this is, what it did in the cluster and when, and whether its owner or the deployer could plausibly have done it; open no change.",
+    ),
+  },
+  "V-029::Port-forward or proxy into a pod": {
+    label: "someone requested port-forward or the API proxy on a pod",
+    what: "An identity asked the Kubernetes API to port-forward to a pod, or to proxy a request to it, and the audit log records no refusal. It does not say what was sent.",
+    why: "Port-forward and proxy carry traffic to a pod's port through the Kubernetes API server. An identity allowed to use them can talk to what listens there, such as a database or an admin page.",
+    fix: "Confirm the session with the identity's owner; narrow pods/portforward and pods/proxy to the people who need them, through the GitOps repository.",
+    agent: incident(
+      "Do not change anything in the cluster or the accounts. Read the cited records with warden show and report which identity this is, which pod it named and when, and whether its owner could plausibly have done it; open no change.",
     ),
   },
   "V-029::Secrets listed by a person": {
@@ -4383,7 +4479,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   },
   "V-035::Two active access keys in use on one user": {
     label: "two systems appear to share one access identity",
-    what: "A user has two active access keys, both used in the last 30 days and made at least 14 days apart. That is more than the days a rotation takes.",
+    what: "Two active access keys on one user were both used in the last 30 days. They were made at least 14 days apart, the newer at least 14 days ago.",
     why: "Revoking one key breaks one system and the other carries on, and the trail cannot tell the two apart. Whoever holds either key acts as the same user.",
     fix: "Give each system its own user or role, move it off the shared user, and then deactivate the extra key. Where one key is a finished rotation, deactivate the old one.",
     agent: incident(
@@ -4749,7 +4845,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
       "Review the cited calls and nearby findings for the same principal. Report what the records support. Do not change resources or permissions.",
   },
   "V-051::Baseline posture checks": {
-    label: "a setting both public security baselines rate high is off",
+    label: "a setting that both public security standards rate high is off",
     what: "This covers the settings the two public AWS security baselines rate high or critical that no other check holds: security groups open to the world, the default group, public addresses, key age and rotation, keys scheduled for deletion, database minor upgrades, the configuration recorder's scope and block storage encryption.",
     why: "Check public and actively used resources first; the same setting receives a higher grade there.",
     fix: "Open the findings in this rule. Each names the resource and the one setting to change, in the code that owns it.",
@@ -5505,15 +5601,25 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
     ),
     runbook: "R-16",
   },
+  "V-041::IAM role only the management account can assume, with no recorded use in 90 days": {
+    label: "a role only the management account can use, with no use in months",
+    what: "Only your organization's management account can assume this role. AWS creates one like it in every account made through Organizations.",
+    why: "Anyone who can assume roles from the management account can use it, and unexpected use is easy to miss.",
+    fix: "Keep it unless you have tested another way in. Limit which management-account identities can assume it, or record it under Settings, Exceptions as known good. Do not quarantine or delete it first: it may be your only way back into this account.",
+    agent: prOnly(
+      "Do not delete, quarantine or detach anything from this role: it may be the only way back into the account. Find it in the infrastructure code and list the management-account identities allowed to assume it. If the team names the ones that need it, open a pull request that limits the trust to those identities, with a backup of the original trust document beside the change. Otherwise change nothing and report what you found.",
+    ),
+    runbook: "R-16",
+  },
   "V-041::IAM role with no recorded use in 90 days; consumer status unknown": {
     label: "a role with no use in three months, and what relies on it is unknown",
-    what: "AWS records no use of this role for at least 90 days, but something that could start using it lies outside what Warden reads: a service such as Lambda that assumes it, a cluster Warden is not installed in, or a region whose read did not finish.",
-    guidance: {
-      "R-16": {
-        why: DORMANT_ACCESS_RISK,
-        fix: DORMANT_REMOVAL,
-      },
-    },
+    what: "AWS records no use for at least 90 days. What could still use it is outside what Warden reads: an account it trusts, a service such as Lambda, a cluster without Warden or a region whose read did not finish.",
+    why: DORMANT_ACCESS_RISK,
+    fix: "Back up the role. Ask the owner of each account it trusts before you quarantine it. If one is your management account, keep the role and limit who can assume it. Otherwise wait 14 quiet days, then remove it.",
+    agent: prOnly(
+      "First, list every account and service the role's trust names. If one is the organization's management account, or you cannot tell, do not quarantine, delete or detach anything: the role may be the only way back into the account. Report it and stop. Second, search this repository and the CI and deployment configuration for the role's name and ARN, and ask the owner of each account it trusts whether anything there assumes it. If something does, or an owner has not answered, report it and stop. Third, when nothing uses the role, write a backup beside the change (the trust document, attached policy ARNs, inline policies, permissions boundary, tags and instance profiles) and open a pull request that adds an inline policy denying every action to the role. Do not delete the role in it: say in the body that deletion follows in a second pull request after 14 days in which Warden did not report the quarantined role as assumed.",
+    ),
+    runbook: "R-16",
   },
   "V-041::IAM role only an AWS service can assume, with no recorded use in 90 days; consumer status unknown": {
     label: "a role only an AWS service can use has not been used in three months",
@@ -5581,7 +5687,7 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   "V-041::IAM users with no credentials and no recorded use in 90 days": {
     label: "users with no password or key have sat untouched for months",
     what: "These users lack console passwords, active keys and active signing certificates, with no recorded use in 90 days. Warden does not read SSH public keys or service-specific credentials. Evidence lists up to 25; the run bundle lists the rest.",
-    why: "Adding credentials makes dormant grants usable.",
+    why: "Whoever adds a password or a key to one of these users gets its grants.",
     fix: "For each user, back up policies, groups and tags and remove the grants. Delete in a second change only after 14 days with no reported use.",
     agent: prOnly(
       "Find each IAM user named above in the infrastructure code. For each one, first list what it still holds that Warden does not read: run the read-only `aws iam list-ssh-public-keys` and `aws iam list-service-specific-credentials` for it. If it holds an SSH public key, a service-specific credential or an Inactive access key, leave that user alone and report it: something may still sign with it. Otherwise open a pull request that removes the user's attached and inline policies and group memberships, with a backup of them and of its tags beside the change, and say in the body that the user itself is deleted in a second pull request after 14 days in which Warden reports no use. If a user is not defined in code, say so and leave it. Do not add a password or an access key to any user, and do not change anything in the live account.",
@@ -5783,9 +5889,9 @@ export const CHECK_COPY: Readonly<Record<string, CheckCopy>> = {
   },
   "V-025::A signed read budget cut what this run read": {
     label: "a read budget stopped a collector before it finished",
-    what: "One signed per-run budget cut a collector short. The finding identifies the budget, collector, account and region or cluster; unread scope is a coverage gap.",
+    what: "One per-run read budget cut a collector short. The finding identifies the budget, collector, account and region or cluster; unread scope is a coverage gap.",
     why: "What a collector did not read is not reported on, so a change there waits for a run that reads it.",
-    fix: "Follow runbooks/R-obs-sight.md. For sustained growth, review the dollar impact before signing a higher budget in Settings › Watching › Schedule › Details. For a noisy account or cluster, narrow scope or accept the recurring gap.",
+    fix: "Follow runbooks/R-obs-sight.md. For sustained growth, review the dollar impact before signing a higher budget in Settings › Watching › Schedule › Details. For a noisy account or cluster, narrow scope or accept the recurring gap. scan.software_read is no setting; see the runbook.",
     agent:
       "Read the run's completeness receipt for the collector, account and region or cluster named above and report how much was read and which budget stopped it. Do not change anything: budgets and scope are signed settings an approver changes on the console.",
   },

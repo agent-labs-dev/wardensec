@@ -44,6 +44,7 @@ import {
   renderRulesPage,
   ruleMatches,
   SEVERITY_ORDER,
+  severityRangeHtml,
   stripHtml,
 } from "./rules.js";
 
@@ -245,6 +246,20 @@ it("match public identifiers and severity ranges", async () => {
   }
 });
 
+it("gives the worst severity of a rule its own colour, in the list and on the rule's page", async () => {
+  expect(severityRangeHtml({ severities: ["critical"] })).toBe('<span class="sev-critical">Critical</span>');
+  expect(severityRangeHtml({ severities: ["medium", "high", "critical"] })).toBe(
+    'Medium to <span class="sev-critical">Critical</span>',
+  );
+  expect(severityRangeHtml({ severities: [] })).toBe(BOOK_WORDS.varies);
+  const book = buildRuleBook(await input());
+  const row = book.rows.find((r) => r.severities.length === 1 && r.severities[0] === "critical");
+  assert(row !== undefined);
+  const h = await consoleHarness([]);
+  expect((await h.get(ALICE, "/rules")).body).toContain('<td><span class="sev-critical">Critical</span></td>');
+  expect((await h.get(ALICE, `/rules/${row.id}`)).body).toContain('<span class="sev-critical">Critical</span>.');
+});
+
 async function input(over: Partial<BookInput> = {}): Promise<BookInput> {
   const s = await snapshot();
   return {
@@ -269,7 +284,7 @@ describe("the book", () => {
     const summary = ruleSummary({
       run_id: ulid(NOW_MS, new Uint8Array(10)),
       rules: [V046],
-      engine: { needs: [], skipped: [], errors: [], evaluated: [] },
+      engine: { needs: [], skipped: [], unobserved: [], errors: [], evaluated: [] },
       findings: [],
       ms: new Map(),
       vulnKnowledgeMissing: true,

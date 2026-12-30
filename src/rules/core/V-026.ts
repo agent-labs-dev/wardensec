@@ -1,3 +1,4 @@
+import { baselinePrincipal, roleHistory } from "../../diff/aggregates.js";
 import type {
   AccountId,
   BehavioralAggregates,
@@ -146,7 +147,7 @@ export function baselineOf(
 // Whether the baseline already holds this call: the instance type x region for a launch, any Bedrock call for model
 // access, the same event name otherwise.
 function known(code: Code, e: EventRecord, base: Baseline): boolean {
-  const p = e.principal.arn_h;
+  const p = baselinePrincipal(e);
   if (code === "GPU_LAUNCH_NEW") return base.launches.has(`${p}|${String(e.request.instanceType)}|${e.region}`);
   if (code === "MODEL_ACCESS_NEW") return base.bedrock.has(p);
   return base.calls.has(`${p}|${e.event_name}`);
@@ -279,7 +280,8 @@ export const V026: Rule = {
       const key = historyKey(RULE_ID, e.account, e.region);
       let b = baselines.get(key);
       if (b === undefined) {
-        b = baselineOf(regionalHistory(ctx, RULE_ID, e.account, e.region), ctx.clock.now, e.account, e.region);
+        const history = roleHistory(regionalHistory(ctx, RULE_ID, e.account, e.region), events);
+        b = baselineOf(history, ctx.clock.now, e.account, e.region);
         baselines.set(key, b);
       }
       return b;
@@ -288,9 +290,10 @@ export const V026: Rule = {
       const code = codeOf(e);
       if (code === null || !judged(e)) continue;
       if (BEHAVIORAL.has(code) && known(code, e, baseFor(e))) continue;
-      const k = conditionKeys(code, e.principal.arn_h, e.account).join("|");
+      const principal = baselinePrincipal(e);
+      const k = conditionKeys(code, principal, e.account).join("|");
       const g = groups.get(k);
-      if (g === undefined) groups.set(k, { code, account: e.account, principal: e.principal.arn_h, events: [e] });
+      if (g === undefined) groups.set(k, { code, account: e.account, principal, events: [e] });
       else g.events.push(e);
     }
     const out = [...groups.values()].map((g) => finding(V026, ctx, g, baseFor));

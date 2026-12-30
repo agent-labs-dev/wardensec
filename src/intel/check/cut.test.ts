@@ -281,6 +281,14 @@ const ROWS: Row[] = [
   [GD, "UpdateIPSet", { activate: true }, "cut"],
   [GD, "UpdateIPSet", { activate: false }, "not_cut"],
   [GD, "UpdateIPSet", {}, "unresolved"],
+  // Trusted entity sets, the lists that also hold domains, read the same way.
+  [GD, "CreateTrustedEntitySet", { activate: true }, "cut"],
+  [GD, "CreateTrustedEntitySet", { activate: false }, "not_cut"],
+  [GD, "CreateTrustedEntitySet", {}, "unresolved"],
+  [GD, "UpdateTrustedEntitySet", { activate: true }, "cut"],
+  [GD, "UpdateTrustedEntitySet", { activate: false }, "not_cut"],
+  [GD, "UpdateTrustedEntitySet", {}, "unresolved"],
+  [GD, "DisassociateFromMasterAccount", {}, "cut"],
   [GD, "DeleteIPSet", {}, "not_cut"],
   [GD, "DeleteThreatIntelSet", {}, "cut"],
   // Access Analyzer's findings.
@@ -359,6 +367,8 @@ describe("a call read by its own fields", () => {
         `${GD}|UpdateFilter`,
         `${GD}|CreateIPSet`,
         `${GD}|UpdateIPSet`,
+        `${GD}|CreateTrustedEntitySet`,
+        `${GD}|UpdateTrustedEntitySet`,
         `${INSP}|CreateFilter`,
         `${INSP}|UpdateFilter`,
         `${AA}|UpdateFindings`,

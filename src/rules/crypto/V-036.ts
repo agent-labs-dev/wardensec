@@ -27,16 +27,9 @@ const PIN_OPS: ReadonlySet<string> = new Set([
   "foranyvalue:stringequals",
   "foranyvalue:stringequalsignorecase",
 ]);
-const DECRYPT_ACTIONS = [
-  "decrypt",
-  "generatedatakey",
-  "generatedatakeywithoutplaintext",
-  "generatedatakeypair",
-  "generatedatakeypairwithoutplaintext",
-  "reencryptfrom",
-  "reencryptto",
-  "derivesharedsecret",
-];
+// The actions that hand the caller plaintext or let it re-key what the key protects. The WithoutPlaintext forms and
+// ReEncryptTo return ciphertext only.
+const DECRYPT_ACTIONS = ["decrypt", "generatedatakey", "generatedatakeypair", "reencryptfrom", "derivesharedsecret"];
 const HOST_DRIFT_PATHS = [
   "material.ImageId",
   "material.IamInstanceProfile",

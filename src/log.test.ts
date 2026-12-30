@@ -53,6 +53,42 @@ describe("redactString", () => {
     expect(redactString("https://user:hunter2@example.com/")).toBe("https://[REDACTED:url_userinfo]@example.com/");
   });
 
+  it.each([
+    ["a user and a password", "https://user:hunter2@host/path", "https://", "@host/path"],
+    ["a token alone", "https://secret-token@host/path", "https://", "@host/path"],
+    ["a token with an empty password", "https://secret-token:@host/path", "https://", "@host/path"],
+    ["a password alone", "https://:secret-pass@host/path", "https://", "@host/path"],
+    ["a password that holds an @", "https://user:se@cret@host/path", "https://", "@host/path"],
+    ["a token that holds an @", "https://se@cret@host/path", "https://", "@host/path"],
+    ["a percent-encoded password", "https://user:se%3Fcr%23et@host/path", "https://", "@host/path"],
+    [
+      "another scheme, inside a sentence",
+      "clone ssh://token@host:22/repo failed",
+      "clone ssh://",
+      "@host:22/repo failed",
+    ],
+  ])("takes all of a URL's userinfo: %s", (_what, url, before, after) => {
+    expect(redactString(url)).toBe(`${before}[REDACTED:url_userinfo]${after}`);
+  });
+
+  it("redacts the userinfo of every URL in a line and keeps an @ that is not one", () => {
+    expect(redactString("https://one@a.test/x then https://:two@b.test/y")).toBe(
+      "https://[REDACTED:url_userinfo]@a.test/x then https://[REDACTED:url_userinfo]@b.test/y",
+    );
+    for (const url of [
+      "https://host/path",
+      "https://host:8443/a@b",
+      "https://host:8443?x=a@b",
+      "https://host:8443#alice@example.test",
+      "http://[2001:db8::1]#alice@example.test",
+      "https://host?mail=a@b.test",
+      "https://host#a@b",
+      '["https://host","a@b.test"]',
+      "https://@host/path",
+    ])
+      expect(redactString(url)).toBe(url);
+  });
+
   it("keeps identifiers that are not secrets", () => {
     const kept = [
       "run 01J9Q3ZK2M7HX8ABCDEFGHJKMN started",
@@ -142,6 +178,30 @@ describe("createLogger", () => {
       expect(exit).toHaveBeenCalledWith(3);
     } finally {
       process.exitCode = previous;
+    }
+  });
+
+  it("flushAndExit exits within the time it is given when the log is not written out, and at once when there is none", async () => {
+    vi.useFakeTimers();
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const flush = vi.spyOn(log, "flush").mockImplementation(() => undefined);
+    exit.mockClear();
+    flush.mockClear();
+    const previous = process.exitCode;
+    try {
+      void flushAndExit(0, 4_000);
+      vi.advanceTimersByTime(3_999);
+      expect(exit).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(exit.mock.calls).toEqual([[1]]);
+      exit.mockClear();
+      flush.mockClear();
+      await flushAndExit(3, 0);
+      expect(exit.mock.calls).toEqual([[3]]);
+      expect(flush).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previous;
+      vi.useRealTimers();
     }
   });
 });

@@ -1,11 +1,11 @@
 import { albKeySourceFor } from "../console/alb.js";
 import { albPinsOf } from "../policy/enrolments.js";
-import { StateStore } from "../state/index.js";
 import { evaluateGate, type GateDeps, writeStartMarker } from "./gate.js";
 import { gateFold, gateSources } from "./gate-fold.js";
 import type { BaselineStage, RunGate, RunStages } from "./lifecycle.js";
 import { scanReadTrust } from "./scan-read.js";
 import { withStartDelay } from "./start-delay.js";
+import { runStateStore } from "./state-store.js";
 import type { StageDeps } from "./steps/common.js";
 import { stagesFrom } from "./steps/registry.js";
 
@@ -50,13 +50,7 @@ export function runGate(deps: StageDeps = {}): RunGate {
     const hub = await scanReadTrust("hub_session", () => ctx.broker.hub());
     const s3 =
       deps.gateState?.(ctx, hub) ?? ctx.clients.client("s3", { account: hub.account, region: ctx.run.home_region });
-    const store = new StateStore({
-      s3,
-      bucket: config.config.state.bucket,
-      instance_id: config.config.instance_id,
-      profile: config.config.scan.profile,
-      log: ctx.log,
-    });
+    const store = runStateStore(ctx, s3, config.config.scan.profile);
     const { schedule, policy, keeperKeys, beforeFirstSignature } = await gateFold(
       ctx,
       deps,

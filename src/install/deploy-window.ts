@@ -39,13 +39,13 @@ import {
   recordValue,
   type StackRef,
   verifyAttachedFuseForGrant,
-  WINDOW_ACTIONS,
   WINDOW_CLOSURE_SETTLEMENT_MS,
   WINDOW_IDLE_KEY,
   WINDOW_SETTLE_MS,
   WINDOW_TAG_PREFIX,
   type WindowCode,
   WindowDiagnostic,
+  WindowHeld,
   WindowJournalHold,
   type WindowOpener,
   type WindowPort,
@@ -54,8 +54,17 @@ import {
   windowDeployRoleName,
   windowPolicySets,
 } from "./deploy-window-fuse.js";
+import {
+  serialStackRequest,
+  stackDeparture,
+  stackDepartureContext,
+  type WindowHolder,
+  type WindowReport,
+} from "./window-context.js";
+import { nameOf, serviceFailed } from "./window-failure.js";
 
 export * from "./deploy-window-fuse.js";
+export type { WindowHolder, WindowReport } from "./window-context.js";
 
 // The deploy window. CloudFormation uses a stack's service role for every operation on that stack, whoever asks for it,
 // and every stack the gate deploys runs as Wardensec-Deploy. The role therefore holds no identity policy at rest: an
@@ -176,6 +185,8 @@ export interface WindowLease {
   journalTag?: string;
   tagsIssued?: boolean;
   tagsWritten?: boolean;
+  /** A failed open whose lease was not confirmed closed. */
+  leftOpen?: true;
   markerRefused?: boolean;
   closure?: { key: string; roleId: string };
 }
@@ -189,50 +200,14 @@ export type WindowRefusal = {
   readonly deniedAction?: string;
   readonly noAllowIn?: string;
   readonly cleanup?: string;
+  /** This opener wrote its lease and did not confirm it closed: the window can stay held until this time. */
+  readonly heldUntilMs?: number;
+  /** Another step's hold, when its journal names it. */
+  readonly holder?: WindowHolder;
+  /** AWS failed the call itself. No permission was refused. */
+  readonly serviceFault?: true;
 };
 export type WindowOpened = { readonly ok: true; readonly lease: WindowLease } | WindowRefusal;
-
-/**
- * What a close found and did. `unread` names a marked stack that could not be read, or a marker that names none;
- * `foreign` counts the role's inline policies and its attachments that are not the window's own.
- */
-export interface WindowReport {
-  readonly roleGeneration?: "2";
-  readonly attached: boolean;
-  readonly detached: boolean;
-  readonly restored: boolean;
-  /** Live openers found during the close whose attachment record is missing or incomplete: nothing was restored for them. */
-  readonly unrecorded?: number;
-  readonly outsideScope?: true;
-  readonly settledOtherHosting?: true;
-  readonly settlingUntil?: number;
-  readonly detachFailed: boolean;
-  readonly detachError?: string;
-  readonly unleasedAttachment?: true;
-  readonly liveLeases: number;
-  readonly unresolved?: true;
-  readonly inProgress: readonly MarkedStack[];
-  readonly unread: readonly MarkedStack[];
-  readonly unnamed: number;
-  readonly idleSince: number | null;
-  readonly foreign: number;
-  /**
-   * The fuse as this close read it, where a fuse was attached or a grant was: its deadline (epoch seconds, null
-   * where it could not be read whole), whether that deadline has passed (attached but inert is its own state, not
-   * a stale grant), and damage or a failed extension, each of which the caller pages on.
-   */
-  readonly fuse?: {
-    readonly attached: boolean;
-    readonly deadlineS: number | null;
-    readonly expired: boolean;
-    readonly versionId?: string;
-    readonly policyArn?: string;
-    readonly damaged?: true;
-    readonly extensionFailed?: true;
-    readonly unread?: true;
-    readonly missingAttachment?: true;
-  };
-}
 
 const LEASE_KEY = /^wardensec:window:(gate|retire|admin):[0-9a-f]{16}$/;
 const MARKER_KEY = /^wardensec:window:stack:[0-9a-f]{16}$/;
@@ -566,6 +541,9 @@ export async function openWindow(
             `a deploy-window call on role/${windowDeployRoleName(port)} failed: ${nameOf(e)}`,
           )),
       ...(cleanup === null ? {} : { cleanup }),
+      ...(lease?.leftOpen ? { heldUntilMs: lease.expires * 1000 } : {}),
+      ...(e instanceof WindowHeld ? { holder: e.holder } : {}),
+      ...(serviceFailed(e) ? { serviceFault: true as const } : {}),
       ...(typeof deniedBy === "string" ? { deniedBy } : {}),
       ...(typeof deniedAction === "string" ? { deniedAction } : {}),
       ...(typeof noAllowIn === "string" ? { noAllowIn } : {}),
@@ -578,6 +556,7 @@ export async function openWindow(
       `role/${windowDeployRoleName(port)} did not read back its policies after ${MAX_REATTACH + 1} settles`,
     ),
     ...(cleanup === null ? {} : { cleanup }),
+    ...(lease.leftOpen ? { heldUntilMs: lease.expires * 1000 } : {}),
   };
 }
 
@@ -735,38 +714,53 @@ export async function verifiedWindowCall<T>(
     if (denial) throw denial.error;
     throw new WindowDiagnostic(lease.verificationFailure);
   };
+  /** This lease's complete policy record, from one read of the role's tags. */
+  const ownRecord = async (): Promise<readonly string[]> => {
+    const [tags, installation] = await Promise.all([port.roleTags(), deploymentWindowHosting(port)]);
+    const record = recordValue(port.policyArns, tags[recordKey(lease.key)]);
+    const hosting = record && completeWindowSet(port.policyArns, record);
+    const expected = hostingPolicyArns(port.policyArns, tags, installation, windowDeployRoleName(port));
+    if (
+      !record ||
+      !hosting ||
+      (port.policyScope && port.policyScope !== hosting) ||
+      lease.attachmentUncertain ||
+      lease.verificationFailure ||
+      expected.length !== record.length ||
+      !expected.every((arn) => record.includes(arn)) ||
+      !lease.policies ||
+      tags[recordKey(lease.key)] !==
+        attachmentRecord(lease.policies) + (port.removalToken ? `@${port.removalToken}` : "") ||
+      completeWindowSet(port.policyArns, lease.policies) !== hosting ||
+      tags[lease.key] !== (lease.journalTag ?? String(lease.expires)) ||
+      seconds(port.now()) >= lease.expires ||
+      (lease.marker && tags[markerKey(lease.marker)] !== markerValue(lease.marker))
+    )
+      return hold("its lease or complete policy record could not be verified");
+    return record;
+  };
+  // A read spends no deploy grant: the journal's own fence and this lease's tags are what it needs. Every write, and
+  // a read that is refused, takes the full check below.
+  if (port.serialWindow && serialStackRequest.getStore() === null) {
+    await authorize?.();
+    const owned = ownRecord().catch((error: unknown) => {
+      if (lease.verificationFailure) throw error;
+      return hold(`its lease or grants could not be verified (${nameOf(error)})`);
+    });
+    await Promise.all([owned, port.serialWindow.dispatch(lease)]);
+    try {
+      return await send();
+    } catch (error) {
+      if (!denied(error)) throw error;
+      denial = { error };
+    }
+  }
   for (let attempt = 0; attempt <= 3; attempt++) {
     let fuseArn: string | undefined;
     let missing: readonly string[];
     await authorize?.();
     try {
-      const tags = await port.roleTags();
-      const record = recordValue(port.policyArns, tags[recordKey(lease.key)]);
-      const hosting = record && completeWindowSet(port.policyArns, record);
-      const expected = hostingPolicyArns(
-        port.policyArns,
-        tags,
-        await deploymentWindowHosting(port),
-        windowDeployRoleName(port),
-      );
-      if (
-        !record ||
-        !hosting ||
-        (port.policyScope && port.policyScope !== hosting) ||
-        lease.attachmentUncertain ||
-        lease.verificationFailure ||
-        expected.length !== record.length ||
-        !expected.every((arn) => record.includes(arn)) ||
-        !lease.policies ||
-        tags[recordKey(lease.key)] !==
-          attachmentRecord(lease.policies) + (port.removalToken ? `@${port.removalToken}` : "") ||
-        completeWindowSet(port.policyArns, lease.policies) !== hosting ||
-        tags[lease.key] !== (lease.journalTag ?? String(lease.expires)) ||
-        seconds(port.now()) >= lease.expires ||
-        (lease.marker && tags[markerKey(lease.marker)] !== markerValue(lease.marker))
-      ) {
-        return hold("its lease or complete policy record could not be verified");
-      }
+      const record = await ownRecord();
       const attached = await port.attachedPolicies();
       if (port.serialWindow && (attached.some((arn) => !record.includes(arn)) || (await port.inlinePolicies()).length))
         return hold("its complete deploy grant contains an unexpected policy");
@@ -776,7 +770,8 @@ export async function verifiedWindowCall<T>(
       if (denial && !allowReplay) return hold("the denied request requires a fresh operation approval before retry");
       if (attempt === 3) return hold("repairs could not sustain the grants after three attempts");
       if (missing.length) {
-        const expectedRecord = attachmentRecord(lease.policies) + (port.removalToken ? `@${port.removalToken}` : "");
+        const expectedRecord =
+          attachmentRecord(lease.policies ?? []) + (port.removalToken ? `@${port.removalToken}` : "");
         const verifyRepairOwnership = async () => {
           const fresh = await port.roleTags();
           return (
@@ -802,9 +797,18 @@ export async function verifiedWindowCall<T>(
       if (lease.verificationFailure) throw error;
       return hold(`its lease or grants could not be verified (${nameOf(error)})`);
     }
+    // The journal's clock can stand still while the machine sleeps; the time of day moves on. The later of the two
+    // decides, so a process that wakes too late cannot send what recovery may have given up on.
+    const departure = stackDeparture(
+      () => Math.max(port.now(), port.wallNow?.() ?? 0),
+      () => lease.expires * 1000,
+    );
+    let submitting = false;
     try {
       await authorize?.();
-      await port.serialWindow?.dispatch(lease);
+      // An earlier attempt's claim is not this one's to undo: only a dispatch entered here can have moved it.
+      submitting = true;
+      await port.serialWindow?.dispatch(lease, departure);
       try {
         if (fuseArn === undefined) return hold("its policy record contains no deploy fuse");
         if (port.serialWindow) {
@@ -822,10 +826,15 @@ export async function verifiedWindowCall<T>(
         if (lease.verificationFailure) throw error;
         return hold(`its attached deploy fuse could not be verified (${nameOf(error)})`);
       }
-      const result = await send();
+      departure.handOver();
+      const result = await stackDepartureContext.run(departure, send);
       await port.serialWindow?.acknowledgeDispatch?.();
       return result;
     } catch (error) {
+      // Refused before the request left: its claim goes back to `granted`, so it never reads as one that may be in
+      // flight. If that write fails the claim stays `submitting`, and recovery proves it from CloudFormation.
+      if (departure.withhold() && submitting) await port.serialWindow?.undispatch?.().catch(() => undefined);
+      if (departure.late !== null) return hold(departure.late);
       if (!denied(error)) throw error;
       denial = { error };
       if (attempt < 2 && allowReplay) await port.sleep(500 * (attempt + 1));
@@ -851,40 +860,29 @@ export async function soleDispatchLease(source: WindowPort, lease: WindowLease, 
   );
 }
 
-function nameOf(e: unknown, reportedAction?: string): string {
-  if (e instanceof WindowDiagnostic) return e.message;
-  const code = errorCode(e);
-  const o = e as {
-    service?: unknown;
-    action?: unknown;
-    operation?: unknown;
-  } | null;
-  const action = o?.action ?? o?.operation;
-  const calls = [
-    ...WINDOW_ACTIONS,
-    ["lambda", "InvokeFunction"],
-    ["iam", "GetRole"],
-    ["s3", "GetObject"],
-    ["s3", "PutObject"],
-  ];
-  if (!calls.some(([svc, op]) => svc === o?.service && op === action)) return code;
-  const operation = `${o?.service}:${action}`;
-  return operation === reportedAction ? code : `${operation} (${code})`;
-}
-
 /** The opener's own call never happened: its lease and marker go, and whatever else holds the window stays. */
 async function closeAfterOpenFailure(port: WindowPort, lease: WindowLease, verified: boolean): Promise<string | null> {
   if (verified) {
-    if (!lease.tagsIssued)
+    if (!lease.tagsIssued) {
+      // The journal records a serial lease before its tags, so a failed first write can still hold the window.
+      if (port.serialWindow) lease.leftOpen = true;
       return lease.closure === undefined ? null : `closure receipt ${lease.closure.key} is unresolved`;
-    return verifyWindowClose(port, lease, true);
+    }
+    const failure = await verifyWindowClose(port, lease, true);
+    if (failure !== null) lease.leftOpen = true;
+    return failure;
   }
 
   try {
-    if (!lease.tagsWritten) return await readWindowHold(port);
+    if (!lease.tagsWritten) {
+      const hold = await readWindowHold(port);
+      if (hold !== null) lease.leftOpen = true;
+      return hold;
+    }
     await closeWindow(port, lease, { settled: true });
   } catch {
     // The lease expires by itself; the next closer detaches.
+    lease.leftOpen = true;
   }
   return null;
 }

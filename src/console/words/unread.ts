@@ -53,7 +53,7 @@ const SOURCE_WORDS: Readonly<Record<CollectorId, string>> = Object.freeze({
   flowlogs: "VPC flow logs",
   "trail-stream": "The organization trail's log group",
   backup: "Backup vaults",
-  inspector2: "Inspector findings",
+  inspector2: "Running software and images",
   beanstalk: "Elastic Beanstalk environments",
   dataservices: "Data services",
   "ai-surface": "Function URLs that serve AI tools",

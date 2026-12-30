@@ -446,7 +446,9 @@ describe("the CLI: every command, every state, identical exit codes", () => {
       keyMock.list = s.keys ?? TEST_KEYS;
       const h = cli({ kind: "exit", code: 0 }, s, BAD_CONFIG);
       expect(await dispatch(["run"], h.deps)).toBe(65);
-      expect(lines(h.err)).toEqual([s.line]);
+      const [license, stop] = lines(h.err);
+      expect(license).toBe(s.line);
+      expect(stop).toMatch(/^PARTITION_UNSUPPORTED: /);
       expect(h.seenAtStart).toEqual([]);
     }
   });

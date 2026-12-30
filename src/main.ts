@@ -32,5 +32,6 @@ const code = !ecs.ok
       license: { fromLedger: ledgerLicenseSource({ env: process.env, log: obs, ...onEcs }) },
       ...onEcs,
     });
+if (ecs.ok) ecs.started?.close();
 drained.settle();
 await flushAndExit(code);

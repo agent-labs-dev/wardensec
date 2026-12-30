@@ -109,6 +109,7 @@ export function frontDoorRemovalOf(
             d,
             () => serialDigest([name, JSON.stringify(targets)]),
             () => undefined,
+            null,
           )
         : sharedAdministratorWindow(raw, admin, d.account, d.partition, d.region);
     const ports = uninstallPortsOf({

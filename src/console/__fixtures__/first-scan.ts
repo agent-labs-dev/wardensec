@@ -541,7 +541,8 @@ export function firstScanBoard(base: DashboardInput, scopeHash: string, v: First
     const state: Row["state"] = filed?.state === "UNOBSERVED" ? "UNOBSERVED" : "BASELINE";
     const region = where.region;
     const shown = name?.replace("ACCOUNT", account);
-    const resources = shown === undefined ? [] : [{ type: "resource", handle: `res-${7000 + k}`, name: shown }];
+    const seen = CITED[`${rule}::${title}`]?.type ?? filed?.resources[0]?.type ?? "resource";
+    const resources = shown === undefined ? [] : [{ type: seen, handle: `res-${7000 + k}`, name: shown }];
     const regions = filed === undefined ? [] : detectorAbsentRegions(filed);
     const observed =
       regions.length > 0

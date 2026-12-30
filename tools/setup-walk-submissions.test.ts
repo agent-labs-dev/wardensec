@@ -44,7 +44,7 @@ function recordedStandaloneAlternative(call: ts.CallExpression): boolean {
   )
     return false;
   const provesRequest = (node: ts.Node): boolean => {
-    if (ts.isCallExpression(node) && named(node, "submitBootstrapChange"))
+    if (ts.isCallExpression(node) && named(node, "submitProposal"))
       return node.arguments[2]?.getText() === recorded.arguments[1]?.getText() && node.arguments[3] !== undefined;
     return node.forEachChild((child) => (provesRequest(child) ? true : undefined)) === true;
   };
@@ -217,7 +217,18 @@ describe("whole-walk transport submissions", () => {
         expect(containsProofBefore(send, proofs[i] ?? ""), send.getText()).toBe(true);
     }
     const direct = calls("src/setup/bootstrap/index.ts");
-    expect(direct.found.filter((node) => named(node, "submitBootstrapChange"))).toHaveLength(3);
+    expect(direct.found.filter((node) => named(node, "submitProposal"))).toHaveLength(3);
+    // The door's own sender is reached only inside submitProposal, which hands on the request and its proof unchanged.
+    const door = direct.found.filter((node) => named(node, "submitBootstrapChange"));
+    expect(door.map((node) => node.arguments.slice(0, 4).map((arg) => arg.getText()))).toEqual([
+      ["...sent"],
+      ["aws", "scope", "request", "proof"],
+    ]);
+    for (const call of door) {
+      let owner: ts.Node = call;
+      while (!ts.isFunctionDeclaration(owner) && !ts.isSourceFile(owner)) owner = owner.parent;
+      expect(ts.isFunctionDeclaration(owner) && owner.name?.text).toBe("submitProposal");
+    }
     for (const call of direct.found.filter((node) => awsOperation(node) === "cloudformation:CreateChangeSet")) {
       expect(
         recordedStandaloneAlternative(call),

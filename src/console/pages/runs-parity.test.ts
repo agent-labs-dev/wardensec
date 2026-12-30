@@ -276,14 +276,13 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       return h;
     };
 
-    // Failed regionalAudit read is disclosed (never omitted or reported as "Nothing left open.").
+    // Failed regionalAudit read is disclosed (never omitted).
     const hUnread = await makeHarness();
     hUnread.deps.regionalAudit = () => Promise.reject(new Error("AccessDenied"));
     const resUnread = await hUnread.get(ALICE, "/genesis");
     const blockUnread =
       /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(resUnread.body)?.[0] ?? "";
     expect(blockUnread).toContain("Regional event forwarding could not be read");
-    expect(blockUnread).not.toContain("Nothing left open.");
 
     // Live GateBootstrap=yes from hubParameterStack and missing Regions from regionalAudit both render through /genesis.
     const hOpen = await makeHarness();
@@ -317,7 +316,7 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
     expect(blockOpen).toContain("The install settings still show it as enabled.");
     expect(blockOpen).toContain("1 of 2 Regions have no event forwarding");
 
-    // Active Defend + closed GateBootstrap still NEVER print "Nothing left open." when regional forwarding is empty,
+    // Active Defend + closed GateBootstrap still list what is left when regional forwarding is empty,
     // submitted, or read_failed (and read_failed never inflates the confirmed "no event forwarding" count).
     const activeDefendRecord = "a".repeat(64);
     const activeClosedHarness = async () => {
@@ -360,7 +359,6 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
         (await hEmpty.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
-    expect(blockEmpty).not.toContain("Nothing left open.");
     expect(blockEmpty).toContain("unverified");
 
     const hSubmitted = await activeClosedHarness();
@@ -386,7 +384,6 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
         (await hSubmitted.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
-    expect(blockSub).not.toContain("Nothing left open.");
     expect(blockSub).toContain("1 of 2 Regions are still waiting for event forwarding to finish deploying.");
 
     const hReadFailed = await activeClosedHarness();
@@ -412,7 +409,6 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
         (await hReadFailed.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
-    expect(blockRf).not.toContain("Nothing left open.");
     expect(blockRf).not.toContain("have no event forwarding");
     expect(blockRf).toContain("1 of 2 Regions could not be read for event forwarding");
 
@@ -428,7 +424,6 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
         (await hCapped.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
     expect(blockCapped).toContain("Regional event forwarding could not be read");
-    expect(blockCapped).not.toContain("Nothing left open.");
 
     const hCorrupt = await activeClosedHarness();
     hCorrupt.deps.regionalAudit = () =>
@@ -441,7 +436,6 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
         (await hCorrupt.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
     expect(blockCorrupt).toContain("Regional event forwarding could not be read");
-    expect(blockCorrupt).not.toContain("Nothing left open.");
 
     // Declared RegionalAuditRegions helper (shown: string for clear value, null for unverified/redacted value).
     const withDeclaredRegions = async (shown: string | null) => {
@@ -467,7 +461,7 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       return h;
     };
 
-    // Positive deployed coverage matching declared RegionalAuditRegions + active Defend + closed GateBootstrap -> "Nothing left open.".
+    // Positive deployed coverage matching declared RegionalAuditRegions + active Defend + closed GateBootstrap -> nothing is listed.
     const hDone = await withDeclaredRegions("us-east-1");
     hDone.deps.regionalAudit = async () => [
       {
@@ -479,13 +473,11 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
         next_step: "wait_for_event",
       },
     ];
-    const blockDone =
-      /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
-        (await hDone.get(ALICE, "/genesis")).body,
-      )?.[0] ?? "";
-    expect(blockDone).toContain("Nothing left open.");
+    const bodyDone = (await hDone.get(ALICE, "/genesis")).body;
+    expect(bodyDone).toContain("Warden is set up.");
+    expect(bodyDone).not.toContain("data-genesis-unfinished");
 
-    // Missing RegionalAuditRegions param OR shown: null with 1 deployed receipt -> NEVER "Nothing left open.".
+    // Missing RegionalAuditRegions param OR shown: null with 1 deployed receipt -> always listed.
     for (const hUnknownDeclared of [await activeClosedHarness(), await withDeclaredRegions(null)]) {
       hUnknownDeclared.deps.regionalAudit = async () => [
         {
@@ -501,11 +493,10 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
         /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
           (await hUnknownDeclared.get(ALICE, "/genesis")).body,
         )?.[0] ?? "";
-      expect(blockUnknown).not.toContain("Nothing left open.");
       expect(blockUnknown).toContain("declared list of watched Regions could not be verified");
     }
 
-    // Declared RegionalAuditRegions: 3 declared Regions with only 1 deployed receipt -> NEVER "Nothing left open.".
+    // Declared RegionalAuditRegions: 3 declared Regions with only 1 deployed receipt -> always listed.
 
     const hPartialDeclared = await withDeclaredRegions("us-east-2,eu-west-1,ap-south-1");
     hPartialDeclared.deps.regionalAudit = async () => [
@@ -522,18 +513,15 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
         (await hPartialDeclared.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
-    expect(blockPartial).not.toContain("Nothing left open.");
     expect(blockPartial).toContain("2 of 3 Regions have no event forwarding");
 
-    // Home-only install (empty declared RegionalAuditRegions) reaches "Nothing left open." cleanly without false banner.
+    // Home-only install (empty declared RegionalAuditRegions) lists nothing, without a false banner.
     const hHomeOnly = await withDeclaredRegions("");
     hHomeOnly.deps.regionalAudit = async () => [];
-    const blockHomeOnly =
-      /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
-        (await hHomeOnly.get(ALICE, "/genesis")).body,
-      )?.[0] ?? "";
-    expect(blockHomeOnly).toContain("Nothing left open.");
-    expect(blockHomeOnly).not.toContain("No regional event-forwarding coverage records");
+    const bodyHomeOnly = (await hHomeOnly.get(ALICE, "/genesis")).body;
+    expect(bodyHomeOnly).toContain("Warden is set up.");
+    expect(bodyHomeOnly).not.toContain("data-genesis-unfinished");
+    expect(bodyHomeOnly).not.toContain("No regional event-forwarding coverage records");
 
     // Region whose only receipt is dated after `now` counts as unread instead of silently dropping out.
     const hFuture = await activeClosedHarness();
@@ -559,7 +547,6 @@ describe("Runs, Health, Cases, Genesis, Signer, and Runbook parity", () => {
       /<section class="card" data-genesis-unfinished>[\s\S]*?<\/section>/.exec(
         (await hFuture.get(ALICE, "/genesis")).body,
       )?.[0] ?? "";
-    expect(blockFuture).not.toContain("Nothing left open.");
     expect(blockFuture).toContain("1 of 2 Regions could not be read for event forwarding");
   });
 

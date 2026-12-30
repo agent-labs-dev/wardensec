@@ -25,7 +25,7 @@ export const technique: Technique = {
           InstanceProfileList: [],
         });
       },
-      expect: [{ rule: "V-009", title: "Third-party role trust without sts:ExternalId" }],
+      expect: [{ rule: "V-009", title: "Third-party role trust without sts:ExternalId", min: "critical" }],
     },
   ],
 };

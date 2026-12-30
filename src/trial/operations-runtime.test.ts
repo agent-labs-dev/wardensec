@@ -70,9 +70,9 @@ describe("post-quantum reads through the broker", () => {
       ...["us-east-1", "us-west-2"].flatMap((region) => [
         `elasticloadbalancing ${region} DescribeLoadBalancers`,
         `elasticloadbalancing ${region} DescribeListeners`,
-        `elasticloadbalancing ${region} DescribeTags`,
-        `elasticloadbalancing ${region} DescribeListenerCertificates`,
         `elasticloadbalancing ${region} DescribeSSLPolicies`,
+        `elasticloadbalancing ${region} DescribeListenerCertificates`,
+        `elasticloadbalancing ${region} DescribeTags`,
         `elasticloadbalancing ${region} DescribeLoadBalancers`,
       ]),
       "cloudfront amazonaws /2020-05-31/distribution?MaxItems=100",

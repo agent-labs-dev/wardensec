@@ -1,4 +1,12 @@
-import { type CaseResourceAsk, CREATED_RESOURCE_ACTS, MAX_LINKED_ASKED } from "../../defend/case-input.js";
+import {
+  type CaseForDefend,
+  type CaseResourceAsk,
+  CREATED_RESOURCE_ACTS,
+  MAX_CASE_INPUT_BYTES,
+  MAX_LINKED_ASKED,
+  parseCaseForDefend,
+} from "../../defend/case-input.js";
+import { statePrefix } from "../../model/manifest.js";
 import { actionOf } from "../../verifier/actions/table.js";
 import type { ResponsePlan } from "../../verifier/plan/records.js";
 import { currentCase } from "../authority/case-forms.js";
@@ -136,6 +144,47 @@ export function caseCreationOffers(c: Case) {
 
 export function isCreatedResourcePlan(plan: ResponsePlan): boolean {
   return plan.steps.length === 1 && plan.steps[0]?.actor_ids[0]?.startsWith("a/created-") === true;
+}
+
+async function caseHandedOver(ctx: RequestContext, sha: string): Promise<CaseForDefend | null> {
+  const { state } = ctx.deps.store;
+  try {
+    const bytes = await state.getBytes(`${statePrefix(state.scope)}/proposals/cases/${sha}.json`, MAX_CASE_INPUT_BYTES);
+    const read = bytes === null ? null : parseCaseForDefend(Buffer.from(bytes).toString("utf8"));
+    return read?.ok && read.value.case_sha256 === sha ? read.value : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface CaseSincePlan {
+  /** The version a new ask names. */
+  readonly case_sha256: string;
+  /** The case names a new target that no step of the plan covers. What stands there now can still leave no step. */
+  readonly grown: boolean;
+}
+
+/**
+ * What a case became since a plan was built. A remainder leaves out every step of its plan, run or not, so it is worth
+ * asking for only when the case has grown. Null when the case takes no plan any more; a version that could not be read
+ * never counts as growth.
+ */
+export async function caseSincePlan(ctx: RequestContext, plan: ResponsePlan): Promise<CaseSincePlan | null> {
+  const same = { case_sha256: plan.case_sha256, grown: false };
+  const current = await currentCase(ctx, plan.case_id);
+  if (!current.ok) return current.refusal === "case_closed" || current.refusal === "case_gone" ? null : same;
+  if (current.view.status !== "active_attack" && current.view.status !== "suspected") return null;
+  if (current.sha === plan.case_sha256) return same;
+  const [before, now] = await Promise.all([caseHandedOver(ctx, plan.case_sha256), caseHandedOver(ctx, current.sha)]);
+  if (now === null) return same;
+  // Only an exact target can be planned, and only what AWS's own records tie to the case is planned unasked.
+  const able = (c: CaseForDefend) => c.actors.filter((a) => a.entry === "lineage" && a.exact !== null);
+  const known = new Set<string>(plan.steps.flatMap((s) => s.actor_ids));
+  for (const a of before === null ? [] : able(before)) known.add(a.actor_id);
+  return {
+    case_sha256: current.sha,
+    grown: before !== null && able(now).some((a) => !known.has(a.actor_id)),
+  };
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;

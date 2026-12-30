@@ -15,6 +15,7 @@ import {
   ALERT_DELIVERY_WORDS as W,
   worstPagerRead,
 } from "../../notify/alert-delivery.js";
+import { fixedAlertAcceptedAt } from "../../notify/case-outbox-shapes.js";
 import type { CaseNoticeStatus } from "../../notify/case-outbox-status.js";
 import { errorInfo } from "../../obs/errors.js";
 import { alarmNameOf } from "../../obs/plane.js";
@@ -410,9 +411,11 @@ export function casePublications(records: CaseNoticeStatus | "unread" | undefine
   if (!records || records === "unread" || records.partial || records.atCapacity) return null;
   const accepted: AlertPublish[] = [];
   for (const row of records.notices) {
-    if (row.target || row.state !== "provider_accepted") continue;
-    if (!row.acknowledged_at || !Number.isFinite(Date.parse(row.acknowledged_at))) return null;
-    accepted.push({ id: row.notice_id ?? row.id, at: row.acknowledged_at, route: "notice", watcher: row.kind });
+    const fixedAt = fixedAlertAcceptedAt(row);
+    if (row.target || (row.state !== "provider_accepted" && fixedAt === undefined)) continue;
+    const at = fixedAt ?? row.acknowledged_at;
+    if (!at || !Number.isFinite(Date.parse(at))) return null;
+    accepted.push({ id: row.notice_id ?? row.id, at, route: "notice", watcher: row.kind });
   }
   return accepted;
 }

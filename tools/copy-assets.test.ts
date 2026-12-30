@@ -7,6 +7,7 @@ import { CONSOLE_FONTS, fontBytes } from "../src/console/fonts.js";
 import { asnTableCandidates, encodeAsnTable, loadShippedAsnTable } from "../src/intel/asn.js";
 import { loadPinnedPsl } from "../src/model/psl.js";
 import { makeTempDir } from "../src/testing/__fixtures__/temp.js";
+import { loadSourceNames, SOURCE_NAMES_FILE, sourceNamesCandidates } from "../src/vulns/match/source-names.js";
 import {
   ASSETS,
   BASELINE_ROOT_ASSETS,
@@ -108,16 +109,20 @@ describe("tools/copy-assets", () => {
     ]);
     // added techniques.json, the map `selfplay --verify` reads by default; data/rcp-services.json;
     // data/narrative-lexicon.txt.
-    expect(ROOT_ASSETS).toHaveLength(13);
+    expect(ROOT_ASSETS).toHaveLength(14);
     expect(ROOT_ASSETS).toContain("techniques.json");
     expect(ROOT_ASSETS).toContain("data/model-prices.json");
     expect(ROOT_ASSETS).toContain("data/narrative-lexicon.txt");
+    expect(ROOT_ASSETS).toContain(`data/${SOURCE_NAMES_FILE}`);
     expect(report.copied).toEqual([...ROOT_ASSETS]);
     expect(readFileSync(join(dist, "data", "public-suffix-list.dat"))).toEqual(
       readFileSync(join(ROOT, "data", "public-suffix-list.dat")),
     );
     const compiled = pathToFileURL(join(dist, "model", "psl.js")).href;
     expect(loadPinnedPsl({ env: {}, moduleUrl: compiled }).version).toBe("2026-09-08_12-18-37_UTC");
+    const matcher = pathToFileURL(join(dist, "vulns", "match", "source-names.js")).href;
+    expect(sourceNamesCandidates(matcher)[0]).toBe(join(dist, "data", SOURCE_NAMES_FILE));
+    expect(loadSourceNames("debian-12", sourceNamesCandidates(matcher)).get("libssl3")).toBe("openssl");
   });
 
   it("ships the ASN table where the compiled loader finds it, and names it when the tree has none (W07)", () => {

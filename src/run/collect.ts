@@ -45,7 +45,7 @@ import {
   type ResourcePolicyReads,
   snsPolicyReadsFrom,
 } from "../collectors/aws/resource-policies.js";
-import { collectS3, S3_CONTROL_UNROUTED, type TrailBucketRef } from "../collectors/aws/s3.js";
+import { collectS3, type DetailScan, S3_CONTROL_UNROUTED, type TrailBucketRef } from "../collectors/aws/s3.js";
 import { collectParameters, parameterReadsFrom, secretPolicyReadsFrom } from "../collectors/aws/secrets.js";
 import { collectLaneObjects, type LaneObjectsResult } from "../collectors/aws/trail-stream.js";
 import {
@@ -131,7 +131,9 @@ import { type PlatformRaw, platformKey } from "../vulns/inventory.js";
 import { deployGenerationOf, hubStackOf } from "./agents/ports.js";
 import { breachNote, OP_BUDGETS, overrunNote } from "./budgets.js";
 import {
+  assertCollecting,
   type Composition,
+  closeCollection,
   compositionOf,
   degrade,
   type EventScope,
@@ -170,6 +172,7 @@ import {
 } from "./scan-read.js";
 import { orgEventMembership, type ScopeCell, type ScopePlan } from "./scope.js";
 import { type InstallNames, installHostingOf, keyedOwnRoles } from "./self.js";
+import { releasedConfirmKey } from "./self-policies.js";
 import type { StageDeps } from "./stages.js";
 import { laneReadContext, windowHours } from "./tick-work.js";
 import { readRunStream, selectStream, streamCell } from "./trail-source.js";
@@ -226,6 +229,8 @@ export class MirroredApiBudget extends ApiCallBudget {
 export const EVENTS_CONTROL_CALLS =
   8 + PRINCIPAL_EVENT_NAMES.length * PRINCIPAL_PAGES_PER_NAME + RECON_READ_SECONDS * CLOUDTRAIL_EVENTS_RPS;
 export const S3_SLICE_CALLS = 16;
+// The buckets one full scan reads the exposure of in an account, five calls each at most.
+export const S3_DETAIL_BUCKETS = 200;
 export const SECOND_WAVE_RESERVE_SHARE = 0.5;
 
 // The calls one events scope may take: its seconds at the LookupEvents rate, and its reads outside them.
@@ -323,6 +328,7 @@ function scopeContextFor(
     region,
     clock: ctx.run.clock,
     limiters: c.limiters,
+    signal: ctx.signal,
     retry: DEFAULT_RETRY,
     budget: {
       api_calls: new MirroredApiBudget(ctx.limits.budget(cell.account), reserve),
@@ -382,6 +388,7 @@ function normaliseKindItem(
   plan: ScopePlan,
   item: KindItem,
 ): EvidenceRecord | undefined {
+  if (c.collectionClosed) return undefined;
   const nctx: NormaliseContext = {
     run_id: ctx.run.run_id,
     account: item.source.account,
@@ -412,6 +419,17 @@ function normaliseKindItem(
     if (typeof principalId === "string") {
       c.principalIds ??= new Map();
       c.principalIds.set(r.record.resource.stable_id_h, principalId);
+    }
+    if (
+      item.kind === "kms.key" &&
+      item.source.account === plan.hub_account &&
+      item.source.region === plan.home_region
+    ) {
+      const key = releasedConfirmKey(item.raw, plan.hub_account, plan.home_region, c.keyed);
+      if (key !== undefined) {
+        c.confirmKeys ??= new Set();
+        c.confirmKeys.add(key);
+      }
     }
     c.evidence.push(r.record);
     return r.record;
@@ -1003,6 +1021,50 @@ export function trailBucketFor(
   return regions.length === 0 ? { name: pick.s3_bucket } : { name: pick.s3_bucket, regions: [...regions] };
 }
 
+// The buckets of one account the baseline holds an open V-015 or V-011 finding on, by the keyed hash this run's evidence
+// carries. V-011 names its bucket by the record it cites, which may be of another kind.
+export function bucketsHeld(
+  c: Pick<Composition, "baselineBoard" | "baselineSnapshot" | "rekey">,
+  account: string,
+): Set<KeyedHash> {
+  const refs = new Set(
+    (c.baselineBoard?.findings ?? [])
+      .filter((f) => f.state !== "RESOLVED" && f.account === account)
+      .flatMap((f) =>
+        f.rule_id === "V-015" ? [f.facts.bucket_ref] : f.rule_id === "V-011" ? [f.evidence[0]?.ref] : [],
+      ),
+  );
+  const out = new Set<KeyedHash>();
+  if (refs.size === 0) return out;
+  for (const e of c.baselineSnapshot?.evidence ?? []) {
+    if (e.kind !== "s3.bucket" || !refs.has(e.eid)) continue;
+    const h = e.resource.stable_id_h;
+    out.add(c.rekey?.get(h) ?? h);
+  }
+  return out;
+}
+
+function bucketDetailScan(ctx: StepContext, c: Composition, plan: ScopePlan, cell: ScopeCell): DetailScan {
+  const config = ctx.run.config.config;
+  // The events cells read beside this one: their calls stay theirs.
+  const events = plan.cells.filter((x) => x.account === cell.account && x.collector === "cloudtrail-events");
+  const reserve = secondWaveReserve(
+    events,
+    {
+      lookup_seconds_per_scope: config.cloudtrail.lookup_seconds_per_scope,
+      api_calls_per_account: scanLimits(ctx.run.config).api_calls_per_account,
+    },
+    ctx.limits.eventsRps,
+  );
+  return {
+    max_buckets: S3_DETAIL_BUCKETS,
+    sensitive: ctx.run.config.policy.assets.sensitive_buckets,
+    held: bucketsHeld(c, cell.account),
+    regions: config.cloudtrail.trail_bucket_region,
+    keep_calls: reserve.get(cell.account) ?? 0,
+  };
+}
+
 // A log run a tick's trigger started answers its events cells from the lane's objects, the ones the tick read and any
 // drained since, never LookupEvents. One read for the run (its pages reach the first cell's sink, so each event is kept
 // once); each cell then vouches for its own account-region with the lane's families, and its receipt says whether the
@@ -1018,6 +1080,7 @@ async function laneEventsCell(
 ): Promise<CollectorReceipt> {
   c.lane ??= readLane(ctx, c, plan, sink, deadlineMs);
   const lane = await c.lane;
+  assertCollecting(c);
   const r = new ReceiptBuilder("cloudtrail-events", { account: cell.account, region }, ctx.run.clock);
   if (lane === null) {
     r.fail("ReadFailed");
@@ -1120,6 +1183,7 @@ async function runCell(
   const normalizationGaps = new Set<string>();
   const normalizedPages = new Map<string, number>();
   const sink: PageSink = (page) => {
+    if (c.collectorsClosed) return;
     c.pages += 1;
     // The lane's pages carry the same records as LookupEvents' (collect.ts laneEventsCell).
     if (isEventsPage(page) || page.collector === "trail-stream") {
@@ -1164,7 +1228,9 @@ async function runCell(
     }
     for (const item of join.absorb(page)) normaliseKindItem(ctx, c, plan, item);
   };
+  // Runs between a collector's answer and the first write of it.
   const finish = (): void => {
+    assertCollecting(c);
     for (const item of join.finish()) normaliseKindItem(ctx, c, plan, item);
     const unmapped = join.unmapped;
     const unjoined = join.unjoined;
@@ -1179,9 +1245,12 @@ async function runCell(
   const now = new Date(ctx.run.clock.now()).toISOString();
   try {
     if (cell.collector === "iam") {
-      const r = await collectIam({ ...scopeCtx, keyed: c.keyed }, deps, listingSink(c, cell.account, sink));
-      settleListing(c, cell.account, r.receipt);
+      const listing = listingSink(c, cell.account, sink);
+      const r = await collectIam({ ...scopeCtx, keyed: c.keyed }, deps, (page) =>
+        c.collectorsClosed ? undefined : listing(page),
+      );
       finish();
+      settleListing(c, cell.account, r.receipt);
       return r.receipt;
     }
     if (cell.collector === "orgs") {
@@ -1281,6 +1350,7 @@ async function runCell(
           sink,
           eventsOptionsFor(ctx, c, plan, cell, region, deadlineMs),
         );
+        assertCollecting(c);
         noteSweep(ctx, c, cell.account, region, r.key_sweep);
         const scope: EventScope = {
           account: cell.account,
@@ -1356,6 +1426,7 @@ async function runCell(
       case "s3": {
         const r = await collectS3(scopeCtx, deps, sink, {
           trail_bucket: trailBucketFor(c.trails, cell.account, ctx.run.config.config.cloudtrail.trail_bucket_region),
+          ...(ctx.run.config.config.scan.profile === "full" ? { detail: bucketDetailScan(ctx, c, plan, cell) } : {}),
         });
         finish();
         c.trailBuckets[cell.account] = r.trail_bucket;
@@ -1625,6 +1696,7 @@ async function runCell(
         return null;
     }
   } catch (e) {
+    assertCollecting(c);
     const scope = cellScope(cell);
     if (e instanceof MissingReadSession) {
       const session = ctx.broker.results().get(cell.account);
@@ -1647,7 +1719,8 @@ async function runCell(
     const role = classifyAwsError(e).cls === "AccessDenied" ? await readRole(ctx, cell.account) : null;
     return failedReadReceipt(cell.collector, scope, "scan:Collect", e, { role });
   } finally {
-    c.inflight.delete(inflightKey);
+    // Past the close the map is the record of what the wall cut off.
+    if (!c.collectorsClosed) c.inflight.delete(inflightKey);
   }
 }
 
@@ -1739,6 +1812,7 @@ async function runCells(
       active.delete(cell);
     }
   }).finally(() => ctx.signal.removeEventListener("abort", atDeadline));
+  assertCollecting(c);
   c.unvisited += out.filter((o) => o === null).length;
   return out.flatMap((o) => (o?.r == null ? [] : [o.r]));
 }
@@ -1750,12 +1824,14 @@ export function collectAwsStage(deps: StageDeps): Stage {
     if (plan === undefined) throw new Error("scope plan missing before collection");
     const hub = a.hub;
     // An injected state store without a hub stack reader belongs to an offline fixture.
-    c.deployRoleGeneration =
+    const generation =
       hub && (deps.hubDeploymentStack || !deps.state)
         ? await (deps.hubDeploymentStack ?? hubStackOf)(ctx, hub)
             .then(deployGenerationOf)
             .catch(() => null)
         : null;
+    assertCollecting(c);
+    c.deployRoleGeneration = generation;
     const deadlineMs = ctx.run.clock.now() + ctx.deadline.remaining();
     const clients = awsClientsFor(ctx);
     // A hung call has no receipt to name it: when the step deadline fires, say which cells were still in flight and for
@@ -1812,9 +1888,12 @@ export function collectAwsStage(deps: StageDeps): Stage {
     const firstReceipt = a.receipts.length;
     // What a short hourly read joins: the last run that read LookupEvents, past any triggered runs since.
     if (config.scan.profile === "log" && !laneSourced(ctx.run) && c.store !== null) {
-      c.lookupBaseline = await lastLookupRead(c.store, c.baseline?.manifest ?? null);
+      const last = await lastLookupRead(c.store, c.baseline?.manifest ?? null);
+      assertCollecting(c);
+      c.lookupBaseline = last;
     }
     const record = (r: CollectorReceipt, startedAt: number): void => {
+      if (c.collectorsClosed) return;
       a.receipts.push(r);
       observe(ctx.capture, (cap) => cap.receipt(r, startedAt));
     };
@@ -1828,6 +1907,8 @@ export function collectAwsStage(deps: StageDeps): Stage {
       (account) => reserve.get(account) ?? 0,
       record,
     );
+    // The run went on without this stage: end here, so none of the reads that follow it file anything either.
+    assertCollecting(c);
     c.ipClass = IpClassifier.from(
       ctx.run.config.policy.network.org_egress_cidrs,
       c.ec2.egress.addresses,
@@ -1875,15 +1956,17 @@ export function collectAwsStage(deps: StageDeps): Stage {
         };
         const scope = scopeContextFor(ctx, c, cell, deadlineMs, ctx.log, 0);
         try {
-          c.stream = await readRunStream(
+          const stream = await readRunStream(
             scope,
             { clients, keyed: c.keyed },
             selected,
             config.cloudtrail,
             eventFamilies(ctx.run.config.policy.rules.packs, true),
           );
-          c.pages += c.stream.result.receipt.pages;
-          record(c.stream.result.receipt, at);
+          assertCollecting(c);
+          c.stream = stream;
+          c.pages += stream.result.receipt.pages;
+          record(stream.result.receipt, at);
         } catch (error) {
           if (isAbort(error)) throw error;
           record(
@@ -1898,6 +1981,7 @@ export function collectAwsStage(deps: StageDeps): Stage {
         }
       }
     }
+    assertCollecting(c);
     delete c.regionalTrails;
     for (const cell of secondCells)
       if (cell.collector === "cloudtrail-events")
@@ -1911,14 +1995,17 @@ export function collectAwsStage(deps: StageDeps): Stage {
       deadlineMs,
       () => 0,
       (r, startedAt) => {
+        if (c.collectorsClosed) return;
         if (r.collector === "cloudtrail-events")
           c.eventsCellsLeft.set(r.account, Math.max(0, (c.eventsCellsLeft.get(r.account) ?? 0) - 1));
         record(r, startedAt);
       },
     );
+    assertCollecting(c);
     c.stream?.records.clear();
     // The lane's own receipt beside the events cells it answered, once.
     const laneReceipt = await laneReceiptOf(c);
+    assertCollecting(c);
     if (laneReceipt !== null) record(laneReceipt, ctx.run.clock.now());
     orderStageReceipts(a.receipts, firstReceipt, plan.cells);
     c.eventScopes.sort((x, y) => byteOrder(x.account, y.account) || byteOrder(x.region, y.region));
@@ -1972,11 +2059,13 @@ function regionOfCell(cell: ScopeCell): Region | undefined {
 
 export async function transportFor(ctx: StepContext, c: Composition, deps: StageDeps): Promise<K8sTransport> {
   if (c.k8s !== null) return c.k8s;
+  const collecting = !c.collectorsClosed;
   const t =
     deps.k8sTransport === undefined
       ? await scanReadPass("resident_k8s_connect", () => InClusterTransport.fromEnv(ctx.run.env))
       : await deps.k8sTransport(ctx);
-  c.k8s = t;
+  // One a collector asked for that comes after the close stays with that collector.
+  if (!(collecting && c.collectorsClosed)) c.k8s = t;
   return t;
 }
 
@@ -2010,6 +2099,7 @@ async function collectK8sCell(
     const connected = await scanRead("resident_k8s_connect", () => transportFor(ctx, c, deps), {
       retry: { clock: ctx.run.clock, signal: ctx.signal, remaining: () => ctx.deadline.remaining() },
     });
+    assertCollecting(c);
     if (connected.kind !== "ok") {
       a.receipts.push({
         ...failedReadReceipt(
@@ -2054,6 +2144,7 @@ async function collectK8sCell(
       }
       return next;
     });
+    assertCollecting(c);
     if (remote.kind !== "ok") {
       a.receipts.push({
         collector: "k8s",
@@ -2096,6 +2187,7 @@ async function collectK8sCell(
   if (resident && config.hosting !== "ecs" && !cell.remote_eks_arn)
     c.residentArn = `arn:${config.config.partition}:eks:${resident.region}:${resident.account}:cluster/${resident.name}`;
   const emit = (item: K8sItem): void => {
+    if (c.collectorsClosed) return;
     const r = normaliseK8sItem(item, {
       run_id: ctx.run.run_id,
       account: scope.account,
@@ -2133,6 +2225,7 @@ async function collectK8sCell(
     signal: ctx.signal,
   });
   ctx.signal.removeEventListener("abort", onWall);
+  assertCollecting(c);
   a.receipts.push(cell.remote_eks_arn === undefined ? result.receipt : { ...result.receipt, cluster_region: region });
   observe(ctx.capture, (cap) => {
     cap.receipt(result.receipt, startedAt);
@@ -2154,6 +2247,10 @@ async function collectK8sCell(
     // Every served group the ClusterRole does not cover, as the subject its signal carries: V-025 folds the INFO ones
     // into one finding per cluster that counts them and names only the first few.
     unreadable_groups: unreadable.map((s) => untrusted(s.subject ?? "")),
+    // The first objects of each list whose record was refused, so the operator can tell which ones the run did not judge.
+    dropped: result.stats
+      .filter((s) => s.dropped > 0)
+      .map((s) => ({ api: untrusted(s.api), count: s.dropped, objects: s.dropped_ids.map((id) => untrusted(id)) })),
   });
   return clean;
 }
@@ -2268,6 +2365,7 @@ export function normaliseStage(): Stage {
     const c = compositionOf(a);
     const plan = a.plan;
     if (plan === undefined) throw new Error("scope plan missing before normalization");
+    closeCollection(c);
     const events = dedupeEvents(orderEvents(c.events));
     if (events.duplicates > 0) withholdDuplicateSyncRows(c.events, c.eventScopes);
     const evidence = dedupeEvidence(c.evidence);
@@ -2282,8 +2380,9 @@ export function normaliseStage(): Stage {
     // Read across the whole deduplicated run.
     c.events = linkEvents(names.events);
     c.evidence = evidence.records;
-    a.events = c.events;
-    a.evidence = c.evidence;
+    // Copies: what the later steps judge is not the array the collectors were handed.
+    a.events = [...c.events];
+    a.evidence = [...c.evidence];
     a.receipts = applyFieldPolicyRejections(a.receipts, c.rejected);
     if (!canaryProjectorHolds(ctx, c, plan.hub_account)) {
       c.canaryProjectorHit = true;

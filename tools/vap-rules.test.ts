@@ -289,6 +289,15 @@ describe("the chart's admission templates (D-K6)", () => {
     }
   });
 
+  it("names a sidecar injector as the likely cause when a pod's shape is refused, and still refuses the second container", () => {
+    const [shape, ...more] = guard.spec.validations.filter((v) => v.message.includes("single-container Job pod"));
+    expect(more).toEqual([]);
+    for (const text of [shape?.message, shape?.messageExpression])
+      expect(text).toContain("A second container usually comes from a sidecar injector such as a service mesh");
+    expect(shape?.expression).toContain("size(variables.obj.spec.containers) == 1");
+    expect(shape?.expression).toContain("!has(variables.obj.spec.initContainers)");
+  });
+
   it("names who made a refused request and how Warden's own objects change", () => {
     const shared = vap("wardensec-guard-shared");
     const namespace = authored("namespace");

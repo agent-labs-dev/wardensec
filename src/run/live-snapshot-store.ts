@@ -1,5 +1,5 @@
 import { LANE_EVENT_SKEW_MS } from "../collectors/aws/trail-stream.js";
-import { type LiveSnapshot, readSnapshot } from "../console/model/cases.js";
+import { type LiveSnapshot, readStoredSnapshot } from "../console/model/cases.js";
 import { readReachForMerge, storedSnapshot } from "../console/model/reach-storage.js";
 import type { IsoDateTime } from "../model/primitives.js";
 import type { ObsLog } from "../obs/log.js";
@@ -38,7 +38,7 @@ export async function heldSnapshot(
   const held = await readStoredMerge(
     () => scanReadPass("cases_and_render_state", () => readBytes(key, FULL_SNAPSHOT_MAX_BYTES)),
     (object) => {
-      const read = readSnapshot(JSON.parse(Buffer.from(object.bytes).toString("utf8")));
+      const read = readStoredSnapshot(JSON.parse(Buffer.from(object.bytes).toString("utf8")));
       if (!read.ok) throw new DetailReadError("invalid fields");
       return { snapshot: read.value, reference: object.reach, pq: object.pq };
     },
@@ -69,7 +69,7 @@ export async function advanceLastEvent(
   const was = got.snapshot.now.last_event_at;
   const next = laterEventAt(was, at, nowMs);
   if (next === null || next === was) return false;
-  const moved = readSnapshot({ ...got.snapshot, now: { ...got.snapshot.now, last_event_at: next } });
+  const moved = readStoredSnapshot({ ...got.snapshot, now: { ...got.snapshot.now, last_event_at: next } });
   if (!moved.ok) return false;
   try {
     const prior = await readReachForMerge(

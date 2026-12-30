@@ -30,6 +30,7 @@ import { BUILDKIT_IMAGE, EMULATOR_IMAGE } from "./images.js";
 import { KERNEL_FILE, linkKernel } from "./link.js";
 import { type OciImage, readOciImage } from "./tar.js";
 import { buildTree, missingFromTree, TreeError } from "./tree.js";
+import { versionFaults } from "./version-parity.js";
 import { WHERE_FILE, whereItLivesBytes } from "./where-it-lives.js";
 
 const ADMIN_EMBERS_POLICY_PATH = "policies/admin-embers.json";
@@ -875,6 +876,11 @@ export async function main(
       throw new BuildError(error instanceof Error ? error.message : "Regional price validation failed");
     }
     if (sourceDateEpoch === undefined) throw new BuildError("--source-date-epoch is required");
+    // A profile cut names a scratch release; only the production build must carry its own version everywhere.
+    if (profile === undefined && options?.runRelease === undefined) {
+      const faults = versionFaults(release, ROOT);
+      if (faults.length > 0) throw new BuildError(`version parity: ${faults.join("; ")}`);
+    }
     if (proof !== undefined) throw new BuildError("Rehearsal proof is unavailable in the public build");
     const run = options?.runRelease ?? buildRelease;
     const files = await run(

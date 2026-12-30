@@ -14,24 +14,38 @@ import {
   verdict,
 } from "../../tools/installer-session-fixture.js";
 import { packChart } from "../../tools/release/chart-pack.js";
+import { applierRelease } from "../applier/release.js";
 import type { HttpRequest } from "../awslite/http.js";
 import type { AdoptionProof } from "../gate/adoption-proof.js";
+import { loadRelease } from "../gate/release-load.js";
 import { valuesForRender } from "../install/__fixtures__/value-env.js";
+import { AwsCallError } from "../install/aws-call.js";
 import { KubeClientError, type KubeObject, type KubeRef, refOf } from "../install/kube/client.js";
 import { chartObjectKey } from "../install/kube/identity.js";
 import { KubeTokenError } from "../install/kube/token.js";
 import { consoleTargetPrefix } from "../model/console-target.js";
 import { ExitCode } from "../model/exit.js";
+import { CHAIN_ROOT1 } from "../release/__fixtures__/chain.js";
 import { sampleRelease } from "../release/__fixtures__/release.js";
 import { canonTemplate } from "../release/canon.js";
 import { releaseCommand } from "../release/command.js";
+import { stockKey } from "../release/stock.js";
 import { makeTempDir } from "../testing/__fixtures__/temp.js";
+import { ISSUED, mounted, NEWER, OLDER, writeOnceAws } from "./__fixtures__/restocked.js";
 import { SdkError, sdkLoader } from "./__fixtures__/sdk.js";
 import { sha256, verifiedWith } from "./__fixtures__/verified.js";
 import { ALPHA2_NO_UPGRADE, ALPHA2_RELEASE, ALPHA2_RELEASE_SHA256 } from "./alpha2.js";
 import { answersPath } from "./answers.js";
+import { offerProtectedIndex, protectedReleaseProof, publishDeploymentRelease } from "./bootstrap/release-proof.js";
 import { CREDENTIALS_PKG } from "./credentials.js";
-import { moveGateStack, type SetupDeps, setupDispatch, type UpgradeGate } from "./dispatch.js";
+import {
+  moveGateStack,
+  moveInstallImageGate,
+  publishWithCause,
+  type SetupDeps,
+  setupDispatch,
+  type UpgradeGate,
+} from "./dispatch.js";
 import {
   accessReceipts,
   bindBootstrapInstallId,
@@ -1612,5 +1626,216 @@ describe("the gate stack's move", () => {
     const unsettled = move({ kind: "proven" }, false);
     expect(await unsettled.run).toBe(1);
     expect(unsettled.out.at(-1)).toMatch(/^GATE_CODE_MISMATCH: the stack and live Lambda aliases have not verified/);
+  });
+});
+
+// The older release was stocked in both buckets under index 1, which has expired. The install moved on to a newer one
+// under index 2, and returns.
+describe("a return to a protected release stocked under an earlier index", () => {
+  const at = {
+    bucket: "wardensec-release-111122223333-abcd2345",
+    installId: "abcd2345",
+    release: OLDER.m.release,
+    region: "us-east-1",
+    owner: "111122223333",
+  };
+  const templates = `wardensec-templates-${at.owner}-${at.region}-${at.installId}`;
+  const refOf = (r: typeof OLDER): ReleaseRef => ({
+    release_sha256: r.sha,
+    version: r.m.release,
+    seq: r.m.seq,
+    rollback_floor: 0,
+  });
+
+  type Back = {
+    present?: boolean;
+    /** Approvers signed the older release's adoption under the first index, and it has not been deployed yet. */
+    signed?: boolean;
+    approve?: boolean;
+    planOnly?: boolean;
+    refuse?: string;
+    /** The approved administrator session is missing. */
+    unapproved?: boolean;
+    mount?: number;
+  };
+  async function back(o: Back = {}) {
+    const s3 = writeOnceAws();
+    const first = mounted(1);
+    for (const { key, bytes } of protectedReleaseProof(first.release.verified, first.release.read, first.bytes) ?? [])
+      for (const bucket of [at.bucket, templates]) s3.put(`${bucket}/${key}`, bytes);
+    const load = (now: number) =>
+      loadRelease(s3.bucket(at.bucket), {
+        release_sha256: OLDER.sha,
+        index_chain: [],
+        builtInRoot: CHAIN_ROOT1,
+        now,
+        allowCandidate: false,
+      });
+    /** What the applier decides about the older release from its own store. */
+    const permitted = (now: number) =>
+      applierRelease(
+        s3.bucket(templates),
+        { release_sha256: OLDER.sha, builtInRoot: CHAIN_ROOT1, now, allowCandidate: false },
+        OLDER.m.seq,
+      );
+    expect(await permitted(ISSUED(1) + 60_000)).toMatchObject({ release_sha256: OLDER.sha });
+    expect(await permitted(ISSUED(2) + 60_000)).toBeNull();
+    // The install service adopted the release under the first index, and stored that index.
+    expect(await load(ISSUED(1) + 60_000)).toMatchObject({ ok: true });
+    const kept = [at.bucket, templates].map((bucket) => `${bucket}/${stockKey(OLDER.sha)}`);
+    const manifests = kept.map((key) => s3.held.get(key));
+    const call = s3.aws.call.bind(s3.aws);
+    s3.aws.call = (service, action, input, ...rest) =>
+      action === "PutObject" && o.refuse !== undefined && String(input.Bucket) === o.refuse
+        ? Promise.reject(new AwsCallError("s3", "PutObject", "AccessDenied", 403))
+        : call(service, action, input, ...rest);
+    const dir = mounted(o.mount ?? 2);
+    const custody = { account: at.owner, region: at.region, installId: at.installId, aws: s3.aws };
+    const stack = {
+      StackId: `arn:aws:cloudformation:${at.region}:${at.owner}:stack/wardensec-gate/fixture`,
+      StackName: "wardensec-gate",
+      StackStatus: "UPDATE_COMPLETE",
+      CreationTime: new Date(0),
+      Parameters: Object.entries({ InstallId: at.installId, ReleaseBucket: at.bucket, Hosting: "ecs" }).map(
+        ([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }),
+      ),
+    };
+    const reads = {
+      call: async (_s: string, _a: string, _i: unknown, out: z.ZodType) => out.parse({ Stacks: [stack] }),
+    };
+    const current = refOf(o.signed ? OLDER : NEWER);
+    const adopted = { ...current, lane: "effective" as const, earliest_effective_ms: null };
+    const out: string[] = [];
+    const approve = vi.fn(() => {
+      expect(s3.puts()).toEqual([]);
+      return Promise.resolve(o.approve ?? true);
+    });
+    const publish = vi.fn(() =>
+      publishDeploymentRelease(custody, dir.release.verified, dir.release.read, dir.bytes, undefined, {
+        builtInRoot: CHAIN_ROOT1,
+      }),
+    );
+    const image = vi.spyOn(registry, "readStockedImage").mockResolvedValue(undefined);
+    try {
+      const exit = await moveInstallImageGate(
+        s3.aws,
+        reads as unknown as Parameters<typeof moveInstallImageGate>[1],
+        async () => ({ kind: "proven" }),
+        dir,
+        at,
+        {
+          port: {
+            status: async (): Promise<UpgradeStatus> => ({
+              mode: "post_genesis",
+              running: [],
+              adopted: current,
+              adoptions: [adopted],
+              stacks: [],
+              rollout: "settled",
+              install_id: at.installId,
+            }),
+            readback: async () => false,
+          } as unknown as UpgradePort,
+          target: refOf(OLDER),
+          consoleLink: () => "https://console.example.invalid/adopt",
+        },
+        {
+          out: (l) => void out.push(...l),
+          approve,
+          consoleLink: () => "https://console.example.invalid/adopt",
+          now: () => ISSUED(2),
+          sleep: async () => undefined,
+        },
+        o.planOnly ?? false,
+        () => undefined,
+        {
+          present: async () => o.present ?? false,
+          publish,
+          offerIndex: publishWithCause(o.unapproved ? null : custody, (held) =>
+            offerProtectedIndex(held, dir.release.verified, dir.bytes),
+          ),
+        },
+      );
+      expect(kept.map((key) => s3.held.get(key))).toEqual(manifests);
+      const offers = async (bucket: string) => (await s3.bucket(bucket).list("stock/index/")).length;
+      return {
+        exit,
+        text: out.join("\n"),
+        approve,
+        publish,
+        puts: s3.puts().length,
+        templates: await offers(templates),
+        release: await offers(at.bucket),
+        loaded: await load(ISSUED(2) + 60_000),
+        applier: await permitted(ISSUED(2) + 60_000),
+      };
+    } finally {
+      image.mockRestore();
+    }
+  }
+
+  it("offers the later index in both buckets once approved, and the install service reads the release under it", async () => {
+    const r = await back();
+    expect(r.exit, r.text).toBe(0);
+    expect(r.approve).toHaveBeenCalledTimes(1);
+    expect(r).toMatchObject({ templates: 1, release: 1, loaded: { ok: true, entry: { seq: OLDER.m.seq } } });
+    expect(r.applier).toMatchObject({ release_sha256: OLDER.sha });
+    expect(r.text).toContain("https://console.example.invalid/adopt");
+  });
+
+  it.each([
+    ["the review is already staged", { present: true }, 0],
+    ["the adoption was signed before the first index expired", { signed: true }, 2],
+  ])("offers it in both buckets when %s, and asks nothing", async (_what, o, exit) => {
+    const r = await back(o);
+    expect(r.exit, r.text).toBe(exit);
+    expect(r).toMatchObject({ templates: 1, release: 1, loaded: { ok: true } });
+    expect(r.applier).toMatchObject({ release_sha256: OLDER.sha });
+    expect(r.text).not.toContain("could not be offered");
+    expect(r.approve).not.toHaveBeenCalled();
+    expect(r.publish).not.toHaveBeenCalled();
+  });
+
+  it.each([{ present: true }, { signed: true }])("writes nothing while the first index is current (%o)", async (o) => {
+    expect(await back({ ...o, mount: 1 })).toMatchObject({ puts: 0, templates: 0, release: 0 });
+  });
+
+  it.each([
+    ["a plan", { planOnly: true }, 0],
+    ["a plan over a staged review", { planOnly: true, present: true }, 0],
+    ["a plan over a signed adoption", { planOnly: true, signed: true }, 0],
+    ["a declined approval", { approve: false }, 1],
+  ])("writes nothing on %s", async (_what, o, exit) => {
+    const r = await back(o);
+    expect(r.exit, r.text).toBe(exit);
+    expect(r).toMatchObject({ puts: 0, templates: 0, release: 0, loaded: { ok: false }, applier: null });
+  });
+
+  it("stops with the reason when the install service's bucket refuses the index", async () => {
+    const r = await back({ refuse: at.bucket });
+    expect(r.exit).toBe(1);
+    expect(r.text).toContain("The signed release index could not be offered to the installation service.");
+    expect(r.text).not.toContain("https://console.example.invalid/adopt");
+    expect(r).toMatchObject({ templates: 1, release: 0 });
+  });
+
+  it.each([
+    ["refuses the index", { refuse: templates }, "s3:PutObject (AccessDenied)"],
+    [
+      "needs an administrator session that is missing",
+      { unapproved: true },
+      "the approved administrator session (/session/approved-setup) is missing",
+    ],
+  ])("stops with the reason when the applier's bucket %s", async (_what, o, cause) => {
+    for (const [state, exit] of [
+      [{ present: true }, 1],
+      [{ signed: true }, 2],
+    ] as const) {
+      const r = await back({ ...o, ...state });
+      expect(r.exit, r.text).toBe(exit);
+      expect(r.text).toContain(`The signed release index could not be offered to the deployment store: ${cause}.`);
+      expect(r.text).not.toContain("https://console.example.invalid/adopt");
+      expect(r).toMatchObject({ templates: 0, release: 1, applier: null });
+    }
   });
 });

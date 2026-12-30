@@ -43,14 +43,35 @@ function commandInputs(command: string): string {
   return guards.size ? "(: " + [...guards].join(" ") + " && set -o noglob && " + expanded + ")" : expanded;
 }
 
+// These words sit in a caption that is itself searched for commands, so none of them spells a whole one.
+// Where a person finds each input a command asks for. An input with no entry is named alone.
+const INPUT_SOURCES: Readonly<Record<string, string>> = Object.freeze({
+  "root-sha256": "the root SHA-256 that your CLI prints for version --trust",
+  release: "the release tag to run, such as v0.1.0",
+  account: "the 12-digit AWS account id",
+  region: "the AWS Region, such as us-east-1",
+  email: "the person's sign-in email",
+});
+
+/** The inputs a command still needs, each with where to find it, so the guard in the command is never a riddle. */
+function inputHelp(command: string): string {
+  const fields = [...new Set([...command.matchAll(/<([^<>\n]+)>/g)].map((m) => m[1] as string))].filter((f) =>
+    Object.hasOwn(INPUT_SOURCES, f),
+  );
+  if (fields.length === 0) return "";
+  const name = (f: string): string => `WARDEN_${f.replace(/[^a-zA-Z0-9_]/g, "_").toUpperCase()}`;
+  return ` First set ${fields.map((f) => `${name(f)} (${INPUT_SOURCES[f]})`).join(" and ")}.`;
+}
+
 function commandInfo(command: string, session: string, caution: string) {
   const offline = /^warden (?:version --trust|license check|(?:--root-sha256=\S+ )?verify --to)\b/.test(command);
-  const where = offline
+  const base = offline
     ? "Runs on your machine with local files. No AWS permissions needed." +
       (command.includes("<") ? " Set the required inputs for this installation before running." : "")
     : session.startsWith("Runs on")
       ? session
       : `Runs on the setup machine. ${session}`;
+  const where = base + inputHelp(command);
   const warning = /^warden edge stop(?:\s|$)/.test(command)
     ? "Danger. Closes the console."
     : /^warden uninstall(?:\s|$)/.test(command)

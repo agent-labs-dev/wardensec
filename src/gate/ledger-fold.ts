@@ -1,6 +1,6 @@
 import { evidenceLog, evidenceOf, foldEvidence, unreadEvidence } from "../authority/evidence.js";
 import { type FoldInput, type FoldState, fold } from "../authority/kernel/fold.js";
-import { type ReleaseObjects, readTrustFacts } from "../authority/trust-facts.js";
+import { type ReleaseObjects, readTrustFacts, releasesNamed } from "../authority/trust-facts.js";
 import { foldInputOf, type LedgerRead } from "../notary/store.js";
 import { obsLine } from "../obs/line.js";
 
@@ -44,10 +44,13 @@ export function ledgerFolder(i: LedgerFoldInput): () => Promise<FoldState> {
       const state = foldEvidence(input, t, read.evidence_gaps, read.checkpoint_key);
       return observe(input, state);
     }
-    const trust = await readTrustFacts(i.objects, {
-      release_sha256: adopted.release_sha256,
-      kernel_sha256: adopted.kernel_sha256,
-    });
+    // A setting is judged by the release it was signed on, so every release the ledger names is read.
+    const trust = await readTrustFacts(
+      i.objects,
+      { release_sha256: adopted.release_sha256, kernel_sha256: adopted.kernel_sha256 },
+      undefined,
+      releasesNamed(input),
+    );
     const adoptedInput = foldInputOf(read, { ...facts, trust: trust.trust });
     const state = foldEvidence(
       adoptedInput,

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { makeTempDir } from "../testing/__fixtures__/temp.js";
-import { fixture, manifest, paged, release } from "./__fixtures__/snapshot.js";
+import { deniedFixture, fixture, manifest, paged, release } from "./__fixtures__/snapshot.js";
 import { publishTrialSnapshot } from "./files.js";
 import { openTrialViewer } from "./serve.js";
 
@@ -99,16 +99,16 @@ it.skipIf(!runtime && process.env.WD_BROWSER_REQUIRED !== "1")(
             await page.waitForURL(/\/coverage$/);
             const text = await page.evaluate<string>("document.body.innerText");
             for (const part of [
-              "ALB & NLB Listeners",
+              "ALB and NLB listeners",
               "Needs attention",
               "2 checks not applicable to this account",
-              "Application & Network Load Balancers (ELBv2)",
-              "AWS Account Identity",
+              "Application and Network Load Balancers",
+              "2 listeners need attention",
               "Completed",
               "Not applicable",
-              "Gaps",
-              "Container isolation",
+              "Not read",
               "Partial coverage",
+              "How this was read",
               "Listed 4",
               "Examined 2",
               "Skipped 1",
@@ -119,21 +119,31 @@ it.skipIf(!runtime && process.env.WD_BROWSER_REQUIRED !== "1")(
               "post-quantum hybrid ML-KEM",
               "last",
               "Finish & show warden setup",
+              "This report is only on this machine. It is deleted when you finish, or by ",
             ]) {
               expect(text, `${width} ${colorScheme}${part}`).toContain(part);
             }
             expect(text).not.toContain(directory);
+            expect(text).not.toContain("--clear");
+            const top = (selector: string) =>
+              page.evaluate<number>(`document.querySelector("${selector}").getBoundingClientRect().top`);
+            expect(await top(".foot")).toBeGreaterThan(await top(".results"));
             expect(text).not.toMatch(/\b(?:pq|sts)\.|\d{4}-\d{2}-\d{2}T|[‹›]/);
             expect(text).toContain("<img src=x>");
             expect(await page.evaluate("document.querySelectorAll('img').length")).toBe(0);
             expect(await page.evaluate("getComputedStyle(document.documentElement).colorScheme")).toBe("dark");
             expect(await page.evaluate("document.querySelectorAll('.results > details:not([open])').length")).toBe(1);
-            expect(text).not.toContain("CloudFront VPC Origins");
+            expect(text).not.toContain("CloudFront VPC origins");
+            expect(text).not.toContain("Container isolation");
+            expect(text).not.toContain("Page attempts");
             expect(await page.evaluate("document.documentElement.scrollWidth - window.innerWidth")).toBe(0);
-            await page.click(".results summary");
+            await page.click(".results > details > summary");
+            await page.click(".how > summary");
             const expanded = await page.evaluate<string>("document.body.innerText");
-            expect(expanded).toContain("CloudFront VPC Origins");
-            expect(expanded).toContain("Classic Load Balancer Policies");
+            expect(expanded).toContain("CloudFront VPC origins");
+            for (const part of ["Container isolation", "Partition", "Read list SHA-256", "AWS account identity"])
+              expect(expanded).toContain(part);
+            expect(expanded).toContain("Classic Load Balancer policies");
             expect(expanded).toContain("No matching input was returned.");
             expect(await page.evaluate("document.documentElement.scrollWidth - window.innerWidth")).toBe(0);
             expect(
@@ -148,6 +158,54 @@ it.skipIf(!runtime && process.env.WD_BROWSER_REQUIRED !== "1")(
           } finally {
             await viewer.close();
           }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+  60000,
+);
+
+it.skipIf(!runtime && process.env.WD_BROWSER_REQUIRED !== "1")(
+  "shows both remedies of a mixed failure, and what blocks a new look when a kept link is used again",
+  async () => {
+    if (!runtime) throw new Error("Playwright is required");
+    const browser = await runtime.chromium.launch({ executablePath: process.env.WD_CHROME });
+    try {
+      const { report, evidence } = deniedFixture(true);
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+      ] as const) {
+        const directory = makeTempDir("trial-browser-mixed-");
+        await publishTrialSnapshot(directory, Buffer.from(JSON.stringify(report)), evidence, { retain: true });
+        const viewer = await openTrialViewer({ directory, release, manifest });
+        if (viewer.kind !== "open") throw new Error(viewer.reason);
+        try {
+          const show = async () => {
+            const page = await browser.newPage({ colorScheme: "dark", viewport: { width, height } });
+            const errors: string[] = [];
+            page.on("pageerror", (error) => errors.push(error.message));
+            await page.goto(viewer.url);
+            const said = async () => {
+              expect(await page.evaluate("document.documentElement.scrollWidth - window.innerWidth")).toBe(0);
+              expect(errors).toEqual([]);
+              return page.evaluate<string>("document.body.innerText");
+            };
+            return { page, said };
+          };
+          const first = await show();
+          await first.page.waitForURL(/\/coverage$/);
+          const text = await first.said();
+          expect(text).toContain("Sign in again and check this machine's clock.");
+          expect(text).toContain("elasticloadbalancing:DescribeLoadBalancers");
+          expect(text).not.toContain("cloudfront:");
+          const again = await show();
+          await again.page.waitForSelector("#link-error:not([hidden])");
+          expect(await again.said()).toContain("finish this report, then run warden try --clear.");
+        } finally {
+          await viewer.close();
         }
       }
     } finally {

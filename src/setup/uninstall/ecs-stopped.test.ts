@@ -5,6 +5,7 @@ import { WindowWorld } from "../../install/__fixtures__/deploy-window.js";
 import { expectUninstallWrites, type UninstallWrite } from "../../install/__fixtures__/uninstall-writes.js";
 import type { AwsCaller } from "../../install/aws-call.js";
 import { fusePolicyArn, GRANT_PROPAGATION_MS } from "../../install/deploy-window.js";
+import { INITIAL_EMBERS_DESCRIPTION } from "../../install/embers.js";
 import { CREDS, jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import { bootstrapEstate, ESTATE_ACCOUNT, ESTATE_BUCKET, ESTATE_NOW } from "../__fixtures__/bootstrap-estate.js";
 import { observeUpdate } from "../__fixtures__/observe-update.js";
@@ -183,6 +184,11 @@ async function ecsStopped(o: { interfaces?: number; hub?: boolean } = {}) {
         failures: [],
       });
     }
+    if (target === "secretsmanager.DescribeSecret")
+      return jsonAnswer({
+        Description: INITIAL_EMBERS_DESCRIPTION,
+        VersionIdsToStages: { seed: ["AWSCURRENT"] },
+      });
     return jsonAnswer({ __type: "AccessDeniedException" }, 400);
   };
   return { e, world, aws, transport, revisions, acts, interfaceReads, writes };

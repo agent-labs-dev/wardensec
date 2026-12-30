@@ -203,16 +203,19 @@ it("reconciles open severe GuardDuty backlog on the persisted full scan, with gr
   }
   expect(scan.body).toContain("GuardDuty · 5 open findings of severity 7 or above");
   expect(scan.body).not.toContain("Provider count");
+  // The secret check withholds this provider type, so the row says it in plain words and shows no type at all.
   expect(scan.body).not.toContain(REPEATED);
-  // A provider type the secret check withheld is one small badge beside the record count, never the sentence.
-  expect(scan.body).toContain(
-    'data-withheld="secret" title="The secret check withheld a credential-shaped value in the provider&#39;s finding type.">withheld</span> · 3 records',
-  );
-  expect(scan.body).not.toContain("Value withheld by the secret check. ·");
-  expect(scan.body).not.toContain(REPEATED);
-  const group = /<summary>3 records<\/summary>([\s\S]*?)<\/details>/.exec(scan.body)?.[1] ?? "";
-  for (const raw of repeated) expect(group).toContain(`href="/${nativeRow(raw)?.finding_id}"`);
-  expect(group).not.toContain(`href="/${nativeRow(recent)?.finding_id}"`);
+  expect(scan.body).toContain(": GuardDuty says that something is wrong here.");
+  expect(scan.body).toContain("From GuardDuty, not confirmed by Warden");
+  // One of the three alerts of one type is the row. The other two stand below it, each with its own link.
+  const fold = /<summary>&nbsp;2 more alerts of this type<\/summary>([\s\S]*?)<\/details>/.exec(scan.body)?.[1] ?? "";
+  const alike = repeated.map((raw) => nativeRow(raw)?.finding_id);
+  const below = alike.filter((id) => fold.includes(`href="/${id}"`));
+  expect(below).toHaveLength(2);
+  for (const id of [alike.find((x) => !below.includes(x)), nativeRow(recent)?.finding_id]) {
+    expect(fold).not.toContain(`href="/${id}"`);
+    expect(scan.body).toContain(`<a href="/${id}" class="row`);
+  }
   const older = nativeRow(sequence);
   const fresh = nativeRow(recent);
   if (older === undefined || fresh === undefined) throw Error("Missing GuardDuty triage links.");

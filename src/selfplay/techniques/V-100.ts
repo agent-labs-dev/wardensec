@@ -29,7 +29,7 @@ export const technique: Technique = {
       act(e) {
         e.db_instances.push(database("scratch", { StorageEncrypted: false }));
       },
-      expect: [{ rule: "V-100", title: "Database instance is not encrypted at rest" }],
+      expect: [{ rule: "V-100", title: "Database instance is not encrypted at rest", min: "low" }],
     },
     {
       id: "V-100.single-zone-database",
@@ -38,7 +38,7 @@ export const technique: Technique = {
       act(e) {
         e.db_instances.push(database("reports", { MultiAZ: false }));
       },
-      expect: [{ rule: "V-100", title: "Database instance runs in a single zone" }],
+      expect: [{ rule: "V-100", title: "Database instance runs in a single zone", min: "low" }],
     },
     {
       id: "V-100.cloudshell-role",
@@ -61,7 +61,7 @@ export const technique: Technique = {
           InstanceProfileList: [],
         });
       },
-      expect: [{ rule: "V-100", title: "Identity holds full CloudShell access" }],
+      expect: [{ rule: "V-100", title: "Identity holds full CloudShell access", min: "low" }],
     },
   ],
 };

@@ -26,7 +26,7 @@ it("renders nothing for Watch and binds only the four scoped rules for Defend", 
     metadata: { name: group },
     rules: [
       { apiGroups: [""], resources: ["pods", "nodes"], verbs: ["get", "patch"] },
-      { apiGroups: ["networking.k8s.io"], resources: ["networkpolicies"], verbs: ["get", "create", "delete"] },
+      { apiGroups: ["networking.k8s.io"], resources: ["networkpolicies"], verbs: ["get", "list", "create", "delete"] },
       { apiGroups: ["batch"], resources: ["cronjobs"], verbs: ["get", "patch"] },
     ],
   });

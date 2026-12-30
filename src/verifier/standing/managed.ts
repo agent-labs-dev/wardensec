@@ -30,7 +30,6 @@
 //
 // Nothing here reads a narrative, a scanner string or a request field beyond the clause registry and the binders.
 
-import { claimSlot, type SlotStore } from "../../authority/kernel/caps.js";
 import type { AwsInstant } from "../../authority/kernel/clock.js";
 import { type ManagedOrder, NIGHT_WATCH_BOUNDS, type StandingOrder } from "../../authority/kernel/kinds/order.js";
 import type { CreatorVerdict } from "../../rules/clauses/creator.js";
@@ -38,13 +37,13 @@ import { trailViewOfRaw } from "../../rules/clauses/trail-view.js";
 import { DEFEND_ACTIONS } from "../actions/table.js";
 import type { Limits } from "../judge/limits.js";
 import { MAX_ORDER_ACTIVE, NEVER_ACTED_ON } from "../parse.js";
-import { claimCaps } from "../store/slots.js";
 import { templateFiringSlots } from "../store/template-slots.js";
 import type { CallerVerdict } from "./caller-history.js";
 import { type Binder, derive, loginProfileOf, type RuleKey, ruleKey, type Target } from "./derive.js";
 import {
+  claimFiring,
   type Delivered,
-  eventSlotKey,
+  type FiringSlots,
   type HoldReason,
   type JudgeFacts,
   type LedgerEvent,
@@ -220,7 +219,7 @@ export function liveRoom(
 export async function evaluateManaged(
   trigger: Delivered,
   ctx: ManagedContext,
-  store: SlotStore,
+  store: FiringSlots,
 ): Promise<ManagedDecision> {
   const { order } = ctx;
   const alarms: OrderAlarm[] = [];
@@ -410,7 +409,7 @@ export async function evaluateManaged(
   // 8. Rehearsal claims nothing.
   const rule = ruleKey(t.id, `v${t.version}`);
   const creator = verdict.creator;
-  const decided = (outcome: "fire" | "hold" | "rehearse", f: NightTarget[], h: NightHeld[], slots: string[]) =>
+  const decided = (outcome: "fire" | "hold" | "rehearse", f: NightTarget[], h: NightHeld[], slots: readonly string[]) =>
     ({
       outcome,
       trigger: rule,
@@ -423,25 +422,21 @@ export async function evaluateManaged(
     }) as ManagedDecision;
   if (rehearsing(order, effective, ctx.reviewed_at, now)) return decided("rehearse", fire, held, []);
 
-  // 9. Once per event, then the order's hour and the backstop. A firing that holds every target claims nothing, so it
-  // never stops another order from acting on the same event.
+  // 9. The order's hour and the backstop, then once per event. A firing that holds every target, or has no budget left,
+  // claims no event, so it never stops another order from acting on it.
   if (fire.length === 0) return decided("hold", fire, held, []);
-  const heldAll = (why: HoldReason, slots: string[]) =>
+  const heldAll = (why: HoldReason, slots: readonly string[]) =>
     decided("hold", [], [...held, ...fire.map((x) => ({ ...x, hold: why }))], slots);
-  const once = await claimSlot(store, [eventSlotKey(view.event_id.slice(2))]);
-  if (!once.ok) return once.reason === "cap_hit" ? ignore("already_claimed") : heldAll("store_failed", []);
-  const spent = [once.key];
-  for (let i = fire.length - 1; i >= 0; i -= 1) {
-    const x = fire[i] as NightTarget;
-    if (x.event.event_id === view.event_id.slice(2)) continue;
-    const r = await claimSlot(store, [eventSlotKey(x.event.event_id)]);
-    if (r.ok) spent.push(r.key);
-    else if (r.reason === "cap_hit") fire.splice(i, 1);
-    else return heldAll("store_failed", spent);
-  }
-  if (fire.length === 0) return decided("hold", fire, held, spent);
   const perHour = Math.min(order.caps.per_hour, t.ceilings.per_hour);
-  const claim = await claimCaps(store, templateFiringSlots(ctx.order_hash, t.reach, perHour, ctx.at, ctx.limits));
-  if (!claim.ok) return heldAll(claim.reason === "cap_hit" ? "budget" : "store_failed", [...spent, ...claim.spent]);
-  return decided("fire", fire, held, [...spent, ...claim.keys]);
+  const caps = templateFiringSlots(ctx.order_hash, t.reach, perHour, ctx.at, ctx.limits);
+  const claim = await claimFiring(
+    store,
+    ctx.order_hash,
+    view.event_id.slice(2),
+    fire,
+    caps.map((c) => c.keys),
+  );
+  if (claim.outcome === "taken") return ignore("already_claimed");
+  if (claim.outcome === "budget" || claim.outcome === "store_failed") return heldAll(claim.outcome, claim.slots);
+  return decided(fire.length === 0 ? "hold" : "fire", fire, held, claim.slots);
 }

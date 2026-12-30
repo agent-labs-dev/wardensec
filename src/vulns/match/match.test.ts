@@ -256,7 +256,7 @@ describe("the record", () => {
         "k8s:kube-apiserver",
         "k8s:kube-controller-manager",
         "k8s:kube-scheduler",
-        "purl:pkg:deb/ubuntu/python3-urllib3?distro=ubuntu-24.04",
+        "purl:pkg:deb/ubuntu/python-urllib3?distro=ubuntu-24.04",
         "purl:pkg:pypi/urllib3",
         UPSTREAM_KERNEL,
       ].sort(),

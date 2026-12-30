@@ -1,6 +1,6 @@
 import { cognitoPasskeysAddUrl } from "../../install/urls.js";
 import { GENESIS_DRAFT_FORM } from "../authority/genesis.js";
-import { messagePage } from "../html.js";
+import { messagePage, notFoundPage, signInCardPage } from "../html.js";
 import { redirect, SIGN_OUT_FORM, signOutResponse } from "../http.js";
 import { ONBOARDING_REVIEW_FORM } from "../pages/onboarding.js";
 import { renderNotRecorded } from "../pages/review.js";
@@ -19,11 +19,7 @@ const signOut: Route = {
   role: "viewer",
   form: SIGN_OUT_FORM,
   // Under cloudflare-access there is nothing to sign out of here: the answer is the 404 any unknown path gets.
-  handle: (ctx) =>
-    Promise.resolve(
-      signOutResponse(ctx.deps.config.config.console) ??
-        messagePage(ctx, 404, "Not found", "There is nothing here at this address."),
-    ),
+  handle: (ctx) => Promise.resolve(signOutResponse(ctx.deps.config.config.console) ?? notFoundPage(ctx)),
 };
 
 const signInPasskey: Route = {
@@ -36,12 +32,9 @@ const signInPasskey: Route = {
     const cfg = ctx.deps.config.config.console;
     const { cognito_domain: cognitoDomain, client_id: clientId } = cfg.edge;
     if (offer !== "on" || !cognitoDomain || !clientId || !cfg.hostname) {
-      return messagePage(
-        ctx,
-        404,
-        offer === "off" ? PASSKEY_WORDS.sign_in_heading : "Not found",
-        offer === "off" ? PASSKEY_WORDS.sign_in_off : "There is nothing here at this address.",
-      );
+      return offer === "off"
+        ? messagePage(ctx, 404, PASSKEY_WORDS.sign_in_heading, PASSKEY_WORDS.sign_in_off)
+        : notFoundPage(ctx);
     }
     const href = cognitoPasskeysAddUrl({
       cognitoDomain,
@@ -49,15 +42,14 @@ const signInPasskey: Route = {
       consoleHostname: cfg.hostname,
       path: "/sign-in/passkey/return",
     });
-    return messagePage(
-      { ...ctx, standalone: true },
-      200,
+    return signInCardPage(
+      ctx.nonce,
       "Add a sign-in passkey",
-      "Keep your password and authenticator app.",
-      {
-        href,
-        label: "Continue",
-      },
+      [
+        "Next, your browser asks you to create the passkey. Then you return to Warden.",
+        "Keep your password and authenticator app.",
+      ],
+      { href, label: "Continue" },
     );
   },
 };

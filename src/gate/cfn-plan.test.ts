@@ -5,6 +5,7 @@ import { pinDefendTemplate, pinMemberDefendTemplate } from "../../tools/release/
 import { bootstrapCloseIntent, bootstrapCloseRows } from "../applier/bootstrap-close.js";
 import { applierStackPort } from "../applier/cfn-writer.js";
 import { applyVerifiedStack } from "../applier/stack.js";
+import { AwsError } from "../awslite/http.js";
 import { cloudFormationClient } from "../awslite/svc/cloudformation.js";
 import { WindowWorld } from "../install/__fixtures__/deploy-window.js";
 import { edgeTemplate, recordedRows } from "../install/__fixtures__/edge-protection.js";
@@ -132,8 +133,11 @@ class Fake implements CfnPort {
     this.calls.push(`ExecutionOf ${arn === ARN ? "the change set" : arn}`);
     return Promise.resolve(this.execution);
   }
-  deleteChangeSet(arn: string) {
+  /** The stack each DeleteChangeSet named, in order. */
+  readonly deletedOn: string[] = [];
+  deleteChangeSet(arn: string, stackId: string) {
     this.calls.push(`DeleteChangeSet ${arn === ARN ? "the change set" : arn}`);
+    this.deletedOn.push(stackId);
     return Promise.resolve();
   }
   createChangeSet(i: CreateChangeSetInput) {
@@ -379,7 +383,9 @@ Resources:
       if (scenario === "policy scope") {
         await expect(applied).rejects.toMatchObject({ code: "MalformedResponse", operation: "DescribeChangeSet" });
       } else {
-        await expect(applied).resolves.toBe(accepted ? "applied" : "refused");
+        // A change set with other parameters than the signed ones is no answer about its changes.
+        const refused = scenario === "second parameter" ? "refused" : "undeclared";
+        await expect(applied).resolves.toBe(accepted ? "applied" : refused);
       }
       expect(execute).toHaveBeenCalledTimes(accepted ? 1 : 0);
     },
@@ -433,7 +439,7 @@ describe("an independently approved stack change", () => {
   it("discards a change set outside its authorized reduction", async () => {
     const cfn = new Fake();
     const work = run(cfn, intent, true, () => false);
-    await expect(work.result).resolves.toBe("refused");
+    await expect(work.result).resolves.toBe("undeclared");
     expect(cfn.calls.some((call) => call.startsWith("DeleteChangeSet"))).toBe(true);
     expect(work.execute).not.toHaveBeenCalled();
   });
@@ -642,7 +648,7 @@ describe("the plan's window", () => {
       getStackTemplate: (id) => f.getStackTemplate(id),
       getTemplate: (a, s) => f.getTemplate(a, s),
       executionOf: (a) => f.executionOf(a),
-      deleteChangeSet: (a) => f.deleteChangeSet(a),
+      deleteChangeSet: (a, s) => f.deleteChangeSet(a, s),
     };
     const r = await planInWindow(
       gw,
@@ -1161,8 +1167,63 @@ describe("discardChangeSet", () => {
 
   it("deletes a change set of the gate's own that no execute has taken", async () => {
     const f = new Fake();
-    expect(await discardChangeSet(f, OWN_ARN, OWN_NAME)).toBe("deleted");
+    expect(await discardChangeSet(f, OWN_ARN, OWN_NAME, undefined, STACK_ID)).toBe("deleted");
     expect(f.calls).toEqual([`ExecutionOf ${OWN_ARN}`, `DeleteChangeSet ${OWN_ARN}`]);
+    expect(f.deletedOn).toEqual([STACK_ID]);
+  });
+
+  /** The page CloudFormation answers for the change set named by its ARN. */
+  const described = (over: Partial<ChangeSetPage> = {}): ChangeSetPage => ({
+    held: { stackId: STACK_ID } as HeldChangeSet,
+    status: "FAILED",
+    statusReason: null,
+    changes: [],
+    next: null,
+    ...over,
+  });
+
+  it("names the stack the change set's own description reports when its caller does not know it", async () => {
+    const f = new Fake();
+    const describe = vi.fn(() => Promise.resolve(described()));
+    f.describeChangeSet = describe;
+    expect(await discardChangeSet(f, OWN_ARN, OWN_NAME)).toBe("deleted");
+    expect(describe).toHaveBeenCalledExactlyOnceWith(OWN_ARN, null);
+    expect(f.deletedOn).toEqual([STACK_ID]);
+  });
+
+  it.each(["ChangeSetNotFound", "ChangeSetNotFoundException"])(
+    "sends no delete when the description answers %s",
+    async (code) => {
+      const f = new Fake();
+      f.describeChangeSet = () =>
+        Promise.reject(new AwsError("cloudformation", "DescribeChangeSet", "not_found", 404, code, null));
+      expect(await discardChangeSet(f, OWN_ARN, OWN_NAME)).toBe("gone");
+      expect(f.deletedOn).toEqual([]);
+    },
+  );
+
+  it("sends no delete when the stack of the change set cannot be read", async () => {
+    const f = new Fake();
+    f.describeChangeSet = () => Promise.reject(new Error("the description did not answer"));
+    await expect(discardChangeSet(f, OWN_ARN, OWN_NAME)).rejects.toThrow("did not answer");
+    expect(f.deletedOn).toEqual([]);
+  });
+
+  it("carries the stack of the change set with every plan that made one", async () => {
+    const made = new Fake();
+    expect((await planStack(made, input(), made.clock)).stack_id).toBe(STACK_ID);
+    const unchanged = new Fake();
+    unchanged.statuses = ["FAILED"];
+    unchanged.reason = "The submitted information didn't contain changes.";
+    expect(await planStack(unchanged, input(), unchanged.clock)).toMatchObject({ changes: [], stack_id: STACK_ID });
+    const failed = new Fake();
+    failed.statuses = ["FAILED"];
+    failed.reason = "Another reason";
+    const refused = await planStack(failed, input(), failed.clock);
+    expect(refused).toMatchObject({ stack_id: STACK_ID, refusals: [{ code: "GATE_CHANGE_SET_FAILED" }] });
+    const busy = new Fake();
+    busy.stack = { status: "UPDATE_IN_PROGRESS" };
+    expect(await planStack(busy, input(), busy.clock)).not.toHaveProperty("stack_id");
   });
 
   it("keeps one CloudFormation has taken to execute: it is the stack's record of the operation", async () => {
@@ -1275,7 +1336,7 @@ describe("a lost reply at the plan's own sends", () => {
       f.execution = "gone";
       return Promise.reject(ambiguous("DeleteChangeSet"));
     };
-    await expect(discardChangeSet(f, gateArn, gateName)).resolves.toBe("deleted");
+    await expect(discardChangeSet(f, gateArn, gateName, undefined, STACK_ID)).resolves.toBe("deleted");
     expect(deletes).toBe(1);
   });
 

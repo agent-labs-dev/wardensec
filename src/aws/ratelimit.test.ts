@@ -97,6 +97,54 @@ describe("Semaphore", () => {
   });
 });
 
+describe("Semaphore waiters on one signal", () => {
+  function counted() {
+    const ac = new AbortController();
+    const add = vi.spyOn(ac.signal, "addEventListener");
+    const remove = vi.spyOn(ac.signal, "removeEventListener");
+    return { ac, add, remove };
+  }
+
+  it("cancels thousands of waiters through one listener, and leaves those on another signal", async () => {
+    const { ac, add } = counted();
+    const sem = new Semaphore(1);
+    const hold = await sem.acquire();
+    const waiting = Array.from({ length: 20_000 }, () => sem.acquire(ac.signal));
+    const other = sem.acquire(new AbortController().signal);
+    const plain = sem.acquire();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(sem.waiting).toBe(20_002);
+    ac.abort();
+    const settled = await Promise.allSettled(waiting);
+    expect(settled.every((s) => s.status === "rejected" && s.reason instanceof AbortedError)).toBe(true);
+    expect(sem.waiting).toBe(2);
+    hold();
+    (await other)();
+    (await plain)();
+    expect(sem.inFlight).toBe(0);
+  });
+
+  it("listens only while a waiter is queued", async () => {
+    const { ac, add, remove } = counted();
+    const sem = new Semaphore(1);
+    const first = await sem.acquire(ac.signal);
+    expect(add).not.toHaveBeenCalled();
+    const second = sem.acquire(ac.signal);
+    const third = sem.acquire(ac.signal);
+    first();
+    const releaseSecond = await second;
+    expect(remove).not.toHaveBeenCalled();
+    releaseSecond();
+    const releaseThird = await third;
+    expect(remove).toHaveBeenCalledTimes(1);
+    // A slot already held is its holder's: the abort takes nothing back.
+    ac.abort();
+    expect(sem.inFlight).toBe(1);
+    releaseThird();
+    expect(sem.inFlight).toBe(0);
+  });
+});
+
 describe("CallBudget and RateLimits", () => {
   it("spends to the cap and reports exhaustion", () => {
     const b = new CallBudget(3);

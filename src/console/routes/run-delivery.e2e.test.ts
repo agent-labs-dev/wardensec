@@ -19,14 +19,14 @@ describe("per-run Slack and webhook delivery wiring from persist_post to Runs ro
         "sendSlackWebhook:t, draft",
         "sendWebhooks:[t]",
       ],
-      "run/steps/persist_post.ts": ["sendSlackNotices:targets"],
+      "run/steps/persist_post.ts": ["sendSlackNotices:targets", "sendWebhooks:[target]"],
       "notify/case-outbox.ts": ["sendSlackWebhook:target, draft"],
     };
     for (const [file, expected] of Object.entries(paths)) {
       const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
       const calls = [
         ...source.matchAll(/await (sendSlackNotices|sendSlackWebhook|sendWebhooks)\(([^,]+),\s*([^,]+)/g),
-      ].map(([, fn, target, draft]) => `${fn}:${target}${fn === "sendSlackWebhook" ? `, ${draft}` : ""}`);
+      ].map(([, fn, target, draft]) => `${fn}:${target?.trim()}${fn === "sendSlackWebhook" ? `, ${draft}` : ""}`);
       expect(calls, file).toEqual(expected);
     }
   });
@@ -110,7 +110,8 @@ describe("per-run Slack and webhook delivery wiring from persist_post to Runs ro
 
     const list = await h.get(VIEWER, "/runs");
     expect(list.status).toBe(200);
-    expect(list.body).toContain("Slack C-0000000c: sent at");
+    // The list names only what did not arrive; the page of the run has every channel.
+    expect(list.body).not.toContain("Slack C-0000000c: sent at");
     expect(list.body).toContain("Slack C-0000000d: failed at");
     const skipped = "Slack C-0000000e: skipped (sent nothing because the time for notices ran out)";
     expect(list.body).toContain(skipped);

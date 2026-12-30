@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { IDENTIFIERS, PLANTED_SECRET } from "../console/__fixtures__/recorded-estate.js";
+import { sentenceText } from "../console/model/cases.js";
 import { isPassThrough } from "../console/model/provenance.js";
 import { renderFindings } from "../console/pages/findings.js";
 import { rankEvidenceWords } from "../console/words/posture.js";
+import { alertType, rowSentence } from "../console/words/row.js";
 import { rankOf } from "../intel/harden-rank.js";
 import {
   event,
@@ -20,15 +22,16 @@ import { findingIdFor, fingerprintFor } from "../model/finding.js";
 import { ECS_NOT_THERE_HEADING, ECS_NOT_THERE_LINES } from "../model/hosting-words.js";
 import type { CollectorReceipt, Coverage, EventRecord, EvidenceRecord, Finding } from "../model/index.js";
 import { ENDPOINT_REFUSED, ENDPOINT_UNRESOLVED } from "../model/receipt.js";
-import { seededRng } from "../normalise/__fixtures__/ctx.js";
+import { keyedHasher, seededRng } from "../normalise/__fixtures__/ctx.js";
 import { ahashFor } from "../normalise/canonical.js";
+import { isDeployer } from "../normalise/events.js";
 import { HandleTable } from "../normalise/handles.js";
 import { messageText } from "../render/blocks.js";
 import { renderDashboard, sweepDashboardInput } from "../render/dashboard.js";
 import { DashboardInput } from "../render/dashboard-types.js";
 import { renderDigest, renderedText } from "../render/index.js";
 import { boardUrl } from "../render/layouts.js";
-import { DigestInput } from "../render/types.js";
+import { DigestInput, WhatSegment } from "../render/types.js";
 import { baselineFinding, protectedInputs } from "../rules/__fixtures__/finding-admission.js";
 import { PASS_THROUGH } from "../rules/pass-through.js";
 import {
@@ -76,6 +79,32 @@ describe("an open finding its owner already handled", () => {
     expect(parkedOf(overdue)).toBeUndefined();
     // Only an open finding has a shelf: a suppressed or resolved one already says where it stands.
     expect(parkedOf({ ...held, state: "SUPPRESSED" })).toBeUndefined();
+  });
+
+  it("is told in words every digest accepts, whatever its quarantine or its owner's entry says", () => {
+    const day = { quarantine_delete_after: "2026-10-15" };
+    const entry = { dormant_by_design: true, dormant_by_design_expires: "2026-11-30" };
+    const kinds = ["break_glass", "org_access", "bootstrap", "warden", "other"];
+    const cases: Finding["facts"][] = [
+      { quarantined: true, quarantine_hold: true, ...day },
+      { quarantined: true, quarantine_hold: false, quarantine_watch: true, lowering_withheld: true, ...day },
+      { quarantined: false, quarantine_hold: false, quarantine_watch: true, lowering_withheld: true, ...day },
+      { quarantined: true, quarantine_hold: false, quarantine_overdue: true, ...day },
+      { quarantined: true, quarantine_hold: false, quarantine_horizon_days: 36500, ...day },
+      { quarantined: true, quarantine_scheduled: false },
+      { board_held: "aggregate" },
+      { board_held: "apart" },
+      ...kinds.flatMap((dormant_by_design_kind) => [
+        { ...entry, dormant_by_design_kind },
+        { ...entry, dormant_by_design_kind, lowering_withheld: true },
+      ]),
+    ];
+    for (const facts of cases) {
+      const said = whatSegments({ ...finding(), rule_id: "V-041", facts });
+      const plain = whatSegments({ ...finding(), rule_id: "V-041", facts: {} });
+      expect(said.length, JSON.stringify(facts)).toBeGreaterThan(plain.length);
+      for (const segment of said) expect(WhatSegment.safeParse(segment).error, JSON.stringify(segment)).toBeUndefined();
+    }
   });
 
   it("is parked by a live kept-idle-by-design entry, and the row says so in its own words", () => {
@@ -144,7 +173,11 @@ describe("staticText and what-lines", () => {
     };
     const segs = whatSegments(many);
     expect(segs.filter((s) => s.kind === "handle")).toHaveLength(3);
-    expect(segs.at(-1)).toEqual({ kind: "text", text: "+2 more" });
+    expect(segs.at(-1)).toEqual({ kind: "text", text: "and 2 others" });
+    expect(whatSegments({ ...many, resources: many.resources.slice(0, 4) }).at(-1)).toEqual({
+      kind: "text",
+      text: "and 1 other",
+    });
     const meta: Finding = {
       ...f,
       mode: "meta",
@@ -228,35 +261,71 @@ describe("counts and items", () => {
     expect(ownerHandleOf(finding(), new Map(), handles)).toBeUndefined();
   });
 
-  it("suggests the IaC-shaped assumed-role sessions behind the write events, as string handles", () => {
+  it("suggests the roles behind the write events by the ARN the deployer list is matched on", () => {
     const handles = new HandleTable({ rng: seededRng(3) });
-    const tf = handles.principal("arn:aws:sts::123456789012:assumed-role/iac-deploy/tf-apply");
-    const cli = handles.principal("arn:aws:iam::123456789012:user/alice");
-    const events: EventRecord[] = [
-      {
-        ...event(),
-        tid: "t/4b1c9e0a-1234-4abc-8def-000000000001",
-        principal: { ...event().principal, handle: tf, type: "AssumedRole" },
-        ua_class: "terraform",
+    const keyed = keyedHasher();
+    const tf = "arn:aws:iam::123456789012:role/ci/iac-deploy";
+    const cdk = "arn:aws:iam::123456789012:role/cdk-cfn-exec";
+    const person =
+      "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_Admin_0123456789abcdef";
+    const unread = "arn:aws:iam::123456789012:role/unread";
+    const admin = "arn:aws:iam::123456789012:role/admin";
+    const stackset = "arn:aws:iam::123456789012:role/AWSCloudFormationStackSetExecutionRole";
+    const service = { Service: ["cloudformation.amazonaws.com"] };
+    const account = { AWS: [{ h: keyed("arn:aws:iam::123456789012:root"), account: "123456789012", kind: "root" }] };
+    const roleOf = (arn: string, Principal: EvidenceRecord["material"]): EvidenceRecord => {
+      const handle = handles.resource(arn);
+      const base = evidence();
+      return {
+        ...base,
+        kind: "iam.role",
+        resource: { ...base.resource, handle },
+        material: {
+          Arn_h: keyed(arn),
+          AssumeRolePolicyDocument: { Statement: [{ Effect: "Allow", Action: ["sts:AssumeRole"], Principal }] },
+        },
+      };
+    };
+    let n = 0;
+    const session = (role: string, name: string): string =>
+      `arn:aws:sts::123456789012:assumed-role/${role.split("/").pop()}/${name}`;
+    const write = (role: string, name: string, over: Partial<EventRecord> = {}, principal = {}): EventRecord => ({
+      ...event(),
+      tid: `t/4b1c9e0a-1234-4abc-8def-${String(++n).padStart(12, "0")}`,
+      read_only: false,
+      principal: {
+        ...event().principal,
+        handle: handles.principal(session(role, name)),
+        type: "AssumedRole",
+        session_issuer_h: keyed(role),
+        ...principal,
       },
-      {
-        ...event(),
-        tid: "t/4b1c9e0a-1234-4abc-8def-000000000002",
-        principal: { ...event().principal, handle: tf, type: "AssumedRole" },
-        ua_class: "terraform",
-      },
-      {
-        ...event(),
-        tid: "t/4b1c9e0a-1234-4abc-8def-000000000003",
-        principal: { ...event().principal, handle: cli, type: "IAMUser" },
-        ua_class: "aws_cli",
-      },
-      { ...event(), tid: "t/4b1c9e0a-1234-4abc-8def-000000000004", read_only: true },
+      ...over,
+    });
+    const events = [
+      ...["run-1", "run-2", "run-3"].map((s) => write(tf, s, { ua_class: "terraform" })),
+      ...["a", "b"].map((s) => write(cdk, s, { ua_class: "other", invoked_by: "cloudformation.amazonaws.com" })),
+      write(person, "alice", { ua_class: "terraform" }, { sso: true }),
+      write(unread, "x", { ua_class: "terraform" }),
+      write(cdk, "by-hand", { ua_class: "aws_cli" }),
+      // A stack made without a role of its own calls with its maker's session, and a stack set's role is anyone's who
+      // holds the administration role: neither is shown to be CloudFormation's alone.
+      write(admin, "carol", { ua_class: "other", invoked_by: "cloudformation.amazonaws.com" }),
+      write(stackset, "set", { ua_class: "other", invoked_by: "cloudformation.amazonaws.com" }),
     ];
-    const out = suggestedDeployers(events, handles);
-    expect(out).toHaveLength(1);
-    expect(handles.expand(out[0] ?? "")?.text).toContain("assumed-role/iac-deploy/tf-apply");
-    expect(suggestedDeployers([], handles)).toEqual([]);
+    const records = [...[tf, person, admin, stackset].map((arn) => roleOf(arn, account)), roleOf(cdk, service)];
+    const named = suggestedDeployers(events, handles, records).map((h) => handles.expand(h)?.text);
+    // A path the session ARN never carries is there, a person's session is not, and neither is a role that was not read.
+    expect(named).toEqual([tf, cdk]);
+    // Pasted into the deployer list as printed, each one matches the calls it was suggested for.
+    for (const [role, by] of [
+      [tf, undefined],
+      [cdk, "cloudformation.amazonaws.com"],
+    ] as const) {
+      expect(isDeployer(session(role, "next"), role, by, "AssumedRole", named as string[])).toBe(true);
+    }
+    expect(isDeployer(session(unread, "x"), unread, undefined, "AssumedRole", named as string[])).toBe(false);
+    expect(suggestedDeployers([], handles, records)).toEqual([]);
   });
 
   it("lists suppressions expiring within the window with days left", () => {
@@ -1030,9 +1099,17 @@ describe("the board", () => {
     // The console reads the stored board back and sweeps it, as the read route does.
     const read = sweepDashboardInput(DashboardInput.parse(stored));
     const page = renderFindings(read, new URLSearchParams("view=all")).body;
-    for (const id of IDENTIFIERS) expect(page, id.name).toContain(`‹${id.shown}`);
+    const visible = page.replace(/<[^>]+>/g, "");
+    // A long name keeps both of its ends.
+    for (const { name, shown } of IDENTIFIERS) {
+      const said = name.endsWith(shown) || name.includes(`/${shown}/`) ? shown : name;
+      expect(visible, name).toContain(`‹${said.slice(0, 22)}`);
+      expect(visible, name).toContain(`${said.slice(-22)}›`);
+    }
     expect(page).not.toContain(PLANTED_SECRET);
-    expect(page.match(/data-withheld="secret"/g)).toHaveLength(1);
+    // One row stands for the hidden name: it says so, and why when a pointer rests on it.
+    expect(visible.match(/with a hidden name/g)).toHaveLength(1);
+    expect(page.match(/title="The name looks like a secret, so Warden hides it\."/g)).toHaveLength(1);
     const alert = read.findings.find((f) => f.fid === gd.finding_id);
     expect(alert !== undefined && isPassThrough(alert)).toBe(true);
     expect(page).toContain('data-basis="provider"');
@@ -1047,6 +1124,59 @@ describe("the board", () => {
       .map((part) => (typeof part === "string" ? part : ""))
       .join("");
     expect(words).toContain("ranks here because it records a high grade, internet exposure");
+  });
+
+  it("names an alert by its type and never by a code, and keeps two alerts of one type apart", () => {
+    const b = board();
+    const alert = PASS_THROUGH[0];
+    if (alert === undefined) throw new Error("no pass-through alert");
+    const type = "CryptoCurrency:EC2/BitcoinTool.B!DNS";
+    // As the rule records it: the short fact gives up on a type with ! in it, the whole one keeps it.
+    const facts = { check: alert.check, gd_type: "unknown", native_type: "CryptoCurrency:EC2/BitcoinTool.B+DNS" };
+    const rows: Finding[] = ["web-1", "web-2"].map((server) => {
+      const fp = fingerprintFor("V-019", 1, [`alert:${server}`]);
+      return {
+        ...b.named,
+        rule_id: "V-019",
+        title: alert.title,
+        fingerprint: fp,
+        finding_id: findingIdFor(fp),
+        region: "eu-west-1",
+        facts: { ...facts, gd_severity: 9 },
+        resources: [{ handle: b.a.handles.resource(server), type: "AWS::EC2::Instance", asset_class: "none" as const }],
+      };
+    });
+    const read = sweepDashboardInput(
+      DashboardInput.parse(buildDashboardInput({ ...b.dashboard, findings: rows })),
+    ).findings;
+    expect(read.map((f) => f.title)).toEqual([`${alert.title} · ${type}`, `${alert.title} · ${type}`]);
+    expect(read.map(alertType)).toEqual([type, type]);
+    expect(new Set(read.map((f) => f.fid)).size).toBe(2);
+    expect(read.map((f) => sentenceText(rowSentence(f))).sort()).toEqual([
+      "‹web-1›: GuardDuty says it may be mining cryptocurrency.",
+      "‹web-2›: GuardDuty says it may be mining cryptocurrency.",
+    ]);
+    // An alert whose type was not read says so little, and prints no "unknown".
+    const [nameless] = rows.map((f) => ({ ...f, facts: { check: alert.check, gd_type: "unknown", gd_severity: 9 } }));
+    const titles = buildDashboardInput({ ...b.dashboard, findings: [nameless as Finding] }).findings.map(
+      (f) => f.title,
+    );
+    expect(titles).toEqual([alert.title]);
+  });
+
+  it("says how many buckets it could not check for public access", () => {
+    const b = board();
+    const unread = (buckets: number): Finding => ({
+      ...b.named,
+      rule_id: "V-015",
+      title: "Bucket public exposure not observed",
+      facts: { check: "bucket_detail_unread", buckets },
+      resources: [],
+    });
+    const says = (buckets: number) =>
+      buildDashboardInput({ ...b.dashboard, findings: [unread(buckets)] }).findings[0]?.observed;
+    expect(says(12)).toBe("12 S3 buckets were not checked for public access.");
+    expect(says(1)).toBe("1 S3 bucket was not checked for public access.");
   });
 
   it("carries the names in full beside the handles, the verdict, the cause and the suppression, and the renderer accepts it", () => {

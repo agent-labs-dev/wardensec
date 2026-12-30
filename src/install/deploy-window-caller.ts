@@ -4,6 +4,8 @@ import { collectPages } from "../awslite/protocol.js";
 import { consistentPage } from "../awslite/shape.js";
 import { ownStderr } from "../obs/stdio-guard.js";
 import {
+  closeBudgetMs,
+  proposalBudgetMs,
   remainingMarginForStep,
   SETUP_PROPOSAL_ESTIMATE_MS,
   WINDOW_CLOSE_BUDGET_MS,
@@ -97,8 +99,13 @@ const HostingStacks = Stacks.extend({
     )
     .optional(),
 });
+/** The states CloudFormation gives a stack. Any other value, or none, is an incomplete answer. */
+const STACK_STATUS =
+  /^(?:REVIEW|(?:CREATE|ROLLBACK|DELETE|UPDATE|UPDATE_ROLLBACK|IMPORT|IMPORT_ROLLBACK)(?:_COMPLETE_CLEANUP)?)_(?:IN_PROGRESS|COMPLETE|FAILED)$/;
 const Ignored = z.unknown();
-const FusePolicy = z.object({ Policy: z.object({ DefaultVersionId: z.string().min(1) }) });
+const FusePolicy = z.object({
+  Policy: z.object({ DefaultVersionId: z.string().min(1), PolicyId: z.string().min(1).optional() }),
+});
 const FuseCreatedVersion = z.object({
   PolicyVersion: z.object({
     VersionId: z.string().min(1),
@@ -139,6 +146,10 @@ export const CHANGE_SET_EXECUTIONS = [
   "EXECUTE_FAILED",
   "OBSOLETE",
 ] as const;
+const ChangeSetState = z.object({
+  Status: z.enum(CHANGE_SET_STATUSES),
+  ExecutionStatus: z.enum(CHANGE_SET_EXECUTIONS).optional(),
+});
 const ChangeSets = z.object({
   Summaries: z.array(
     z.object({
@@ -208,6 +219,28 @@ export function callerWindowPort(d: CallerWindowDeps): WindowPort {
     if (d.roleGeneration === "2" && !iamReservation.getStore())
       throw new WindowDiagnostic("The serial deploy role requires a current journal reservation.");
   };
+  const fuseVersions = new Map<string, { policyId: string; versionId: string; text: string }>();
+  // Every page of a stack's events, newest first. Only a name CloudFormation says does not exist reads as none.
+  const stackEvents = (ref: StackRef) =>
+    collectPages(
+      async (token) => {
+        try {
+          const out = await d.aws.call(
+            "cloudformation",
+            "DescribeStackEvents",
+            { StackName: ref.exact?.stackId ?? ref.stack, ...(token === null ? {} : { NextToken: token }) },
+            Events,
+            { region: ref.region },
+          );
+          return { items: out.StackEvents ?? [], next: out.NextToken ?? null };
+        } catch (e) {
+          if (token === null && ref.exact === undefined && isStackAbsent(e, ref.stack))
+            return { items: [], next: null };
+          throw e;
+        }
+      },
+      { maxPages: 100, maxItems: 10000 },
+    );
   return {
     ...(d.roleGeneration === "2"
       ? {
@@ -281,18 +314,26 @@ export function callerWindowPort(d: CallerWindowDeps): WindowPort {
     // The SDK returns a policy version's document URL-encoded; the window's one parser decodes it.
     fuse: {
       async document(arn) {
-        const before = await d.aws.call("iam", "GetPolicy", { PolicyArn: arn }, FusePolicy);
-        const v = await d.aws.call(
+        const { Policy: before } = await d.aws.call("iam", "GetPolicy", { PolicyArn: arn }, FusePolicy);
+        // A version's document never changes, and a policy made again has a new PolicyId. So the policy's own answer,
+        // read fresh every time, is enough once this exact version's document has been read.
+        const held = before.PolicyId === undefined ? undefined : fuseVersions.get(arn);
+        if (held && held.policyId === before.PolicyId && held.versionId === before.DefaultVersionId)
+          return { text: held.text, versionId: held.versionId };
+        const { PolicyVersion: v } = await d.aws.call(
           "iam",
           "GetPolicyVersion",
-          { PolicyArn: arn, VersionId: before.Policy.DefaultVersionId },
+          { PolicyArn: arn, VersionId: before.DefaultVersionId },
           FuseVersionDoc,
         );
-        if (v.PolicyVersion.IsDefaultVersion === false || v.PolicyVersion.VersionId !== before.Policy.DefaultVersionId)
+        if (v.IsDefaultVersion === false || v.VersionId !== before.DefaultVersionId)
           throw new FuseDefaultChangedError();
-        const after = await d.aws.call("iam", "GetPolicy", { PolicyArn: arn }, FusePolicy);
-        if (after.Policy.DefaultVersionId !== before.Policy.DefaultVersionId) throw new FuseDefaultChangedError();
-        return { text: v.PolicyVersion.Document, versionId: v.PolicyVersion.VersionId };
+        const { Policy: after } = await d.aws.call("iam", "GetPolicy", { PolicyArn: arn }, FusePolicy);
+        if (after.DefaultVersionId !== before.DefaultVersionId || after.PolicyId !== before.PolicyId)
+          throw new FuseDefaultChangedError();
+        if (before.PolicyId !== undefined)
+          fuseVersions.set(arn, { policyId: before.PolicyId, versionId: v.VersionId, text: v.Document });
+        return { text: v.Document, versionId: v.VersionId };
       },
       async setDocument(arn, text, beforeSend) {
         let preSendError: unknown;
@@ -506,21 +547,23 @@ export function callerWindowPort(d: CallerWindowDeps): WindowPort {
           },
         );
         const row = out.Stacks?.[0];
+        const status = row?.StackStatus;
+        // Only CloudFormation's own refusal below says a stack is absent. An answer without one whole row is unread.
         if (
           out.NextToken !== undefined ||
-          (out.Stacks?.length ?? 0) > 1 ||
-          (ref.exact !== undefined &&
-            (out.Stacks?.length !== 1 || row?.StackId !== ref.exact.stackId || row?.StackStatus === undefined))
+          out.Stacks?.length !== 1 ||
+          status === undefined ||
+          !STACK_STATUS.test(status) ||
+          (ref.exact !== undefined && row?.StackId !== ref.exact.stackId)
         )
           throw new WindowDiagnostic("deployment window stack identity is unread");
-        const status = row?.StackStatus;
         // An exact ARN identifies the deleted incarnation. A name alone can be reused.
         if (status === "DELETE_COMPLETE") {
           if (!ref.exact) return null;
           if (!removalArn(ref.exact.stackId, ref.stack, { ...d, region: ref.region, install: ref.exact.owner }))
             throw new WindowDiagnostic("deployment window stack identity is unread");
         }
-        return status ?? null;
+        return status;
       } catch (e) {
         // CloudFormation answers ValidationError for a stack name that does not exist; anything else is unread.
         if (ref.exact === undefined && isStackAbsent(e, ref.stack)) return null;
@@ -528,29 +571,33 @@ export function callerWindowPort(d: CallerWindowDeps): WindowPort {
       }
     },
     async stackOperation(ref: StackRef) {
-      const events = await collectPages(
-        async (token) => {
-          try {
-            const out = await d.aws.call(
-              "cloudformation",
-              "DescribeStackEvents",
-              { StackName: ref.exact?.stackId ?? ref.stack, ...(token === null ? {} : { NextToken: token }) },
-              Events,
-              { region: ref.region },
-            );
-            return { items: out.StackEvents ?? [], next: out.NextToken ?? null };
-          } catch (e) {
-            if (token === null && ref.exact === undefined && isStackAbsent(e, ref.stack))
-              return { items: [], next: null };
-            throw e;
-          }
-        },
-        { maxPages: 100, maxItems: 10000 },
-      );
-      const event = events[0];
+      const event = (await stackEvents(ref))[0];
       if (ref.exact !== undefined && event?.StackId !== ref.exact.stackId)
         throw new WindowDiagnostic("deployment window event identity is unread");
       return event?.ClientRequestToken ?? null;
+    },
+    stackSends: {
+      async tokens(ref) {
+        const events = await stackEvents(ref);
+        if (ref.exact !== undefined && (!events.length || events.some((e) => e.StackId !== ref.exact?.stackId)))
+          throw new WindowDiagnostic("deployment window event identity is unread");
+        return events.map((event) => event.ClientRequestToken ?? null);
+      },
+      async changeSet(ref, name) {
+        try {
+          const out = await d.aws.call(
+            "cloudformation",
+            "DescribeChangeSet",
+            { ChangeSetName: name, StackName: ref.exact?.stackId ?? ref.stack },
+            ChangeSetState,
+            { region: ref.region },
+          );
+          return { status: out.Status, executionStatus: out.ExecutionStatus ?? null };
+        } catch (e) {
+          if (e instanceof AwsCallError && /^ChangeSetNotFound(?:Exception)?$/.test(e.code)) return null;
+          throw e;
+        }
+      },
     },
     now: d.now ?? (() => Date.now()),
     sleep: d.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
@@ -587,7 +634,7 @@ export type HeldWait<T> = (
 const HANDOFF_MARGIN_MS = 60_000;
 
 export { announceWindowSettling } from "./window-settling.js";
-export { SETUP_PROPOSAL_ESTIMATE_MS, WINDOW_CLOSE_BUDGET_MS, WINDOW_CLOSE_IO_MS };
+export { closeBudgetMs, proposalBudgetMs, SETUP_PROPOSAL_ESTIMATE_MS, WINDOW_CLOSE_BUDGET_MS, WINDOW_CLOSE_IO_MS };
 
 export function withSetupWindowSession<T>(session: SetupWindowSession, run: () => Promise<T>): Promise<T> {
   return setupWindowSession.run(session, run);
@@ -677,9 +724,9 @@ export async function inCreateWindow<T>(
   source: WindowPort,
   create: () => Promise<T>,
   verifyCleanup = false,
-  checkpointMs = SETUP_PROPOSAL_ESTIMATE_MS,
+  checkpointMs = proposalBudgetMs(),
 ): Promise<InWindow<T>> {
-  requireSetupStackBudget(WINDOW_CLOSE_BUDGET_MS, checkpointMs);
+  requireSetupStackBudget(closeBudgetMs(), checkpointMs);
   const port = setupWindowPort(source);
   const verify = verifyCleanup || (port !== source && port.closure !== undefined);
   const opened = await openWindow(port, "admin", null, verify);
@@ -716,7 +763,7 @@ export async function inOperationWindow<T>(
   const closeOnExit = cleanup === "close-on-exit";
   const executeStackId = recovery?.executeStackId;
   const verifyCleanup = cleanup === "verify-cleanup" || (port !== source && port.closure !== undefined);
-  requireSetupStackBudget(WINDOW_CLOSE_BUDGET_MS, recovery?.checkpointMs);
+  requireSetupStackBudget(closeBudgetMs(), recovery?.checkpointMs);
   const opened = await openWindow(port, "admin", ref, verifyCleanup || closeOnExit);
   if (!opened.ok) return opened;
   const lease = opened.lease;
@@ -842,7 +889,7 @@ export class HeldWindow {
 
   /** Opens once for the run, reserving space for its operation marker. */
   static async open(source: WindowPort, verifyCleanup = false): Promise<HeldOpened> {
-    requireSetupStackBudget(WINDOW_CLOSE_BUDGET_MS);
+    requireSetupStackBudget(closeBudgetMs());
     const port = setupWindowPort(source);
     const verify = verifyCleanup || (port !== source && port.closure !== undefined);
     const opened = await openWindow(port, "admin", null, verify, true);
@@ -905,7 +952,7 @@ export class HeldWindow {
       };
     if (this.#finished)
       return { state: "failed", error: new WindowDiagnostic("the held window was already finished"), started: false };
-    requireSetupStackBudget(WINDOW_CLOSE_BUDGET_MS);
+    requireSetupStackBudget(closeBudgetMs());
     try {
       if (this.port.serialWindow && !approvedRequest)
         throw new WindowDiagnostic("the serial window requires the exact approved stack request");
@@ -1017,7 +1064,7 @@ export class HeldWindow {
     // Retained: this lease itself still holds the grant, marker or not.
     if (this.retained) return done({ state: "held", own: true });
     const session = setupWindowSession.getStore();
-    if (session && session.deadline - session.now() <= WINDOW_CLOSE_BUDGET_MS)
+    if (session && session.deadline - session.now() <= closeBudgetMs())
       await deferWindowClose(this.port, this.lease, session.deadline, !this.#currentSettled);
     try {
       if (this.lease.closure || this.lease.verificationFailure !== undefined) {
@@ -1077,7 +1124,7 @@ async function finishWindow<T>(
     // verifyWindowClose still reports any settlement it cannot prove.
     if (
       session &&
-      session.deadline - session.now() <= WINDOW_CLOSE_BUDGET_MS &&
+      session.deadline - session.now() <= closeBudgetMs() &&
       !(session.closeSettled && settled() && !retain())
     )
       await deferWindowClose(port, lease, session.deadline, false);

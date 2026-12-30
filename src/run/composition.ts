@@ -1,4 +1,5 @@
 import type { Advisory } from "../advisories/format.js";
+import { AbortedError } from "../aws/ratelimit.js";
 import type { TrailSummary } from "../collectors/aws/cloudtrail-posture.js";
 import type { Ec2Result } from "../collectors/aws/ec2.js";
 import type { RateLimiters } from "../collectors/aws/ratelimit.js";
@@ -17,6 +18,7 @@ import type { AsnTable } from "../intel/asn.js";
 import type { CanarySet } from "../llm/canary.js";
 import type { StageResult } from "../llm/stage.js";
 import type { AccountReads } from "../model/account-reads.js";
+import type { CaseIndexEntry } from "../model/case-index.js";
 import type { LoadedConfig, OperatorsFile, RevocationKeyed } from "../model/config.js";
 import type {
   BehavioralAggregates,
@@ -47,6 +49,7 @@ import type {
   HandleTable,
   IpClassifier,
   KeyedHasher,
+  RekeyingHasher,
   ThreatFeeds,
 } from "../normalise/index.js";
 import type { Proposal } from "../normalise/known-good-proposals.js";
@@ -186,6 +189,8 @@ export interface Composition {
   policy: FieldPolicy;
   keyed: KeyedHasher;
   rekey: Map<KeyedHash, KeyedHash> | undefined;
+  // While the key rotates: the next `keyed` and `rekey`, apart from the pair the collectors were handed.
+  detachRekey?: () => RekeyingHasher;
   handles: HandleTable;
   assets: AssetClassifier;
   ipClass: IpClassifier;
@@ -243,6 +248,9 @@ export interface Composition {
   // `log` run only: the newest chained full run's ledger record, rule memory and sealed state (state/held.ts).
   fullHead?: RunLedgerRecord | null;
   fullHeldCasePublication?: boolean;
+  // The previous run of this profile when its cases were never published (case-publication.ts): the cases it sealed,
+  // or null when its index was absent or unread. Absent: they were published.
+  unpublishedCases?: { readonly run_id: string; readonly cases: readonly CaseIndexEntry[] | null };
   fullRules?: Pick<SnapshotManifest, "rulepack_version" | "rules_seen" | "rules_status"> | null;
   // The watch start the other profile's newest chained run recorded; null when it records none or is unread.
   siblingWatching?: IsoDateTime | null;
@@ -269,6 +277,12 @@ export interface Composition {
   evidence: EvidenceRecord[];
   events: EventRecord[];
   rejected: Rejection[];
+  // Set when the first step that reads what the collectors gathered starts: a collector that answers later writes nothing.
+  collectorsClosed?: true;
+  // Set once the normaliser has taken the records: no step before it writes one after that.
+  collectionClosed?: true;
+  // Aborted at that close (recordingSignal).
+  recording?: AbortController;
   orgPaths?: Map<AccountId, Map<AccountId, import("../collectors/aws/org-parents.js").OrgPath>>;
   iamPostureLoss?: Map<string, readonly string[]>;
   pages: number;
@@ -278,6 +292,8 @@ export interface Composition {
   inflight: Map<string, number>;
   eventScopes: EventScope[];
   regionalTrails?: Map<string, readonly TrailSummary[]>;
+  // self-policies.ts releasedConfirmKey: the hub's Defend confirmation keys that carry exactly the released policy.
+  confirmKeys?: Set<string>;
   stream?: import("./trail-source.js").RunStream;
   // read-continuity.ts: the scopes whose short read joined the last LookupEvents read, and that read's manifest.
   continuous: Set<string>;
@@ -386,6 +402,8 @@ export interface Composition {
   proposals?: readonly Proposal[];
   chain: ChainLink | null;
   failure: { step: "render"; code: Token } | null;
+  // The report was refused on a run that was COMPLETE or PARTIAL until then.
+  onlyReportRefused: boolean;
   persist: PersistOutcome | null;
 }
 
@@ -411,8 +429,84 @@ export function degrade(c: Composition, state: RunState, note?: Token): void {
   if (note !== undefined && !c.notes.includes(note)) c.notes.push(note);
 }
 
+/** Called after every wait and before the write that follows it: ends a collector whose answer came too late to count. */
+export function assertCollecting(c: Pick<Composition, "collectorsClosed">): void {
+  if (c.collectorsClosed) throw new AbortedError();
+}
+
+/** The same for a step that adds its own records before the normaliser takes them. */
+export function assertRecording(c: Pick<Composition, "collectionClosed">): void {
+  if (c.collectionClosed) throw new AbortedError();
+}
+
+/** `signal`, ended early when recording closes: a step that outlives the close asks for nothing more. */
+export function recordingSignal(c: Pick<Composition, "recording">, signal: AbortSignal): AbortSignal {
+  c.recording ??= new AbortController();
+  return AbortSignal.any([signal, c.recording.signal]);
+}
+
+function frozenList<T>(rows: readonly T[]): T[] {
+  const out = [...rows];
+  Object.freeze(out);
+  return out;
+}
+
+function frozenRecord<T extends object>(rows: T): T {
+  const out = { ...rows };
+  Object.freeze(out);
+  return out;
+}
+
+/** Plain data copied and frozen at every depth. */
+function frozenCopy<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  const out = Array.isArray(value)
+    ? value.map(frozenCopy)
+    : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, frozenCopy(v)]));
+  return Object.freeze(out) as T;
+}
+
+/** Ends collection: a collector that answers later writes nothing, and what it still hashes joins no map read later. */
+export function closeCollectors(c: Composition): void {
+  c.collectorsClosed = true;
+  const next = c.detachRekey?.();
+  if (next === undefined) return;
+  c.keyed = next.keyed;
+  c.rekey = next.rekey;
+  c.detachRekey = next.detach;
+}
+
+/** Closes collection and hands the later steps copies, apart from every container a collector may still hold. */
+export function closeCollection(c: Composition): void {
+  closeCollectors(c);
+  c.collectionClosed = true;
+  c.recording ??= new AbortController();
+  c.recording.abort(new AbortedError());
+  c.rejected = frozenList(c.rejected);
+  c.eventScopes = structuredClone(c.eventScopes);
+  c.signals = [...c.signals];
+  c.ec2 = frozenCopy(c.ec2);
+  c.trails = frozenCopy(c.trails);
+  c.trailBuckets = frozenCopy(c.trailBuckets);
+  c.platforms = frozenList(c.platforms);
+  c.platformEids = new Map(c.platformEids);
+  c.vulnSources = frozenRecord({
+    rds: frozenList(c.vulnSources.rds),
+    data: frozenList(c.vulnSources.data),
+    eks: frozenList(c.vulnSources.eks),
+  });
+  c.continuous = new Set(c.continuous);
+  if (c.regionalTrails !== undefined) c.regionalTrails = new Map(c.regionalTrails);
+  if (c.orgPaths !== undefined) c.orgPaths = new Map([...c.orgPaths].map(([id, paths]) => [id, new Map(paths)]));
+  if (c.iamPostureLoss !== undefined) c.iamPostureLoss = new Map(c.iamPostureLoss);
+  if (c.principalIds !== undefined) c.principalIds = new Map(c.principalIds);
+  if (c.entryCalls !== undefined) c.entryCalls = new Map(c.entryCalls);
+  if (c.confirmKeys !== undefined) c.confirmKeys = new Set(c.confirmKeys);
+}
+
 /** Records one EC2 region's side outputs on the run composition. */
 export function noteEc2(c: Composition, account: string, region: Region, r: Ec2Result): void {
+  assertCollecting(c);
   const key = `${account}/${region}`;
   c.ec2.egress.addresses.push(...r.egress.addresses);
   c.ec2.egress.nat_gateway_ips.push(...r.egress.nat_gateway_ips);

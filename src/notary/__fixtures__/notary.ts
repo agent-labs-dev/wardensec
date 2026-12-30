@@ -68,8 +68,9 @@ export class LedgerStore implements NotaryStore {
     });
   }
 
-  put(key: string, bytes: Uint8Array): Promise<PutOutcome> {
+  put(key: string, bytes: Uint8Array, inTime: () => boolean): Promise<PutOutcome> {
     if (this.fail === "write") return Promise.reject(new Error("unwritable"));
+    if (!inTime()) return Promise.resolve("late");
     if (this.L.hub.some((v) => v.key === key)) return Promise.resolve("taken");
     const raw = Buffer.from(bytes);
     if (seqOfKey(key) === null) throw new Error("the notary wrote a key that is not a record key");

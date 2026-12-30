@@ -28,6 +28,9 @@ import { INSTALLED_MODEL_CHOICE } from "../../model/scanner-words.js";
 import { BUILT_IN_ROOT_SHA256 } from "../../release/root-pin.js";
 import { escHtml } from "../../render/escape.js";
 import { DEFEND_CLASSES, DEFEND_FORM_FIELD } from "../authority/defend-forms.js";
+import { noticeBox } from "../components.js";
+import { commandSnippet } from "../terminal-command.js";
+import { SETUP_WORDS_FILE } from "../words/before-signature.js";
 import {
   LICENCE_WHY,
   ONBOARDING_SCREENS,
@@ -49,6 +52,8 @@ export type DefendChoice = "watch" | "later" | "now";
 /** What the five screens ask. Every field has a default; a screen skipped keeps them. */
 export interface OnboardingChoices {
   readonly display: string;
+  /** The person opened the optional part. Without it the form has no invitation and no limit, and reads none. */
+  readonly options: boolean;
   readonly invite: { readonly display: string; readonly email: string } | null;
   readonly accounts: ScopeChoice;
   readonly regions: ScopeChoice;
@@ -82,6 +87,7 @@ const flowlogsDefault = (): boolean => {
 
 export const DEFAULT_CHOICES: OnboardingChoices = Object.freeze({
   display: "",
+  options: false,
   invite: null,
   accounts: defaultScope("scope.accounts", "accounts"),
   regions: defaultScope("scope.regions", "regions"),
@@ -171,8 +177,10 @@ export function readChoices(
   const f = form ?? new URLSearchParams();
   const d = defaults;
   const display = one(f, "display", 256);
-  const inviteName = one(f, "invite_name", 256);
-  const inviteEmail = one(f, "invite_email", 254);
+  // A browser fills in fields that nobody sees. The optional part counts only when the person opened it.
+  const options = f.get("options") === "1";
+  const inviteName = options ? one(f, "invite_name", 256) : undefined;
+  const inviteEmail = options ? one(f, "invite_email", 254) : undefined;
   if (display === null) return refuse("you", RW.display_long(MAX_DISPLAY_CHARS), "ob-display");
   if (inviteName === null || inviteEmail === null) return refuse("you", RW.invite_long, "ob-invite_name");
   const shown = (display ?? "").trim();
@@ -181,12 +189,11 @@ export function readChoices(
   if (hasHiddenChar(shown)) return refuse("you", RW.display_hidden, "ob-display");
   const name = (inviteName ?? "").trim();
   const email = (inviteEmail ?? "").trim();
-  if ((name === "") !== (email === "")) {
-    return refuse("you", RW.invite_half, name === "" ? "ob-invite_name" : "ob-invite_email");
-  }
-  const accounts = scopeOf(f, "accounts", d.accounts);
-  const regions = scopeOf(f, "regions", d.regions);
-  const clusters = scopeOf(f, "clusters", d.clusters);
+  if (name === "" && email !== "") return refuse("you", RW.invite_no_name, "ob-invite_name");
+  if (name !== "" && email === "") return refuse("you", RW.invite_no_email, "ob-invite_email");
+  const accounts = options ? scopeOf(f, "accounts", d.accounts) : d.accounts;
+  const regions = options ? scopeOf(f, "regions", d.regions) : d.regions;
+  const clusters = options ? scopeOf(f, "clusters", d.clusters) : d.clusters;
   if (!firstSignature && (clusters === null || clusters.mode !== d.clusters.mode || clusters.items.length !== 0))
     return refuse("watch", RW.cluster_scope_at_setup);
   const scopes: [ScopeChoice | null, string, string][] = [
@@ -240,6 +247,7 @@ export function readChoices(
     ok: true,
     choices: {
       display: shown,
+      options,
       invite: name === "" ? null : { display: name, email },
       accounts,
       regions,
@@ -265,7 +273,7 @@ export interface OnboardingFacts {
   readonly generation: number;
   /** The `email_hmac` of an address under the install's people key. */
   readonly emailHmac: (email: string) => string;
-  /** A fresh keeper id for the invited co-founder. */
+  /** A fresh keeper id for the invited second approver. */
   readonly newKeeperId: () => string;
   /** The console's clock, for judging the pasted licence as genesis will be judged. */
   readonly nowMs: number;
@@ -496,11 +504,7 @@ export function reviewGroups(
   const by = (s: ChoiceRefusal["screen"]) =>
     view.policy.filter((c) => (KEY_SCREEN[c.key] ?? "watch") === s).map(changeLine);
   const lines: Record<ChoiceRefusal["screen"], string[]> = {
-    you: [
-      W.line_name(view.display),
-      W.line_passkey,
-      view.invite === null ? W.line_no_invite : W.line_invite(view.invite.display),
-    ],
+    you: [W.line_name(view.display), view.invite === null ? W.line_no_invite : W.line_invite(view.invite.display)],
     watch: [
       ...["scope.accounts", "scope.regions", "scope.clusters", "scan.anchor_utc", "sensors.flowlogs"].map((key) =>
         changeLine(view.policy.find((c) => c.key === key) ?? { key, op: "set", value: POLICY_DEFAULTS[key] ?? null }),
@@ -525,6 +529,22 @@ export function reviewGroups(
     title: s.title,
     lines: lines[s.id].length === 0 ? [W.line_defaults] : lines[s.id],
   }));
+}
+
+/** What the paired review says is watched, from the carried scope alone. */
+export function watchLine(view: ReviewView, hubAccountId: string): string {
+  const scope = (key: string) => view.policy.find((c) => c.key === key)?.value ?? POLICY_DEFAULTS[key] ?? undefined;
+  const accounts = scope("scope.accounts");
+  const regions = scope("scope.regions");
+  const one =
+    isObj(accounts) &&
+    accounts.mode === "only" &&
+    Array.isArray(accounts.accounts) &&
+    accounts.accounts.length === 1 &&
+    accounts.accounts[0] === hubAccountId;
+  const who = one ? W.watch_account : isObj(accounts) && accounts.mode === "all" ? W.watch_accounts_all : null;
+  const where = isObj(regions) && regions.mode === "all" ? W.watch_regions_all : null;
+  return `${who ?? scopeWords(accounts, "accounts")}, ${where ?? scopeWords(regions, "regions")}`;
 }
 
 /** The review view of carried fields, read through the kernel's readers exactly as a folder reads the body. */
@@ -588,13 +608,7 @@ function dollars(cents: number): string {
 }
 
 /** One scope as a mode and its list; regions have no "except" (the kernel refuses it). */
-function scopeRow(
-  name: "accounts" | "regions" | "clusters",
-  title: string,
-  sc: ScopeChoice,
-  invalid: string,
-  clusters: readonly string[] = [],
-): string {
+function scopeRow(name: "accounts" | "regions" | "clusters", title: string, sc: ScopeChoice, invalid: string): string {
   const modes: [ScopeMode, string][] = [
     ["all", W.mode_all],
     ["only", W.mode_only],
@@ -604,20 +618,12 @@ function scopeRow(
     .map(([m, w]) => `<option value="${m}"${sc.mode === m ? " selected" : ""}>${escHtml(w)}</option>`)
     .join("");
   const hint = name === "clusters" ? W.cluster_example : W.items_hint(title);
-  const items =
-    clusters.length === 0
-      ? `<textarea id="ob-${name}" name="${name}" rows="2" maxlength="8000" aria-label="${escHtml(hint)}" placeholder="${name === "clusters" ? "One cluster ARN per line" : escHtml(hint)}"${invalid}>${escHtml(sc.items.join("\n"))}</textarea>`
-      : [...new Set([...clusters, ...sc.items])]
-          .map(
-            (arn) =>
-              `<label><input type="checkbox" name="cluster_pick" value="${escHtml(arn)}"${sc.items.includes(arn) ? " checked" : ""}> <span>${escHtml(arn).replace(/([:/])/g, "$1<wbr>")}</span></label>`,
-          )
-          .join("");
+  const items = `<textarea id="ob-${name}" name="${name}" rows="2" maxlength="8000" aria-label="${escHtml(hint)}" placeholder="${name === "clusters" ? "One cluster ARN per line" : escHtml(hint)}"${invalid}>${escHtml(sc.items.join("\n"))}</textarea>`;
   return [
     `<fieldset class="scope-row"><legend>${escHtml(title)}</legend>`,
     `<select name="${name}_mode" aria-label="${escHtml(title)}">${options}</select>`,
     items,
-    name === "clusters" && !clusters.length ? p(hint) : "",
+    name === "clusters" ? p(hint) : "",
     "</fieldset>",
   ].join("");
 }
@@ -629,47 +635,147 @@ export interface BootstrapCloseView {
 }
 
 /**
- * Before the passkey: signing changes removal from immediate and unsigned to a signed decommission under its lock,
- * and closes pre-signature setup. Said on both first-signature screens, never after the fact.
+ * What signing changes, said before the passkey: Warden starts to judge, and removing it stops being immediate and
+ * unsigned. A close that was refused or not read is said here too, and a refused one opens the fold by itself.
  */
 export function firstSignatureRemovalDisclosure(close: BootstrapCloseView, folded = false): string {
   const closed =
     close.refusal !== undefined
       ? `<p class="warn">${escHtml(close.refusal)}</p>`
-      : `<p>${escHtml(close.state === "unread" ? W.removal_close_unread : W.removal_close_pending)}</p>`;
-  const body = `<p>${escHtml(W.removal_change)}</p><p>${escHtml(W.removal_window)}</p>${closed}`;
-  if (!folded) return `<div class="card first-signature-removal"><h2>${escHtml(W.removal_title)}</h2>${body}</div>`;
-  const summary = W.removal_fold(
-    close.refusal !== undefined
-      ? W.removal_fold_refused
       : close.state === "unread"
-        ? W.removal_fold_unread
-        : W.removal_fold_pending,
-  );
-  return `<details class="fold first-signature-removal"><summary>${escHtml(summary)}</summary>${body}</details>`;
+        ? para(W.removal_close_unread)
+        : "";
+  const body = `${para(W.removal_judges)}${para(W.removal_change)}${closed}`;
+  return folded
+    ? `<div class="first-signature-removal">${para(W.removal_line)}<details class="fold"${close.refusal === undefined ? "" : " open"}><summary>${escHtml(W.removal_title)}</summary>${body}</details></div>`
+    : `<div class="card first-signature-removal"><h2>${escHtml(W.removal_title)}</h2>${body}</div>`;
 }
 
-/** The browser asks only for the inputs needed to draft the first signature. */
+/** Where launcher/warden keeps setup's own files. It is hidden, so a search in a file window does not find it. */
+const SETUP_FOLDER = "~/.local/share/warden/estate/";
+
+/** For the person whose terminal is closed: where the words are, and the way on when they are gone. */
+function lostWords(file: string | null): string {
+  const show = commandSnippet(`cat ${SETUP_FOLDER}${file ?? `${SETUP_WORDS_FILE}*.txt`}`, W.lost_session, "", true);
+  return `<details class="fold before-passkeys"><summary>${escHtml(W.lost_title)}</summary>${para(W.lost_where)}${show}${para(W.lost_else)}<p>${escHtml(W.lost_gone_before)} <code class="mono">warden uninstall</code> ${escHtml(W.lost_gone_after)}</p></details>`;
+}
+
+/** Counts the pasted words while the person types. Without scripts the line stays hidden and the form still works. */
+function liveCount(nonce: string, of: number): string {
+  const tail = JSON.stringify(W.setup_words_count(0, of).slice(1));
+  return `<script nonce="${escHtml(nonce)}">(function(w){var f=document.getElementById("genesis-words"),c=document.getElementById("words-count");function n(){var t=f.value.split(/[\\s,.-]+/).filter(Boolean).length+w;if(c.textContent!==t)c.textContent=t}f.addEventListener("input",n);c.hidden=false;n()})(${tail})</script>`;
+}
+
+/** What the form shows beside the person's choices. A caller that leaves one out gets the general sentence. */
+export interface FirstSignatureView {
+  /** The name setup gave the file with the words; null when this console could not read it. */
+  readonly wordsFile?: string | null;
+  readonly wordCount?: number;
+  /** For the live count. */
+  readonly nonce?: string;
+  /** The same form with the optional part, and the form without it. */
+  readonly optionsHref?: string;
+  readonly plainHref?: string;
+  readonly handover?: WordsHandover | undefined;
+}
+
+/** Why the words form took over from the setup terminal. */
+export interface WordsHandover {
+  readonly line: string;
+  readonly kept?: string;
+}
+
+function handoverNotice(h: WordsHandover | undefined, of: number): string {
+  if (h === undefined) return "";
+  const text = [h.kept, W.words_next(of)].filter((t): t is string => t !== undefined).join(" ");
+  return noticeBox({ tone: "warn", heading: h.line, messageHtml: escHtml(text) });
+}
+
+/** Step 1 of 2. It asks for what this signature needs; everything else is behind a link and is not on the page. */
 export function firstSignatureForm(
   intent: string,
   c: OnboardingChoices,
   error?: { readonly text: string; readonly field?: string },
-  clusters?: readonly string[],
+  clusters = false,
   paired = false,
   disclosure = "",
   defendAvailable = false,
+  view: FirstSignatureView = {},
 ): string {
-  const invalid = (id: string) => (error?.field === id ? `${INVALID} aria-describedby="ob-error"${AUTOFOCUS}` : "");
+  const { wordsFile = null, wordCount = 27, nonce, optionsHref = "/genesis?options=1", plainHref = "/genesis" } = view;
+  // An error stands below its own field, which names it and takes the focus.
+  const field = (id: string, help = ""): string => {
+    const bad = error?.field === id;
+    const by = [help, bad ? "ob-error" : ""].filter((x) => x !== "").join(" ");
+    return `${bad ? INVALID : ""}${by === "" ? "" : ` aria-describedby="${by}"`}${bad ? AUTOFOCUS : ""}`;
+  };
+  const refusal =
+    error === undefined ? "" : `<p class="banner warn" id="ob-error" role="alert">${escHtml(error.text)}</p>`;
+  const wrong = (id: string): string => (error?.field === id ? refusal : "");
+  const help = (id: string, text: string): string => `<p class="hint" id="${id}">${escHtml(text)}</p>`;
   const kindsOpen = error?.field?.startsWith("ob-class-") === true ? " open" : "";
-  const optionalOpen =
-    error?.field !== undefined && /^ob-(invite_|accounts|regions|clusters)/.test(error.field) ? " open" : "";
   const kinds = DEFEND_CLASSES.map((cl) => {
     const id = `ob-class-${cl}`;
     const on = c.classes.includes(cl) ? " checked" : "";
-    return `<label for="${id}"><input type="checkbox" id="${id}" name="defend_class" value="${cl}"${on}${invalid(id)}> ${escHtml(DEFEND_CONTROL_WORDS.class_lines[cl] ?? cl)}</label>`;
+    return `<label for="${id}"><input type="checkbox" id="${id}" name="defend_class" value="${cl}"${on}${field(id)}> ${escHtml(DEFEND_CONTROL_WORDS.class_lines[cl] ?? cl)}</label>${wrong(id)}`;
   }).join("");
+  const defend = defendAvailable
+    ? [
+        `<label class="defend-choice"><input type="checkbox" id="ob-defend" name="defend" value="now"${field("ob-defend", "ob-defend-help")}${c.defend === "now" ? " checked" : ""}> ${escHtml(W.setup_defend)}</label>`,
+        help("ob-defend-help", W.setup_defend_help),
+        wrong("ob-defend"),
+        `<details class="fold ob-kinds"${kindsOpen}><summary>${escHtml(W.defend_kinds)}</summary>${kinds}</details>`,
+      ]
+    : [];
+  const file =
+    wordsFile === null
+      ? `${escHtml(W.setup_words_open_any)} <code class="mono">${SETUP_WORDS_FILE}</code>`
+      : `${escHtml(W.setup_words_open)} <code class="mono">${escHtml(wordsFile)}</code>`;
+  const words = paired
+    ? []
+    : [
+        label("genesis-words", W.setup_words),
+        `<textarea id="genesis-words" name="words" rows="3" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" required${field("genesis-words", "genesis-words-help")}></textarea>`,
+        `<p class="hint" id="genesis-words-help">${file} ${escHtml(W.setup_words_copy)}</p>`,
+        wrong("genesis-words"),
+        nonce === undefined
+          ? ""
+          : `<p class="hint" id="words-count" role="status" hidden>${escHtml(W.setup_words_count(0, wordCount))}</p>`,
+      ];
+  // Not on the page until the person asks for it. A browser fills in a closed part too, and then nobody sees it.
+  const optional = !c.options
+    ? []
+    : [
+        '<input type="hidden" name="options" value="1">',
+        `<h3>${escHtml(W.invite_title)}</h3>`,
+        p(W.invite_line),
+        label("ob-invite_name", W.invite_name),
+        `<input type="text" id="ob-invite_name" name="invite_name" maxlength="${MAX_DISPLAY_CHARS}" autocomplete="off" value="${escHtml(c.invite?.display ?? "")}"${field("ob-invite_name", "ob-invite_name-help")}>`,
+        help("ob-invite_name-help", W.invite_name_help),
+        wrong("ob-invite_name"),
+        label("ob-invite_email", W.invite_email),
+        `<input type="email" id="ob-invite_email" name="invite_email" maxlength="254" autocomplete="off" value="${escHtml(c.invite?.email ?? "")}"${field("ob-invite_email", "ob-invite_email-help")}>`,
+        help("ob-invite_email-help", W.invite_email_help),
+        wrong("ob-invite_email"),
+        `<h3>${escHtml(W.scope_title)}</h3>`,
+        p(W.scope_line),
+        scopeRow("accounts", W.accounts, c.accounts, field("ob-accounts")),
+        wrong("ob-accounts"),
+        scopeRow("regions", W.regions, c.regions, field("ob-regions")),
+        wrong("ob-regions"),
+        ...(clusters ? [scopeRow("clusters", W.clusters, c.clusters, field("ob-clusters")), wrong("ob-clusters")] : []),
+      ];
+  const fields = [
+    label("ob-display", W.setup_name),
+    `<input type="text" id="ob-display" name="display" maxlength="${MAX_DISPLAY_CHARS}" autocomplete="name" required value="${escHtml(c.display)}"${field("ob-display", "ob-display-help")}>`,
+    help("ob-display-help", W.setup_name_help),
+    wrong("ob-display"),
+    ...defend,
+    ...words,
+    ...optional,
+  ].join("");
   return [
-    disclosure,
+    handoverNotice(view.handover, wordCount),
     authorityDraftForm(
       "genesis",
       [
@@ -677,39 +783,17 @@ export function firstSignatureForm(
         paired
           ? '<input type="hidden" name="pair" value="1"><input type="hidden" name="pair_edit" value="1">'
           : '<input type="hidden" name="first_signature" value="1">',
-        error === undefined ? "" : `<p class="banner warn" id="ob-error" role="alert">${escHtml(error.text)}</p>`,
-        label("ob-display", W.setup_name),
-        `<input type="text" id="ob-display" name="display" maxlength="${MAX_DISPLAY_CHARS}" autocomplete="off" required value="${escHtml(c.display)}"${invalid("ob-display")}>`,
-        ...(defendAvailable
-          ? [
-              `<label class="defend-choice"><input type="checkbox" id="ob-defend" name="defend" value="now" aria-describedby="ob-defend-help"${c.defend === "now" ? " checked" : ""}> ${escHtml(W.setup_defend)}</label>`,
-              `<p class="hint" id="ob-defend-help">${escHtml(W.setup_defend_help)}</p>`,
-              `<details class="fold ob-kinds"${kindsOpen}><summary>${escHtml(W.defend_kinds)}</summary>${kinds}</details>`,
-            ]
-          : [`<p class="hint">${escHtml(W.setup_watch)}</p>`]),
-        ...(paired
-          ? []
-          : [
-              label("genesis-words", W.setup_words),
-              `<textarea id="genesis-words" name="words" rows="2" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" required${invalid("genesis-words")}></textarea>`,
-            ]),
-        `<details class="fold ob-optional"${optionalOpen}><summary>${escHtml(W.optional_title)}</summary>`,
-        "<h3>Invite another approver</h3>",
-        label("ob-invite_name", W.invite_name),
-        `<input type="text" id="ob-invite_name" name="invite_name" maxlength="${MAX_DISPLAY_CHARS}" autocomplete="off" value="${escHtml(c.invite?.display ?? "")}"${invalid("ob-invite_name")}>`,
-        label("ob-invite_email", W.invite_email),
-        `<input type="email" id="ob-invite_email" name="invite_email" maxlength="254" autocomplete="off" value="${escHtml(c.invite?.email ?? "")}"${invalid("ob-invite_email")}>`,
-        p(W.invite_line),
-        "<h3>Choose what to watch</h3>",
-        p(clusters === undefined ? W.scope_line : W.scope_line_clusters),
-        scopeRow("accounts", W.accounts, c.accounts, invalid("ob-accounts")),
-        scopeRow("regions", W.regions, c.regions, invalid("ob-regions")),
-        clusters === undefined ? "" : scopeRow("clusters", W.clusters, c.clusters, invalid("ob-clusters"), clusters),
-        "</details>",
+        // An error about nothing on this page still has to be read.
+        fields.includes(refusal) ? "" : refusal,
+        fields,
+        disclosure,
         `<button type="submit" class="primary">${escHtml(W.setup_continue)}</button>`,
       ].join(""),
       "onboarding card",
     ),
+    paired || nonce === undefined ? "" : liveCount(nonce, wordCount),
+    paired ? "" : lostWords(wordsFile),
+    `<p><a href="${escHtml(c.options ? plainHref : optionsHref)}">${escHtml(c.options ? W.options_back : W.options_link)}</a></p>`,
   ].join("");
 }
 
@@ -739,14 +823,17 @@ export function choicesFromForm(form: URLSearchParams | null, defaults = DEFAULT
   const weekday = f.get("weekday");
   const defend = f.get("defend");
   const agents = f.get("agents");
-  const inviteName = text("invite_name", 256, "").trim();
-  const inviteEmail = text("invite_email", 254, "").trim();
+  // As readChoices: the optional part counts only when the person opened it.
+  const options = f.get("options") === "1";
+  const inviteName = options ? text("invite_name", 256, "").trim() : "";
+  const inviteEmail = options ? text("invite_email", 254, "").trim() : "";
   return {
     display: text("display", 256, "").trim(),
+    options,
     invite: inviteName === "" && inviteEmail === "" ? null : { display: inviteName, email: inviteEmail },
-    accounts: scope("accounts", d.accounts),
-    regions: scope("regions", d.regions),
-    clusters: scopeOf(f, "clusters", d.clusters) ?? scope("clusters", d.clusters),
+    accounts: options ? scope("accounts", d.accounts) : d.accounts,
+    regions: options ? scope("regions", d.regions) : d.regions,
+    clusters: options ? (scopeOf(f, "clusters", d.clusters) ?? scope("clusters", d.clusters)) : d.clusters,
     anchor_utc: anchor !== null && ANCHOR.test(anchor) ? anchor : d.anchor_utc,
     flowlogs: f.has("flowlogs") ? f.get("flowlogs") === "on" : d.flowlogs,
     rules_only: agents === null ? d.rules_only : agents === "rules_only",
@@ -767,14 +854,19 @@ export const ONBOARDING_REVIEW_FORM = "onboarding-review";
 export function choicesAsFields(c: OnboardingChoices, installedScanner = false): string {
   const fields: [string, string][] = [
     ["display", c.display],
-    ["invite_name", c.invite?.display ?? ""],
-    ["invite_email", c.invite?.email ?? ""],
-    ["accounts_mode", c.accounts.mode],
-    ["accounts", c.accounts.items.join("\n")],
-    ["regions_mode", c.regions.mode],
-    ["regions", c.regions.items.join("\n")],
-    ["clusters_mode", c.clusters.mode],
-    ["clusters", c.clusters.items.join("\n")],
+    ...(c.options
+      ? ([
+          ["options", "1"],
+          ["invite_name", c.invite?.display ?? ""],
+          ["invite_email", c.invite?.email ?? ""],
+          ["accounts_mode", c.accounts.mode],
+          ["accounts", c.accounts.items.join("\n")],
+          ["regions_mode", c.regions.mode],
+          ["regions", c.regions.items.join("\n")],
+          ["clusters_mode", c.clusters.mode],
+          ["clusters", c.clusters.items.join("\n")],
+        ] as [string, string][])
+      : []),
     ["anchor_utc", c.anchor_utc],
     ["flowlogs", c.flowlogs ? "on" : "off"],
     ...(!installedScanner
@@ -861,7 +953,7 @@ export function afterOnboardingCard(state: FoldState, nowMs: number, intent: str
         `<input type="hidden" name="${DEFEND_FORM_FIELD}" value="1">`,
         `<input type="hidden" name="note" value="${escHtml(W.defend_touch_note)}">`,
         boxes,
-        `<button type="submit" class="primary">${escHtml(DEFEND_CONTROL_WORDS.review)}</button>`,
+        `<button type="submit">${escHtml(DEFEND_CONTROL_WORDS.review)}</button>`,
       ].join(""),
     ),
     para(W.defend_touch_skip),

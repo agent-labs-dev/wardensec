@@ -463,6 +463,21 @@ describe("the scope gate", () => {
 it.each([
   ["InvalidClientTokenId", "Renew the selected profile"],
   ["AccessDenied", "permission to assume the role"],
+  [
+    "AccessDenied: assumed-role/AWSReservedSSO_Audit/user cannot perform sts:AssumeRole",
+    "permission to assume the role",
+  ],
+  ["The config profile (prod-sso) could not be found", "aws configure list-profiles"],
+  ["AccessDenied: multi-factor authentication failed", "complete MFA"],
+  ["The SSO session associated with this profile has expired", "aws sso login --profile team"],
+  ["Error loading SSO Token", "aws sso login --profile team"],
+  ["Token has expired and refresh failed", "aws sso login --profile team"],
+  ["Error when retrieving credentials from custom-process:", "credential_process helper"],
+  ["Error when retrieving credentials from custom-process: MFA AccessDenied", "credential_process helper"],
+  ["Your session has expired. Please reauthenticate using 'aws login'.", "aws login --profile team"],
+  ["Could not connect to the endpoint URL", "network, DNS"],
+  ["Connect timeout on endpoint URL", "network, DNS"],
+  ["Read timeout on endpoint URL", "network, DNS"],
   ["SSL validation failed", "HTTPS proxy"],
   ["Unable to locate credentials", "No AWS credentials"],
   ["SSO session has expired", "aws sso login --profile team"],
@@ -470,6 +485,7 @@ it.each([
   ["Enter MFA code for role", "aws sts get-caller-identity --profile team"],
   ["EOF when reading a line", "MFA"],
   ["unknown", "Check your AWS CLI sign-in"],
+  ["", "aws sts get-caller-identity --profile team"],
 ])("gives private AWS export advice for %s", (message, next) => {
   const advice = exportRemedy("team", Buffer.from(message + SECRET), new Error(SECRET));
   expect(advice).toContain(next);

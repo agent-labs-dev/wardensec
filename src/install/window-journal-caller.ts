@@ -27,6 +27,9 @@ import {
   closeWindowJournal,
   type SerialHead,
   serialWindowJournal,
+  steadyRead,
+  steadyWrite,
+  storePause,
   WINDOW_JOURNAL_KEY,
   type WindowJournalStore,
   windowJournal,
@@ -45,7 +48,9 @@ const contents = (maxBytes: number) =>
 function s3CasStore(aws: AwsCaller, account: string, region: string, withServerDate = false): WindowJournalStore {
   const opts = { region, singleAttempt: true };
   const owner = { ExpectedBucketOwner: account };
-  async function put(
+  const transient = (error: unknown) =>
+    error instanceof AwsCallError && error.service === "s3" && isTransient(error.code, error.httpStatus);
+  async function putOnce(
     Bucket: string,
     Key: string,
     Body: Uint8Array,
@@ -64,12 +69,9 @@ function s3CasStore(aws: AwsCaller, account: string, region: string, withServerD
       throw error;
     }
   }
-  return {
-    retryableRead: (error) =>
-      error instanceof AwsCallError &&
-      error.service === "s3" &&
-      error.action === "GetObject" &&
-      isTransient(error.code, error.httpStatus),
+  const store: WindowJournalStore = {
+    retryableRead: transient,
+    pause: storePause,
     async getObject(Bucket, Key, { versionId, maxBytes }) {
       try {
         let date: unknown;
@@ -107,6 +109,9 @@ function s3CasStore(aws: AwsCaller, account: string, region: string, withServerD
     putObjectIfAbsent: (bucket, key, bytes) => put(bucket, key, bytes, { IfNoneMatch: "*" }),
     putObjectIfMatch: (bucket, key, bytes, etag) => put(bucket, key, bytes, { IfMatch: etag }),
   };
+  const put = (bucket: string, key: string, bytes: Uint8Array, condition: Parameters<typeof putOnce>[3]) =>
+    steadyWrite(store, { bucket, key, bytes }, transient, () => putOnce(bucket, key, bytes, condition));
+  return store;
 }
 
 export function callerWindowJournal(aws: AwsCaller, account: string, install: string, region: string) {
@@ -165,11 +170,16 @@ export async function readSerialWindowEstate(aws: AwsCaller, scope: SerialEstate
     },
   );
   const journal = compatible ?? initialJournal;
-  const verify = async (head: SerialHead) => {
-    const live = await readStack(aws, STACK_NAMES.base, scope.region, { conclusive: true });
+  type Bound = { readonly state: Pick<SerialHead["state"], "scope" | "role" | "initialVersion"> };
+  /** `role`: the physical role a caller is reading for this same check, so it is read once. */
+  const verify = async (head: Bound, role = readSerialRoleIdentity(aws, scope.account, scope.partition)) => {
+    const [live, initial, physical] = await Promise.all([
+      readStack(aws, STACK_NAMES.base, scope.region, { conclusive: true }),
+      initialJournal.readVersion(version),
+      role,
+    ]);
     if (!live || live.id !== base.id || serialAdmissionVersion(live, scope) !== version)
       throw new WindowJournalHold("The deploy role's base stack or initial journal version changed.");
-    const initial = await initialJournal.readVersion(version);
     if (
       !initial ||
       initial.state.previous !== null ||
@@ -178,14 +188,16 @@ export async function readSerialWindowEstate(aws: AwsCaller, scope: SerialEstate
       initial.state.role !== serialRoleIntent(scope) ||
       head.state.scope !== initial.state.scope ||
       (compatible && head.state.initialVersion !== version) ||
-      head.state.role !== (await readSerialRoleDigest(aws, scope.account, scope.partition))
+      head.state.role !== serialPhysicalRole(physical.roleArn, physical.roleId)
     )
       throw new WindowJournalHold("The deploy journal does not verify this physical role's admission.");
   };
   return {
     base,
     journal,
-    verify,
+    verify(head: Bound, role?: ReturnType<typeof readSerialRoleIdentity>) {
+      return verify(head, role);
+    },
     close: compatible
       ? { ...close, readRole: () => readSerialRoleIdentity(aws, scope.account, scope.partition), scope }
       : null,
@@ -238,7 +250,7 @@ export function callerFuseLock(aws: AwsCaller, account: string, install: string,
   const enc = new TextEncoder();
   const read = async (hosting: "eks" | "ecs") => {
     try {
-      return await store.getObject(bucket, fuseLockKey(hosting), { maxBytes: 4096 });
+      return await steadyRead(store, () => store.getObject(bucket, fuseLockKey(hosting), { maxBytes: 4096 }));
     } catch (error) {
       if (error instanceof AwsCallError && error.httpStatus === 404 && error.code === "NoSuchBucket") {
         if (await noOtherFuseWriter(aws, region)) throw new FuseLockStoreAbsent();

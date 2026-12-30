@@ -74,7 +74,9 @@ export async function issueFoundingDraft(
           params: input.install.params,
           acceptedGaps: input.install.acceptedGaps,
           release: {
-            version: release.release,
+            // release.txt's name without the "v", as the console lists it (src/console/stocked-releases.ts). The
+            // kernel reads digits only, and refuses the whole record otherwise.
+            version: release.release.replace(/^v/, ""),
             seq: release.seq,
             release_sha256: at.releaseSha256,
             kernel_sha256: at.kernelSha256,

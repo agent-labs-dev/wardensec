@@ -126,7 +126,7 @@ export const cronJobsSpec: KindSpec<CronJob> = {
   schema: CronJob,
   reduce(obj, _page, ctx) {
     const d = workloadDraft("CronJob", "batch/v1", obj, obj.spec?.jobTemplate?.spec?.template, ctx);
-    if (obj.spec?.schedule !== undefined) d.untrusted["material.schedule"] = obj.spec.schedule;
+    if (obj.spec?.schedule !== undefined) d.untrusted["material.schedule"] = truncate(obj.spec.schedule);
     d.material.suspend = obj.spec?.suspend ?? false;
     d.material.concurrency_policy = tokenOr(obj.spec?.concurrencyPolicy, "Allow");
     d.material.backoff_limit = obj.spec?.jobTemplate?.spec?.backoffLimit ?? 6;

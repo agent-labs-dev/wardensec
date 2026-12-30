@@ -8,7 +8,7 @@ import { FIXTURE_ROOT_1 } from "../release/__fixtures__/root-1.js";
 import { keeperId, Ledger, newKey } from "../testing/authority-ledger.js";
 import { READ } from "./defend-estate.js";
 import { GATE_DRIFT_PARAMS } from "./derived/index.js";
-import { foldDetail, foldFailure, logFoldFailure } from "./failure.js";
+import { foldDetail, foldFailure, logApplierFailure, logApplierWindowRefused, logFoldFailure } from "./failure.js";
 import {
   DEPLOY_WINDOW_STALE,
   functionOf,
@@ -298,6 +298,32 @@ describe("a function's catch-all says why", () => {
     expect(foldFailure("operation", new AwsError("s3", "X", "denied", 400, "Forged{{x}}", null))).toMatchObject({
       aws_code: "other",
     });
+  });
+
+  it("names why the applier refused, and never the error's message", () => {
+    capture();
+    logApplierWindowRefused("GATE_DEPLOY_WINDOW_REFUSED");
+    logApplierFailure(new AwsError("s3", "PutObject", "server", 500, "InternalError", "req-secret-value"));
+    expect(json()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        component: "gate",
+        msg: "install_gate.refused",
+        fn: "applier",
+        code: "GATE_DEPLOY_WINDOW_REFUSED",
+      }),
+      expect.objectContaining({
+        level: "error",
+        component: "gate",
+        msg: "install_gate.refused",
+        fn: "applier",
+        stage: "operation",
+        error_class: "AwsError",
+        aws_service: "s3",
+        http_status: 500,
+      }),
+    ]);
+    expect(lines.join("")).not.toContain("secret-value");
   });
 });
 

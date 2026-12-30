@@ -126,9 +126,11 @@ function matchedOf(id: CannedId, rows: readonly FqRow[], store: EvidenceStore): 
       return rows.filter((r) => r.kind === "evidence" && store.evidence.get(r.eid)?.kind === "guardduty.finding")
         .length;
     case "k8s_exec_attach":
-      return rows.filter(
-        (r) => r.kind === "finding" && store.findings.get(r.finding_id)?.facts.code === "EXEC_OR_ATTACH",
-      ).length;
+      return rows.filter((r) => {
+        const facts = r.kind === "finding" ? store.findings.get(r.finding_id)?.facts : undefined;
+        // The same check files a network path into a pod, where no command ran.
+        return facts?.code === "EXEC_OR_ATTACH" && facts.subresource !== "portforward" && facts.subresource !== "proxy";
+      }).length;
     default:
       return rows.length;
   }

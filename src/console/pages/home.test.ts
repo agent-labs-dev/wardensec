@@ -10,9 +10,10 @@ import { needsShown } from "../model/needs.js";
 import { advisorSection, costsSection } from "./insights.js";
 import { handledSection, needsSection } from "./now.js";
 import { planSignPath } from "./plan.js";
+import { findHtml } from "./settings/find.js";
 
-// the console home below the state, top to bottom: what needs a keeper, apart from what code and the agents are
-// handling; the top three risks; what Warden is doing now; what it costs; and the advisor.
+// The console home below the state, top to bottom: what to fix first, then what else needs a person. What Warden is
+// doing, what it costs and what it advises stand on pages of their own.
 
 const START = Date.parse("2026-10-19T14:00:00Z");
 
@@ -64,19 +65,20 @@ function inventory() {
 }
 
 describe("the console home", () => {
-  it("puts Needs you before the top risks and moves costs, advice and activity to their own pages", async () => {
+  it("puts what to fix before what else needs a person, and keeps costs, advice and activity on their own pages", async () => {
     const { sc } = await snap("quiet", 60);
     const h = await consoleHarness();
     h.deps.live = sc;
     const home = (await h.get(ALICE, "/")).body;
     expect(
       [...(home.split("</main>")[0]?.matchAll(/<section[^>]*data-sect="([^"]+)"/g) ?? [])].map((m) => m[1]),
-    ).toEqual(["state", "needs", "proactive"]);
+    ).toEqual(["state", "fix-first", "needs"]);
     expect(home).not.toMatch(/What Warden costs|Make Warden better|class="chat chat-dock/);
-    const settings = (await h.get(ALICE, "/settings")).body;
-    expect(settings).toContain("/install/reference/footprint");
-    expect(settings).toContain("Open Footprint");
-    expect(settings).not.toContain("Make Warden better");
+    // Settings leads a person who looks for the cost to the page that has it.
+    const found = findHtml("cost", [], {}, []);
+    expect(found).toContain("/install/reference/footprint");
+    expect(found).toContain("What Warden runs and costs");
+    expect((await h.get(ALICE, "/settings")).body).not.toContain("Make Warden better");
     // The card of what Warden is doing moved to Runs whole: the scan by its name, the events, the jobs and the log.
     const runs = (await h.get(ALICE, "/runs")).body;
     for (const words of [
@@ -89,21 +91,20 @@ describe("the console home", () => {
     }
   });
 
-  it("shows the Pager warning once without a raw scan timestamp on Home", async () => {
+  it("says once that alerts reach nobody, in the state line and never as a row beside it", async () => {
     const { sc } = await snap("quiet", 60);
     const h = await consoleHarness();
     h.deps.live = sc;
+    h.deps.installTopics = async () => ({
+      at: h.clock.now.toISOString(),
+      pager: { confirmed: 0, pending: 1 },
+      notice: { confirmed: 0, pending: 0 },
+    });
     const home = (await h.get(ALICE, "/")).body;
-    const rows = home.match(/<li [^>]*data-delivery="[^"]+"[^>]*>[\s\S]*?<\/li>/g) ?? [];
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toContain("Pager");
-    // Its urgency is said once, above its group, never in a column of its own.
-    expect(rows[0]).not.toContain('class="when cap"');
-    expect(home).toMatch(
-      /<p class="cap">Today<\/p><ol class="items shared-urgency">(?:(?!<\/ol>)[\s\S])*data-delivery=/,
-    );
-    expect(rows[0]).toContain('class="act"');
-    expect(rows[0]).not.toMatch(/>\d{4}-\d\d-\d\dT/);
+    const main = home.slice(home.indexOf("<main"), home.indexOf("</main>"));
+    expect(main.match(/its alerts reach nobody/g)).toHaveLength(1);
+    expect(main).toMatch(/data-warden-state="alerts-reach-nobody"[\s\S]*?href="\/settings#alerts"/);
+    expect(main).not.toMatch(/Pager|data-delivery/);
   });
 
   it("keeps what needs an approver apart from what is handled, and puts every unsigned plan in Needs you", async () => {
@@ -176,7 +177,7 @@ describe("the console home", () => {
     h.deps.footprint = () => Promise.resolve(inventory());
     const res = await h.get(VIEWER, "/");
     expect(res.status).toBe(200);
-    expect(res.body).toMatch(/<h1>\d+ things need you\.<\/h1>/);
+    expect(res.body).toMatch(/<h1>\d+ critical problems? (?:is|are) open\.<\/h1>/);
     expect(res.body).not.toContain("for the install at list price");
   });
 

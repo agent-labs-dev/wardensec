@@ -328,6 +328,9 @@ describe("setup org, read only, through the dispatch", () => {
               { Id: MEMBER, Status: "ACTIVE" },
             ],
           },
+    "organizations:DescribeResourcePolicy": (): unknown => {
+      throw new SdkError("ResourcePolicyNotFoundException", 400);
+    },
     "organizations:ListPoliciesForTarget": (input: Record<string, unknown>) => ({
       Policies: [input.Filter === "RESOURCE_CONTROL_POLICY" ? rcpFull : full],
     }),
@@ -390,6 +393,7 @@ describe("setup org, read only, through the dispatch", () => {
     expect(pairs(ORG_READ_DOOR).sort()).toEqual(
       [
         "organizations:DescribeOrganization",
+        "organizations:DescribeResourcePolicy",
         "organizations:ListAccounts",
         "organizations:ListPoliciesForTarget",
         "organizations:ListRoots",
@@ -431,6 +435,53 @@ describe("setup org, read only, through the dispatch", () => {
       `${HUB} RESOURCE_CONTROL_POLICY`,
       `${OU} RESOURCE_CONTROL_POLICY`,
     ]);
+  });
+
+  it("says apart from the counts what the no-data policy breaks, how to find it, and when it ends", async () => {
+    const r = await run(argv(HUB, OU), org());
+    const lines = r.out.split("\n");
+    const at = lines.findIndex((l) => l.startsWith("THIS CAN BREAK YOUR OWN STACKSETS"));
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at - 1]).toBe("");
+    const block = lines.slice(at, lines.indexOf("", at)).join("\n");
+    expect(block).toContain("fails with access denied");
+    expect(block).toContain("aws cloudformation list-stack-sets --status ACTIVE");
+    expect(block).toContain("keeps denying after Warden is uninstalled, until wardensec-org is deleted");
+  });
+
+  it("reads whether the organization's one resource policy is taken, and says which answer wardensec-org needs", async () => {
+    const none = await run(argv(HUB), org());
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("This organization has none: keep ExistingResourcePolicy at no.");
+    const taken = await run(argv(HUB), {
+      ...org(),
+      "organizations:DescribeResourcePolicy": () => ({ ResourcePolicy: { Content: '{"Statement":[]}' } }),
+    });
+    expect(taken.code).toBe(0);
+    expect(taken.out).toContain("set ExistingResourcePolicy to yes");
+    // A policy of the customer's own keeps the two merged statements after the stack is gone.
+    expect(taken.out).toContain("Record which statements you merged");
+    expect(taken.out).toContain("remove WardensecHubReadsOrganization and WardensecDefendGuardWalk from it");
+    expect(taken.out).toContain("keep every other statement");
+    expect(none.out).toContain("deleting the\n  stack deletes it");
+    expect(none.out).not.toContain("you merged");
+    expect(taken.out).toContain("If wardensec-org made this policy, keep no");
+    expect(taken.out).not.toContain("This organization has none");
+    const denied = await run(argv(HUB), { ...org(), "organizations:DescribeResourcePolicy": undefined as never });
+    expect(denied.code).toBe(0);
+    expect(denied.out).toContain("It was not read (AccessDenied)");
+    expect(denied.out).toContain("aws organizations describe-resource-policy");
+  });
+
+  it("offers a nested OU for a full target, and never the removal of a Control Tower guardrail", async () => {
+    const scp = (n: number) => ({ Id: `p-custom${String(n).padStart(4, "0")}`, Name: `Customer-${n}` });
+    const r = await run(argv(HUB, OU), {
+      ...org(),
+      "organizations:ListPoliciesForTarget": () => ({ Policies: [full, scp(1), scp(2), scp(3), scp(4)] }),
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("new OU nested under it");
+    expect(r.err).toContain("Do not detach a guardrail that AWS Control Tower attached");
   });
 
   it("refuses with the administrator's exact commands when a guard policy type or StackSets' trusted access is off", async () => {

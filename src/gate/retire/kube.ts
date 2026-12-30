@@ -84,6 +84,8 @@ export interface LiveKubeObject {
   readonly version: string;
   readonly creationTimestamp?: string;
   readonly terminating?: boolean;
+  /** What other controllers still have to clean up before Kubernetes lets the object go. */
+  readonly finalizers?: readonly string[];
   readonly install: unknown;
   readonly part: unknown;
 }
@@ -104,6 +106,10 @@ interface InventoryEntry {
   name: string;
 }
 
+// Kubernetes' own finalizers name no controller a person could look for.
+const BUILT_IN_FINALIZERS = new Set(["foregroundDeletion", "orphan", "kubernetes"]);
+const FINALIZER = /^[a-z0-9][a-z0-9./-]{0,252}$/i;
+
 function metadata(value: unknown): LiveKubeObject {
   const meta = isObject(value) && isObject(value.metadata) ? value.metadata : null;
   if (
@@ -118,12 +124,16 @@ function metadata(value: unknown): LiveKubeObject {
     throw new KubeClientError("KUBE_BAD_RESPONSE", "an object did not have a readable name and UID");
   }
   const labels = isObject(meta.labels) ? meta.labels : {};
+  const finalizers = (Array.isArray(meta.finalizers) ? meta.finalizers : [])
+    .filter((f): f is string => typeof f === "string" && FINALIZER.test(f) && !BUILT_IN_FINALIZERS.has(f))
+    .slice(0, 8);
   return {
     name: meta.name,
     uid: meta.uid,
     version: meta.resourceVersion,
     ...(typeof meta.creationTimestamp === "string" ? { creationTimestamp: meta.creationTimestamp } : {}),
     ...(typeof meta.deletionTimestamp === "string" ? { terminating: true } : {}),
+    ...(finalizers.length ? { finalizers } : {}),
     install: labels["wardensec.ai/install-id"],
     part: labels["app.kubernetes.io/part-of"],
   };

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 // still match.
 
 /** Where the demo keeps its recording: the manifest, the client runtime and the content-addressed bodies. */
-export const RECORDING_VERSION = "0.1.0";
+export const RECORDING_VERSION = "0.1.1";
 export const DEMO_DIR = "_demo";
 export const DEMO_INTEGRITY_FILE = `${DEMO_DIR}/integrity.json`;
 export const DEMO_SIGN_PATH = "/sign/";
@@ -181,9 +181,15 @@ export const FIXTURE_ACCOUNTS: ReadonlySet<string> = new Set([
 ]);
 
 const DOC_EMAIL_DOMAIN = /(^|\.)(example\.com|example\.org|example\.net|example|invalid|test)$/;
-// AWS's own console, by region or global, is a vendor page every install links to; it names no estate.
+// AWS's own console, by region or global, and its documentation are vendor pages the console links to; they name no
+// estate.
 const DOC_HOST =
-  /^(?:[a-z0-9-]+\.)*(?:example\.com|example\.org|example\.net|example|invalid|test|localhost)$|^wardensec\.ai$|^www\.w3\.org$|^(?:[a-z]{2}(?:-[a-z]+)+-[0-9]\.)?console\.aws\.amazon\.com$/;
+  /^(?:[a-z0-9-]+\.)*(?:example\.com|example\.org|example\.net|example|invalid|test|localhost)$|^wardensec\.ai$|^www\.w3\.org$|^(?:[a-z]{2}(?:-[a-z]+)+-[0-9]\.)?console\.aws\.amazon\.com$|^docs\.aws\.amazon\.com$/;
+
+// The console-address runbook checks the zone's delegation from outside, so its command names a public resolver. The
+// address passes in that command only, as the console draws it; anywhere else it is a real address like any other.
+const RUNBOOK_RESOLVER = "1.1.1.1";
+const RUNBOOK_RESOLVER_COMMAND = />dig NS &quot;\$\{WARDEN_ZONE:\?Set WARDEN_ZONE\}&quot; @$/;
 
 function docIp(ip: string): boolean {
   const p = ip.split(".").map(Number);
@@ -222,9 +228,17 @@ export function estateViolations(text: string): string[] {
     const host = (m[1] ?? "").toLowerCase();
     if (!DOC_HOST.test(host)) out.add(`host ${host}`);
   }
+  // What stands before "@" in a URL is a sign-in: the link opens the host after it.
+  for (const m of text.matchAll(/\bhttps?:\/\/[^\s/?#"'<>\\]*@([A-Za-z0-9.-]+)/g)) {
+    const host = (m[1] ?? "").toLowerCase();
+    if (!DOC_HOST.test(host)) out.add(`host ${host}`);
+  }
   for (const m of text.matchAll(/(?<![\d.])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?![\d.])/g)) {
     const ip = m[1] ?? "";
-    if (!docIp(ip)) out.add(`address ${ip}`);
+    if (docIp(ip)) continue;
+    if (ip === RUNBOOK_RESOLVER && RUNBOOK_RESOLVER_COMMAND.test(text.slice(Math.max(0, m.index - 64), m.index)))
+      continue;
+    out.add(`address ${ip}`);
   }
   // AWS's own documentation convention: an example key id says EXAMPLE, as the fixtures' do.
   for (const m of text.matchAll(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g)) {

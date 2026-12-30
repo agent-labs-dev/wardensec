@@ -35,7 +35,7 @@ import { HISTORY_MAX_BYTES } from "../rules/clauses/creation-history.js";
 import { historyScopeSince } from "../rules/clauses/creation-history-scope.js";
 import { familySwitchedOff } from "./actions/family.js";
 import type { RefusalCode } from "./actions/table.js";
-import { protectedPins, readerOf } from "./authority.js";
+import { type DefendAuthority, protectedPins, readerOf, verifierPauseEnds } from "./authority.js";
 import { actHash } from "./challenge.js";
 import { CONFIRM_SLOTS_PREFIX, type ConfirmKey, judgeConfirm, sendConfirm } from "./confirm.js";
 import { type MailContext, mailContext, type PagerTopic, type Signer } from "./echo.js";
@@ -54,7 +54,7 @@ import {
   keeperCapSpent,
   readHeldRecord,
 } from "./hold.js";
-import { judgeAct } from "./judge/checks.js";
+import { type Enablement, judgeAct } from "./judge/checks.js";
 import { type CountedSig, heldRanOut, type LiveAct, type Roster } from "./judge/quorum.js";
 import {
   actBodyOf,
@@ -62,6 +62,7 @@ import {
   type EchoLogs,
   type EntryDraft,
   Ledger,
+  type LedgerState,
   liveTargetHash,
   loadLedger,
   orderActs,
@@ -137,9 +138,11 @@ export interface ActMemo {
   skip: Set<string>;
   readonly invalidFilings: Set<string>;
   filingAnchor?: string;
+  /** The events each ended or shut follow clause's closing check has read, by plan hash (follow/step.ts). */
+  readonly closing: Map<string, Set<string>>;
 }
 export function newActMemo(): ActMemo {
-  return { entries: new Map(), skip: new Set(), invalidFilings: new Set() };
+  return { entries: new Map(), skip: new Set(), invalidFilings: new Set(), closing: new Map() };
 }
 
 function isObj(v: Json | undefined): v is Obj {
@@ -214,6 +217,8 @@ export interface ActSweep {
   /** The signed plans this sweep holds, by plan hash, each hashed again at load (plan/execute.ts planIsHash). */
   readonly plans: Map<string, ResponsePlan>;
   readonly allowFiring: (entry: DefendEntry) => Promise<boolean>;
+  /** Whether nothing new may start now, by the authority and the ledger as last read (reconcile.ts). */
+  readonly startsBarred: () => boolean;
 }
 
 /** Where the verifier keeps the plans it built (steps-plans.ts), by plan id. */
@@ -259,6 +264,40 @@ export function entriesNow(s: ActSweep): DefendEntry[] {
   return [...s.entries];
 }
 
+/** Defend's signed state for these items, with the pause the verifier itself recorded after a wrong write. */
+export function enablementNow(a: DefendAuthority, ledger: LedgerState, items: readonly Obj[]): Enablement {
+  return {
+    ...a.enablement,
+    ...(familySwitchedOff(a.action_classes, items) ? { classes: [] } : {}),
+    paused: a.enablement.paused || ledger.paused !== null,
+  };
+}
+
+/**
+ * Whether a signed `defend.resume` ends the ledger's own pause: signed after the newest wrong write (one found under a
+ * pause records no second pause), in effect, and past the longer lock a resume after the verifier's pause waits. The
+ * fold cannot apply that lock, because it never reads this ledger. A pause a keeper signed is separate, and still
+ * stands or ends in the fold.
+ */
+export function resumedNow(facts: SweepFacts, entries: readonly DefendEntry[], now: number): boolean {
+  const wrong = (e: DefendEntry) => e.kind === "paused" || e.kind === "deviation";
+  const paused = entries.reduce((ms, e) => (wrong(e) ? Date.parse(String(e.at)) : ms), Number.NaN);
+  if (facts.served === null || facts.authority?.health !== "healthy" || Number.isNaN(paused)) return false;
+  return now >= (verifierPauseEnds(facts.served, paused) ?? Infinity);
+}
+
+/**
+ * Whether nothing new may start: the adopted release is not the one running, the authority is not healthy, or Defend is
+ * not enabled or is paused, by a signature or by the verifier itself. An accepted item with no proven change then makes
+ * no forward call: it runs only if that ends inside its ten-minute forward window, else it ends and its mail says to
+ * sign again. An item that changed something finishes its other steps, so none is left half applied. Undo always runs.
+ */
+function startsNothing(facts: SweepFacts): boolean {
+  const a = facts.authority;
+  const on = a?.health === "healthy" && a.enablement.state === "enabled" && !a.enablement.paused;
+  return facts.build === null || !on || (facts.ledger?.paused ?? null) !== null;
+}
+
 /** What the act steps share with the steps: the sweep's one ledger, and the revert engine's context. */
 export interface ActShared {
   readonly open: () => Promise<ActSweep | null>;
@@ -279,26 +318,32 @@ export function actSteps(
       // The listing first, the load second, the entries read through that load's tip: one exact snapshot.
       await refreshLedgerListing(p.store, facts);
       const loaded = await loadLedger(p.store, facts.ledger ?? undefined);
-      if (!loaded.ok || facts.build === null) return null;
+      if (!loaded.ok) return null;
       const entries = await readEntries(p.store, memo, facts, loaded.state.tip?.seq ?? -1);
       // Every entry carries the authority head it was made under: the fold's, else the newest one recorded.
       const a = facts.authority?.anchor ?? null;
-      const last = entries[entries.length - 1]?.authority_anchor;
+      const newest = entries[entries.length - 1];
+      const last = newest?.authority_anchor;
       const anchor =
         a !== null
           ? { head: a.head_hash, hash: a.head_hash, count: a.mailbox_seen, seq: a.head_seq }
           : isObj(last)
             ? (last as unknown as { head: string; hash: string; count: number; seq: number })
             : null;
-      if (anchor === null) return null;
+      // A release is adopted before its stack step replaces this verifier. Until then what is live is still undone,
+      // renewed and checked, under the newest build the ledger names. The steps that take new acts stay shut.
+      const verifier_build = facts.build ?? newest?.verifier_build;
+      if (anchor === null || typeof verifier_build !== "string") return null;
+      facts.ledger = loaded.state;
       const ledger = new Ledger({
         store: p.store,
         loaded,
         echo: p.echo,
-        verifier_build: facts.build,
+        verifier_build,
         authority_anchor: anchor,
         now: p.now,
         onAppend: (e) => {
+          facts.ledger = ledger.state;
           entries.push(e);
           memo.entries.set(e.seq, e);
         },
@@ -332,7 +377,8 @@ export function actSteps(
           undefined,
           p.standingScope && { scope: p.standingScope, manifests: storeDraftManifests(p.store), now: p.now },
         );
-      const s: ActSweep = { ledger, entries, hands, requests: null, filings, plans, allowFiring };
+      const startsBarred = () => startsNothing(facts);
+      const s: ActSweep = { ledger, entries, hands, requests: null, filings, plans, allowFiring, startsBarred };
       return s;
     })();
   // A ledger that lost its race appends nothing more, so the next open rebuilds on the stored tip: the listing is
@@ -531,17 +577,17 @@ export function actSteps(
     }
     const read = facts.served === null ? null : readerOf(facts.served);
     const seen = new Set(facts.listing ?? []);
+    const undoable = l.body.intent === "revert";
     const j = judgeAct({
       stored: await withActSigs(l, a.roster, held),
       last_modified_ms: l.lm,
       now: nowOf(),
       env: env(),
       license: () => a.license,
-      enablement: familySwitchedOff(a.action_classes, itemsOf(l.body))
-        ? { ...a.enablement, classes: [] }
-        : a.enablement,
+      enablement: enablementNow(a, s.ledger.state, itemsOf(l.body)),
       replay: { verdict_exists: () => false, decided: (h) => decided(s, h) },
-      fold: { state: a.health, tampered: facts.tampered },
+      // An adopted release this verifier does not run yet leaves the fold whole: a signed undo is still judged on it.
+      fold: { state: undoable && a.fault === "kernel_not_adopted" ? "healthy" : a.health, tampered: facts.tampered },
       roster: a.roster,
       confirmations,
       cancelled,
@@ -749,7 +795,7 @@ export function actSteps(
   const guarded =
     (f: (s: ActSweep, ctx: SweepContext) => Promise<void>, intake = false): Step =>
     async (ctx) => {
-      const s = await open();
+      const s = intake && facts.build === null ? null : await open();
       if (s === null) return facts.authority?.health === "healthy" ? "failed" : "ok";
       await f(s, ctx);
       return s.ledger.stopped || (intake && s.filings.failed.size) ? "failed" : "ok";
@@ -788,6 +834,8 @@ export function actSteps(
 
   return {
     recover: guarded(async (s, ctx) => {
+      if (s.ledger.state.paused !== null && ctx.mayStartEffect() && resumedNow(facts, entriesNow(s), p.now()))
+        await append(s, { kind: "resumed" });
       await reconcile(
         {
           ledger: s.ledger,
@@ -795,6 +843,7 @@ export function actSteps(
           now: p.now,
           mayStartEffect: ctx.mayStartEffect,
           allowFiring: s.allowFiring,
+          startsBarred: s.startsBarred,
           async acceptedHold(v) {
             const key = holdKey(v.act_hash);
             if (!facts.listing?.has(key) || v.warrantEnd === undefined) return null;
@@ -814,6 +863,8 @@ export function actSteps(
     }),
     renewals: guarded(async (s, ctx) => {
       await eachRequest(s, "renew", ctx, async (l) => {
+        // No fold served, so no roster or license to judge a signature on: the request waits, it is not refused.
+        if (facts.served === null) return;
         const passed = await passedRef(s, l, ctx);
         if (passed === null || facts.authority === null) return;
         const end = nowOf().early + boxMs(l.body);
@@ -833,6 +884,8 @@ export function actSteps(
     reverts: guarded(async (s, ctx) => {
       // A keeper's signed early revert, judged like any act; passed, every live item of the act it names is undone.
       await eachRequest(s, "revert", ctx, async (l) => {
+        // No adopted build and no whole fold to judge a signature on: the request waits, it is not refused.
+        if (facts.build === null && facts.authority?.fault !== "kernel_not_adopted") return;
         if (!(await passedRef(s, l, ctx))) return;
         if (await append(s, { kind: "revert_accepted", act_hash: String(l.body.act_ref), request_hash: l.hash }))
           await verdict(l.hash, "accepted", ctx);

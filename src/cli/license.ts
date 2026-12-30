@@ -15,11 +15,13 @@ import {
 import { effectiveLicenseKeys, licenseStateWords, MAX_LICENSE_FILE_BYTES } from "../license/boot.js";
 import { UsageError } from "../model/errors.js";
 import { ExitCode } from "../model/exit.js";
-import { ownStdout } from "../obs/stdio-guard.js";
+import { ownStderr, ownStdout } from "../obs/stdio-guard.js";
+import { shortCommand } from "../release/command.js";
 import { readTrusted } from "../time/trusted.js";
 import type { LicenseCommand } from "./args.js";
 import { type AuthorityCliDeps, asciiEscape, readBounded, readLedger, unreadWhy } from "./authority.js";
 import { SEP } from "./bundle.js";
+import { writeStop } from "./stop-format.js";
 import type { CommandHandler, CommandResult } from "./types.js";
 import { LICENSE_DEPLOYMENT_UNREAD, licenseUnreadLines } from "./words.js";
 
@@ -104,12 +106,14 @@ export function licenseCommandWith(deps: LicenseCliDeps = {}): CommandHandler {
     const command = ctx.command as LicenseCommand;
     if (command.name !== "license") throw new UsageError("not a license command");
     const write = ctx.stdout ?? ownStdout;
+    const fail = ctx.stderr ?? ownStderr;
     const out = (lines: readonly string[]): void => write(`${lines.join("\n")}\n`);
     if (command.action === "check") {
       const r = readBounded(command.file, MAX_LICENSE_FILE_BYTES);
       if (!r.ok) {
-        out([`license: could not read the file (${r.why})`]);
-        return { kind: "exit", code: ExitCode.USAGE };
+        const cause = `The license file could not be read (${r.why}).`;
+        const next = shortCommand("help", "license");
+        return { kind: "exit", code: writeStop(fail, { code: "FILE_UNREADABLE", cause, next }) };
       }
       const { status, now } = checkLicenseText(r.bytes.toString("utf8"), command.hub, (deps.now ?? Date.now)());
       out(renderLicense(status, now));
@@ -120,7 +124,7 @@ export function licenseCommandWith(deps: LicenseCliDeps = {}): CommandHandler {
     if (refused.length > 0 || (f.state.degraded !== null && f.state.install === null)) {
       const why = unreadWhy(f, "hub");
       const caller = asciiEscape(f.caller ?? `The session in account ${f.input.sts_account_id ?? "unknown"}`);
-      out(licenseUnreadLines(caller, asciiEscape(f.input.bucket.name), why, refused));
+      fail(`${licenseUnreadLines(caller, asciiEscape(f.input.bucket.name), why, refused).join("\n")}\n`);
       return { kind: "exit", code: ExitCode.FAILED };
     }
     const lines = renderLicense(f.state.license, f.now);

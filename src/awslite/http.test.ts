@@ -1,6 +1,6 @@
 // biome-ignore lint/style/noRestrictedImports: test only. NODE_USE_ENV_PROXY and NODE_OPTIONS are read when Node starts, so a fresh Node process is the only way to hold the transport against them; nothing under src/ spawns at run time
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { getEventListeners, once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
@@ -15,7 +15,7 @@ import {
   type Server as TlsServer,
 } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { shouldProxy } from "../net/http.js";
 import { caseSeedOf, Rand } from "../testing/rng.js";
 import {
@@ -37,8 +37,10 @@ import {
   readBounded,
   safeErrorCode,
   safeRequestId,
+  type Transport,
   TransportError,
 } from "./http.js";
+import { isRefusal } from "./svc/service.js";
 
 // The one HTTPS exchange every awslite call makes, held to the bounds the Defend design set for its own client and that
 // moved here with: a size cap on every response, one deadline over the whole exchange, no redirect,
@@ -251,6 +253,36 @@ describe("error codes and kinds (property)", () => {
       for (const status of [400, 403, 404, 409, 412, 429, 500, 503]) expect(errorKind(status, code)).toBe("throttled");
     }
     expect(errorKind(429, "Unrecognised")).toBe("throttled");
+  });
+
+  it("tells a session or clock problem apart from a missing permission", () => {
+    for (const [code, problem, words] of [
+      ["ExpiredToken", "expired", "the session has expired"],
+      ["ExpiredTokenException", "expired", "the session has expired"],
+      ["RequestExpired", "expired", "the session has expired"],
+      ["TokenRefreshRequired", "expired", "the session has expired"],
+      ["RequestTimeTooSkewed", "clock", "this machine's clock differs from AWS's"],
+      ["RequestInTheFuture", "clock", "this machine's clock differs from AWS's"],
+      ["InvalidClientTokenId", "credentials", "AWS did not accept the credentials"],
+      ["UnrecognizedClientException", "credentials", "AWS did not accept the credentials"],
+      ["SignatureDoesNotMatch", "credentials", "AWS did not accept the credentials"],
+      ["InvalidSignatureException", "credentials", "AWS did not accept the credentials"],
+    ] as const) {
+      for (const status of [400, 401, 403]) {
+        const kind = errorKind(status, code);
+        expect(kind, `${status} ${code}`).toBe("client");
+        const e = new AwsError("ecs", "ListClusters", kind, status, code, null);
+        expect(e.sessionProblem).toBe(problem);
+        expect(e.message).toBe(`ecs ListClusters failed: ${words} (HTTP ${status}, ${code})`);
+        expect(isRefusal(e)).toBe(false);
+      }
+    }
+    for (const code of ["AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Unrecognised"]) {
+      const e = new AwsError("ecs", "ListClusters", errorKind(403, code), 403, code, null);
+      expect([e.kind, e.sessionProblem, isRefusal(e)]).toEqual(["denied", null, true]);
+    }
+    expect(errorKind(503, "ExpiredToken")).toBe("server");
+    expect(errorKind(429, "ExpiredToken")).toBe("throttled");
   });
 
   it("formats no text a peer chose into an error message", () => {
@@ -606,6 +638,26 @@ describe("the transport against real TLS peers", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
+  it("ends a request its caller stops: unanswered, or cut off within its body", async () => {
+    const quiet = await tlsPeer("localhost", ignore);
+    const partial = await tlsPeer("localhost", (s) => void s.write("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhe"));
+    const reason = new Error("stopped by its caller");
+    for (const peer of [quiet, partial]) {
+      const stop = new AbortController();
+      const send = httpsTransport({ port: peer.port });
+      const started = Date.now();
+      const outcome = rejection(send(request({ deadlineMs: 20_000, signal: stop.signal })));
+      await vi.waitFor(() => expect(peer.seen).toHaveLength(1), { timeout: 5000 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      stop.abort(reason);
+      expect(await outcome).toBe(reason);
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(getEventListeners(stop.signal, "abort")).toHaveLength(0);
+      expect(await rejection(send(request({ signal: stop.signal })))).toBe(reason);
+      expect(peer.seen).toHaveLength(1);
+    }
+  });
+
   it("keeps a long wait's connection alive through NAT and firewall idle limits (350 s at a NAT gateway)", async () => {
     const keep = vi.spyOn(NetSocket.prototype, "setKeepAlive");
     try {
@@ -734,8 +786,10 @@ describe("the transport against real TLS peers", () => {
 
   describe("the egress proxy", () => {
     // A CONNECT proxy: records each CONNECT target and, when it allows, splices the socket to a local peer.
-    async function connectProxy(allowTo: number | null, status = 403): Promise<{ url: string; targets: string[] }> {
+    // It opens a tunnel once its `gate` has resolved.
+    async function connectProxy(allowTo: number | null, status = 403) {
       const targets: string[] = [];
+      const made = { url: "", targets, gate: Promise.resolve() };
       const proxy = createHttpServer((_req, res) => res.end());
       proxy.on("connect", (req, socket: Socket) => {
         targets.push(req.url ?? "");
@@ -748,16 +802,18 @@ describe("the transport against real TLS peers", () => {
           return;
         }
         const upstream = new NetSocket();
+        openSockets.add(upstream);
         upstream.on("error", () => socket.destroy());
-        upstream.connect(allowTo, "127.0.0.1", () => {
+        upstream.connect(allowTo, "127.0.0.1", async () => {
+          await made.gate;
           socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
           socket.pipe(upstream);
           upstream.pipe(socket);
         });
       });
       otherServers.push(proxy);
-      const port = await listen(proxy);
-      return { url: `http://127.0.0.1:${port}`, targets };
+      made.url = `http://127.0.0.1:${await listen(proxy)}`;
+      return made;
     }
     const okPeer = () => tlsPeer("localhost", (s) => s.write(raw(200, [["Content-Length", "2"]], "ok")));
     const get = (port: number, env: Record<string, string>, over: Partial<HttpRequest> = {}) =>
@@ -906,12 +962,56 @@ describe("the transport against real TLS peers", () => {
       });
       otherServers.push(hung);
       const hungPort = await listen(hung);
+      const dial = vi.spyOn(NetSocket.prototype, "connect");
       const started = Date.now();
       const failure = await failureOf(
         get(443, { HTTPS_PROXY: `http://127.0.0.1:${hungPort}` }, { deadlineMs: 3000, connectDeadlineMs: 300 }),
       );
+      expect(dial.mock.contexts.map((socket) => (socket as Socket).destroyed)).toEqual([true]);
+      dial.mockRestore();
       expect(failure).toBe("deadline");
       expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it("applies the connect deadline to a TLS handshake that stalls behind an open tunnel", async () => {
+      const silent = createNetServer((s) => {
+        openSockets.add(s);
+        s.on("error", ignore);
+      });
+      otherServers.push(silent);
+      const proxy = await connectProxy(await listen(silent));
+      const started = Date.now();
+      const e = await rejection(get(443, { HTTPS_PROXY: proxy.url }, { deadlineMs: 5000, connectDeadlineMs: 300 }));
+      expect(e).toMatchObject({ failure: "deadline", beforeConnection: true });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(proxy.targets).toHaveLength(1);
+    });
+
+    it("does not count the answer, or a wait for a free socket, against the connect deadline", async () => {
+      const peer = await tlsPeer("localhost", (s) => {
+        setTimeout(() => s.write(raw(200, [["Content-Length", "2"]], "ok")), 500);
+      });
+      const proxy = await connectProxy(peer.port);
+      const send = httpsTransport({ port: peer.port, env: { HTTPS_PROXY: proxy.url }, maxSockets: 1 });
+      const req = request({ deadlineMs: 5000, connectDeadlineMs: 300 });
+      const first = send(req);
+      // The agent counts a tunnel once it is open: from then on the second request waits for it.
+      await vi.waitFor(() => expect(peer.seen).toHaveLength(1));
+      const answers = await Promise.all([first, send(req)]);
+      expect(peer.connections).toBe(1);
+      expect(answers.map((r) => r.status)).toEqual([200, 200]);
+    });
+
+    it("reaches AWS through a proxy address without a scheme, and keeps an unusable one out of the error", async () => {
+      const peer = await okPeer();
+      const proxy = await connectProxy(peer.port);
+      const { host } = new URL(proxy.url);
+      expect((await get(peer.port, { HTTPS_PROXY: `us:50%off@${host}` })).status).toBe(200);
+      expect(proxy.targets).toEqual([`localhost:${peer.port}`]);
+      const e = await rejection(get(peer.port, { HTTPS_PROXY: "socks5://us:hunter2@proxy:1080" }));
+      expect(e).toMatchObject({ failure: "bad_request", host: "localhost" });
+      expect((e as Error).message).toContain("http://host:port");
+      expect(`${(e as Error).message}${(e as Error).stack}`).not.toContain("hunter2");
     });
 
     it("raises a typed error naming the host and the proxy's status when the proxy refuses the CONNECT", async () => {
@@ -956,6 +1056,160 @@ describe("the transport against real TLS peers", () => {
         vi.unstubAllEnvs();
       }
       expect(proxy.targets).toHaveLength(1);
+    });
+
+    describe("a request its caller stops before it has a socket", () => {
+      const reason = new Error("stopped by its caller");
+      const turn = () => new Promise((resolve) => setImmediate(resolve));
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      });
+
+      /** Sends a request that can be stopped. `answer` or `ended` is set once it settles. */
+      function stoppable(send: Transport, path: string) {
+        const stop = new AbortController();
+        const sent = { stop, answer: undefined as unknown, ended: undefined as unknown };
+        send(request({ path, deadlineMs: 20_000, signal: stop.signal })).then(
+          (answer) => {
+            sent.answer = answer;
+          },
+          (e: unknown) => {
+            sent.ended = e;
+          },
+        );
+        return sent;
+      }
+
+      /** A peer that leaves /held unanswered, and a transport whose one socket is held by that request. */
+      async function busy(route: string) {
+        let held: TLSSocket | undefined;
+        const peer = await tlsPeer("localhost", (socket, ex) => {
+          if (ex.head.startsWith("GET /held ")) held = socket;
+          else socket.write(raw(200, [["Content-Length", "2"]], "ok"));
+        });
+        const proxy = await connectProxy(peer.port);
+        const env = route === "tunnel" ? { HTTPS_PROXY: proxy.url } : {};
+        const send = httpsTransport({ port: peer.port, env, maxSockets: 1 });
+        const first = rejection(send(request({ path: "/held", deadlineMs: 20_000 })));
+        await vi.waitFor(() => expect(held).toBeDefined());
+        const lose = async () => {
+          held?.destroy();
+          expect(await first).toMatchObject({ failure: "network" });
+        };
+        return { peer, proxy, send, lose };
+      }
+
+      it.each(["direct", "tunnel"])(
+        "ends it at once in the queue of the %s route, and serves the next",
+        async (route) => {
+          const { peer, send, lose } = await busy(route);
+          const stopped = stoppable(send, "/stopped");
+          const next = send(request({ path: "/next", deadlineMs: 20_000 }));
+          expect(vi.getTimerCount()).toBe(3);
+          stopped.stop.abort(reason);
+          await turn();
+          expect(stopped.ended).toBe(reason);
+          expect(vi.getTimerCount()).toBe(2);
+          expect(getEventListeners(stopped.stop.signal, "abort")).toHaveLength(0);
+          await lose();
+          expect((await next).status).toBe(200);
+          expect(peer.seen.map(({ head }) => head.split(" ")[1])).toEqual(["/held", "/next"]);
+          expect(vi.getTimerCount()).toBe(0);
+        },
+      );
+
+      it.each(["direct", "tunnel"])("opens no connection for it once the %s route has room", async (route) => {
+        const { peer, proxy, send, lose } = await busy(route);
+        const stopped = stoppable(send, "/stopped");
+        stopped.stop.abort(reason);
+        const connect = vi.spyOn(NetSocket.prototype, "connect");
+        await lose();
+        for (let i = 0; i < 20; i++) await turn();
+        expect(connect).not.toHaveBeenCalled();
+        expect(peer.connections).toBe(1);
+        expect(proxy.targets).toHaveLength(route === "tunnel" ? 1 : 0);
+        expect((await send(request({ path: "/later" }))).status).toBe(200);
+      });
+
+      /** A proxy that answers a CONNECT only when the test says so. It keeps the bytes each connection sent. */
+      async function heldProxy() {
+        const connections: { socket: Socket; bytes: string }[] = [];
+        const server = createNetServer((socket) => {
+          const connection = { socket, bytes: "" };
+          connections.push(connection);
+          openSockets.add(socket);
+          socket.on("error", ignore);
+          socket.on("data", (d) => {
+            connection.bytes += d.toString("latin1");
+          });
+        });
+        otherServers.push(server);
+        return { url: `http://127.0.0.1:${await listen(server)}`, connections };
+      }
+      const CONNECT = /^CONNECT localhost:443 HTTP\/1\.1\r\n(?:[^\r]+\r\n)+\r\n$/;
+      const ESTABLISHED = "HTTP/1.1 200 Connection established\r\n\r\n";
+
+      it.each([
+        ["before the proxy is reached", 0],
+        ["before the proxy answers the CONNECT", 1],
+        ["within the TLS handshake", 2],
+      ] as const)("closes its tunnel at once %s, and starts nothing more", async (_, reached) => {
+        const { url, connections } = await heldProxy();
+        const dial = vi.spyOn(NetSocket.prototype, "connect");
+        const stopped = stoppable(httpsTransport({ port: 443, env: { HTTPS_PROXY: url } }), "/stopped");
+        if (reached > 0) await vi.waitFor(() => expect(connections[0]?.bytes).toMatch(CONNECT));
+        if (reached > 1) {
+          connections[0]?.socket.write(ESTABLISHED);
+          await vi.waitFor(() => expect(connections[0]?.bytes).not.toMatch(CONNECT));
+        }
+        expect(vi.getTimerCount()).toBe(2);
+        const before = connections[0]?.bytes ?? "";
+        stopped.stop.abort(reason);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(dial.mock.contexts.map((socket) => (socket as Socket).destroyed)).toEqual([true]);
+        await turn();
+        expect(stopped.ended).toBe(reason);
+        expect(getEventListeners(stopped.stop.signal, "abort")).toHaveLength(0);
+        if (reached === 1) connections[0]?.socket.write(ESTABLISHED);
+        for (let i = 0; i < 20; i++) await turn();
+        expect(connections[0]?.bytes ?? "").toBe(before);
+        expect(dial).toHaveBeenCalledOnce();
+      });
+
+      it.each(["the next request takes it", "the last one is stopped too"])(
+        "keeps a tunnel that opens for the queue until %s",
+        async (end) => {
+          const { proxy, send, lose } = await busy("tunnel");
+          const [first, last] = [stoppable(send, "/first"), stoppable(send, "/last")];
+          let open = ignore;
+          proxy.gate = new Promise((resolve) => {
+            open = resolve;
+          });
+          const dial = vi.spyOn(NetSocket.prototype, "connect");
+          await lose();
+          await vi.waitFor(() => expect(proxy.targets).toHaveLength(2));
+          const tunnel = dial.mock.contexts[0] as Socket;
+          first.stop.abort(reason);
+          await turn();
+          expect(first.ended).toBe(reason);
+          expect(tunnel.destroyed).toBe(false);
+          if (end === "the next request takes it") {
+            open();
+            await vi.waitFor(() => expect(last.answer).toMatchObject({ status: 200 }));
+          } else {
+            last.stop.abort(reason);
+            expect(tunnel.destroyed).toBe(true);
+            await turn();
+            expect(last.ended).toBe(reason);
+          }
+          expect(vi.getTimerCount()).toBe(0);
+          expect(proxy.targets).toHaveLength(2);
+        },
+      );
     });
   });
 

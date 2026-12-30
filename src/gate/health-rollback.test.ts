@@ -79,6 +79,7 @@ function stepDeps(
     hasDigestEvidence: () => true,
     running: async () => w.releases.old.sha,
     vouched: () => true,
+    deliverable: () => ({ ok: true }),
     indexMinimum: () => 0,
     health: () => {
       const result = health.shift();
@@ -351,6 +352,39 @@ describe("the adoption's watch", () => {
     expect(done.record).toEqual({ record_sha256: returnRecord, proof: { kind: "proven" } });
   });
 
+  it("delivers a signed return after a settled upgrade and leaves it in place while healthy", async () => {
+    const w = await preparedWorld();
+    const { old, next } = w.releases;
+    const { deps, told } = stepDeps(w, { health: ["ok", "ok", "ok", "ok"] });
+    const step = (rows: ReturnType<typeof adoptions>, now_ms: number, last: AdoptionJournal | null) =>
+      adoptionStep(deps, { adoptions: rows, params: NO_PARAMS, now_ms, last });
+    const up = await step(adoptions(w), T0, await running(w));
+    const upgraded = await step(adoptions(w), T0 + HEALTH_WINDOW_MS, up.adoption);
+    expect(upgraded.adoption).toMatchObject({ phase: "settled", release_sha256: next.sha });
+
+    const returnRecord = "c".repeat(64);
+    const rows = [...adoptions(w), adoption(old, 9, returnRecord)];
+    const at = T0 + 2 * HEALTH_WINDOW_MS;
+    const back = await adoptionStep(
+      { ...deps, running: () => Promise.resolve(next.sha) },
+      { adoptions: rows, params: NO_PARAMS, now_ms: at, last: upgraded.adoption },
+    );
+    expect(back.adoption).toMatchObject({
+      record_sha256: returnRecord,
+      release_sha256: old.sha,
+      previous_sha256: next.sha,
+      phase: "watching",
+    });
+    const settled = await step(rows, at + HEALTH_WINDOW_MS, back.adoption);
+    expect(settled.adoption).toMatchObject({ phase: "settled", release_sha256: old.sha, code: null });
+    expect(settled.record).toEqual({ record_sha256: returnRecord, proof: { kind: "proven" } });
+    const writes = w.invokes.length;
+    const later = await step(rows, at + 3 * HEALTH_WINDOW_MS, settled.adoption);
+    expect(later.adoption).toBe(settled.adoption);
+    expect(w.invokes).toHaveLength(writes);
+    expect(told).toEqual([]);
+  });
+
   it("keeps a measured rollback pending after narrowing fails and retries its existing union", async () => {
     const w = await preparedWorld();
     const { deps: base, told } = stepDeps(w, { health: ["failed"] });
@@ -418,6 +452,57 @@ describe("the adoption's watch", () => {
     });
     expect(w.stackCalls.length).toBe(stacksBefore);
     expect(told.map((t) => t.code)).toEqual(["GATE_ADOPT_UNHEALTHY"]);
+  });
+
+  it("does not put back a release the index no longer allows: it holds and names it", async () => {
+    const w = await preparedWorld();
+    const { deps: base, told } = stepDeps(w, { health: ["failed"] });
+    const why = `${w.releases.old.m.release} revoked (cve) in index 4`;
+    const deps: AdoptionStepDeps = {
+      ...base,
+      deliverable: (sha) => (sha === w.releases.old.sha ? { ok: false, unread: false, why } : { ok: true }),
+    };
+    const input = { adoptions: adoptions(w), params: NO_PARAMS, now_ms: T0, last: await running(w) };
+    // The upgrade off that release is delivered; it is history there, not a target.
+    const watching = await adoptionStep(deps, input);
+    expect(watching.adoption).toMatchObject({ phase: "watching", release_sha256: w.releases.next.sha });
+    const stacksBefore = w.stackCalls.length;
+    const r = await adoptionStep(deps, { ...input, now_ms: T0 + 60_000, last: watching.adoption });
+    expect(r.adoption).toMatchObject({
+      phase: "held",
+      release_sha256: w.releases.next.sha,
+      code: "GATE_ADOPT_UNHEALTHY",
+    });
+    expect(w.stackCalls.length).toBe(stacksBefore);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.detail).toContain(`${w.releases.old.m.release}, which ran before, cannot be put back (${why})`);
+  });
+
+  it("does not settle on a release it could not read: it says so once, tries again and then puts it back", async () => {
+    const w = await preparedWorld();
+    const { deps: base, told } = stepDeps(w, { health: ["failed", "failed", "failed", "ok"] });
+    let readable = false;
+    const deps: AdoptionStepDeps = {
+      ...base,
+      deliverable: () => (readable ? { ok: true } : { ok: false, unread: true }),
+    };
+    const input = { adoptions: adoptions(w), params: NO_PARAMS, now_ms: T0, last: await running(w) };
+    let last = (await adoptionStep(deps, input)).adoption;
+    const stacksBefore = w.stackCalls.length;
+    for (const n of [1, 2]) {
+      const r = await adoptionStep(deps, { ...input, now_ms: T0 + n * 60_000, last });
+      expect(r.adoption).toMatchObject({ phase: "watching", release_sha256: w.releases.next.sha, code: null });
+      expect(r.record).toMatchObject({ proof: { kind: "unread", read: "release history" } });
+      last = r.adoption;
+    }
+    expect(w.stackCalls.length).toBe(stacksBefore);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.detail).toContain("could not be read. The install service tries again");
+    expect(told[0]?.detail).not.toMatch(/revoked|withdrawn|minimum|approve/);
+    readable = true;
+    const back = await adoptionStep(deps, { ...input, now_ms: T0 + 180_000, last });
+    expect(back.adoption).toMatchObject({ release_sha256: w.releases.old.sha, rolled_back_from: w.releases.next.sha });
+    expect(told.at(-1)?.code).not.toBe("GATE_ADOPT_UNHEALTHY");
   });
 
   it("holds without proof of health at the end of the window, and says so once", async () => {

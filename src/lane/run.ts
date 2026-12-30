@@ -2,6 +2,8 @@ import type { LaneTrailProof } from "./rules/lr-01.js";
 // The lane worker, `warden lane`. Every line this writes is a closed event with counts and closed members
 // (Principle 10); the lane's text never reaches one.
 
+import { ProxyRefusedError } from "../awslite/http.js";
+import type { QueueMessage } from "../awslite/svc/sqs.js";
 import type { EventRecord } from "../model/event.js";
 import type { EvidenceRecord } from "../model/evidence.js";
 import { customHitEventKey, laneCustomHits, serialiseLaneCustomHits } from "../model/lane-custom-hits.js";
@@ -11,6 +13,7 @@ import { closedMember, logId } from "../obs/fields.js";
 import type { CustomEntry } from "../rules/custom/engine.js";
 import type { Aliases } from "../rules/custom/read.js";
 import type { CaseRecord } from "../run/steps/cases.js";
+import { startHealthBeat } from "../runtime/health-beat.js";
 import { type CustomHit, CustomLane, codeOfSkip, type FirstTimeBaselines, trailNormaliser } from "./custom.js";
 import { customObligation } from "./custom-obligation.js";
 import { CustomWindow } from "./custom-window.js";
@@ -37,12 +40,15 @@ import {
 } from "./pace.js";
 import {
   type CustomReceiptFacts,
+  isoSeconds,
   type LaneReceipt,
   cycleId as makeCycleId,
   parseReceipt,
   receiptKey,
+  serialiseReceipt,
 } from "./receipt.js";
 import { laneRules } from "./rules/index.js";
+import { knownUnnamed } from "./rules/lr-12.js";
 import { LANE_RULE_IDS, type LaneHit, type LaneRuleContext } from "./rules/lr-shared.js";
 import { CycleEvents, handOffLaneHits, type LaneHandOffDeps, PlanRequestLedger } from "./seeds.js";
 import { LaneWindow, windowKey } from "./window.js";
@@ -69,6 +75,8 @@ export interface LaneWorkerDeps {
   readonly fetch: LaneFetch;
   readonly ruleContext: () => LaneRuleContext;
   readonly readTrail?: (event: TrailEvent) => Promise<LaneTrailProof | undefined>;
+  /** Whether the last scan listed this VPC endpoint among the estate's own. */
+  readonly ownEndpoint?: (vpcEndpointId: string) => Promise<boolean>;
   readonly handOff: Omit<LaneHandOffDeps, "cycleId" | "clock" | "requested" | "stopped">;
   readonly clock: () => number;
   /** Eight hex digits from node:crypto, one per cycle. */
@@ -83,6 +91,8 @@ export interface LaneWorkerDeps {
   /** The wait after a cycle that was not clean: initial, doubling, to the maximum (pace.ts defaults: 5 s to 60 s). */
   readonly backoff?: { readonly initialMs?: number; readonly maxMs?: number };
   readonly timers: LaneTimers;
+  /** Starts the sign of life the container health check reads, and returns its stop. Default: health-beat.ts. */
+  readonly healthBeat?: () => () => void;
   /** True once the pod has been told to stop (SIGTERM). */
   readonly stopping: () => boolean;
   readonly log: LaneLog;
@@ -220,6 +230,15 @@ class Investigations {
   }
 }
 
+// The hub's state bucket expires a window object after 30 days (lane-window-expire).
+const WINDOW_KEPT_MS = 30 * 86_400_000;
+
+// When a cycle started, from its id; NaN when it is not one.
+function cycleStart(id: string): number {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/.exec(id);
+  return m === null ? Number.NaN : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+}
+
 async function restoreWindow(
   d: LaneWorkerDeps,
   prev: string | null,
@@ -232,6 +251,8 @@ async function restoreWindow(
   } catch {
     bytes = null;
   }
+  // After a pause this long the bucket has expired the object, and nothing in it would still count.
+  if (bytes === null && now - cycleStart(prev) >= WINDOW_KEPT_MS) return [new LaneWindow(), "fresh"];
   const w = bytes === null ? null : LaneWindow.parse(Buffer.from(bytes).toString("utf8"), prev, now);
   return w === null ? [new LaneWindow(), "lost"] : [w, "restored"];
 }
@@ -243,6 +264,49 @@ interface CarriedWindow {
 
 const SOFT_PRESSURE_RATIO = 0.85;
 
+// How often waiting long polls look for a stop.
+const STOP_LOOK_MS = 250;
+
+/**
+ * A cycle's long polls, which a stop does not wait for: once the look sees `stopped`, every waiting poll answers null
+ * and its late answer or failure is dropped. Messages delivered to one come back after the visibility timeout.
+ */
+class StoppablePolls {
+  /** True once a stop ended a waiting poll: the cycle is then over, whatever `stopped` says next. */
+  abandoned = false;
+  private readonly waiting = new Set<() => void>();
+  private endLook: (() => void) | null = null;
+
+  constructor(
+    private readonly timers: Pick<LaneTimers, "every">,
+    private readonly stopped: () => boolean,
+  ) {}
+
+  async wait(answer: Promise<readonly QueueMessage[]>): Promise<readonly QueueMessage[] | null> {
+    let end = (): void => undefined;
+    const ended = new Promise<null>((resolve) => {
+      end = () => resolve(null);
+    });
+    this.waiting.add(end);
+    this.endLook ??= this.timers.every(STOP_LOOK_MS, () => this.look());
+    try {
+      return await Promise.race([answer, ended]);
+    } finally {
+      this.waiting.delete(end);
+      if (this.waiting.size === 0) {
+        this.endLook?.();
+        this.endLook = null;
+      }
+    }
+  }
+
+  private look(): void {
+    if (this.waiting.size === 0 || !this.stopped()) return;
+    this.abandoned = true;
+    for (const end of this.waiting) end();
+  }
+}
+
 /** One cycle: restore the window by the previous cycle's id, drain, hand off, write this cycle's window. */
 export async function laneCycle(
   d: LaneWorkerDeps,
@@ -253,14 +317,11 @@ export async function laneCycle(
   customState: CustomState = new CustomState(),
   start: { readonly startup: boolean; readonly refusedSince: number | null } = { startup: false, refusedSince: null },
 ): Promise<LaneCycleOutcome> {
-  const { liveWindow: _unused, ...outcome } = await runCycleInternal(
-    d,
-    prev,
-    investigations,
-    requested,
-    customState,
-    start,
-  );
+  const {
+    liveWindow: _window,
+    gotThrough: _through,
+    ...outcome
+  } = await runCycleInternal(d, prev, investigations, requested, customState, start);
   return outcome;
 }
 
@@ -272,7 +333,7 @@ async function runCycleInternal(
   customState: CustomState,
   start: { readonly startup: boolean; readonly refusedSince: number | null },
   carried?: CarriedWindow | null,
-): Promise<LaneCycleOutcome & { readonly liveWindow: LaneWindow }> {
+): Promise<LaneCycleOutcome & { readonly liveWindow: LaneWindow; readonly gotThrough: boolean }> {
   const started = d.clock();
   const cycleId = makeCycleId(started, d.suffix());
   let window: LaneWindow;
@@ -305,11 +366,16 @@ async function runCycleInternal(
     held.add(e, arrival);
     arrivals.set(`${e.account}:${e.eventId}`, arrival);
     try {
-      if (d.readTrail && e.eventName === "UpdateTrail" && e.eventSource === "cloudtrail.amazonaws.com") {
-        const trailProof = await d.readTrail(e).catch(() => undefined);
-        if (trailProof) return laneRules(window, { ...ruleContext, trailProof })(e);
-      }
-      return evaluate(e);
+      const trailProof =
+        d.readTrail && e.eventName === "UpdateTrail" && e.eventSource === "cloudtrail.amazonaws.com"
+          ? await d.readTrail(e).catch(() => undefined)
+          : undefined;
+      const ownEndpoint =
+        d.ownEndpoint && e.vpcEndpointId !== null && knownUnnamed(e, ruleContext)
+          ? await d.ownEndpoint(e.vpcEndpointId).catch(() => false)
+          : false;
+      if (!trailProof && !ownEndpoint) return evaluate(e);
+      return laneRules(window, { ...ruleContext, ...(trailProof && { trailProof }), ownEndpoint })(e);
     } finally {
       // After the vendor rules have answered, even when one of them faulted; a customer rule cannot fault the lane.
       if (custom !== null) {
@@ -331,15 +397,44 @@ async function runCycleInternal(
   // above 85% of the RSS ceiling ends the cycle cleanly between rounds (never mid-batch before deleteBatch)
   // so cycle buffers flush and V8 can reclaim before the hard ceiling is hit.
   let shedCycle = false;
+  const polls = new StoppablePolls(d.timers, () => stopped() || shedCycle);
+  // What the queues answered themselves. The drain takes an abandoned poll's empty answer for a receive that got through.
+  let gotThrough = false;
+  let refused = false;
   const sqs: LaneQueueClient = {
-    receiveMessage(queueUrl, opts) {
+    async receiveMessage(queueUrl, opts) {
       if (processedAny && d.memory() >= softCeilingBytes) {
         shedCycle = true;
-        return Promise.resolve([]);
+        return [];
       }
-      return d.sqs.receiveMessage(queueUrl, opts);
+      try {
+        const answer = d.sqs.receiveMessage(queueUrl, opts);
+        const got = await ((opts?.waitTimeSeconds ?? 0) > 0 ? polls.wait(answer) : answer);
+        if (got === null) return [];
+        gotThrough = true;
+        return got;
+      } catch (e) {
+        if (e instanceof ProxyRefusedError) refused = true;
+        throw e;
+      }
     },
     deleteMessageBatch: (queueUrl, entries) => d.sqs.deleteMessageBatch(queueUrl, entries),
+  };
+  // A stop ends no run of refusals: the next pod counts its start-up allowance from the time this receipt carries.
+  const keepRefusal = (r: LaneReceipt): LaneReceipt => {
+    if (r.refused_since !== undefined || gotThrough || !(stopped() || polls.abandoned)) return r;
+    if (start.refusedSince !== null) return { ...r, refused_since: isoSeconds(start.refusedSince) };
+    return refused ? { ...r, refused_since: r.started } : r;
+  };
+  let keptReceipt: LaneReceipt | undefined;
+  const store: LaneObjectStore = {
+    get: (key, maxBytes) => d.store.get(key, maxBytes),
+    putIfAbsent(key, body) {
+      const drained = key === receiptKey(cycleId) ? parseReceipt(Buffer.from(body).toString("utf8")) : null;
+      if (drained === null) return d.store.putIfAbsent(key, body);
+      keptReceipt = keepRefusal(drained);
+      return d.store.putIfAbsent(key, Buffer.from(serialiseReceipt(keptReceipt), "utf8"));
+    },
   };
   let result: CycleResult;
   try {
@@ -357,11 +452,11 @@ async function runCycleInternal(
       scope: d.scope,
       queues: d.queues,
       sqs,
-      store: d.store,
+      store,
       seen: window.seen,
       rules,
       fetch: d.fetch,
-      stop: () => stopped() || shedCycle,
+      stop: () => stopped() || shedCycle || polls.abandoned,
       holdUntil: () => d.lease.holdUntil,
       embeddedEks: d.embeddedEks === true,
       startup: start.startup,
@@ -430,6 +525,7 @@ async function runCycleInternal(
         return { ...r.counts, unwritten: r.unwritten, suppressed: r.suppressed };
       },
     });
+    if (keptReceipt !== undefined) result = { ...result, receipt: keptReceipt };
   } finally {
     // Release per-cycle working-set buffers immediately so RSS stays flat across sustained cycles.
     held.clear();
@@ -481,6 +577,7 @@ async function runCycleInternal(
     window: restore,
     window_written: windowWritten,
     priority_events: result.priority.length,
+    data_events: result.dataEvents,
     priority: result.priority.map((p) => ({
       event_id: logId("aws_request_id", p.eventId),
       account: logId("account_id", p.account),
@@ -520,6 +617,7 @@ async function runCycleInternal(
     customHits,
     customHitsWritten,
     liveWindow: window,
+    gotThrough,
   };
 }
 
@@ -571,6 +669,16 @@ const PAUSE_SLICE_MS = 1_000;
 
 /** The worker: wait for the lease, then cycle until told to stop, the lease is lost or memory is over the ceiling. */
 export async function runLane(d: LaneWorkerDeps): Promise<{ exit: LaneExit; cycles: number }> {
+  // Before the lease: a lane waiting its turn is healthy, and must not be replaced for waiting.
+  const stopBeat = d.healthBeat?.() ?? startHealthBeat({ log: d.log });
+  try {
+    return await holdLane(d);
+  } finally {
+    stopBeat();
+  }
+}
+
+async function holdLane(d: LaneWorkerDeps): Promise<{ exit: LaneExit; cycles: number }> {
   d.log.info("lane.started", { ceiling_mib: Math.round(d.memoryCeilingBytes / 1_048_576) });
   let waited = false;
   for (;;) {
@@ -635,8 +743,7 @@ export async function runLane(d: LaneWorkerDeps): Promise<{ exit: LaneExit; cycl
       since = out.result.receipt.refused_since === undefined ? null : Date.parse(out.result.receipt.refused_since);
       cycles++;
       const f = out.result.faults;
-      const { priority: pq, lane: lq } = f.receives;
-      if (pq.calls + lq.calls > pq.failed + lq.failed + f.startup) through = true;
+      if (out.gotThrough) through = true;
       const failure: LaneFailure | null = prepareFailed
         ? { stage: "prepare", error: prepareError }
         : out.result.failure;

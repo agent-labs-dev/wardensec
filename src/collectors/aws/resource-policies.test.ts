@@ -39,6 +39,8 @@ type Answer = unknown | Error;
 interface Fake {
   pages: Answer[];
   policies: Record<string, Answer>;
+  // The function URLs each function answers with; absent, the reads carry no URL read.
+  urls?: Record<string, Answer[]>;
   calls: string[];
 }
 
@@ -60,6 +62,23 @@ function reads(f: Fake): ResourcePolicyReads {
       if (a instanceof Error) return Promise.reject(a);
       return a === undefined ? Promise.reject(new Error(`no answer for ${target}`)) : Promise.resolve(a);
     },
+    ...(f.urls === undefined
+      ? {}
+      : {
+          qualified: {
+            urls: (target: string, marker: string | undefined) => {
+              f.calls.push(`urls:${target}:${marker ?? ""}`);
+              const a = f.urls?.[target]?.[marker === undefined ? 0 : Number(marker)] ?? { FunctionUrlConfigs: [] };
+              return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
+            },
+            policy: (target: string, qualifier: string) => {
+              f.calls.push(`policy:${target}:${qualifier}`);
+              const a = f.policies[`${target}:${qualifier}`];
+              if (a instanceof Error) return Promise.reject(a);
+              return a === undefined ? Promise.reject(new Error(`no answer for ${qualifier}`)) : Promise.resolve(a);
+            },
+          },
+        }),
   };
 }
 
@@ -239,6 +258,97 @@ describe("the collector", () => {
       }),
     ]);
     expect(r?.receipt.expected_actions_denied).toEqual([]);
+  });
+
+  // One function with no policy of its own, whose `live` alias has a URL anyone may call.
+  const PUBLIC_URL = "lambda:InvokeFunctionUrl";
+  const aliased = (over: Partial<Fake> = {}): Fake => ({
+    ...fake([{ Functions: [{ FunctionName: "pay", FunctionArn: fnArn("pay") }] }], {
+      [fnArn("pay")]: notFound("ResourceNotFoundException"),
+      [`${fnArn("pay")}:live`]: { Policy: openTo("*", PUBLIC_URL, `${fnArn("pay")}:live`) },
+    }),
+    urls: {
+      [fnArn("pay")]: [
+        {
+          FunctionUrlConfigs: [{ FunctionArn: fnArn("pay"), FunctionUrl: "https://x.example.invalid" }],
+          NextMarker: "1",
+        },
+        { FunctionUrlConfigs: [{ FunctionArn: `${fnArn("pay")}:live`, AuthType: "NONE" }] },
+      ],
+    },
+    ...over,
+  });
+  const functionOf = (pages: RawPage[]) =>
+    evidenceOf(pages).records.find((r) => r.resource.stable_id_h === KEYED(fnArn("pay")));
+
+  it("reads the policy of an alias a function URL answers on, and puts it on the function's record", async () => {
+    const f = aliased();
+    const { results, pages } = await run({ lambda: f });
+    expect(f.calls).toEqual([
+      "list",
+      `policy:${fnArn("pay")}`,
+      `urls:${fnArn("pay")}:`,
+      `urls:${fnArn("pay")}:1`,
+      `policy:${fnArn("pay")}:live`,
+    ]);
+    expect(byService(results, "lambda")?.receipt.status).toBe("OK");
+    const record = functionOf(pages);
+    expect(record?.material.PolicyRead).toBe("present");
+    expect(record?.material.Policy).toMatchObject({ Statement: [{ Effect: "Allow", Principal: { Any: true } }] });
+    expect(JSON.stringify(pages)).not.toContain("example.invalid");
+  });
+
+  it("adds an alias's grants to the function's own, and leaves out a deny that covers the alias alone", async () => {
+    const f = aliased();
+    f.policies[fnArn("pay")] = {
+      Policy: openTo({ Service: "events.amazonaws.com" }, "lambda:InvokeFunction", fnArn("pay")),
+    };
+    f.policies[`${fnArn("pay")}:live`] = {
+      Policy: doc(
+        { Sid: "url", Effect: "Allow", Principal: "*", Action: PUBLIC_URL, Resource: `${fnArn("pay")}:live` },
+        { Effect: "Deny", Principal: "*", Action: "lambda:*", Resource: "*" },
+      ),
+    };
+    const { pages } = await run({ lambda: f });
+    const policy = functionOf(pages)?.material.Policy as { Statement: { Effect: string }[] };
+    expect(policy.Statement.map((s) => s.Effect)).toEqual(["Allow", "Allow"]);
+  });
+
+  it("an alias with no policy of its own changes nothing", async () => {
+    const f = aliased();
+    f.policies[`${fnArn("pay")}:live`] = notFound("ResourceNotFoundException");
+    const { results, pages } = await run({ lambda: f });
+    expect(byService(results, "lambda")?.receipt.status).toBe("OK");
+    expect(functionOf(pages)?.material.PolicyRead).toBe("absent");
+  });
+
+  it("is PARTIAL when an alias's policy or a function's URLs could not be read", async () => {
+    const policyRefused = aliased();
+    policyRefused.policies[`${fnArn("pay")}:live`] = accessDenied();
+    const urlsRefused = aliased({ urls: { [fnArn("pay")]: [accessDenied()] } });
+    const notJson = aliased();
+    notJson.policies[`${fnArn("pay")}:live`] = { Policy: "{" };
+    for (const [f, reason] of [
+      [policyRefused, "AccessDenied"],
+      [urlsRefused, "AccessDenied"],
+      [notJson, "SchemaRejected"],
+    ] as const) {
+      const { results, pages } = await run({ lambda: f });
+      expect(byService(results, "lambda")?.receipt).toMatchObject({ status: "PARTIAL", reason });
+      expect(functionOf(pages)?.material.PolicyRead).toBe("absent");
+    }
+  });
+
+  it("a Region where Lambda has no function URLs reads whole, and is asked once", async () => {
+    const f = aliased({ urls: {} });
+    const second = fnArn("quiet");
+    f.pages = [{ Functions: [{ FunctionArn: fnArn("pay") }, { FunctionArn: second }] }];
+    f.policies[second] = notFound("ResourceNotFoundException");
+    const none = accessDenied("AccessDeniedException", "Unable to determine service/operation name to be authorized");
+    f.urls = { [fnArn("pay")]: [none], [second]: [none] };
+    const { results } = await run({ lambda: f });
+    expect(byService(results, "lambda")?.receipt).toMatchObject({ status: "OK" });
+    expect(f.calls.filter((c) => c.startsWith("urls:"))).toHaveLength(1);
   });
 
   it("stops the fan-out when Warden's own role is refused, names the action and says PARTIAL", async () => {

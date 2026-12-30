@@ -6,7 +6,7 @@ import { SEAL_WORDS, seal } from "../authority/kernel/seal.js";
 import type { Json } from "../authority/kernel/strictjson.js";
 import { KEY_CLASS_SHORT } from "../authority/words/keyclass.js";
 import { displayWords } from "../defend/display-words.js";
-import { ACT_MAIL_WORDS, ACTION_WORDS } from "../defend/words.js";
+import { ACT_ALERT_WORDS, ACT_MAIL_WORDS, ACTION_WORDS } from "../defend/words.js";
 import { MAIL_RULE_LINES } from "../witness/courier/mail.js";
 import { act12, actHash } from "./challenge.js";
 import {
@@ -14,6 +14,7 @@ import {
   MAIL_FIRST_WORDS,
   MAIL_KINDS,
   type MailInput,
+  mailContext,
   type PagerTopic,
   pagerMail,
   publishMail,
@@ -24,7 +25,7 @@ import { actBody, withClass } from "./testing/judge.js";
 
 // The verifier's plain-text pager mail.
 
-const CTX = { console_origin: "https://console.wd.example.test", genesis_hash: "a".repeat(64) };
+const CTX = { genesis_hash: "a".repeat(64) };
 const K1 = "k_01J9ZK3Q8V5W2X7Y4N6M0P1R2S";
 const K2 = "k_01J9ZK3Q8V5W2X7Y4N6M0P1R2T";
 const BODY = actBody();
@@ -293,7 +294,47 @@ describe("the verifier's own e-mail", () => {
     expect(src).not.toMatch(/node:util|\bformat\(|printf|%s|%d/);
   });
 
-  it("refuses an unknown kind, a malformed signer, time or console origin", () => {
+  it("words every kind when the authority record is unread, and says so", () => {
+    const at = "2026-10-09T13:15:00Z";
+    const plan = { plan_hash: HASH, plan_id: "01J9ZK3Q8V5W2X7Y4N6M0P1R2S" };
+    const act = { body_c14n: TEXT };
+    const inputs: MailInput[] = [
+      { kind: "accepted", ...act, box_end: at },
+      { kind: "ending", ...act, box_end: at },
+      ...(
+        [
+          "drill_passed",
+          "pending_quorum",
+          "reverted",
+          "undone_externally",
+          "deviation",
+          "reasserted",
+          "held_contested",
+          "policy_tampered",
+          "revert_held",
+        ] as const
+      ).map((kind) => ({ kind, ...act })),
+      { kind: "revert_failed", act_hash: HASH, op: "detach_role_policy", reason: "" },
+      { kind: "keeper_task", act_hash: HASH, op: "detach_role_policy" },
+      { kind: "confirm", ...act, words: SEAL_WORDS.slice(0, 4), valid_until: at },
+      { kind: "hold", ...act, hold_until: at },
+      { kind: "plan_ending", ...plan, box_end: at },
+      { kind: "acted", ...plan, tranche: "now", state: "complete", contained: 1, steps: 1, drill: false, ends: [] },
+      { kind: "followed", plan_hash: HASH, outcome: "held", pending: 0, unconfirmed: 0, items: 0, held: 1, tasks: 0 },
+      { kind: "standing_notice", ref: HASH, state: "failed" },
+      { kind: "verified_item", act_hash: HASH },
+      { kind: "never_started", act_hash: HASH },
+      { kind: "bridge_renewal", act_hash: HASH },
+      { kind: "act_alert", act_hash: HASH, alert: Object.keys(ACT_ALERT_WORDS)[0] as keyof typeof ACT_ALERT_WORDS },
+      { kind: "held_ref", ref: HASH, plan: true, held: "revert_held" },
+      { kind: "paused" },
+    ];
+    expect(new Set(inputs.map((i) => i.kind))).toEqual(new Set([...MAIL_KINDS, "held_ref", "paused"]));
+    for (const input of inputs)
+      expect(pagerMail(input, mailContext(null)).text, input.kind).toContain("Install check words not read.");
+  });
+
+  it("refuses an unknown kind, a malformed signer or time", () => {
     expect(() => mail({ kind: "applied" as never })).toThrow(EchoError);
     expect(() => mail({ kind: "reverted", signers: [{ keeper: "k_bad", key_class: "synced" }] })).toThrow(EchoError);
     expect(() => mail({ kind: "reverted", signers: [{ keeper: K1, key_class: "plastic" as never }] })).toThrow(
@@ -301,9 +342,6 @@ describe("the verifier's own e-mail", () => {
     );
     expect(() => mail({ kind: "accepted", box_end: "2026-10-09 13:15" })).toThrow(EchoError);
     expect(() => mail({ kind: "accepted" })).toThrow(EchoError);
-    expect(() => pagerMail({ kind: "reverted", body_c14n: TEXT, signers: [] }, { console_origin: "http://x" })).toThrow(
-      EchoError,
-    );
   });
 
   it("publishes through the topic and reports a failed page without throwing", async () => {
@@ -339,6 +377,22 @@ describe("the action mail kinds", () => {
       } as MailInput,
       CTX,
     );
+
+  it("words each alert from its closed list, with the action's reference alone, and refuses any other", () => {
+    for (const [alert, words] of Object.entries(ACT_ALERT_WORDS)) {
+      const m = pagerMail({ kind: "act_alert", act_hash: HASH, alert: alert as keyof typeof ACT_ALERT_WORDS }, CTX);
+      expect(m.subject).toBe(`Warden ALERT ${HASH.slice(0, 12)}`);
+      expect(m.text.split("\n").slice(0, 5)).toEqual([
+        "ALERT",
+        words,
+        `Action: ${HASH.slice(0, 12)}`,
+        "Open Defend in your console.",
+        "",
+      ]);
+    }
+    for (const bad of ["toString", "AccessDenied", undefined])
+      expect(() => pagerMail({ kind: "act_alert", act_hash: HASH, alert: bad as never }, CTX)).toThrow(EchoError);
+  });
 
   it("names accepted, acted, pending_quorum, drill_passed, reasserted, held_contested and revert_held", () => {
     for (const k of [

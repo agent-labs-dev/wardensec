@@ -68,10 +68,11 @@ describe("one publication boundary for deployment journal rows", () => {
       );
     expect(consumers.map((f) => f.name)).toEqual(["head-wiring.ts"]);
     const source = readFileSync(new URL("./head-wiring.ts", import.meta.url), "utf8");
-    expect(source.match(/\.negative\b/g)).toHaveLength(19);
+    expect(source.match(/\.negative\b/g)).toHaveLength(20);
     // Include raw access and destructuring: a new caller returning a code without using the mapper must fail too.
-    expect(source.match(/\bnegative\b/g)).toHaveLength(28);
-    expect(source.match(/\.negative\b/g)).toHaveLength(19);
+    // One read only asks whether an approval is closed, and one whether a return was refused. Neither returns a code.
+    expect(source.match(/\bnegative\b/g)).toHaveLength(31);
+    expect(source.match(/\.negative\b/g)).toHaveLength(20);
     const mappings = [
       ...source.matchAll(/const issue = mappedDeploymentRefusal\([\s\S]*?\);([\s\S]*?)(?=\n *\})/g),
     ].map((m) => m[1]?.trim());

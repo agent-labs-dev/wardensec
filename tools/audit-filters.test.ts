@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { chartValues, readChart, renderChart } from "../src/chart/render.js";
 import { createObsLogger } from "../src/log.js";
 import { emfLine } from "../src/obs/emf.js";
 import { LOG_EVENTS } from "../src/obs/events.js";
@@ -50,10 +53,10 @@ function defaults(t: CfnObject): Record<string, string | string[]> {
   return out;
 }
 
-function mapFor(t: CfnObject, over: Record<string, string | string[]>, region = REGION): NormaliseMap {
+function mapFor(t: CfnObject, over: Record<string, string | string[]>, region = REGION, partition = P): NormaliseMap {
   const own = Object.fromEntries(Object.keys(resources(t)).map((id) => [id, id]));
   const base: Omit<NormaliseMap, "conditions"> = {
-    pseudo: { "AWS::Partition": P, "AWS::AccountId": ACCOUNT, "AWS::Region": region },
+    pseudo: { "AWS::Partition": partition, "AWS::AccountId": ACCOUNT, "AWS::Region": region },
     refs: {
       ...own,
       ...defaults(t),
@@ -78,9 +81,15 @@ function mapFor(t: CfnObject, over: Record<string, string | string[]>, region = 
   return { ...base, conditions: evaluateConditions(t, base) };
 }
 
-const render = (t: CfnObject, id: string, over: Record<string, string | string[]> = {}, region = REGION) => {
+const render = (
+  t: CfnObject,
+  id: string,
+  over: Record<string, string | string[]> = {},
+  region = REGION,
+  partition = P,
+) => {
   const r = resources(t)[id] as CfnObject;
-  const map = mapFor(t, over, region);
+  const map = mapFor(t, over, region, partition);
   if (typeof r.Condition === "string" && map.conditions[r.Condition] === false) return null;
   return normalise(r.Properties as CfnValue, map) as CfnObject;
 };
@@ -146,6 +155,7 @@ const ANONYMOUS: Obj = { username: "system:anonymous", groups: ["system:unauthen
 // Somebody who is not the gate's IAM identity, under the gate's name: a second access entry, or a certificate.
 const IMPOSTOR_IAM = iamUser("wardensec-gate", ADMIN);
 const IMPOSTOR_CERT: Obj = { username: "wardensec-gate", groups: ["system:authenticated"] };
+const IMPOSTOR_RETIRE_IAM = iamUser("wardensec-retire", ADMIN);
 const IMPOSTOR_RETIRE_CERT: Obj = { username: "wardensec-retire", groups: ["system:authenticated"] };
 
 const ADMISSION = (name: string, resource = "validatingadmissionpolicies"): Obj => ({
@@ -154,6 +164,30 @@ const ADMISSION = (name: string, resource = "validatingadmissionpolicies"): Obj 
   apiGroup: "admissionregistration.k8s.io",
   apiVersion: "v1",
 });
+// Every admission policy and binding the chart ships, read from its render with Defend on, so a policy added to the chart
+// without a clause in the filter fails here.
+const CHART = readChart(fileURLToPath(new URL("../charts/wardensec", import.meta.url)));
+const SHIPPED = renderChart(CHART, { ...(chartValues(CHART) as Obj), defend: { enabled: true } }).objects as {
+  kind: string;
+  metadata: { name: string };
+}[];
+const shippedNames = (kind: string) =>
+  SHIPPED.filter((o) => o.kind === kind)
+    .map((o) => o.metadata.name)
+    .sort();
+const POLICIES = shippedNames("ValidatingAdmissionPolicy");
+const ADMISSION_OBJECTS = POLICIES.flatMap((name) => [
+  ADMISSION(name),
+  ADMISSION(name, "validatingadmissionpolicybindings"),
+]);
+const WRITES = ["create", "update", "patch", "delete"];
+// What the API server sends after every policy change: its type-check result, to the status subresource.
+const API_SERVER: Obj = { username: "system:apiserver", groups: ["system:authenticated", "system:masters"] };
+const COLLECTIONS = ["validatingadmissionpolicies", "validatingadmissionpolicybindings"].map((resource) => ({
+  resource,
+  apiGroup: "admissionregistration.k8s.io",
+  apiVersion: "v1",
+}));
 const NAMESPACE: Obj = { resource: "namespaces", name: "wardensec", apiVersion: "v1" };
 const pod = (subresource: string): Obj => ({
   resource: "pods",
@@ -162,6 +196,16 @@ const pod = (subresource: string): Obj => ({
   subresource,
   apiVersion: "v1",
 });
+
+// Requests on the namespace that the API server refused, and connections it opened that have not ended.
+const ENTRIES = ["exec", "attach", "portforward"].map(pod);
+const UNFINISHED = [
+  audit({ verb: "delete", objectRef: NAMESPACE, code: 403 }),
+  ...ENTRIES.flatMap((objectRef) => [
+    audit({ verb: "create", objectRef, code: 403 }),
+    audit({ verb: "create", objectRef, stage: "ResponseStarted", code: 101 }),
+  ]),
+];
 
 describe("the audit detectors (3.11.3)", () => {
   it("are four metric filters on the cluster's audit log group, in Wardensec/Audit, only when there is one", () => {
@@ -201,22 +245,44 @@ describe("the audit detectors (3.11.3)", () => {
     expect(fires("AdmissionChangedFilter", audit({ user: IAM_ADMIN, impersonatedUser: GATE_USER }))).toBe(true);
   });
 
-  it("watches both admission objects by exact name, every write verb, and only what took effect", () => {
-    for (const objectRef of [
-      ADMISSION("wardensec-images"),
-      ADMISSION("wardensec-guard"),
-      ADMISSION("wardensec-images", "validatingadmissionpolicybindings"),
-    ])
-      for (const verb of ["create", "update", "patch", "delete"])
-        expect(fires("AdmissionChangedFilter", audit({ objectRef, verb })), `${verb} ${objectRef.name}`).toBe(true);
+  it("watches every admission policy and binding the chart ships by exact name, and only what took effect", () => {
+    expect(POLICIES.length).toBeGreaterThanOrEqual(6);
+    expect(shippedNames("ValidatingAdmissionPolicyBinding")).toEqual(POLICIES);
+    const missed = ADMISSION_OBJECTS.flatMap((objectRef) =>
+      WRITES.filter((verb) => !fires("AdmissionChangedFilter", audit({ objectRef, verb }))).map(
+        (verb) => `${verb} ${objectRef.resource}/${objectRef.name}`,
+      ),
+    );
+    expect(missed).toEqual([]);
     // A look-alike name is not Warden's (outside attacker, fact 4), and a read is not a change.
-    for (const name of ["wardensec-images-x", "wardensec-imagez", "xwardensec-guard"])
+    for (const name of [
+      "wardensec-images-x",
+      "wardensec-imagez",
+      "xwardensec-guard",
+      "wardensec-guard-sharedx",
+      "wardensec-namespaces",
+    ])
       expect(fires("AdmissionChangedFilter", audit({ objectRef: ADMISSION(name) })), name).toBe(false);
     for (const verb of ["get", "list", "watch"])
       expect(fires("AdmissionChangedFilter", audit({ verb })), verb).toBe(false);
     expect(fires("AdmissionChangedFilter", audit({ code: 403 }))).toBe(false);
     expect(fires("AdmissionChangedFilter", audit({ stage: "RequestReceived" }))).toBe(false);
     expect(fires("AdmissionChangedFilter", audit({ objectRef: { ...NAMESPACE } }))).toBe(false);
+  });
+
+  it("stays silent on the gate's and retire's own changes to each of them, and pages an impostor under either name", () => {
+    for (const objectRef of ADMISSION_OBJECTS)
+      for (const verb of WRITES) {
+        const at = `${verb} ${objectRef.resource}/${objectRef.name}`;
+        for (const user of [GATE_USER, RETIRE_USER])
+          expect(fires("AdmissionChangedFilter", audit({ user, objectRef, verb })), `${user.username} ${at}`).toBe(
+            false,
+          );
+        for (const user of [IMPOSTOR_IAM, IMPOSTOR_CERT, IMPOSTOR_RETIRE_IAM, IMPOSTOR_RETIRE_CERT])
+          expect(fires("AdmissionChangedFilter", audit({ user, objectRef, verb })), `${user.username} ${at}`).toBe(
+            true,
+          );
+      }
   });
 
   it("watches a deletecollection of admission policies or bindings, which names no object", () => {
@@ -263,6 +329,99 @@ describe("the audit detectors (3.11.3)", () => {
     ).toBe(false);
   });
 
+  it("ignores another admission resource under one of the same names", () => {
+    for (const resource of [
+      "validatingwebhookconfigurations",
+      "mutatingwebhookconfigurations",
+      "mutatingadmissionpolicies",
+      "mutatingadmissionpolicybindings",
+    ])
+      for (const name of POLICIES)
+        for (const verb of WRITES)
+          expect(
+            fires("AdmissionChangedFilter", audit({ verb, objectRef: ADMISSION(name, resource) })),
+            `${verb} ${resource}/${name}`,
+          ).toBe(false);
+  });
+
+  it("ignores a write to the status subresource, and pages the same write to the object itself", () => {
+    for (const objectRef of ADMISSION_OBJECTS)
+      for (const verb of ["update", "patch"])
+        for (const user of [API_SERVER, IAM_ADMIN]) {
+          const at = `${user.username} ${verb} ${objectRef.resource}/${objectRef.name}`;
+          const status = audit({ user, verb, objectRef: { ...objectRef, subresource: "status" } });
+          expect(fires("AdmissionChangedFilter", status), `${at}/status`).toBe(false);
+          expect(fires("AdmissionChangedFilter", audit({ user, verb, objectRef })), at).toBe(true);
+        }
+  });
+
+  it("fits CloudWatch Logs' 1,024 characters for one filter pattern in every partition", () => {
+    for (const partition of ["aws", "aws-cn", "aws-us-gov"])
+      for (const id of Object.keys(FILTERS)) {
+        const text = String(render(HUB, id, {}, REGION, partition)?.FilterPattern);
+        expect(text.length, `${id} in ${partition}`).toBeLessThanOrEqual(1024);
+        if (id === "AdmissionChangedFilter") expect(text).toContain(`arn:${partition}:iam::${ACCOUNT}:role/`);
+      }
+  });
+
+  describe("the runbook's own searches", () => {
+    const page = readFileSync(new URL("../runbooks/R-cluster-audit.md", import.meta.url), "utf8");
+    const searches = [...page.matchAll(/--filter-pattern '([^']+)'/g)].map((m) => String(m[1]));
+    const [admission = "", namespace = ""] = searches;
+
+    it("are two, each within the pattern limit, and neither command cuts its results short", () => {
+      expect(searches).toHaveLength(2);
+      for (const search of searches) expect(search.length).toBeLessThanOrEqual(1024);
+      const commands = [...page.matchAll(/```sh\n([\s\S]*?)```/g)]
+        .map((m) => String(m[1]))
+        .filter((block) => block.includes("filter-log-events"));
+      expect(commands).toHaveLength(2);
+      for (const command of commands)
+        expect(command).not.toMatch(/\bhead\b|\btail\b|--max-items|--limit|--no-paginate/);
+    });
+
+    it("print every accepted admission write, whoever made it, and nothing else", () => {
+      const writes = [
+        ...ADMISSION_OBJECTS.flatMap((objectRef) => WRITES.map((verb) => ({ objectRef, verb }))),
+        ...COLLECTIONS.map((objectRef) => ({ objectRef, verb: "deletecollection" })),
+      ];
+      for (const { objectRef, verb } of writes) {
+        const at = `${verb} ${objectRef.resource}/${String((objectRef as Obj).name)}`;
+        expect(fires("AdmissionChangedFilter", audit({ objectRef, verb })), at).toBe(true);
+        for (const user of [IAM_ADMIN, SERVICE_ACCOUNT, GATE_USER, IMPOSTOR_CERT])
+          expect(matchesEvent(admission, audit({ user, objectRef, verb })), at).toBe(true);
+        for (const left of [
+          audit({ objectRef, verb, code: 403 }),
+          audit({ objectRef, verb, stage: "RequestReceived" }),
+          audit({ objectRef: { ...objectRef, subresource: "status" }, verb }),
+          audit({ objectRef: { ...objectRef, resource: "validatingwebhookconfigurations" }, verb }),
+        ])
+          expect(matchesEvent(admission, left), at).toBe(false);
+      }
+      // The administrator's command reads each object before and after it writes.
+      for (const objectRef of ADMISSION_OBJECTS)
+        for (const verb of ["get", "list", "watch"])
+          expect(matchesEvent(admission, audit({ objectRef, verb })), verb).toBe(false);
+      expect(matchesEvent(admission, audit({ objectRef: ADMISSION("wardensec-images-x") }))).toBe(false);
+      for (const name of POLICIES) expect(page).toContain(`\`${name}\``);
+    });
+
+    it("print every event the two namespace alarms page on", () => {
+      const events = [
+        audit({ verb: "delete", objectRef: NAMESPACE }),
+        ...["exec", "attach", "portforward"].map((sub) => audit({ verb: "create", objectRef: pod(sub) })),
+      ];
+      for (const event of events) {
+        expect(fires("NamespaceDeletedFilter", event) || fires("NamespaceEnteredFilter", event)).toBe(true);
+        expect(matchesEvent(namespace, event), JSON.stringify(event.objectRef)).toBe(true);
+      }
+      // Refused requests and open connections page, so the search has to show them too.
+      for (const event of UNFINISHED) expect(matchesEvent(namespace, event), JSON.stringify(event)).toBe(true);
+      expect(matchesEvent(namespace, audit({ verb: "get", objectRef: NAMESPACE }))).toBe(false);
+      expect(matchesEvent(namespace, audit({ verb: "get", objectRef: pod("log") }))).toBe(false);
+    });
+  });
+
   it("pages a delete of the namespace by anyone but the retire identity, the gate included", () => {
     const del = (user: Obj) => audit({ user, verb: "delete", objectRef: NAMESPACE });
     expect(fires("NamespaceDeletedFilter", del(RETIRE_USER))).toBe(false);
@@ -282,6 +441,14 @@ describe("the audit detectors (3.11.3)", () => {
     expect(
       fires("NamespaceEnteredFilter", audit({ verb: "create", objectRef: { ...pod("exec"), namespace: "default" } })),
     ).toBe(false);
+  });
+
+  it("pages a refused request on the namespace, and a connection that is still open", () => {
+    for (const event of UNFINISHED)
+      expect(
+        fires("NamespaceDeletedFilter", event) || fires("NamespaceEnteredFilter", event),
+        JSON.stringify(event),
+      ).toBe(true);
   });
 
   it("counts every audit event in the heartbeat", () => {
@@ -382,8 +549,23 @@ describe("the audit alarms (3.11.3)", () => {
       const text = String(render(HUB, id)?.AlarmDescription);
       expect(text, id).toContain(CLUSTER);
       expect(text, id).toContain(String(render(HUB, id)?.AlarmName));
-      expect(text, id).toContain("warden status");
+      // warden status prints the release and the console address, never who acted.
+      expect(text, id).toContain("warden status prints its address");
+      expect(text, id).not.toMatch(/First read: warden status|warden status, which/);
+      expect(text, id).toContain(`log group ${AUDIT_GROUP}`);
       expect(text, id).not.toMatch(/expected if|ran setup/i);
+    }
+  });
+
+  it("call a namespace page a request, and name the fields that say what became of it", () => {
+    for (const id of ["NamespaceDeletedAlarm", "NamespaceEnteredAlarm"]) {
+      const text = String(render(HUB, id)?.AlarmDescription);
+      expect(text, id).toMatch(/somebody (other than the retire identity sent a request|requested)/);
+      expect(text, id).toContain("A refused request pages too.");
+      expect(text, id).toContain("stage and responseStatus.code");
+      expect(text, id).toContain("user.username and user.extra.canonicalArn");
+      // CloudWatch's limit for one alarm description.
+      expect(text.length, id).toBeLessThanOrEqual(1024);
     }
   });
 });

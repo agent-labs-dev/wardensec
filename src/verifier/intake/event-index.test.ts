@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { canon } from "../../authority/kernel/canon.js";
+import { ProxyRefusedError } from "../../awslite/http.js";
+import { type Clock, type FakeLeaseApi, LANE, type Queues, type Store, world } from "../../lane/__fixtures__/worker.js";
+import { LANE_STARTUP_MS } from "../../lane/pace.js";
 import { RECEIVE_FAULT_CLASSES } from "../../lane/receipt.js";
+import { runLane } from "../../lane/run.js";
 import { authenticEvent } from "./authentic.js";
 import {
   bodiesKeyOf,
@@ -12,6 +16,7 @@ import {
   indexKey,
   LANE_RECEIVE_FAULT_CLASSES,
   LaneIds,
+  laneReceiveFaults,
   minuteName,
   minuteOfIndexKey,
   parseIndex,
@@ -222,6 +227,51 @@ describe("LANE_SUPPRESSED's comparison", () => {
 describe("the lane's receive-fault classes", () => {
   it("are the drain's closed list, restated here because the verifier imports nothing of the lane", () => {
     expect([...LANE_RECEIVE_FAULT_CLASSES]).toEqual([...RECEIVE_FAULT_CLASSES]);
+  });
+
+  it("reports lane receive faults on time after a pod stops with its long polls open and restarts", async () => {
+    type Shared = { api: FakeLeaseApi; store: Store; clock: Clock };
+    const refused = () =>
+      new ProxyRefusedError("sqs.us-east-1.amazonaws.com", 403, "EGRESS_ADDRESS_REFUSED", undefined);
+    async function untilFaultShows(stopAt?: number): Promise<number | null> {
+      let shared: Shared | undefined;
+      let started = 0;
+      let shownAfterMs: number | null = null;
+      let cycle = 0;
+      for (const stops of stopAt === undefined ? [false] : [true, false]) {
+        let stopping = false;
+        let open = 0;
+        const w = world({ maxCycles: 60, stopping: () => stopping }, shared);
+        shared ??= { api: w.api, store: w.store, clock: w.clock };
+        if (cycle === 0) started = w.clock.now;
+        const reader = {
+          list: (prefix: string) => Promise.resolve([...w.store.objects.keys()].filter((k) => k.startsWith(prefix))),
+          get: (key: string) => Promise.resolve(w.store.objects.get(key) as Uint8Array),
+        };
+        (w.queues as Queues).receiveMessage = (url) => {
+          if (!stops || cycle !== stopAt || url !== LANE) return Promise.reject(refused());
+          if (++open === 4) {
+            setImmediate(() => {
+              stopping = true;
+              w.clock.advance(250);
+            });
+          }
+          return new Promise(() => undefined);
+        };
+        await runLane({
+          ...w.d,
+          beforeCycle: async () => {
+            cycle++;
+            if (shownAfterMs === null && (await laneReceiveFaults(reader, w.clock.now)) !== null)
+              shownAfterMs = w.clock.now - started;
+          },
+        });
+        expect(open).toBe(stops ? 4 : 0);
+      }
+      return shownAfterMs;
+    }
+    expect(await untilFaultShows()).toBe(LANE_STARTUP_MS + 15_000);
+    expect(await untilFaultShows(24)).toBe(LANE_STARTUP_MS + 15_250);
   });
 });
 

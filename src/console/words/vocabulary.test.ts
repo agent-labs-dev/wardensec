@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { literalsOf, refused, WORDS } from "../../../tools/word-list.js";
 import { POLICY_KEY_TABLE } from "../../authority/kernel/policykeys.js";
 import { baselineFacts } from "../../posture/__fixtures__/posture.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
@@ -20,14 +20,8 @@ import { SETTING_HEADLINES, screenWhy } from "./settings.js";
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO = resolve(SRC, "..");
 
-const REFUSED: readonly { readonly word: string; readonly pattern: RegExp }[] = [
-  { word: "keeper", pattern: /(?<![Ff]ire)\bkeepers?\b/i },
-  { word: "estate", pattern: /\bestates?\b/i },
-  { word: "night watch", pattern: /\bnight[ -]watch\b/i },
-  { word: "fence", pattern: /\bfenc(e|es|ed|ing)\b/i },
-  { word: "part N of M", pattern: /\bpart \d of \d\b/i },
-  { word: "sign part N", pattern: /\bsign part \d\b/i },
-];
+/** The words of tools/word-list.ts that the source of the console holds to; the list has the rest, for the pages. */
+const REFUSED = WORDS.filter((w) => w.inSource);
 
 interface Allowed {
   readonly file: string;
@@ -46,11 +40,6 @@ const ALLOWED: readonly Allowed[] = [
     literal:
       "The order rehearses for 7 days. After rehearsal, a match can page an approver. Your signing page names this order night watch.",
     reason: "The Why? sentence that names the signed order by the name its signing page shows verbatim.",
-  },
-  {
-    file: "src/console/plan/words.ts",
-    literal: " for a second approver",
-    reason: "The counts line the signer page draws in the same words (src/signer/page.ts); the two stay one sentence.",
   },
   {
     file: "src/console/pages/coverage.ts",
@@ -93,64 +82,12 @@ function prose(text: string): string {
   );
 }
 
-function literalsOf(file: string): { text: string; line: number }[] {
-  const source = readFileSync(file, "utf8");
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-  const out: { text: string; line: number }[] = [];
-  const visit = (n: ts.Node): void => {
-    const literal =
-      ts.isStringLiteral(n) ||
-      ts.isNoSubstitutionTemplateLiteral(n) ||
-      ts.isTemplateHead(n) ||
-      ts.isTemplateMiddle(n) ||
-      ts.isTemplateTail(n);
-    if (literal) {
-      const p = n.parent;
-      // Import paths, object keys, indexes and type names are not words a reader sees.
-      const structural =
-        ts.isImportDeclaration(p) ||
-        ts.isExportDeclaration(p) ||
-        (ts.isPropertyAssignment(p) && p.name === n) ||
-        (ts.isElementAccessExpression(p) && p.argumentExpression === n) ||
-        ts.isLiteralTypeNode(p) ||
-        ts.isImportTypeNode(p) ||
-        ts.isModuleDeclaration(p) ||
-        ts.isEnumMember(p);
-      const text = n.text;
-      // A literal of markup is a heading or a label even when it holds no space: "<h3>Keepers</h3>".
-      if (!structural && (text.includes(" ") || text.includes("</"))) {
-        out.push({ text, line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 });
-      }
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(sf);
-  return out;
-}
-
-/** A match that is an identifier, not a word: a role id in quotes, or part of a route, a class or a dotted name. */
-function identifierLike(text: string, at: number, length: number): boolean {
-  const before = text[at - 1] ?? "";
-  const after = text[at + length] ?? "";
-  if (/[-_./\\#$]/.test(before) || /[-_/]/.test(after)) return true;
-  if (after === "." && /[a-z]/.test(text[at + length + 1] ?? "")) return true;
-  return /["'`]/.test(before) && before === after;
-}
-
 /** Each refused word in a text, with the words around it. */
 function violations(text: string): string[] {
   const words = prose(text);
-  const found: string[] = [];
-  for (const r of REFUSED) {
-    const re = new RegExp(r.pattern.source, `${r.pattern.flags.replace("g", "")}g`);
-    for (const m of words.matchAll(re)) {
-      const at = m.index ?? 0;
-      if (!identifierLike(words, at, m[0].length)) {
-        found.push(`${r.word}: ${words.slice(Math.max(0, at - 30), at + 40).replace(/\s+/g, " ")}`);
-      }
-    }
-  }
-  return found;
+  return refused(words, REFUSED).map(
+    ({ word, at }) => `${word.never}: ${words.slice(Math.max(0, at - 30), at + 40).replace(/\s+/g, " ")}`,
+  );
 }
 
 describe("the console's vocabulary, in the source", () => {

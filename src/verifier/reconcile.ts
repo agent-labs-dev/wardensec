@@ -9,9 +9,12 @@
 // - **Reconciliation.** An unanswered intent first waits out the service's propagation window. Live state and the
 //   session's CloudTrail evidence can then confirm the effect. A standalone act only reissues a forward call before
 //   its effective box, warrant, and convergence deadline. When evidence is inconclusive once that window closes,
-//   the write stays uncertain and the item compensates. Plan and standing-order reconciliation use their own gates.
-// - **Cleanup.** Open undo intents are reissued under revert credentials. A standalone partial action bounds
-//   compensation retries and records the first remaining inverse when an operator needs to review it.
+//   the write stays uncertain and the item compensates. Plan and standing-order reconciliation use their own gates,
+//   and no item of any kind is sent forward once its box has ended: it is only read and undone.
+// - **Cleanup.** Open undo intents are reissued under revert credentials. Compensation retries are bounded for every
+//   item, and the first remaining inverse is recorded (`revert_failed`) when an operator needs to review it. A plan step
+//   or a firing gets one try even past the bound; one that cannot be tried pages as late. An item reads as `failed`
+//   only once its undo has ended.
 // - Every effecting call first asks the sweep's effect gate; a shut gate leaves the rest to the next sweep.
 //
 // The hands (S23 onward) are behind `Hands`: they build sessions, read live state, search the trail and make calls.
@@ -20,6 +23,7 @@
 
 import { formatUtcSeconds } from "../authority/kernel/clock.js";
 import type { Json } from "../authority/kernel/strictjson.js";
+import { LATE_UNDO_WORDS } from "../defend/words.js";
 import { STEP_OPS, type StepOp } from "./actions/table.js";
 import { RESHARE_TASK } from "./actions/unshare.js";
 import type { HeldRecord } from "./hold.js";
@@ -35,6 +39,14 @@ export const CONVERGE_FORWARD_MS = 10 * 60_000;
 const COMPENSATION_RETRY_MS = 10 * 60_000;
 
 export type CallMode = "act" | "revert";
+
+/** An isolated instance after its undo: ready to serve, or the closed reason it is not. */
+export type HostState =
+  | "ready"
+  | "HostNotRunning"
+  | "RestoreUnverified"
+  | "TargetIdentityMissing"
+  | "InterfaceRetained";
 
 /** One call before its session: what the plan binds (forward) or the hands derive (inverse). */
 export interface CallDraft {
@@ -54,12 +66,18 @@ export interface CallAnswer {
   readonly aws_request_id?: string;
 }
 
+/** A forward deadline by the wall clock, or what it is now, given that clock's reading (absent, it is read). */
+export type ForwardUntil = number | ((at?: number) => number);
+
 /** What reconciliation needs from the hands. Every method may throw; a throw is never read as an answer. */
 export interface Hands {
   /** Assumes the role for one call in `mode`; the session fields the intent records. */
   session(act_hash: string, call: CallDraft, mode: CallMode | "observe"): Promise<Obj>;
-  /** Makes the call with that session's credentials. Throws when the call times out or its answer is lost. */
-  call(act_hash: string, call: Obj, forwardUntil?: number): Promise<CallAnswer>;
+  /**
+   * Makes the call with that session's credentials. Throws when the call times out or its answer is lost. A deadline
+   * that can move while the call reads is a function, asked again before each write (`ForwardUntil`).
+   */
+  call(act_hash: string, call: Obj, forwardUntil?: ForwardUntil): Promise<CallAnswer>;
   /** A closed refusal for an unavailable signed pin, used when a prior read already failed. */
   identityRefusal?(act_hash: string, item: number, principalOnly?: boolean): Promise<string | null>;
   /** Live state of a forward call's effect, read in `observe` mode. */
@@ -76,6 +94,16 @@ export interface Hands {
   /** Reads an item's whole effect back after its last forward step; absent, no read-back is recorded. */
   readBack?(act_hash: string, forward: readonly Obj[]): Promise<boolean>;
   /**
+   * What surrounds an `isolate_enis` call as its first intent recorded it: `lost` when its isolation group cannot be
+   * sealed again as signed, `added` when an attached interface is not isolated, else `held`. Throws when unread.
+   */
+  isolation?(act_hash: string, call: Obj): Promise<"held" | "added" | "lost">;
+  /**
+   * An item's isolated instance, read now: `ready` while it runs with every interface's groups and its metadata endpoint
+   * read back as its undo last sent them. Null for any other target. Throws when unread.
+   */
+  host?(act_hash: string, item: number): Promise<HostState | null>;
+  /**
    * The live default version of the fixed policy a forward call puts on its principal, read in `observe` mode and
    * compared with the template's document (actions/held-docs.ts); null for a call that puts none. Throws when unread.
    */
@@ -90,12 +118,15 @@ export interface ReconcileContext {
   /** The sweep's effect gate (sweep.ts `mayStartEffect`). */
   readonly mayStartEffect: () => boolean;
   readonly allowFiring?: (entry: DefendEntry) => Promise<boolean>;
+  /** Whether nothing new may start now: an item with no proven change of its own then makes no forward call. */
+  readonly startsBarred?: () => boolean;
   /** Only a hold that governed acceptance can extend a standalone warrant through its remaining grace. */
   readonly initialHold?: HeldRecord | null;
   readonly acceptedHold?: (item: ItemView) => Promise<HeldRecord | null>;
 }
 
-export type StepResult = "done" | "error" | "in_flight" | "unwritten" | "no_session" | "deferred";
+/** `unread`, `no_session` and `deferred` made no call: what it needs did not read, no session was had, no time was left. */
+export type StepResult = "done" | "error" | "in_flight" | "unwritten" | "unread" | "no_session" | "deferred" | "stuck";
 
 export const IDENTITY_REFUSALS: ReadonlySet<string> = new Set([
   "TargetIdentityChanged",
@@ -154,9 +185,13 @@ export async function runStep(
     // An inverse records a prior too when its hand reads one (the block set's unblock): each re-issue reads afresh,
     // since an inverse is drafted anew every sweep.
     if (!Object.hasOwn(draft, "recorded_prior")) prior = await ctx.hands.prior(act_hash, draft);
+    // The groups' restore reads which recorded groups still exist, so its intent names what it will write. When that
+    // read fails the whole recorded list is sent, which AWS refuses if a group is gone.
+    else if (draft.op === "restore_eni_groups")
+      prior = (await ctx.hands.prior(act_hash, draft).catch(() => undefined)) ?? prior;
   } catch {
     blocked = (await ctx.hands.identityRefusal?.(act_hash, draft.item)) ?? null;
-    if (blocked === null) return none("no_session");
+    if (blocked === null) return none("unread");
   }
   try {
     session = await ctx.hands.session(
@@ -188,20 +223,23 @@ export async function runStep(
     (answer.outcome === "TargetIdentityMissing" ||
       (draft.op === "reactivate_access_key" && answer.outcome === "TargetKeyMissing"));
   const ok = OK_OUTCOMES.includes(answer.outcome) || missing;
+  // A restore marked applied has since changed. Older verifiers skip that restore and would return the host
+  // to service on retry. Record the stop as the outcome itself, with no retryable failure in between.
+  const stuck = draft.op === "exit_standby" && answer.outcome === "RestoreUnverified";
   // Record inverse refusals for bounded standalone recovery. Other callers keep the historical open-intent behavior.
-  if (!ok && mode === "revert" && !IDENTITY_REFUSALS.has(answer.outcome) && !recordUndoError)
+  if (!ok && !stuck && mode === "revert" && !IDENTITY_REFUSALS.has(answer.outcome) && !recordUndoError)
     return { result: "error", call, outcome: answer.outcome };
   if (ok && !missing && inverseReadBack(draft) && !(await ctx.hands.readBack?.(act_hash, [call]).catch(() => false)))
     return { result: "in_flight", call };
   const outcome = { ...withoutPrior(call), outcome: answer.outcome } as Obj;
   const done = await ctx.ledger.append({
-    kind: ok ? "applied" : "step_failed",
+    kind: ok ? "applied" : stuck ? "revert_failed" : "step_failed",
     act_hash,
     call:
       answer.aws_request_id === undefined ? outcome : ({ ...outcome, aws_request_id: answer.aws_request_id } as Obj),
   });
   if (!done.ok) return { result: "unwritten", call };
-  return { result: ok ? "done" : "error", call, outcome: answer.outcome };
+  return { result: ok ? "done" : stuck ? "stuck" : "error", call, outcome: answer.outcome };
 }
 
 // ---- The ledger's view of one item.
@@ -219,6 +257,27 @@ interface Slot<S> {
   identityRefused?: boolean;
   /** Forward intents on this step: past one, an earlier call went unanswered and may have landed. */
   intents?: number;
+  /** Closed as applied with no evidence that its call happened. */
+  unproven?: boolean;
+}
+
+/** Whether a `revert_held` entry says an undo is late and still tried, not that someone else changed the target. */
+export const lateUndo = (e: DefendEntry): boolean =>
+  e.kind === "revert_held" && Object.hasOwn(LATE_UNDO_WORDS, String((e.call as Obj | undefined)?.outcome));
+
+/** Records once, which pages, that an item's undo is late: true when this call wrote it, null when the ledger did not. */
+export async function recordLate(
+  ctx: ReconcileContext,
+  v: ItemView,
+  outcome: keyof typeof LATE_UNDO_WORDS,
+): Promise<boolean | null> {
+  const call = v.last ?? [...v.fwd.values()][0]?.first;
+  if (call === undefined || v.late?.has(outcome)) return false;
+  const late = { ...withoutPrior(call), outcome };
+  if (!(await ctx.ledger.append({ kind: "revert_held", act_hash: v.act_hash, call: late })).ok) return null;
+  v.late ??= new Map();
+  v.late.set(outcome, ctx.now());
+  return true;
 }
 
 export interface ItemView {
@@ -238,9 +297,14 @@ export interface ItemView {
   keeperTasks?: Set<string>;
   verified?: boolean;
   cleanupReason?: string;
+  /** When each late-undo alert of the current box or signed undo was written, by its outcome. */
+  late?: Map<string, number>;
   readonly forward: readonly CallDraft[];
   readonly fwd: Map<number, Slot<FwdState>>;
   readonly inv: Map<number, Slot<"open" | "applied">>;
+  /** A forward step failed: the item is being undone, and part of it may still be in place. */
+  broken: boolean;
+  /** The item was broken and its undo has ended: nothing of it is left in place. */
   failed: boolean;
   revertStarted: boolean;
   /** A `read_back_ok` or `read_back_failed` names this item. */
@@ -281,6 +345,7 @@ function newView(accepted: DefendEntry, n: number, item: Obj): ItemView {
     forward: forwardOf(item, n),
     fwd: new Map(),
     inv: new Map(),
+    broken: false,
     failed: false,
     revertStarted: false,
     readBack: false,
@@ -299,6 +364,7 @@ function cursorView(e: DefendEntry): ItemView {
     forward: callsOf(c.forward as readonly Obj[], c.n as number),
     fwd: new Map(),
     inv: new Map(),
+    broken: false,
     failed: false,
     revertStarted: false,
     readBack: false,
@@ -328,7 +394,7 @@ function noteIntent(v: ItemView, call: Obj, at: number, forward: boolean): void 
     v.inv.set(step, { first: was?.first ?? call, at, state: "open" });
     // Only an item whose every forward step is applied can be under a revert by expiry; an inverse on an
     // incomplete item is compensation (a failed step, or an old act), which `continueItem` resumes to `compensated`.
-    if (!v.failed && v.forward.every((d) => v.fwd.get(d.step)?.state === "applied")) v.revertStarted = true;
+    if (!v.broken && v.forward.every((d) => v.fwd.get(d.step)?.state === "applied")) v.revertStarted = true;
     else if (v.warrantEnd !== undefined) v.compensating = true;
   }
 }
@@ -353,13 +419,22 @@ export function itemViews(entries: readonly DefendEntry[], active: ReadonlySet<s
     if (e.kind === "revert_accepted") {
       for (const v of views.values()) {
         if (v.act_hash !== h) continue;
+        delete v.late;
+        // Signed after the undo was given up on: it runs again, with its own hour.
+        if (v.cleanupFailed) {
+          v.cleanupFailed = false;
+          delete v.cleanupReason;
+          delete v.undoAt;
+        }
         v.undoAt ??= ms(e.at);
         v.revertStarted = true;
       }
     }
     if (e.kind === "renewed") {
       for (const v of views.values()) {
-        if (v.act_hash === h && v.warrantEnd !== undefined) v.renewedEnd = ms(e.expires_at);
+        if (v.act_hash !== h) continue;
+        delete v.late;
+        if (v.warrantEnd !== undefined) v.renewedEnd = ms(e.expires_at);
       }
     }
     if (e.kind === "keeper_task") {
@@ -374,10 +449,20 @@ export function itemViews(entries: readonly DefendEntry[], active: ReadonlySet<s
     const v = c === undefined ? undefined : views.get(`${h}/${String(c.item)}`);
     if (c === undefined || v === undefined) continue;
     const step = c.step as number;
-    if (e.kind === "revert_failed") v.cleanupFailed = true;
+    if (["compensated", "reverted", "moot", "undone_externally"].includes(e.kind)) v.failed = v.broken;
+    if (e.kind === "revert_failed") {
+      v.cleanupFailed = true;
+      // Given up part way: what is in place is a person's to read.
+      if (v.broken && !v.readBack) v.readBack = true;
+    }
+    if (lateUndo(e)) {
+      v.late ??= new Map();
+      v.late.set(String(c.outcome), ms(e.at));
+    }
     if (e.kind === "revert_intent") {
       v.recoverySince ??= ms(e.at);
-      delete v.cleanupReason;
+      // An interface with no group left stays the reason while its host's other interfaces are restored.
+      if (v.cleanupReason !== "RecordedGroupMissing") delete v.cleanupReason;
     }
     if (e.kind === "intent" || e.kind === "revert_intent") {
       noteIntent(v, c, ms(e.at), e.kind === "intent");
@@ -387,7 +472,7 @@ export function itemViews(entries: readonly DefendEntry[], active: ReadonlySet<s
       v.readBack = true;
       v.verified = e.kind === "read_back_ok";
       if (c.outcome === "FenceMismatch") {
-        v.failed = true;
+        v.broken = true;
         v.error = "FenceMismatch";
       }
       continue;
@@ -398,8 +483,9 @@ export function itemViews(entries: readonly DefendEntry[], active: ReadonlySet<s
     const f = v.fwd.get(step);
     if (f !== undefined && f.state === "open" && f.first.op === c.op) {
       f.state = e.kind === "applied" ? "applied" : "failed";
+      f.unproven = c.outcome === "unknown";
       if (e.kind === "step_failed" || (v.warrantEnd !== undefined && c.outcome === "unknown")) {
-        v.failed = true;
+        v.broken = true;
         v.recoverySince ??= ms(e.at);
         if (typeof c.outcome === "string") {
           v.error = c.outcome;
@@ -446,6 +532,13 @@ type Go = "go" | "stop" | "wait";
 /** The effective standalone box tracks a signed renewal, if one was recorded. */
 export const standaloneEnd = (v: ItemView): number | undefined => v.renewedEnd ?? v.originalEnd;
 
+/** When an item's box ends: its live item's expiry, or a standalone act's own when that is sooner. */
+export const boxEnd = (ctx: ReconcileContext, v: ItemView): number =>
+  Math.min(
+    ms(ctx.ledger.state.active.get(`${v.act_hash.slice(0, 12)}.${v.item}`)?.expires_at),
+    standaloneEnd(v) ?? Infinity,
+  );
+
 export function forwardDeadline(ctx: ReconcileContext, v: ItemView, reassert = false): number | undefined {
   if (v.warrantEnd === undefined) return undefined;
   const verifiedHold = reassert && v.verified;
@@ -464,9 +557,18 @@ export function forwardDeadline(ctx: ReconcileContext, v: ItemView, reassert = f
   );
 }
 
-function forwardOpen(ctx: ReconcileContext, v: ItemView): boolean {
-  return !v.historyBlocked && ctx.now() < (forwardDeadline(ctx, v) ?? v.accepted_ms + CONVERGE_FORWARD_MS);
-}
+const inForwardWindow = (ctx: ReconcileContext, v: ItemView): boolean =>
+  ctx.now() < Math.min(forwardDeadline(ctx, v) ?? v.accepted_ms + CONVERGE_FORWARD_MS, boxEnd(ctx, v));
+const forwardOpen = (ctx: ReconcileContext, v: ItemView): boolean => !v.historyBlocked && inForwardWindow(ctx, v);
+
+/**
+ * Whether the item may make no forward call now. An intent is written before its call, so alone it proves no change:
+ * only an answer, a read-back, or live state with the trail does.
+ */
+const barred = (ctx: ReconcileContext, v: ItemView): boolean =>
+  ctx.startsBarred?.() === true &&
+  v.verified !== true &&
+  ![...v.fwd.values()].some((slot) => slot.state === "applied" && !slot.unproven);
 
 /** Every standing forward call, including re-assertion, reads its bound history before taking a write session. */
 export async function runForward(
@@ -475,8 +577,10 @@ export async function runForward(
   draft: CallDraft,
   reassert = false,
 ): Promise<StepRun> {
-  if (v.firing && !(await ctx.allowFiring?.(v.firing))) return { result: "deferred", call: null } as const;
-  const end = v.firing === undefined ? forwardDeadline(ctx, v, reassert) : ms(v.firing.expires_at);
+  if (barred(ctx, v) || (v.firing && !(await ctx.allowFiring?.(v.firing)))) return { result: "deferred", call: null };
+  // An item that is not live has no box end: 0, so nothing is sent.
+  const box = () => boxEnd(ctx, v) || 0;
+  const end = v.firing === undefined ? (forwardDeadline(ctx, v, reassert) ?? box()) : ms(v.firing.expires_at);
   return runStep(ctx, v.act_hash, draft, "act", end);
 }
 
@@ -497,7 +601,7 @@ async function forwardStep(ctx: ReconcileContext, v: ItemView, draft: CallDraft)
     slot.identityRefused =
       run.outcome !== undefined && (IDENTITY_REFUSALS.has(run.outcome) || run.outcome === "ForwardWindowClosed");
     v.recoverySince ??= ctx.now();
-    v.failed = true;
+    v.broken = true;
     v.error = run.outcome ?? null;
   }
   return run.result;
@@ -521,14 +625,17 @@ async function settleForward(ctx: ReconcileContext, v: ItemView, step: number, t
     });
     if (!r.ok) return "stop";
     slot.state = "failed";
-    v.failed = true;
+    v.broken = true;
     v.error = "FenceMismatch";
     v.recoverySince ??= ctx.now();
     return "go";
   }
   const both = read === "effect" && trail === "seen" && refusal == null;
   const none = read === "none" && trail === "not_seen";
-  if (!both && !v.compensating && !v.revertStarted && forwardOpen(ctx, v)) {
+  const forward = !both && !v.compensating && !v.revertStarted;
+  // The evidence is read again each sweep until it shows the call, the bar lifts or the window ends.
+  if (forward && barred(ctx, v) && inForwardWindow(ctx, v)) return "wait";
+  if (forward && forwardOpen(ctx, v)) {
     t.reissued++;
     const draft = v.forward[step];
     if (draft === undefined) return "stop";
@@ -539,7 +646,7 @@ async function settleForward(ctx: ReconcileContext, v: ItemView, step: number, t
     const r = await ctx.ledger.append({ kind: "step_failed", act_hash: v.act_hash, call: withoutPrior(call) });
     if (!r.ok) return "stop";
     slot.state = "failed";
-    v.failed = true;
+    v.broken = true;
     return "go";
   }
   const outcome = both ? "already" : "unknown";
@@ -552,8 +659,9 @@ async function settleForward(ctx: ReconcileContext, v: ItemView, step: number, t
   });
   if (!r.ok) return "stop";
   slot.state = "applied";
+  slot.unproven = !both;
   if (!both && v.warrantEnd !== undefined) {
-    v.failed = true;
+    v.broken = true;
     v.recoverySince ??= ctx.now();
     if (refusal != null) v.cleanupReason = refusal;
   }
@@ -582,6 +690,16 @@ function knownNoMutation(v: ItemView, step: number, slot: Slot<FwdState>): boole
   return (slot.identityRefused === true && slot.intents === 1) || (v.warrantEnd !== undefined && wroteNothing(v, step));
 }
 
+const SERVICE_LAST = ["exit_standby", "untag_instance"];
+
+/**
+ * Inverses newest first, but an instance rejoins its group only after its network and metadata are restored, and its
+ * hold tag comes off last. Every other action keeps its order: a fence's policy comes off before the tag it needs.
+ */
+export function serviceLast<T extends { readonly draft: CallDraft }>(todo: T[]): T[] {
+  return todo.sort((a, b) => SERVICE_LAST.indexOf(a.draft.op) - SERVICE_LAST.indexOf(b.draft.op));
+}
+
 function pendingCompensation(ctx: ReconcileContext, v: ItemView): { step: number; draft: CallDraft }[] {
   const todo: { step: number; draft: CallDraft }[] = [];
   for (const [step, slot] of [...v.fwd.entries()].sort(([a], [b]) => b - a)) {
@@ -591,13 +709,13 @@ function pendingCompensation(ctx: ReconcileContext, v: ItemView): { step: number
     const params = draft.op === "restore_eni_groups" ? { ...draft.params, CompensateRefused: true } : draft.params;
     todo.push({ step, draft: params === draft.params ? draft : { ...draft, params } });
   }
-  return todo;
+  return serviceLast(todo);
 }
 
 function compensationCutoff(ctx: ReconcileContext, v: ItemView): number {
-  if (v.warrantEnd === undefined) return Infinity;
   // The durable first failure/undo and the forward deadline bound retries across cold starts.
-  return Math.min(v.recoverySince ?? Infinity, forwardDeadline(ctx, v) ?? Infinity) + COMPENSATION_RETRY_MS;
+  const end = forwardDeadline(ctx, v) ?? v.accepted_ms + CONVERGE_FORWARD_MS;
+  return Math.min(v.recoverySince ?? Infinity, end) + COMPENSATION_RETRY_MS;
 }
 
 export const signedOnly = (draft: CallDraft): boolean => STEP_OPS[draft.op as StepOp]?.signed_only === true;
@@ -633,33 +751,47 @@ async function compensate(ctx: ReconcileContext, v: ItemView, t: Tally): Promise
   const todo = pendingCompensation(ctx, v);
   const left = todo.filter(({ draft }) => signedOnly(draft));
   if (!(await recordKeeperTasks(ctx, v, left))) return "stop";
+  const overdue = (draft: CallDraft): boolean =>
+    ctx.now() >= compensationCutoff(ctx, v) &&
+    v.last !== null &&
+    v.cleanupReason !== "FenceProtocolUnavailable" &&
+    !(v.cleanupReason === undefined && /^remove_(role|user)_fence$/.test(draft.op));
+  const giveUp = async (draft: CallDraft): Promise<Go> => {
+    const { recorded_prior: _p, ...remaining } = draft;
+    const identity = await ctx.hands.identityRefusal?.(v.act_hash, v.item, true);
+    const reason = identity ?? v.cleanupReason ?? "UndoUnverified";
+    // Deleting the signed IAM principal also deletes its policies and tags, even when an undo never started.
+    const gone = identity === "TargetIdentityMissing" && remaining.resource_arn.includes(":iam:");
+    const r = await ctx.ledger.append({
+      kind: gone ? "moot" : "revert_failed",
+      act_hash: v.act_hash,
+      call: { ...remaining, session: v.last?.session ?? null, outcome: reason },
+    });
+    if (!r.ok) return "stop";
+    // As a cold start reads the entry: nothing is left, or what is in place is a person's to read.
+    if (gone) v.failed = v.broken;
+    else {
+      v.cleanupFailed = true;
+      v.readBack ||= v.broken;
+    }
+    return "go";
+  };
   for (const { step, draft } of todo) {
     if (signedOnly(draft)) continue;
-    if (
-      ctx.now() >= compensationCutoff(ctx, v) &&
-      v.last !== null &&
-      v.cleanupReason !== "FenceProtocolUnavailable" &&
-      !(v.cleanupReason === undefined && /^remove_(role|user)_fence$/.test(draft.op))
-    ) {
-      const { recorded_prior: _p, ...remaining } = draft;
-      const identity = await ctx.hands.identityRefusal?.(v.act_hash, v.item, true);
-      const reason = identity ?? v.cleanupReason ?? "UndoUnverified";
-      // Deleting the signed IAM principal also deletes its policies and tags, even when an undo never started.
-      const gone = identity === "TargetIdentityMissing" && remaining.resource_arn.includes(":iam:");
-      const r = await ctx.ledger.append({
-        kind: gone ? "moot" : "revert_failed",
-        act_hash: v.act_hash,
-        call: { ...remaining, session: v.last.session ?? null, outcome: reason },
-      });
-      return r.ok ? "go" : "stop";
-    }
+    if (v.warrantEnd !== undefined && overdue(draft)) return giveUp(draft);
     const run = await runStep(ctx, v.act_hash, draft, "revert", undefined, v.warrantEnd !== undefined);
+    if (run.result === "stuck") return "go";
     if (run.result === "error" && wroteNothing(v, step)) {
       skippedUndo(v, run);
       continue;
     }
     if (run.result !== "done") {
       v.cleanupReason = run.outcome ?? "UndoUnverified";
+      if (v.warrantEnd !== undefined || !overdue(draft)) return "stop";
+      // A plan step or a firing is given up only on a try: a call that was made, and not a first one whose answer was
+      // lost. Without one, a person is told that the undo is late, and every sweep still tries.
+      if (run.call !== null && (run.result !== "in_flight" || v.inv.has(step))) return giveUp(draft);
+      if (ctx.now() >= compensationCutoff(ctx, v) + COMPENSATION_RETRY_MS) await recordLate(ctx, v, "UndoDeferred");
       return "stop";
     }
     v.inv.set(step, { first: run.call as Obj, at: ctx.now(), state: "applied" });
@@ -687,11 +819,12 @@ async function compensate(ctx: ReconcileContext, v: ItemView, t: Tally): Promise
       : { ...last, outcome: noMutation ? "NoMutation" : left.length > 0 ? "KeeperUndoRequired" : "UndoVerified" },
   });
   if (!r.ok) return "stop";
+  v.failed = v.broken;
   t.compensated++;
   return "go";
 }
 
-const windowOf = (call: Obj): number => PROPAGATION_MS[serviceOf(String(call.op))];
+export const windowOf = (call: Obj): number => PROPAGATION_MS[serviceOf(String(call.op))];
 
 /** Brings one item to rest: settle what is open, then forward (young) or back (old, or a step failed). */
 async function continueItem(ctx: ReconcileContext, v: ItemView, t: Tally): Promise<Go> {
@@ -703,23 +836,23 @@ async function continueItem(ctx: ReconcileContext, v: ItemView, t: Tally): Promi
       return ctx.now() < v.accepted_ms + CONVERGE_FORWARD_MS ? "wait" : compensate(ctx, v, t);
   }
   const now = ctx.now();
-  if (v.undoAt === undefined && v.warrantEnd !== undefined && v.revertStarted && now >= (standaloneEnd(v) ?? Infinity))
-    return "go";
+  // Past the box, the revert engine alone sends an inverse.
+  if (v.undoAt === undefined && v.revertStarted && now >= boxEnd(ctx, v)) return "go";
   for (const [step, slot] of [...v.fwd.entries()].sort((a, b) => a[0] - b[0])) {
     if (slot.state !== "open") continue;
     if (now - slot.at < windowOf(slot.first)) return "wait";
-    if ((await settleForward(ctx, v, step, t)) === "stop") return "stop";
+    const settled = await settleForward(ctx, v, step, t);
+    if (settled !== "go") return settled;
   }
   if (v.undoAt !== undefined) return "go";
   if (
-    v.warrantEnd !== undefined &&
     !v.revertStarted &&
     v.fwd.size > 0 &&
     (v.compensating ||
-      v.failed ||
+      v.broken ||
       (!forwardOpen(ctx, v) && v.forward.some((d) => v.fwd.get(d.step)?.state !== "applied")))
   ) {
-    // This branch owns incomplete standalone items, including open inverse intents from an earlier sweep.
+    // This branch owns every incomplete item, including open inverse intents from an earlier sweep.
     const pending = [...v.inv.values()].some((slot) => slot.state === "open" && now - slot.at < windowOf(slot.first));
     return pending && now < compensationCutoff(ctx, v) ? "wait" : compensate(ctx, v, t);
   }
@@ -747,9 +880,9 @@ async function continueItem(ctx: ReconcileContext, v: ItemView, t: Tally): Promi
   }
   if (v.revertStarted) return "go"; // a revert by expiry is the revert engine's from here (S30)
   const remaining = v.forward.filter((d) => v.fwd.get(d.step)?.state !== "applied");
-  if (v.failed && v.error === "FenceMismatch") return compensate(ctx, v, t);
+  if (v.broken && v.error === "FenceMismatch") return compensate(ctx, v, t);
   if (remaining.length === 0) return readBack(ctx, v);
-  if (v.failed || !forwardOpen(ctx, v)) return compensate(ctx, v, t);
+  if (v.broken || !forwardOpen(ctx, v)) return compensate(ctx, v, t);
   for (const d of remaining) {
     const r = await forwardStep(ctx, v, d);
     if (r === "done") continue;
@@ -779,7 +912,7 @@ async function readBack(ctx: ReconcileContext, v: ItemView): Promise<Go> {
   );
   if (back.call.outcome === "FenceMismatch") {
     v.error = "FenceMismatch";
-    v.failed = true;
+    v.broken = true;
   }
   const r = await ctx.ledger.append({
     kind: back.ok ? "read_back_ok" : "read_back_failed",
@@ -806,7 +939,7 @@ export async function reconcile(ctx: ReconcileContext, entries: readonly DefendE
       v.accepted_ms >= v.warrantEnd &&
       !v.readBack &&
       !v.revertStarted &&
-      !v.failed &&
+      !v.broken &&
       ctx.now() < v.accepted_ms + CONVERGE_FORWARD_MS
         ? await ctx.acceptedHold(v)
         : null;

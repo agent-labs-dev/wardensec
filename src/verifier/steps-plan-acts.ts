@@ -25,7 +25,6 @@ import type { Json } from "../authority/kernel/strictjson.js";
 import { type CaseForDefend, parseCaseForDefend } from "../defend/case-input.js";
 import type { ObsLine } from "../obs/line.js";
 import { own } from "../rules/clauses/event-fields.js";
-import { familySwitchedOff } from "./actions/family.js";
 import type { RefusalCode } from "./actions/table.js";
 import { protectedPins } from "./authority.js";
 import { CONFIRM_SLOTS_PREFIX, type ConfirmKey, judgeConfirm } from "./confirm.js";
@@ -56,7 +55,7 @@ import {
 } from "./plan/execute.js";
 import { type Step as PlanStep, type ResponsePlan, readResponsePlan } from "./plan/records.js";
 import type { SweepFacts } from "./steps.js";
-import { type ActShared, type ActSweep, entriesNow, loadPlan, planKey } from "./steps-acts.js";
+import { type ActShared, type ActSweep, enablementNow, entriesNow, loadPlan, planKey } from "./steps-acts.js";
 import { CASES_PREFIX, INDEX_WINDOW_MS, type PlanStepPorts, signedFacts, sweepReads } from "./steps-plans.js";
 import { CONSOLE_DEFEND_PREFIX, type DefendStore, hours, verdictKey } from "./store.js";
 import { chainSteps, EFFECT_CUTOFF_MS, type Step, type SweepContext } from "./sweep.js";
@@ -266,12 +265,11 @@ export function planActSteps(
       now: nowOf(),
       env: { ...env(), verifier_build: facts.build },
       license: () => a.license,
-      enablement: familySwitchedOff(
-        a.action_classes,
-        j.plan.steps.map((s) => ({ action: s.act })),
-      )
-        ? { ...a.enablement, classes: [] }
-        : a.enablement,
+      enablement: enablementNow(
+        a,
+        s.ledger.state,
+        j.plan.steps.map((x) => ({ action: x.act })),
+      ),
       // A verdict is written only once the plan is settled (it is not listed after); a taken tranche is not a verdict.
       replay: { verdict_exists: () => false, decided: (h) => s.ledger.state.decided.has(h) },
       fold: { state: a.health, tampered: facts.tampered },
@@ -564,7 +562,7 @@ export function planActSteps(
     // removal in force (authority.ts defendOf), and Defend not on. Started steps stand; their box ends and undo go on.
     const config = facts.config;
     if (!config) return null;
-    const reads = sweepReads(p.planning, config, () => !facts.tampered && ctx.mayStartEffect());
+    const reads = sweepReads(p.planning, config, () => !facts.tampered && ctx.mayStartEffect(), a);
     const signed = signedFacts(config.settings);
     const checks = new Map<PlanStep, ReturnType<typeof classAtApply>>();
     async function changes(hash: string, step: PlanStep) {
@@ -631,6 +629,7 @@ export function planActSteps(
       attackerChurn: (h, step, changes) => p.pager.publish("Warden Defend plan change", churnPage(h, step, changes)),
       sleep: p.sleep,
       random: p.random,
+      monotonic: () => performance.now(),
       // At its terminal state, the plan's one notice and its contain timeline, each written once.
       terminal: (plan, h, entries) => planAtRest(rest, plan, h, entries).then(() => undefined),
       stop: () => (facts.tampered ? "ledger_tampered" : halt),
@@ -650,7 +649,8 @@ export function planActSteps(
         ledger: s.ledger,
         hands: s.hands,
         now: p.now,
-        mayStartEffect: sctx.mayStartEffect,
+        // Between a release's adoption and its stack step, recovery settles started steps and starts no other.
+        mayStartEffect: () => facts.build !== null && sctx.mayStartEffect(),
         ports,
       };
       return { ctx, entries: entriesNow(s) };
@@ -670,7 +670,7 @@ export function planActSteps(
   const guarded =
     (step: Step, intake = false): Step =>
     async (ctx) => {
-      const s = await shared.open();
+      const s = intake && facts.build === null ? null : await shared.open();
       if (s === null || facts.authority === null) return facts.authority?.health === "healthy" ? "failed" : "ok";
       const result = await step(ctx);
       return intake && s.filings.failed.size ? "failed" : result;

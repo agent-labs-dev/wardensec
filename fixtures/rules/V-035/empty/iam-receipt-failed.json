@@ -225,7 +225,7 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "a28f697735291a40d9838f2da6df6d78",
-          "handle": "res-26"
+          "handle": "res-29"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -262,7 +262,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "5d647390e56d5559adfcf7be36723ed1",
-          "handle": "res-27"
+          "handle": "res-30"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -303,7 +303,7 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "560a708bb5fe09e63b89e213ccbe2111",
-          "handle": "res-28"
+          "handle": "res-31"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -340,7 +340,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "c7b58596572d374ed17a164ba4fe62ed",
-          "handle": "res-25"
+          "handle": "res-28"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -381,7 +381,7 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "20779cd7f28c3678c32b92cff49e7d56",
-          "handle": "res-29"
+          "handle": "res-32"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -418,7 +418,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "65d9bc0c94345cd16563ffb414c59ac1",
-          "handle": "res-30"
+          "handle": "res-33"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -459,7 +459,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "19102aa8051b5538cbbe08583d9e170d",
-          "handle": "res-31"
+          "handle": "res-34"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {

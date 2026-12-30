@@ -102,7 +102,33 @@ function refusalReason(code: string | undefined, codeInDetails = false): string 
     : `the install service declined it (${code})`;
 }
 
+/** A refused record's plain sentence, for the codes a person meets most. The code itself stays one fold away. */
+const REFUSED_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
+  bad_body: "The record was malformed, so it was not applied.",
+  refused_before: "The same record was refused before, so it was not applied again.",
+  replay: "The same record was already in the ledger, so it was not applied again.",
+  license_refused: "The license did not verify, so it was not applied.",
+  expires_refused: "This setting takes no end date, so the record was not applied.",
+  kind_not_in_kernel: "This release does not know this type of record, so it was not applied.",
+});
+
 export const LEDGER_WORDS = Object.freeze({
+  /** What a refused record asked for, never what it would have done. */
+  refused_kind: (kind: string) => (kind === "suppress" ? "Request to suppress a finding" : kindLabel(kind, true)),
+  refused_why: (code: string) =>
+    Object.hasOwn(REFUSED_SENTENCES, code)
+      ? (REFUSED_SENTENCES[code] as string)
+      : "The record did not meet the ledger's rules, so it was not applied.",
+  refused_code: "Refusal code",
+  /** A signed Defend field in words; a field with none here reads as its own name, spaced. */
+  defend_field: (name: string) =>
+    (
+      ({
+        protected_add: "never-touch list",
+        protected_remove: "never-touch list removals",
+        limits: "limits",
+      }) as Record<string, string>
+    )[name] ?? name.replaceAll("_", " "),
   draft_unavailable: readFailures.writerUnavailable("incomplete"),
   invitation_unread: readFailures.invitation("incomplete"),
   sensor_unread: readFailures.sensor("incomplete"),
@@ -110,10 +136,10 @@ export const LEDGER_WORDS = Object.freeze({
 
   failed_read: readFailures.ledger("unavailable"),
   partial_read: (reason: string) =>
-    `The console could not read the whole ledger (${reason}). The list below is incomplete. Check Health for the affected records.`,
+    `The console could not read the whole signed record (${reason}). The list below is incomplete. Check Health for the affected records.`,
   unread_type: readFailures.recordType("incomplete"),
   verified_first:
-    "The console checked the first signature against the ledger. No additional AWS permissions are needed to read these lines.",
+    "The console checked the first signature against the signed record. No additional AWS permissions are needed to read these lines.",
   offline_session: "Runs on your machine with read access to ledger.export. No AWS permissions needed.",
   export_session: "Runs on the setup machine as wardensec-auditor in the Warden account and Region.",
   pending_apply: "The install service has not yet reported applying this change.",
@@ -131,8 +157,8 @@ export const LEDGER_WORDS = Object.freeze({
     export: "Copy every signed record into one hashed file:",
     verify: "Check the whole history offline:",
     clean: "It exits 0 only when the history folds clean.",
-    at: "Read the ledger as it stood at this record:",
-    whole: "Read the ledger the export holds:",
+    at: "Read the signed record as it stood at this record:",
+    whole: "Read the signed record the export holds:",
     line: "This record is its line that starts",
   },
   only_first: "No record beyond your first signature.",
@@ -152,11 +178,12 @@ export const LEDGER_WORDS = Object.freeze({
       "The listed object does not match a valid write-once choice between the first signature and stopped removal.",
   },
   unknown_files_act: { text: "See the objects on Ledger", href: "/ledger#unknown-files" },
-  stray_unavailable: failureCopy`The current ledger could not identify the object from this finding.`,
+  stray_unavailable: failureCopy`The signed record could not identify the object from this finding.`,
   unknown_files_head: "Unknown files",
-  unknown_files: "The ledger check could not accept these objects. Each row gives the key, version and reason.",
+  unknown_files:
+    "The check of the signed record could not accept these objects. Each row gives the key, version and reason.",
   no_unknown_file: "No unknown file.",
-  refusals_unread: failureCopy`The ledger shows no refused record. The console could not read the install service’s result. The change record request failed. Review Ledger.`,
+  refusals_unread: failureCopy`The signed record shows no refused record. The console could not read the install service’s result. The change record request failed. Review Ledger.`,
   parameter_applied: "The install service verified the current signed values from this record.",
   parameter_refused: "The signed change did not take effect. See Refused below for the reason before signing again.",
   parameter_unread: failureCopy`Signed and effective. The console could not read the install service's result. The change record request failed. Review Ledger.`,

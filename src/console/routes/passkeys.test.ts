@@ -352,6 +352,7 @@ describe("the console's own links, read by the signer", () => {
     const tab = openPage(signerHtml("register"), {
       hash,
       hostname: SIGN_HOST,
+      now: h.clock.now.getTime(),
       get: credentialsOfDevices([h.alice, second]),
     });
     expect(tab.lede.textContent).toBe(`Removing a passkey for ${ALICE}`);
@@ -372,6 +373,7 @@ describe("the console's own links, read by the signer", () => {
     const tab = openPage(signerHtml("register"), {
       hash,
       hostname: SIGN_HOST,
+      now: h.clock.now.getTime(),
       create: (o) => device.create(o),
       get: credentialsOfDevices([device]),
     });
@@ -449,6 +451,7 @@ describe("GET /passkeys", () => {
     const tab = openPage(signerHtml("register"), {
       hash,
       hostname: SIGN_HOST,
+      now: h.clock.now.getTime(),
       get: credentialsOfDevices([h.alice]),
     });
     expect(tab.lede.textContent).toBe(`Registering a passkey for ${ALICE}`);

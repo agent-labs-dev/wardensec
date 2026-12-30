@@ -49,7 +49,13 @@ import { untrusted } from "../obs/untrusted.js";
 import type { PolicySnapshot } from "../policy/delta.js";
 import { applyShadow, precisionSignals, type RuleStatusPolicy, reviewMarks, ruleStatuses } from "../policy/shadow.js";
 import { scopeGapSignals } from "../rules/coverage/unwatched.js";
-import { type EffectiveCustomRules, effectiveCustomRules } from "../rules/custom/effective.js";
+import {
+  type EffectiveCustomRules,
+  type EnabledVersions,
+  type EnabledWrittenRules,
+  effectiveCustomRules,
+  enabledIn,
+} from "../rules/custom/effective.js";
 import type { CustomEntry } from "../rules/custom/engine.js";
 import { baselinesFromAggregates } from "../rules/custom/event-eval.js";
 import { FIELD_TABLE, FIELDS_SHA256 } from "../rules/custom/fields.js";
@@ -513,9 +519,22 @@ const CUSTOM = new WeakMap<
     signals: readonly SelfSignal[];
     lane?: LaneHitsInput;
     pack?: readonly CustomEntry[];
+    packEnabled?: EnabledVersions | null;
     readCalls?: readonly ReadKind[];
   }
 >();
+
+/**
+ * Which written rules are enabled, for closing the rows of the others. A ledger that did not verify answers for neither
+ * group, whatever fold is held in its place: the held one may be older than a change, and an empty one enables nothing.
+ */
+export function enabledRules(
+  authority: { readonly state: { readonly degraded: unknown } } | null | undefined,
+  custom: { readonly rules: EffectiveCustomRules; readonly packEnabled?: EnabledVersions | null },
+): EnabledWrittenRules {
+  if (!authority || authority.state.degraded !== null) return { custom: null, pack: null };
+  return { custom: custom.rules.enabled, pack: custom.packEnabled ?? null, edits: custom.rules.edits };
+}
 
 /** The release the authority ledger adopted, never one a file in the pod names; null when it names none. */
 function adoptedReleaseOf(held: unknown): string | null {
@@ -529,10 +548,12 @@ async function prepareVendorPack(
   ctx: Parameters<Stage>[0],
   a: Parameters<Stage>[1],
   source: StageDeps["vendorPacks"],
-): Promise<{ entries: readonly CustomEntry[]; signals: readonly SelfSignal[] }> {
+): Promise<{ entries: readonly CustomEntry[]; signals: readonly SelfSignal[]; enabled: EnabledVersions | null }> {
   const c = compositionOf(a);
-  const effective = vendorPackOf(c.authority?.held ?? null);
-  if (effective === null) return { entries: [], signals: [] };
+  const fold = c.authority?.held ?? null;
+  const effective = vendorPackOf(fold);
+  // A fold that adopts no pack enables no pack rule; without a fold, or with a pack that did not load, none is known.
+  if (effective === null) return { entries: [], signals: [], enabled: fold === null ? null : new Map() };
   const hub = a.hub?.account ?? a.plan?.hub_account;
   const release = adoptedReleaseOf(c.authority?.held ?? null);
   let stocked: StockedPacks | null = null;
@@ -553,18 +574,18 @@ async function prepareVendorPack(
       rules: load.entries.length,
       withdrawn: load.withdrawn,
     });
-    return { entries: load.entries, signals: [] };
+    return { entries: load.entries, signals: [], enabled: enabledIn(load.entries) };
   }
   const code = packRefusal(stocked === null ? "PACK_UNREAD" : load.kind === "refused" ? load.code : "PACK_REFUSED");
   ctx.log.warn("rules.pack", { status: "refused", serial: effective.serial, code });
-  if (hub === undefined) return { entries: [], signals: [] };
+  if (hub === undefined) return { entries: [], signals: [], enabled: null };
   const signal: SelfSignal = {
     code: "CUSTOM_RULE_INVALID",
     account: hub,
     subject: "rules.vendor_pack",
     facts: { provenance: "pack", refusal: code, serial: effective.serial },
   };
-  return { entries: [], signals: [signal] };
+  return { entries: [], signals: [signal], enabled: null };
 }
 
 /** Whether any effective customer rule is an event rule, whose hits the lane keeps for the sweep. */
@@ -744,7 +765,12 @@ export function rulesStage(vendorPacks?: StageDeps["vendorPacks"]): Stage {
       const c = compositionOf(a);
       const pack = await prepareVendorPack(ctx, a, vendorPacks);
       const held = CUSTOM.get(c) ?? { rules: effectiveCustomRules(null), signals: [] };
-      CUSTOM.set(c, { ...held, signals: [...held.signals, ...pack.signals], pack: pack.entries });
+      CUSTOM.set(c, {
+        ...held,
+        signals: [...held.signals, ...pack.signals],
+        pack: pack.entries,
+        packEnabled: pack.enabled,
+      });
     }
     const outcome = await rulesStageInner(measurement.asks)(ctx, a);
     return measurement.unread ? { ...outcome, state: worstState(outcome.state ?? "COMPLETE", "PARTIAL") } : outcome;
@@ -939,6 +965,7 @@ function rulesStageInner(asks: readonly unknown[]): Stage {
                 return group ? [group] : [];
               }),
             ),
+            [...(c.confirmKeys ?? [])],
           ),
           self_defend_sessions: keyedDefendSessions(c.defend?.sessions, c.keyed),
           event_window: { from: nativeWindow.from, to: nativeWindow.to },
@@ -1140,11 +1167,13 @@ function rulesStageInner(asks: readonly unknown[]): Stage {
           : {
               custom: {
                 keyed: c.keyed,
+                networkOf: (h) => names.networks.networkOf(h),
                 pack: custom.pack ?? [],
                 custom: custom.rules.entries,
                 read_calls_on: custom.readCalls ?? verifiedReadCalls(readsOf(c), a.receipts, plan.regions_by_account),
               },
             }),
+        enabled: enabledRules(c.authority, custom),
         ...(custom.lane === undefined ? {} : { customLane: custom.lane }),
         // the ticks' refreshed records over the held snapshot; a log run files the state findings that cite them.
         ...(c.tick === undefined ? {} : { tick: { eids: c.tick.eids } }),

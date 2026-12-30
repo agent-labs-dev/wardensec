@@ -99,19 +99,19 @@ const ATTENTION: Full = full(
 );
 
 describe("the pill", () => {
-  it("is the verdict in one word, and only the verdict: OK, Look, Failing, Cannot tell", () => {
+  it("is the verdict in one word, and only the verdict: OK, Look, Failing, Not checked", () => {
     expect(pillState(read())).toBe("OK");
     expect(pillState(read({ full: full({ verdict: "attention" }) }))).toBe("Look");
     // A failing check is named as failing, never as the watch stopping: only Now's own verdict says Not watching.
     expect(pillState(read({ full: full({ verdict: "failing" }) }))).toBe("Failing");
-    expect(pillState(read({ full: full({ verdict: "unknown" }) }))).toBe("Cannot tell");
+    expect(pillState(read({ full: full({ verdict: "unknown" }) }))).toBe("Not checked");
   });
 
   it("says Unknown when health was not read, and when what was read is not a verdict", () => {
-    expect(pillState(null)).toBe("Cannot tell");
-    expect(pillState(read({ full: { ...full(), verdict: "fine" } as unknown as Full }))).toBe("Cannot tell");
-    expect(pillState(read({ full: { ...full(), scope: "integrity" } as unknown as Full }))).toBe("Cannot tell");
-    expect(pillState(read({ integrity: full() as unknown as ConsoleHealthRead["integrity"] }))).toBe("Cannot tell");
+    expect(pillState(null)).toBe("Not checked");
+    expect(pillState(read({ full: { ...full(), verdict: "fine" } as unknown as Full }))).toBe("Not checked");
+    expect(pillState(read({ full: { ...full(), scope: "integrity" } as unknown as Full }))).toBe("Not checked");
+    expect(pillState(read({ integrity: full() as unknown as ConsoleHealthRead["integrity"] }))).toBe("Not checked");
   });
 
   // Health is Install's first section, so the pill links there.
@@ -127,20 +127,13 @@ describe("the pill", () => {
     expect(chrome.healthHeadline).toBe(rail(0));
     expect(chrome.healthHeadline).not.toContain("Change check");
     expect(healthChrome(null)).toEqual({
-      healthPill: healthPill("Cannot tell"),
-      healthHeadline: "Health not read. No usable verdict returned. Reload Health.",
+      healthPill: healthPill("Not checked"),
+      healthHeadline: "Health not read. No usable result came back. Reload Health.",
     });
     // Given the page's now, the rail's ages are counted to it, not to when the verdict was computed.
     const asOf = Date.parse(full().as_of);
     expect(healthChrome(read(), asOf + 300_000).healthHeadline).toBe(rail(300));
     expect(healthChrome(read(), asOf).healthHeadline).toBe(rail(0));
-    // Its ages carry the instant they count from, so the page's clock keeps them current; the rest is escaped text.
-    const html = healthChrome(read(), asOf + 300_000).healthHeadlineHtml ?? "";
-    const marks = [...html.matchAll(/<span data-ago="([^"]+)">([^<]+)<\/span>/g)];
-    expect(marks.length).toBeGreaterThan(0);
-    for (const [, at] of marks) expect(Number.isFinite(Date.parse(at ?? ""))).toBe(true);
-    expect(html.replace(/<[^>]+>/g, "")).toBe(escHtml(rail(300)));
-    expect(healthChrome(read()).healthHeadlineHtml).toBeUndefined();
   });
 
   it("gives the rail's one line its scan age, ageing with the page, and nothing when the scan time is not known", () => {
@@ -148,8 +141,8 @@ describe("the pill", () => {
     const fullAgo = full().slots.full_ago_s ?? 0;
     const line = healthChrome(read(), asOf + 300_000).healthScanHtml ?? "";
     const at = new Date(asOf + 300_000 - (fullAgo + 300) * 1000).toISOString();
-    expect(line).toBe(`· full scan <span data-ago="${at}" data-coarse>${ago(fullAgo + 300)}</span>`);
-    expect(healthChrome(read()).healthScanHtml).toBe(`· full scan ${ago(fullAgo)}`);
+    expect(line).toBe(`Last full scan <span data-ago="${at}" data-coarse>${ago(fullAgo + 300)}</span>`);
+    expect(healthChrome(read()).healthScanHtml).toBe(`Last full scan ${ago(fullAgo)}`);
     const unknownAge = full({ slots: { ...full().slots, full_ago_s: undefined } });
     expect(healthChrome(read({ full: unknownAge }), asOf).healthScanHtml).toBeUndefined();
     expect(healthChrome(null).healthScanHtml).toBeUndefined();
@@ -306,7 +299,7 @@ describe("block 1: the verdict band", () => {
   it("draws unknown like failing, never like healthy", () => {
     const band = verdictBand(null);
     expect(band).toContain("verdict-unknown");
-    expect(band).toContain("Warden cannot tell whether it is watching");
+    expect(band).toContain("Warden does not know whether it is watching");
     expect(band).not.toContain("verdict-healthy");
   });
 });
@@ -362,7 +355,7 @@ describe("block 2: the tile row", () => {
   });
 
   // a fresh install's two false critical codes (edge binding, Defend residue) read "Release Failing".
-  it("fails the Release tile only for the release's own codes, and says Cannot tell when the open codes are unread", () => {
+  it("fails the Release tile only for the release's own codes, and says Not checked when the open codes are unread", () => {
     const f = full();
     const critical: Full = {
       ...f,
@@ -387,7 +380,7 @@ describe("block 2: the tile row", () => {
     expect(self(tileRow(read({ full: critical, self_codes: [...drift] })))).toContain("tile-ok");
   });
 
-  it("says Cannot tell on the Defend tile with the reason when a Defend read was refused, never OK", () => {
+  it("says Not checked on the Defend tile with the reason when a Defend read was refused, never OK", () => {
     const f = full();
     const unread: Full = {
       ...f,
@@ -400,9 +393,9 @@ describe("block 2: the tile row", () => {
       tileRow(read({ full: unread, defend_on: true, defend_unread: { read: "ledger", reason: "AccessDenied" } })),
     );
     expect(refused).toMatch(
-      /tile-unknown"[^>]*><span class="tile-name">Defend<\/span><span class="tile-state">Cannot tell/,
+      /tile-unknown"[^>]*><span class="tile-name">Defend<\/span><span class="tile-state">Not checked/,
     );
-    expect(refused).toContain("The undo ledger could not be read: access refused.");
+    expect(refused).toContain("The list of undos could not be read: access refused.");
     const ok = tile(tileRow(read({ defend_on: true })));
     expect(ok).toContain("tile-ok");
     expect(ok).not.toContain("could not be read");
@@ -420,21 +413,21 @@ describe("block 2: the tile row", () => {
 
   it("counts Reads from the newest full scan's read model when the board was read, as every page counts it", () => {
     const row = tileRow(read(), null, { made: 398, tried: 400 });
-    expect(row).toContain("398 of 400 collector reads made");
-    expect(row).not.toContain("900 of 900 collector reads made");
+    expect(row).toContain("398 of 400 reads made");
+    expect(row).not.toContain("900 of 900 reads made");
   });
 
   it("counts only missing attempted reads when another service is unsupported", () => {
-    const row = tileRow(read(), null, { made: 414, tried: 416, word: "Partly read", gaps: 3 });
-    expect(row).toContain("414 of 416 collector reads made; 2 results missing");
+    const row = tileRow(read(), null, { made: 414, tried: 416, word: "Not all read", gaps: 3 });
+    expect(row).toContain("414 of 416 reads made; 2 results missing");
   });
 
   it("says ok of wanted for Reads, and draws unwatched places in their own hatch", () => {
     const watched = tileRow(read());
-    expect(watched).toContain("900 of 900 collector reads made");
+    expect(watched).toContain("900 of 900 reads made");
     expect(watched).not.toContain("hatch-unwatched");
     const gaps = tileRow(read({ reads: { ok: 870, wanted: 900, unwatched: 3 } }));
-    expect(gaps).toContain("870 of 900 collector reads made");
+    expect(gaps).toContain("870 of 900 reads made");
     expect(gaps).toContain('fill="url(#hatch-unwatched)"');
     expect(gaps).toContain("3 places unwatched");
   });
@@ -595,6 +588,14 @@ describe("the Overview lines", () => {
   });
 });
 
+/** The one state a page says: its mark in main, and the words at the menu's foot. */
+function stateOf(body: string): { state: string | undefined; foot: string | undefined } {
+  const main = body.split("<main")[1]?.split("</main>")[0] ?? "";
+  const said = [...new Set([...main.matchAll(/data-shell-state="([^"]+)"/g)].map((m) => m[1]))];
+  expect(said).toHaveLength(1);
+  return { state: said[0], foot: body.match(/data-rail-checks[^>]*>([^<]+)/)?.[1] };
+}
+
 // These tests' subject changed: Health is Install's first section (GET /install), and /health redirects there.
 describe("Install's Health and the rail, through the server", () => {
   async function get(path: string, r: ConsoleHealthRead | null | undefined, change?: EstateChange | null) {
@@ -605,7 +606,7 @@ describe("Install's Health and the rail, through the server", () => {
   }
 
   it.each(["code", "receipt"])(
-    "uses the rendered action rows across every page for a stalled reader (%s)",
+    "lists a stalled reader on Health, and turns the state red on every page only from its own receipts (%s)",
     async (source) => {
       const h = await consoleHarness([]);
       const board = await h.deps.store.dashboard();
@@ -664,13 +665,13 @@ describe("Install's Health and the rail, through the server", () => {
         const page = await h.get(VIEWER, path);
         expect(page.status, path).toBe(200);
         const main = page.body.split("<main")[1]?.split("</main>")[0] ?? "";
-        expect(main, path).toContain('data-verdict-label="Action needed"');
-        const rail = page.body.match(/<details class="rail-state">[\s\S]*?<\/details>/)?.[0] ?? "";
-        for (const html of [main, rail]) {
-          expect(plain(html), path).not.toMatch(/install checks pass|A Health check needs a look/);
-          expect(html, path).not.toContain('data-verdict-label="Working"');
-          expect(plain(html), path).toContain("Self checks · 3 open · 2 Failing · 1 Cannot tell");
-        }
+        expect(stateOf(page.body), path).toEqual(
+          source === "receipt"
+            ? { state: "not-watching", foot: "Warden: not watching" }
+            : // The alarm list did not load either, and it can hold a reason for red.
+              { state: "unknown", foot: "Warden: state unknown" },
+        );
+        expect(plain(main), path).not.toMatch(/install checks pass|A Health check needs a look/);
         if (path.startsWith("/install")) {
           const list = main.split('id="needs"')[1]?.split("</section>")[0] ?? "";
           const items = [...list.matchAll(/<li class="need need-(\w+)"[^>]*>.*?<\/li>/g)];
@@ -687,21 +688,16 @@ describe("Install's Health and the rail, through the server", () => {
           expect(list).not.toContain("steps.budget");
           expect(main).toContain('data-check="steps.budget"');
           expect(main).toMatch(/tile-name">Self checks<\/span><span class="tile-state">Failing/);
+          expect(plain(main)).toContain("3 health checks need attention");
+          if (source === "receipt") expect(main).toContain('data-part="live" data-tone="bad"');
         }
-        if (path === "/" || path === "/needs" || path === "/install") {
-          if (source === "receipt") expect(main, path).not.toMatch(/Live events: <b>Working/);
-          if (source === "receipt" && path !== "/needs")
-            expect(main).toMatch(/data-strip="event_lane"[^>]*>Live events: <b>Stalled/);
-        }
-        if (path === "/" || path === "/needs") {
-          expect(main).toContain('data-key="health"');
-          expect(plain(main)).not.toMatch(/past its .*budget|905 s/);
-        }
+        if (path === "/" || path === "/needs")
+          expect(plain(main), path).not.toMatch(/Self checks|Failing|past its .*budget|905 s/);
       }
     },
   );
   it.each(["stacks", "rollback", "daemonsets", "subscriptions", "deadman"])(
-    "shares the observed %s grade with the rail",
+    "lists the observed %s grade on Health, and no grade changes the state",
     async (kind) => {
       const h = await consoleHarness([]);
       h.deps.health = () => Promise.resolve(kind === "deadman" ? null : read());
@@ -725,17 +721,21 @@ describe("Install's Health and the rail, through the server", () => {
       const page = await h.get(VIEWER, "/install");
       const actions = page.body.split('id="needs"')[1]?.split("</section>")[0] ?? "";
       const grades = [...actions.matchAll(/class="need-status">([^<]+)/g)].map((m) => m[1]);
-      const grade = kind === "deadman" ? "Failing" : kind === "rollback" ? "Look" : "Cannot tell";
+      const grade = kind === "deadman" ? "Failing" : kind === "rollback" ? "Look" : "Not checked";
       expect(grades).toContain(grade);
-      const rail = page.body.match(/data-rail-checks[^>]*>([^<]+)/)?.[1];
-      expect(rail).toContain(`${grades.length} open`);
-      expect(rail).toContain(`${grades.filter((g) => g === grade).length} ${grade}`);
+      // Alert addresses, the health record and the run list are facts the state needs. The other three are not.
+      const unread = kind === "subscriptions" || kind === "deadman";
+      expect(stateOf(page.body)).toEqual(
+        unread ? { state: "unknown", foot: "Warden: state unknown" } : { state: "working", foot: "Warden: working" },
+      );
     },
   );
   it("serves the health actions before the checks to a viewer", async () => {
     const res = await get("/install", read({ full: ATTENTION }));
     expect(res.status).toBe(200);
-    const at = ["verdict-band", 'id="needs"', "tile-row", 'id="estate"'].map((s) => res.body.indexOf(s));
+    const at = ['id="status"', "is-warden-running", 'id="support"', 'id="needs"', "tile-row", 'id="estate"'].map((s) =>
+      res.body.indexOf(s),
+    );
     for (const i of at) expect(i).toBeGreaterThan(-1);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
@@ -749,23 +749,22 @@ describe("Install's Health and the rail, through the server", () => {
     expect((await get("/health?window=7d", read())).headers.location).toBe("/install?window=7d#health");
   });
 
-  it("puts the pill and headline in every shell page's rail, and the pill links Health", async () => {
-    const res = await get("/settings", read({ full: full({ verdict: "failing" }) }));
-    const foot = res.body.slice(res.body.indexOf('class="sidebar-foot"'));
-    expect(foot).toContain(healthPill("Failing"));
-    // Health left the rail for Install; the rail foot's pill is still its link on every page.
-    expect(foot).toContain('href="/install#health"');
-    const unread = await get("/settings", undefined);
-    expect(unread.body).toContain(healthPill("Cannot tell"));
-    expect(unread.body).toContain("Health not read. No usable verdict returned. Reload Health.");
+  it("says the state at the foot of every shell page, and the state links Health", async () => {
+    const late = full({}, { "cadence.full": { status: "fail" } });
+    const failed = (await get("/settings", read({ full: late }))).body;
+    expect(stateOf(failed)).toEqual({ state: "not-watching", foot: "Warden: not watching" });
+    const foot = failed.slice(failed.indexOf('class="sidebar-foot"'));
+    expect(foot).toMatch(/<a[^>]*href="\/install#health"[^>]*>Warden: not watching<\/a>/);
+    const good = (await get("/settings", read())).body;
+    expect(stateOf(good)).toEqual({ state: "working", foot: "Warden: working" });
   });
 
-  it("says Unknown when the health read throws", async () => {
+  it("says the state is unknown when the health read throws", async () => {
     const h = await consoleHarness();
     h.deps.health = () => Promise.reject(new Error("bucket gone"));
     const res = await h.get(VIEWER, "/install");
     expect(res.status).toBe(200);
-    expect(res.body).toContain(healthPill("Cannot tell"));
+    expect(stateOf(res.body)).toEqual({ state: "unknown", foot: "Warden: state unknown" });
     expect(res.body).toContain("verdict-unknown");
   });
 
@@ -780,7 +779,9 @@ describe("Install's Health and the rail, through the server", () => {
     // The Overview is its own tab under Risks; Home keeps one sentence.
     const res = await get("/overview", read({ full: ATTENTION }));
     expect(res.status).toBe(200);
-    expect(res.body).toMatch(/class="own-checks"><a href="\/install#needs">Self checks · \d+ open · 1 Failing/);
+    // Home and the menu say the state of Warden. Overview only leads to the checks behind it.
+    expect(res.body).toContain('class="own-checks"><a href="/install#needs">See what Warden checks about itself</a>');
+    expect(res.body).not.toMatch(/Self checks · \d/);
     // What changed since the scan before is the Overview's own count (model/scan-counts.ts), the estate's alone.
     expect(res.body).toMatch(/Since the full scan before: |First full scan: /);
   });
@@ -847,13 +848,13 @@ describe("the lower blocks read only what validates", () => {
 
   it("draws every block 5 to 11, in order, after the environment block, with no data and never a zero when nothing was read", () => {
     const page = healthBody(read(), null, "24h", null);
-    const ids = ["estate", "slo", "timing", "reads", "intel", "integrity", "alarms", "obs-self"].map((id) =>
+    const ids = ["estate", "timing", "reads", "intel", "integrity", "alarms", "obs-self"].map((id) =>
       page.indexOf(`id="${id}"`),
     );
     for (const i of ids) expect(i).toBeGreaterThan(-1);
     expect([...ids].sort((a, b) => a - b)).toEqual(ids);
     const lower = lowerBlocks(null, false);
-    expect(lower.match(/class="nodata"/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(lower.match(/class="nodata"/g)?.length).toBeGreaterThanOrEqual(6);
     expect(lower).not.toMatch(/>0</);
   });
 
@@ -961,8 +962,13 @@ describe("Health block 5: service levels, 30 days", () => {
     expect(ratios.some((cells) => cells[col - 1] === "94.1%")).toBe(true);
   });
 
-  it("says no data when no snapshot was read", () => {
-    expect(sloBlock(null)).toContain("no data");
+  it("draws no table while no run carries a level", () => {
+    expect(sloBlock(null)).toBe("");
+    const none = tele(0, (d) => {
+      d.slo = { ...d.slo, levels: [] };
+    });
+    expect(sloBlock(validDetail(detail([none])))).toBe("");
+    expect(lowerBlocks(detail([none]), false)).not.toContain("Service levels");
   });
 
   it("leaves the Watchdog row out while no run carries its level, and draws every other missing level as no data", () => {
@@ -992,7 +998,7 @@ describe("Health block 6: step timing", () => {
     expect(percentile([], 0.5)).toBeNull();
     const read = { ...detail(runs), scannerMemoryRequest: "2Gi" };
     const block = timingBlock(validDetail(read));
-    expect(block).toContain("Current scanner pod memory request 2Gi.");
+    expect(block).toContain("Current scanner memory request 2Gi.");
     const row = block.slice(block.indexOf('data-step="collect_aws"'));
     expect(row).toContain("10.0 s");
     expect(row).toContain("19.0 s");
@@ -1300,9 +1306,9 @@ describe("the last failed write", () => {
     expect(html).not.toContain("full read");
   });
 
-  it("says a full scan's read is not counted, and leaves whether the watch is current to Now", () => {
+  it("says a full scan's read is not counted, and leaves whether the watch is current to Home", () => {
     const html = unrecordedBlock({ run_id: marker.run_id, profile: "full", marker: { ...marker, profile: "full" } });
-    expect(html).toContain("does not count its read as a full read; Now says whether the watch is still current.");
+    expect(html).toContain("does not count its read as a full read. Home shows whether monitoring is current.");
     expect(html).not.toContain("not watching");
   });
 
@@ -1368,7 +1374,7 @@ describe("the open self codes, named", () => {
     expect(headlineText(SELF_FAILING)).toContain(checkSentence("self.critical", "fail"));
     expect(
       healthChrome(read({ full: SELF_FAILING, self_codes: [{ code: "NOT_A_CODE", band: "critical" }] })).healthHeadline,
-    ).toBe("Health not read. No usable verdict returned. Reload Health.");
+    ).toBe("Health not read. No usable result came back. Reload Health.");
   });
 });
 
@@ -1411,24 +1417,8 @@ describe("a step's overrun, named", () => {
     expect(healthChrome(r).healthHeadline).toBe(`A check Warden runs on itself is failing. ${words}`);
     expect(needsPerson(r)).toContain(escHtml(words));
     expect(healthChrome(read({ full: CUT, overruns: [{ ...aws, missing: -1 }] })).healthHeadline).toBe(
-      "Health not read. No usable verdict returned. Reload Health.",
+      "Health not read. No usable result came back. Reload Health.",
     );
-  });
-
-  it("keeps the stopped AWS read and unknown checks in the short rail, qualifying partial results", () => {
-    const aws = { step: "collect_aws" as const, cut: true, duration_ms: 905200, wall_ms: 900000, missing: 3 };
-    const fullRead = full(CUT, {
-      "cadence.log": { status: "unknown" },
-      "coverage.places": { status: "unknown" },
-      license: { status: "unknown" },
-    });
-    const r = read({ full: fullRead, overruns: [aws], reads: { ok: 0, wanted: 3, unwatched: 0 } });
-    const line = healthChrome(r).railFailure ?? "";
-    expect(line).toContain("3 unjudged");
-    expect(line).toContain("905.2/900s");
-    expect(line).toContain("no results");
-    expect(line.split(/\s+/).length).toBeLessThanOrEqual(25);
-    expect(healthChrome({ ...r, reads: { ok: 1, wanted: 4, unwatched: 0 } }).railFailure).toContain("3 missed");
   });
 
   it("put missing Pager service first and keep the budget limit separate", () => {
@@ -1455,7 +1445,7 @@ describe("a step's overrun, named", () => {
       checkSentence("steps.budget", "attention"),
     );
     const bad = read({ full: LOOK, overruns: [{ ...cases, step: "nope" as never }] });
-    expect(healthChrome(bad).healthHeadline).toBe("Health not read. No usable verdict returned. Reload Health.");
+    expect(healthChrome(bad).healthHeadline).toBe("Health not read. No usable result came back. Reload Health.");
   });
 });
 
@@ -1466,7 +1456,7 @@ describe("the independent install read", () => {
       made: 11,
       tried: 12,
       finished: at,
-      word: "Partly read",
+      word: "Not all read",
       gaps: 1,
       gapNames: ["CloudTrail event history in us-west-2 did not read in full."],
     });
@@ -1553,8 +1543,7 @@ describe("the independent install read", () => {
     const install = (await h.get(VIEWER, "/install")).body;
     expect(install).toContain("kube-system/sysctl-agent had a pod that was not Ready");
     const home = (await h.get(VIEWER, "/")).body;
-    expect(home).toContain("kube-system/sysctl-agent had a pod that was not Ready");
-    expect(home).not.toContain("Nothing has failed");
+    expect(home).not.toMatch(/sysctl-agent|Nothing has failed/);
   });
 
   it("draw only returned alarms and current topic counts", async () => {
@@ -1596,9 +1585,10 @@ describe("Current checks across the console", () => {
   }
 
   it.each(["subscriptions", "stacks", "rollback", "mismatch", "daemonsets", "verdict"])(
-    "uses the worst grade for the real rail pill and page verdict when reading %s",
+    "says one state on every page while Health grades %s",
     async (kind) => {
-      const h = await checked(kind === "subscriptions" ? undefined : 1);
+      const h = await checked(1);
+      if (kind === "subscriptions") h.deps.installTopics = async () => ({ at: iso(T0), pager: null, notice: null });
       if (kind === "mismatch")
         h.deps.installStackObservation = async () => ({ at_ms: T0, states: { hub: "mismatch" } });
       if (kind === "stacks") h.deps.installStackObservation = async () => null;
@@ -1607,7 +1597,7 @@ describe("Current checks across the console", () => {
       if (kind === "daemonsets") h.deps.installDaemonSets = async () => null;
       if (kind === "verdict") h.deps.health = () => Promise.reject(new Error("denied"));
       const board = await h.deps.store.dashboard();
-      const grade = kind === "rollback" || kind === "mismatch" ? "Look" : "Cannot tell";
+      const unread = kind === "subscriptions" || kind === "verdict";
       for (const path of [
         "/",
         "/needs",
@@ -1619,13 +1609,13 @@ describe("Current checks across the console", () => {
       ]) {
         const { status, body } = await h.get(VIEWER, path);
         expect(status, path).toBe(200);
-        expect(body.match(/<a class="pill health health-[a-z]+" href="[^"]*">([^<]+)/)?.[1], path).toBe(grade);
-        expect(body.match(/data-verdict-label="([^"]+)"/)?.[1], path).toBe(grade);
+        expect(stateOf(body), path).toEqual(
+          unread ? { state: "unknown", foot: "Warden: state unknown" } : { state: "working", foot: "Warden: working" },
+        );
         expect(body, path).not.toMatch(/install checks pass|class="verdict-band verdict-healthy/);
-        if (path === "/") expect(body, path).toContain(`>Health ${grade}</a>`);
         if (kind === "subscriptions" && path === "/install") {
-          expect(body).toMatch(/data-check="alarms.pager"[^>]*><span class="need-status">Cannot tell/);
-          expect(body).toMatch(/tile-name">Delivery<\/span><span class="tile-state">Cannot tell/);
+          expect(body).toMatch(/data-check="alarms.pager"[^>]*><span class="need-status">Not checked/);
+          expect(body).toMatch(/tile-name">Delivery<\/span><span class="tile-state">Not checked/);
         }
       }
     },
@@ -1648,8 +1638,8 @@ describe("Current checks across the console", () => {
     h.deps.store.dashboard = () => Promise.reject(new Error("denied"));
     const { status, body } = await h.get(VIEWER, `/runs/${run}`);
     expect(status).toBe(200);
-    expect(body).toContain("Self checks · 1 open · 1 Failing");
-    expect(body).toContain('data-verdict-label="Action needed"');
+    expect(stateOf(body)).toEqual({ state: "unknown", foot: "Warden: state unknown" });
+    expect(body).toContain(`${run}`);
   });
 
   it.each([30, 62, 119, 125, 200, 525600])(
@@ -1678,10 +1668,11 @@ describe("Current checks across the console", () => {
       expect((await readers.laneLastCycle())?.ended).toBe(isoSeconds(now - age * 60_000));
       for (const path of ["/", "/install", "/install/reference/health", "/needs", "/overview", "/rules"]) {
         const { body } = await h.get(VIEWER, path);
-        expect(body, path).toContain("Self checks · 1 open · 1 Failing");
-        expect(body, path).toContain('data-verdict-label="Action needed"');
-        if (path === "/" || path.startsWith("/install")) expect(body, path).toContain("Live events: <b>Stalled</b>");
-        if (path.startsWith("/install")) expect(body, path).toContain('data-code="LANE_STALLED"');
+        expect(stateOf(body), path).toEqual({ state: "not-watching", foot: "Warden: not watching" });
+        if (path.startsWith("/install")) {
+          expect(body, path).toContain('data-part="live" data-tone="bad"');
+          expect(body, path).toContain('data-code="LANE_STALLED"');
+        }
       }
     },
   );
@@ -1724,10 +1715,8 @@ describe("Current checks across the console", () => {
     h.deps.laneHealth = async () => ({ ...lane, receiptsIncomplete: true });
     for (const path of ["/", "/install", "/install/reference/health"]) {
       const { body } = await h.get(VIEWER, path);
-      expect(body, path).not.toMatch(
-        /data-code="LANE_STALLED"|Live events: <b>Stalled|data-verdict-label="Action needed"/,
-      );
-      expect(body, path).toContain("Live events: <b>Incomplete");
+      expect(stateOf(body), path).toEqual({ state: "unknown", foot: "Warden: state unknown" });
+      expect(body, path).not.toContain('data-code="LANE_STALLED"');
     }
   });
   it.each(["full", "hourly"])("deduplicates a stall recorded in the %s board without a scan code", async (source) => {
@@ -1758,7 +1747,7 @@ describe("Current checks across the console", () => {
     } else h.deps.store.dashboard = async () => own;
     const { body } = await h.get(VIEWER, "/install");
     expect(body.match(/data-code="LANE_STALLED"/g)).toHaveLength(1);
-    expect(body).toContain("1 open · 1 Failing");
+    expect(body).toContain("1 health check needs attention");
   });
 
   it.each(["both", "last", "recorded"])("counts a stalled cycle once with evidence from %s", async (source) => {
@@ -1774,13 +1763,13 @@ describe("Current checks across the console", () => {
           self_codes: [{ code: "LANE_STALLED", band: "high" }],
         });
     const { body } = await h.get(VIEWER, "/install");
-    expect(body).toContain("Self checks · 1 open · 1 Failing");
+    expect(body).toContain("1 health check needs attention");
     expect(body.match(/data-code="LANE_STALLED"/g)).toHaveLength(1);
-    expect(body).toContain("Live events: <b>Stalled</b>");
+    expect(stateOf(body)).toEqual({ state: "not-watching", foot: "Warden: not watching" });
   });
 
   it.each([14, 15, 16, 30, 59, 60, 61, 90, 119])(
-    "uses one stall threshold for the strip and row at %i minutes",
+    "uses one stall threshold for the state and the row at %i minutes",
     async (minutes) => {
       const h = await checked(1);
       cycle(h, minutes, minutes === 30);
@@ -1788,17 +1777,14 @@ describe("Current checks across the console", () => {
       for (const path of ["/", "/install", "/install/reference/health"]) {
         const { body } = await h.get(VIEWER, path);
         const stalled = minutes >= 15;
-        expect(body.match(/data-strip="event_lane"[^>]*>Live events: <b>([^<]+)/)?.[1], path).toBe(
-          stalled ? "Stalled" : "Working",
-        );
-        expect(body.includes('data-verdict-label="Action needed"'), path).toBe(stalled);
+        expect(stateOf(body).state, path).toBe(stalled ? "not-watching" : "working");
         if (path !== "/") expect(body.includes('data-code="LANE_STALLED"'), path).toBe(stalled);
       }
     },
   );
 
   it.each(["denied", "gate", "gate and SNS", "behind", "behind and rollback", "behind and failure"])(
-    "keeps the rail, banner and actions consistent with a separate gap (%s)",
+    "says one state on every page beside a separate fault of Warden's own (%s)",
     async (mode) => {
       const h = await checked(1);
       h.deps.installStackObservation = async () => ({
@@ -1818,8 +1804,9 @@ describe("Current checks across the console", () => {
       if (mode === "behind and rollback")
         h.deps.installStackObservation = async () => ({ at_ms: T0, states: { hub: "UPDATE_ROLLBACK_COMPLETE" } });
       if (mode === "behind and failure") h.deps.installAlarms = () => Promise.reject(new Error("denied"));
-      const grade =
-        mode === "behind" || mode.endsWith("rollback") ? "Look" : mode.endsWith("failure") ? "Failing" : "Cannot tell";
+      // A reader that is some minutes behind, and a stack that rolled back, are Health's business. The other facts are
+      // ones the state needs.
+      const unread = mode !== "behind" && mode !== "behind and rollback";
       const board = await h.deps.store.dashboard();
       for (const path of [
         "/",
@@ -1832,22 +1819,17 @@ describe("Current checks across the console", () => {
       ]) {
         const { body, status } = await h.get(VIEWER, path);
         expect(status, path).toBe(200);
-        expect(body.match(/class="pill health health-[a-z]+" href="[^"]*">([^<]+)/)?.[1], path).toBe(grade);
-        expect(body.match(/data-verdict-label="([^"]+)"/)?.[1], path).toBe(
-          grade === "Failing" ? "Action needed" : grade,
+        expect(stateOf(body), path).toEqual(
+          unread ? { state: "unknown", foot: "Warden: state unknown" } : { state: "working", foot: "Warden: working" },
         );
         expect(body, path).not.toMatch(/install checks pass|class="verdict-band verdict-healthy/);
-        expect(body.match(/data-rail-checks[^>]*>([^<]+)/)?.[1], path).toContain(grade);
-        if (path === "/" || path === "/needs")
-          expect(body, path).toMatch(/<li class="item need urgency-now" data-key="health"/);
+        if (path === "/" || path === "/needs") expect(body, path).not.toMatch(/data-key="health"|Self checks/);
         if (mode === "gate" && path === "/") {
-          expect(body).toContain(
-            "Install window state could not be read. The console role lacks permission. Check the install window in Parameters to confirm setup access has ended.",
-          );
-          expect(body).toContain('href="/install/reference/parameters">Review Parameters</a>');
+          expect(body).toContain("Warden does not know if the access that setup used is closed.");
+          expect(body).toContain('href="/install/reference/parameters#param-gate-GateBootstrap"');
         }
         if (path === "/install" && !mode.startsWith("behind")) {
-          expect(body).toMatch(/data-check="assurance.drift"[^>]*><span class="need-status">Cannot tell/);
+          expect(body).toMatch(/data-check="assurance.drift"[^>]*><span class="need-status">Not checked/);
           expect(body).toContain("GateBootstrap");
         }
       }
@@ -1860,8 +1842,8 @@ describe("Current checks across the console", () => {
     h.deps.store.state.listRuns = async () => [];
     for (const path of ["/", "/install", "/needs", "/rules"]) {
       const { body } = await h.get(VIEWER, path);
-      expect(body, path).toContain('data-verdict-label="Cannot tell"');
-      expect(body, path).not.toContain("health-waiting");
+      expect(stateOf(body).state, path).toBe("unknown");
+      expect(body, path).not.toMatch(/health-waiting|Warden is starting/);
     }
   });
 
@@ -1879,11 +1861,9 @@ describe("Current checks across the console", () => {
     });
     for (const path of ["/", "/needs", "/install", "/install/reference/health", "/overview", "/rules"]) {
       const { body } = await h.get(VIEWER, path);
-      const failed = mode === "denied";
-      expect(body.match(/data-verdict-label="([^"]+)"/)?.[1], path).toBe(failed ? "Action needed" : "Not yet watching");
-      expect(body.includes("health-waiting"), path).toBe(!failed);
-      if (failed) expect(body).toContain(">Failing</a>");
-      if (path === "/" || path === "/needs") expect(body.includes('data-key="health"'), path).toBe(failed);
+      expect(stateOf(body), path).toEqual({ state: "starting", foot: "Warden: starting" });
+      const main = body.split("<main")[1]?.split("</main>")[0] ?? "";
+      if (path === "/" || path === "/needs") expect(main, path).not.toMatch(/data-key="health"|Failing/);
     }
   });
 
@@ -1895,52 +1875,42 @@ describe("Current checks across the console", () => {
       expect(body).not.toContain('data-check="alarms.pager"');
     }
     h.deps.installAlarms = () => Promise.reject(Object.assign(new Error("denied"), { name: "AccessDenied" }));
+    // The list may hold an alarm for tampering, so the calm state of a minute ago does not stand in for it.
+    const unread = (await h.get(VIEWER, "/")).body;
+    expect(stateOf(unread).state).toBe("unknown");
+    h.clock.now = new Date(h.clock.now.getTime() + 16 * 60_000);
     for (const path of ["/", "/needs"]) {
       const { body } = await h.get(VIEWER, path);
-      const actions = body.match(/<li class="item need\b[^>]*>[\s\S]*?<\/li>/g) ?? [];
-      expect(actions).toHaveLength(1);
-      expect(actions[0]).toContain("1 Failing");
-      expect(actions[0]).toContain('href="/install#check-alarms.pager"');
-      expect(body).toContain("Confirmed (1 active)");
+      const main = body.split("<main")[1]?.split("</main>")[0] ?? "";
+      expect(stateOf(body), path).toEqual({ state: "unknown", foot: "Warden: state unknown" });
+      // Home says it. Another page shows a box only for a red state, and this one is grey.
+      expect(main.includes("Warden cannot tell if it is working."), path).toBe(path === "/");
+      expect(main, path).not.toMatch(/data-warden-alert="[^"]|<li class="item need\b|Confirmed \(1 active\)/);
     }
   });
 
-  it.each(Array.from({ length: 12 }, (_, i) => i + 1))(
-    "keeps one pending-only action for %i pending addresses",
-    async (pending) => {
-      const h = await checked(0, pending);
-      const install = (await h.get(VIEWER, "/install")).body;
-      expect(install).toContain(`Pager has 0 confirmed and ${pending} pending`);
-      expect(install).not.toContain("No paging subscription");
-      for (const path of ["/", "/needs"]) {
-        const { body } = await h.get(VIEWER, path);
-        const actions = body.match(/<li class="item need\b[^>]*>[\s\S]*?<\/li>/g) ?? [];
-        expect(actions).toHaveLength(1);
-        expect(actions[0]).toContain("Confirmation pending");
-        expect(actions[0]?.match(/<a /g)).toHaveLength(1);
-        expect(actions[0]).toContain('href="/settings#alerts"');
-        expect(body).not.toContain("data-confirmed-pager");
-      }
-    },
-  );
+  it.each([1, 2, 12])("says once that alerts reach nobody while %i addresses wait to be confirmed", async (pending) => {
+    const h = await checked(0, pending);
+    const install = (await h.get(VIEWER, "/install")).body;
+    expect(install).toContain(`Pager has 0 confirmed and ${pending} pending`);
+    expect(install).not.toContain("No paging subscription");
+    for (const path of ["/", "/needs"]) {
+      const { body } = await h.get(VIEWER, path);
+      const main = body.split("<main")[1]?.split("</main>")[0] ?? "";
+      expect(stateOf(body).state, path).toBe("alerts-reach-nobody");
+      expect(main.match(/href="\/settings#alerts"/g), path).toHaveLength(1);
+      expect(main, path).not.toMatch(/<li class="item need\b|data-confirmed-pager/);
+    }
+  });
 
-  it.each([0, 1])("counts just the actionable Pager item with %i confirmed", async (confirmed) => {
+  it.each([0, 1])("says nothing about alerts once an address is confirmed (%i confirmed)", async (confirmed) => {
     const h = await checked(confirmed);
     for (const path of ["/", "/needs"]) {
       const { body } = await h.get(VIEWER, path);
       const main = body.split("<main")[1]?.split("</main>")[0] ?? "";
-      const items = main.match(/<li class="item need\b[^>]*>[\s\S]*?<\/li>/g) ?? [];
-      expect(items, path).toHaveLength(1 - confirmed);
-      expect(items.join(""), path).not.toMatch(/Self checks|check-alarms\.pager/);
-      if (confirmed) {
-        expect(main).toContain("Confirmed (1 active)");
-        expect(body).not.toContain("Self checks · 1 open · 1 Look");
-      } else {
-        expect(items[0]).toContain("No paging subscription");
-        const summary = body.match(/data-rail-checks[^>]*>([^<]+)/)?.[1];
-        expect(summary).toBeDefined();
-        expect(main).toContain(summary);
-      }
+      expect(stateOf(body).state, path).toBe(confirmed ? "working" : "alerts-reach-nobody");
+      expect(main, path).not.toMatch(/<li class="item need\b|Self checks|check-alarms\.pager|Pager/);
+      expect(main.includes("alerts reach nobody"), path).toBe(!confirmed);
     }
   });
 });

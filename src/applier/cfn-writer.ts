@@ -36,12 +36,14 @@ export function applierStackPort(cfn: CloudFormationClient): CfnPort {
       return { arn: result.id, stackId: result.stackId };
     },
     continueUpdateRollback: () => Promise.reject(new Error("a rollback needs independent verification")),
-    async deleteChangeSet(arn) {
+    async deleteChangeSet(arn, stackId) {
+      // CloudFormation takes a change set's name only together with its stack.
+      const name = arn.split("/")[1] ?? "";
       try {
         await guardedCloudFormationSend({
           operation: "DeleteChangeSet",
           target: arn,
-          send: () => cfn.deleteChangeSet(arn),
+          send: () => cfn.deleteChangeSet(name, stackId),
           read: async () => ((await reads.executionOf(arn)) === "gone" ? { accepted: undefined } : null),
           sleep,
         });

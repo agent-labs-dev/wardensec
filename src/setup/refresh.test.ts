@@ -137,8 +137,8 @@ describe("warden refresh: the install service's reconcile", () => {
     expect(calls).toEqual(["reconcile", "health"]);
     const text = out.join("\n");
     expect(text).toContain("the console endpoint included");
-    expect(text).toContain("shared lease");
-    expect(text).toContain("journaled run 7");
+    expect(text).toContain("everything your approvers signed");
+    expect(text).toContain("recorded as run 7 under Install › Version");
   });
 
   it("says when another reconcile holds the lease, and reports drift in cleaned words", async () => {
@@ -155,8 +155,8 @@ describe("warden refresh: the install service's reconcile", () => {
     const { io, out } = fakeIo();
     await runRefresh(port, io, { planOnly: false });
     const text = out.join("\n");
-    expect(text).toContain("runs once more for this ring");
-    expect(text).toContain("Drift, overwritten");
+    expect(text).toContain("yours runs right after it");
+    expect(text).toContain("Changed outside Warden and put back");
     expect(text).not.toContain("\u001b");
   });
 
@@ -223,7 +223,7 @@ describe("warden refresh: rollback on console health", () => {
     expect(r.outcome).toBe("held");
     expect(r.issues.map((i) => i.code)).toEqual(["ROLLBACK_BELOW_FLOOR"]);
     expect(calls.some((c) => c.startsWith("plan") || c.startsWith("apply"))).toBe(false);
-    expect(out.join("\n")).toContain("Approvers decide");
+    expect(out.join("\n")).toContain("An approver needs to sign the adoption of a working release.");
   });
 
   it("holds with no previous adopted release, or before the first signature, and names sign-offline", async () => {

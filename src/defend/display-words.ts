@@ -77,6 +77,8 @@ export const DISPLAY_SWAPS: readonly (readonly [string, string])[] = Object.free
     "Calls through a VPC endpoint carry no source address, so the address part of the fence does not refuse them.",
     "Calls through a VPC endpoint carry no source address, so the address part of the session cutoff does not refuse them.",
   ],
+  // What a step was put through before it was signed is a live re-read of its target.
+  ["The dry run says it would fail:", "The live check says it would fail:"],
   ["Drill: nothing will be changed.", "Test run: nothing will be changed."],
   // What Defend says it did, as a case's timeline records it: one verb for the act, as the plan's steps say it.
   ["fenced sessions", "cut off sessions"],
@@ -89,7 +91,5 @@ export const DISPLAY_SWAPS: readonly (readonly [string, string])[] = Object.free
 
 /** A signed phrase as the reading layer draws it: every swap applied, everything else unchanged. */
 export function displayWords(s: string): string {
-  let out = s;
-  for (const [from, to] of DISPLAY_SWAPS) out = out.split(from).join(to);
-  return out;
+  return DISPLAY_SWAPS.reduce((out, [from, to]) => out.split(from).join(to), s);
 }

@@ -1,9 +1,26 @@
-import { AthenaClient, StartQueryExecutionCommand, StopQueryExecutionCommand } from "@aws-sdk/client-athena";
+import {
+  AthenaClient,
+  GetQueryExecutionCommand,
+  GetQueryResultsCommand,
+  StartQueryExecutionCommand,
+  StopQueryExecutionCommand,
+} from "@aws-sdk/client-athena";
 import { mockClient } from "aws-sdk-client-mock";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollectorReceipt, sha256Hex } from "../../model/index.js";
 import { FakeClock } from "./__fixtures__/clock.js";
-import { ACCOUNT, accessDenied, HOME_REGION, makeCtx } from "./__fixtures__/context.js";
+import {
+  ACCOUNT,
+  abortingOnSleep,
+  abortingOnWait,
+  accessDenied,
+  HOME_REGION,
+  hungCall,
+  makeCtx,
+  neverAnswers,
+  onTimers,
+  throttled,
+} from "./__fixtures__/context.js";
 import {
   BRUTE_IP,
   CLOUD_IP,
@@ -16,7 +33,7 @@ import {
   TOR_PEER_IP,
   UNKNOWN_PEER_IP,
 } from "./__fixtures__/flowlogs.js";
-import { collectFlowLogs, type FlowLogsDeps, type FlowLogsOptions } from "./flowlogs.js";
+import { collectFlowLogs, type FlowLogsDeps, type FlowLogsOptions, POLL_MS, QUERY_WALL_MS } from "./flowlogs.js";
 import {
   BRUTE_CONNECTIONS_MIN,
   BRUTE_PORTS_MAX,
@@ -48,6 +65,7 @@ import {
   shapeRow,
 } from "./flowlogs-queries.js";
 import type { RawPage } from "./types.js";
+import { ApiCallBudget } from "./types.js";
 
 const athena = mockClient(AthenaClient);
 const NOW = "2026-09-08T06:00:00.000Z";
@@ -411,6 +429,26 @@ describe("flowlogs collector", () => {
     expect(pages).toHaveLength(0);
   });
 
+  it("a query it could not stop is no clean cutoff: the receipt carries the refusal and names the action", async () => {
+    const a = defaultAnswers();
+    a.state = { State: "RUNNING" };
+    const cut = async (refusal: Error) => {
+      athena.reset();
+      mockAthena(athena, a);
+      athena.on(StopQueryExecutionCommand).rejects(refusal);
+      const { ctx, sink } = makeCtx({ region: HOME_REGION });
+      const r = await collectFlowLogs(ctx, deps, sink, { ...OPTS, scan_budget_bytes: a.bytes });
+      expect(athena.commandCalls(StopQueryExecutionCommand).length).toBeGreaterThan(0);
+      return r.receipt;
+    };
+    const denied = await cut(accessDenied());
+    expect(denied).toMatchObject({ status: "PARTIAL", reason: "AccessDenied" });
+    expect(denied.expected_actions_denied).toEqual(["athena:StopQueryExecution"]);
+    expect(denied.errors).toContainEqual(expect.objectContaining({ api: "athena:StopQueryExecution" }));
+    const failed = await cut(Object.assign(new Error("no"), { name: "InvalidRequestException" }));
+    expect(failed).toMatchObject({ status: "PARTIAL", reason: "ReadFailed", expected_actions_denied: [] });
+  });
+
   it("a query that scanned past this source's share is kept whole: the cutoff is the workgroup's, the share is logged", async () => {
     mockAthena(athena);
     const { ctx, sink, pages } = makeCtx({ region: HOME_REGION });
@@ -495,6 +533,211 @@ describe("flowlogs collector", () => {
     expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
     expect(r.receipt).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
     expect(r.receipt.errors).toContainEqual({ api: "athena:GetQueryExecution", code: "StepDeadline", count: 1 });
+  });
+
+  it("does not ask for the permission when a policy outside Warden's role refuses the start", async () => {
+    for (const [message, cause] of [
+      ["with an explicit deny in a service control policy", "ScpDeny"],
+      ["because no service control policy allows the athena:StartQueryExecution action", "ScpDeny"],
+      ["with an explicit deny in a VPC endpoint policy", "VpceDeny"],
+      ["because no VPC endpoint policy allows the athena:StartQueryExecution action", "VpceDeny"],
+    ] as const) {
+      athena.reset();
+      mockAthena(athena);
+      athena.on(StartQueryExecutionCommand).rejects(accessDenied("AccessDeniedException", message));
+      const { ctx, sink } = makeCtx({ region: HOME_REGION });
+      const r = await collectFlowLogs(ctx, deps, sink, OPTS);
+      expect(r.receipt).toMatchObject({ status: "FAILED", reason: "AccessDenied", expected_actions_denied: [] });
+      expect(r.receipt.errors).toEqual([
+        { api: "athena:StartQueryExecution", code: "AccessDeniedException", count: 1, cause },
+      ]);
+    }
+  });
+
+  it("stops the query when the run ends during a poll's backoff, on a refused poll, and with its calls spent", async () => {
+    const running = () => {
+      athena.reset();
+      const a = defaultAnswers();
+      a.state = { State: "RUNNING" };
+      mockAthena(athena, a);
+      return makeCtx({ region: HOME_REGION, clock: new FakeClock() });
+    };
+    const backoff = running();
+    athena.on(GetQueryExecutionCommand).rejects(throttled());
+    // The first wait is the poll's own; the second is the backoff after the throttle.
+    backoff.ctx.signal = abortingOnWait(backoff.clock, 2);
+    const r = await collectFlowLogs(backoff.ctx, deps, backoff.sink, OPTS);
+    expect(r.receipt).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+
+    const refused = running();
+    athena.on(GetQueryExecutionCommand).rejects(accessDenied());
+    await collectFlowLogs(refused.ctx, deps, refused.sink, OPTS);
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+
+    // The start and one poll spend the whole allowance; the stop still goes out.
+    const spent = running();
+    spent.ctx.budget.api_calls = new ApiCallBudget(2);
+    await collectFlowLogs(spent.ctx, deps, spent.sink, OPTS);
+    expect(athena.commandCalls(GetQueryExecutionCommand)).toHaveLength(1);
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+  });
+
+  it("sends no poll past the query's wall, a throttled one's retry included", async () => {
+    mockAthena(athena);
+    const { ctx, clock, sink } = makeCtx({ region: HOME_REGION });
+    const wall = clock.now() + QUERY_WALL_MS;
+    const polls: number[] = [];
+    athena.on(GetQueryExecutionCommand).callsFake(() => {
+      polls.push(clock.now());
+      if (polls.length === 1) clock.advance(QUERY_WALL_MS - 2 * POLL_MS - 1);
+      if (polls.length === 2) throw throttled();
+      return { QueryExecution: { Status: { State: "RUNNING" } } };
+    });
+    await collectFlowLogs(ctx, deps, sink, OPTS);
+    expect(polls).toHaveLength(2);
+    expect(Math.max(...polls)).toBeLessThan(wall);
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+  });
+
+  it.each([
+    ["query's wall", QUERY_WALL_MS, undefined, "Timeout", "QueryWall"],
+    ["step's deadline", 5_000, 5_000, "BudgetExhausted", "StepDeadline"],
+  ])("stops the query at the %s while a poll is still out", async (_name, ends, step, reason, code) => {
+    vi.useFakeTimers();
+    try {
+      mockAthena(athena);
+      athena.on(GetQueryExecutionCommand).callsFake(neverAnswers);
+      const { ctx, sink } = makeCtx({ region: HOME_REGION });
+      onTimers(ctx);
+      if (step !== undefined) ctx.budget.deadline_ms = Date.now() + step;
+      const read = collectFlowLogs(ctx, deps, sink, OPTS);
+      await vi.advanceTimersByTimeAsync(ends - 1);
+      expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+      expect((await read).receipt).toMatchObject({
+        status: "FAILED",
+        reason,
+        errors: [{ api: "athena:GetQueryExecution", code, count: 1 }],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [GetQueryExecutionCommand, "athena:GetQueryExecution"],
+    [GetQueryResultsCommand, "athena:GetQueryResults"],
+  ] as const)("names the read that was refused, not the start that succeeded: %#", async (command, action) => {
+    for (const [message, denied] of [
+      ["not authorized", [action]],
+      ["with an explicit deny in a service control policy", []],
+    ] as const) {
+      athena.reset();
+      mockAthena(athena);
+      athena.on(command as typeof GetQueryResultsCommand).rejects(accessDenied("AccessDeniedException", message));
+      const { ctx, sink } = makeCtx({ region: HOME_REGION });
+      const { receipt } = await collectFlowLogs(ctx, deps, sink, OPTS);
+      expect(receipt).toMatchObject({ status: "FAILED", reason: "AccessDenied", expected_actions_denied: denied });
+      expect(receipt.errors).toMatchObject([{ api: action, code: "AccessDeniedException" }]);
+    }
+  });
+
+  it("counts the most a query reported scanning once, however its polling ended", async () => {
+    const scanned = 123_456;
+    const reading = async (after: () => object) => {
+      athena.reset();
+      mockAthena(athena);
+      let polls = 0;
+      athena.on(GetQueryExecutionCommand).callsFake(() => {
+        polls += 1;
+        const Statistics = { DataScannedInBytes: scanned };
+        return polls === 1 ? { QueryExecution: { Status: { State: "RUNNING" }, Statistics } } : after();
+      });
+      const { ctx, sink } = makeCtx({ region: HOME_REGION });
+      const read = await collectFlowLogs(ctx, deps, sink, { ...OPTS, scan_budget_bytes: 2 * scanned });
+      return { bytes: read.bytes_scanned, stops: athena.commandCalls(StopQueryExecutionCommand).length };
+    };
+    const state = (State: string, bytes?: number) => () => ({
+      QueryExecution: { Status: { State }, Statistics: { DataScannedInBytes: bytes } },
+    });
+    const refused = () => {
+      throw accessDenied();
+    };
+    expect(await reading(refused)).toEqual({ bytes: scanned, stops: 1 });
+    // Still running at the wall, its later polls naming no count.
+    expect(await reading(state("RUNNING"))).toEqual({ bytes: scanned, stops: 1 });
+    expect(await reading(state("SUCCEEDED", scanned + 1))).toEqual({ bytes: scanned + 1, stops: 0 });
+    expect(await reading(state("FAILED", scanned))).toEqual({ bytes: scanned, stops: 0 });
+    expect(await reading(state("RUNNING", 2 * scanned))).toEqual({ bytes: 2 * scanned, stops: 1 });
+  });
+
+  it("leaves a query that ended by itself alone", async () => {
+    for (const State of ["SUCCEEDED", "FAILED", "CANCELLED"]) {
+      athena.reset();
+      mockAthena(athena, { ...defaultAnswers(), state: { State } });
+      const { ctx, sink } = makeCtx({ region: HOME_REGION });
+      await collectFlowLogs(ctx, deps, sink, OPTS);
+      expect(athena.commandCalls(StopQueryExecutionCommand), State).toHaveLength(0);
+    }
+  });
+
+  it("stops the query when the run is aborted while it runs", async () => {
+    const a = defaultAnswers();
+    a.state = { State: "RUNNING" };
+    mockAthena(athena, a);
+    const { ctx, sink } = makeCtx({ region: HOME_REGION, clock: new FakeClock() });
+    ctx.signal = abortingOnSleep(ctx.clock);
+    const r = await collectFlowLogs(ctx, deps, sink, OPTS);
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+    expect(r.receipt).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
+  });
+
+  it("stops the query at the abort while a poll is still out, and drops what the poll answers later", async () => {
+    mockAthena(athena, defaultAnswers());
+    const poll = hungCall();
+    athena.on(GetQueryExecutionCommand).callsFake(poll.send);
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    ctx.signal = poll.signal;
+    const r = await collectFlowLogs(ctx, deps, sink, OPTS);
+    expect(r.receipt).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
+    const signalOf = (args: readonly unknown[] | undefined) =>
+      (args?.[1] as { abortSignal?: AbortSignal } | undefined)?.abortSignal;
+    expect(signalOf(athena.commandCalls(GetQueryExecutionCommand)[0]?.args)?.aborted).toBe(true);
+    // The stop goes out under a signal of its own.
+    expect(signalOf(athena.commandCalls(StopQueryExecutionCommand)[0]?.args)?.aborted).toBe(false);
+    expect(await poll.fail()).toEqual([]);
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(1);
+  });
+
+  it("ends a results page still out at the abort, and leaves the finished query alone", async () => {
+    mockAthena(athena, defaultAnswers());
+    const page = hungCall();
+    athena.on(GetQueryResultsCommand).callsFake(page.send);
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    ctx.signal = page.signal;
+    const r = await collectFlowLogs(ctx, deps, sink, OPTS);
+    expect(r.receipt).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
+    expect(await page.fail()).toEqual([]);
+    expect(athena.commandCalls(StopQueryExecutionCommand)).toHaveLength(0);
+  });
+
+  it("waits for the id of a query whose start is out at the abort, then stops it", async () => {
+    mockAthena(athena, defaultAnswers());
+    const stop = new AbortController();
+    athena.on(StartQueryExecutionCommand).callsFake(async () => {
+      stop.abort();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { QueryExecutionId: "started-late" };
+    });
+    const { ctx, sink } = makeCtx({ region: HOME_REGION });
+    ctx.signal = stop.signal;
+    await collectFlowLogs(ctx, deps, sink, OPTS);
+    expect(athena.commandCalls(GetQueryExecutionCommand)).toHaveLength(0);
+    expect(athena.commandCalls(StopQueryExecutionCommand).map((c) => c.args[0].input)).toEqual([
+      { QueryExecutionId: "started-late" },
+    ]);
   });
 });
 

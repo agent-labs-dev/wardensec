@@ -1,12 +1,15 @@
+import { carriedWhileOff } from "../../../authority/defend-standing.js";
 import { LOCK_ROWS, lockRow } from "../../../authority/kernel/classes.js";
 import { defendConfig } from "../../../authority/kernel/defend-on.js";
 import type { FoldState } from "../../../authority/kernel/fold.js";
 import { installScope } from "../../../authority/kernel/genesis.js";
+import { readDefendDeployment } from "../../../authority/kernel/kinds/defend-deployment.js";
 import { readSecretStage } from "../../../authority/kernel/kinds/secret-stage.js";
 import { POLICY_DEFAULTS, POLICY_KEY_TABLE, type PolicyRow } from "../../../authority/kernel/policykeys.js";
 import { soloLockSeconds } from "../../../authority/kernel/solo.js";
 import type { Json } from "../../../authority/kernel/strictjson.js";
 import { parseStrict } from "../../../authority/kernel/strictjson.js";
+import { wholeSecondNow } from "../../../authority/time.js";
 import type { CheckAnswer, CheckId } from "../../../checks/catalogue.js";
 import type { EmberScan } from "../../../embers/scan.js";
 import { defendCreateFailureWords } from "../../../gate/defend-create-failure.js";
@@ -21,9 +24,11 @@ import type { DashboardInput } from "../../../render/dashboard-types.js";
 import { escHtml } from "../../../render/html-escape.js";
 import { scheduleOf } from "../../../run/schedule.js";
 import { ordersInForce } from "../../../verifier/authority.js";
-import { addressFormat } from "../../authority/channels.js";
+import { addressFormat, channelsAdded } from "../../authority/channels.js";
 import { AUTHORITY_DRAFT_FORM } from "../../authority/draft.js";
+import { scanFinished } from "../../authority/effect-draft.js";
 import { consoleEmberScan, emberControlsHtml, registeredEmbers } from "../../authority/ember-forms.js";
+import { omittedInDraft } from "../../authority/member-deployment.js";
 import { floorPrecheckSummary, isFloorPolicyKey } from "../../authority/people-prechecks.js";
 import {
   type FormChoices,
@@ -83,7 +88,7 @@ import { contestedActionRows } from "../contested.js";
 import { hubRegionOf } from "../footprint.js";
 import { readLicense } from "../license.js";
 import { atGenesis, parameterRowsView, paramRowKeys } from "../params.js";
-import { ledeHtml } from "../why.js";
+import { whyHtml } from "../why.js";
 import { admissionSettings } from "./admission.js";
 import { AGENTS_CHECK_FORM, type AgentsLive, agentsSection } from "./agents.js";
 import { alertRefusalHtml, stageStatus } from "./alert-refusal.js";
@@ -92,16 +97,17 @@ import { type DefendControls, defendSection } from "./defend.js";
 import { type DriftInput, driftBannerHtml } from "./drift.js";
 import {
   defendExclusions,
+  exceptionsAbout,
   exceptionsSection,
-  neverSilenced,
   proposalRows,
   type QuietedToday,
   quietedOn,
 } from "./exceptions.js";
 import { findHtml, findQuery } from "./find.js";
 import { licenceSection } from "./licence.js";
+import { indexHtml, type LinesInput, placeScript, sectionHref, sectionOfPlace, sectionTitle } from "./lines.js";
 import { peopleInput, peopleSection } from "./people.js";
-import { changeWaits, type RowAccess, renderSettingRow, settingChangeBody, settingRowsTable } from "./row.js";
+import { changeWaits, type RowAccess, renderSettingRow, rowId, settingChangeBody, settingRowsTable } from "./row.js";
 import {
   type JournalEntry,
   type Readers,
@@ -113,6 +119,7 @@ import {
   type SectionId,
   sectionOf,
 } from "./state.js";
+import { tagName, tagValue, typedAgain } from "./typed-again.js";
 import { computedFormEffect, deployerWait, pauseWaitDuration } from "./waits.js";
 import {
   ACCOUNTS_DRAFT_ACTION,
@@ -126,8 +133,8 @@ import {
   watchingParts,
 } from "./watching.js";
 
-// /settings, one page with seven sections, a section list on the left (a row of links on a phone), each section an
-// anchor.
+// /settings is an index with one line for each setting (lines.ts). Each of its seven sections is a page of its own,
+// /settings?tab=<section>: what can be changed comes first, and what explains it is closed below.
 
 export interface SettingsInput {
   readonly homeRegion?: string | null | undefined;
@@ -143,6 +150,12 @@ export interface SettingsInput {
   readonly now_ms: number;
   readonly extra?: Partial<Record<SectionId, string>>;
   readonly after?: Partial<Record<SectionId, string>>;
+  /** What explains a section. It stands closed below everything that can be changed. */
+  readonly about?: Partial<Record<SectionId, string>>;
+  /** The explanation holds the answer to a button the person just pressed, so it stands open. */
+  readonly aboutFresh?: boolean;
+  /** What the index reads beside the signed record. */
+  readonly index?: Pick<LinesInput, "licence" | "delivery" | "deployment" | "verifierPause" | "pauseUnread">;
   /** how many findings each kernel exception holds on the newest board, or null when it could not be read. */
   readonly quietedToday?: QuietedToday;
   /** the note of each signed policy change the page shows, by body hash (the why under a signed value). */
@@ -157,7 +170,7 @@ export interface SettingsInput {
   readonly groups?: Partial<Record<SectionId, readonly SectionGroup[]>>;
   /** The words of a find by setting name, from the page's address; empty when none. */
   readonly find?: string;
-  /** Optional active tab from `/settings?tab=watching|alerts|defend|people|licence|waits|agents`. */
+  /** The section of `/settings?tab=watching|alerts|defend|people|licence|waits|agents`; none on the index. */
   readonly tab?: SectionId | null;
 }
 
@@ -179,16 +192,27 @@ export function parseSettingsTab(raw: string | null): SectionId | null {
   return TAB_PARAM_MAP[raw.toLowerCase()] ?? null;
 }
 
-function tabParamOf(s: SectionId): string {
-  return s === "exceptions" ? "waits" : s;
-}
-
 /** One group of a section: a heading, what the page knows about it, then its policy rows. */
 export interface SectionGroup {
   readonly id: string;
   readonly title: string;
   readonly keys: readonly string[];
+  /** What the group holds beside its rows: its other controls, or a value that is changed on another page. */
   readonly before: string;
+  /** What explains the group. It stands closed below the rows, open when it holds a warning or a fresh answer. */
+  readonly about?: string;
+}
+
+// The fold under a lede says what it holds; the bare "Why?" of a row's own note stays where a reason is given.
+const MORE_ABOUT = "More about this";
+
+/** The explanation of a page or a group, closed. A fold inside it becomes a heading, so no fold holds another. */
+function aboutHtml(html: string, fresh = false): string {
+  const flat = html
+    .replace(/<details[^>]*><summary[^>]*>([\s\S]*?)<\/summary>/g, "<h4>$1</h4>")
+    .replaceAll("</details>", "");
+  const fold = whyHtml(flat, MORE_ABOUT);
+  return fresh || /class="[^"]*\bwarn\b/.test(html) ? fold.replace("<details ", "<details open ") : fold;
 }
 
 // Each section's rows: the ones a customer sets, in the 5.2 order, then the rest, folded under "More settings".
@@ -286,7 +310,7 @@ function pickerView(
   const keeper = input.access.kind === "keeper" ? (input.access.keeper ?? null) : null;
   const hasBasis =
     input.hasBasis ??
-    (input.board !== undefined ? input.board?.run.state === "COMPLETE" : state.baseline !== undefined);
+    (input.board !== undefined ? scanFinished(input.board?.run.state ?? "") : state.baseline !== undefined);
   const effect = scopeEffectOf(state, keeper, input.now_ms, { hasBasis });
   if (choices !== null) return { choices: effect === undefined ? choices : { ...choices, effect } };
   if (row.key !== "scope.accounts" || input.access.kind !== "keeper") return {};
@@ -338,7 +362,6 @@ export function emberStatusHtml(state: FoldState, scan: EmberScan | null, access
 }
 
 export function settingsBody(input: SettingsInput): string {
-  // Clean section tabs (/settings?tab=watching|alerts|defend|people|licence|waits) keep each view compact.
   const adopted = signedModelRuleDeclared(input.state);
   const visible: readonly SectionId[] = SECTIONS;
   function rowsFor(section: SectionId): SectionRows {
@@ -349,25 +372,19 @@ export function settingsBody(input: SettingsInput): string {
     return { main: rows.main.filter(show), more: rows.more.filter(show) };
   }
   const activeTab = input.tab != null && visible.includes(input.tab) ? input.tab : null;
-  const shownSections = activeTab === null ? visible : [activeTab];
-  const tabsNav = `<nav class="section-tabs" aria-label="${escHtml(SETTINGS_TABS_WORDS.aria_label)}" data-settings-tabs><a href="/settings"${activeTab === null ? ' aria-current="page"' : ""}>${escHtml(SETTINGS_TABS_WORDS.all)}</a>${visible
+  const tabsNav = `<nav class="section-tabs" aria-label="${escHtml(SETTINGS_TABS_WORDS.aria_label)}" data-settings-tabs>${visible
     .map(
       (s) =>
-        `<a href="/settings?tab=${encodeURIComponent(tabParamOf(s))}"${activeTab === s ? ' aria-current="page"' : ""}>${escHtml(s === "exceptions" ? SETTINGS_TABS_WORDS.waits : SECTION_WORDS[s].title)}</a>`,
+        `<a href="${escHtml(sectionHref(s))}"${activeTab === s ? ' aria-current="page"' : ""}>${escHtml(sectionTitle(s))}</a>`,
     )
     .join("")}</nav>`;
-  const nav =
-    activeTab !== null
-      ? ""
-      : `<nav class="toc settings-sections" aria-label="${SETTINGS_PAGE.sections_label}">${visible
-          .map((s) => `<a href="#${s}">${escHtml(SECTION_WORDS[s].title)}</a>`)
-          .join("")}</nav>`;
+  // Only what is not as usual stands at the top: a record that cannot be read, or a person who may only read.
   const lede =
     input.state === null
       ? `<p class="banner warn" role="status">${escHtml(input.ledgerFailure ?? SETTINGS_PAGE.no_ledger)}</p>`
       : input.access.kind === "read"
         ? `<p class="lede">${escHtml(SETTINGS_PAGE.viewer)}</p>`
-        : `${ledeHtml(SETTINGS_PAGE.lede, "lede", MORE_ABOUT)}`;
+        : "";
   // GATE_DRIFT: the reset is reverted already; the page says it happened, the setting in words.
   const drift = driftBannerHtml(input.drift ?? null);
   const state = input.state;
@@ -436,7 +453,7 @@ export function settingsBody(input: SettingsInput): string {
       .map((g) => {
         const own = g.keys.map((k) => byKey.get(k)).filter((r): r is PolicyRow => r !== undefined);
         const alias = g.id === "w-clusters" ? '<span id="clusters"></span>' : "";
-        return `${alias}<div class="settings-group" id="${escHtml(g.id)}"><h3>${escHtml(g.title)}</h3>${g.before}${render(own).html}</div>`;
+        return `${alias}<div class="settings-group" id="${escHtml(g.id)}"><h3>${escHtml(g.title)}</h3>${render(own).html}${g.before}${g.about ?? ""}</div>`;
       })
       .join("");
     return `${noBoardNotice(input.board, input.boardUnread)}${html}${moreOf(
@@ -447,50 +464,72 @@ export function settingsBody(input: SettingsInput): string {
       ),
     )}`;
   };
-  const sections = shownSections
-    .map((s) => {
-      const rows = rowsFor(s);
-      const groups = input.groups?.[s];
-      const body =
-        groups === undefined
-          ? `${render(rows.main).html}${moreOf(render(rows.more, false, true))}`
-          : grouped(rows, groups);
-      // A passkey page is for approvers; a reader is not shown a link that answers "Approvers only".
-      const owned = input.operator === false ? [] : (SETTINGS_OWNED[s] ?? []);
-      const links =
-        owned.length === 0
-          ? ""
-          : `<p class="owned">${owned.map((o) => `<a href="${escHtml(o.href)}">${escHtml(o.label)}</a>`).join("")}</p>`;
-      const extra = `${links}${input.extra?.[s] ?? ""}`;
-      const after = input.after?.[s] ?? "";
-      const empty = body === "" && extra === "" && after === "" ? `<p>${escHtml(SETTINGS_PAGE.empty_section)}</p>` : "";
-      const alias = s === "licence" ? '<span id="license"></span>' : "";
-      return `${alias}<section class="settings-section card" id="${s}"><h2>${escHtml(SECTION_WORDS[s].title)}</h2>${ledeHtml(SECTION_WORDS[s].lede, "lede", MORE_ABOUT)}${extra}${body}${after}${empty}</section>`;
-    })
-    .join("");
-  const renderedSections =
-    activeTab === null
-      ? sections
-      : sections.replace(/href="#([A-Za-z][\w-]*)"/g, (full, id: string) =>
-          sections.includes(`id="${id}"`) ? full : `href="/settings#${id}"`,
-        );
+  const sectionPage = (s: SectionId): string => {
+    const rows = rowsFor(s);
+    const groups = input.groups?.[s];
+    const body =
+      groups === undefined
+        ? `${render(rows.main).html}${moreOf(render(rows.more, false, true))}`
+        : grouped(rows, groups);
+    // A passkey page is for approvers; a reader is not shown a link that answers "Approvers only".
+    const owned = input.operator === false ? [] : (SETTINGS_OWNED[s] ?? []);
+    const links =
+      owned.length === 0
+        ? ""
+        : `<p class="owned">${owned.map((o) => `<a href="${escHtml(o.href)}">${escHtml(o.label)}</a>`).join("")}</p>`;
+    const extra = `${links}${input.extra?.[s] ?? ""}`;
+    const after = input.after?.[s] ?? "";
+    const empty = body === "" && extra === "" && after === "" ? `<p>${escHtml(SETTINGS_PAGE.empty_section)}</p>` : "";
+    const alias = s === "licence" ? '<span id="license"></span>' : "";
+    const about = `${input.about?.[s] ?? ""}<p>${escHtml(SECTION_WORDS[s].lede)}</p>${input.state === null ? "" : `<p>${escHtml(SETTINGS_PAGE.lede)}</p>`}`;
+    const html = `${alias}<section class="settings-section card" id="${s}"><h2>${escHtml(SECTION_WORDS[s].title)}</h2>${extra}${body}${after}${empty}${aboutHtml(about, input.aboutFresh)}</section>`;
+    // A place on another section's page is a link to that page.
+    return html.replace(/href="#([A-Za-z][\w-]*)"/g, (full, id: string) => {
+      const other = html.includes(`id="${id}"`) ? null : sectionOfPlace(id);
+      return other === null ? full : `href="${escHtml(sectionHref(other, id))}"`;
+    });
+  };
   const rowsOn = visible.flatMap((section) => {
     const r = rowsFor(section);
     return [...(r?.main ?? []), ...(r?.more ?? [])].map((row) => ({ row, section }));
   });
   // With no ledger there is no value to find.
   const q = input.find ?? "";
-  const find = state === null ? "" : findHtml(q, rowsOn, policy, visible, input.access.kind === "keeper");
+  const lines: LinesInput | null =
+    state === null
+      ? null
+      : {
+          state,
+          policy,
+          rows: new Map(
+            rowsOn.map(({ row }) => [
+              row.key,
+              rowState(row, {
+                state,
+                pendingKeys: input.pendingKeys,
+                journal: input.journal,
+                ...(input.readers === undefined ? {} : { readers: input.readers }),
+                now_ms: input.now_ms,
+              }),
+            ]),
+          ),
+          board: input.board ?? null,
+          licence: input.index?.licence ?? null,
+          delivery: input.index?.delivery ?? null,
+          deployment: input.index?.deployment ?? null,
+          verifierPause: input.index?.verifierPause === true,
+          pauseUnread: input.index?.pauseUnread === true,
+          installedScanner: input.installedScanner === true,
+          now_ms: input.now_ms,
+        };
+  const find = lines === null ? "" : findHtml(q, rowsOn, policy, visible, input.access.kind === "keeper", lines);
   if (state !== null && q !== "") {
     return `<h1>${SETTINGS_PAGE.title}</h1>${lede}${drift}${find}`;
   }
-  const jump =
-    activeTab !== null
-      ? ""
-      : `<details class="settings-jump" data-settings-jump><summary>Jump to section</summary>${nav}</details>`;
-  const toolbar = find === "" && jump === "" ? "" : `<div class="settings-toolbar">${find}${jump}</div>`;
+  const toolbar = find === "" ? "" : `<div class="settings-toolbar">${find}</div>`;
   const head = `<div class="settings-head"><h1>${SETTINGS_PAGE.title}</h1>${lede}</div>`;
-  return `${head}${tabsNav}${drift}${toolbar}<div class="settings"><div class="settings-body">${renderedSections}</div></div>`;
+  const page = activeTab === null ? indexHtml(lines, visible, input.installedScanner === true) : sectionPage(activeTab);
+  return `${head}${tabsNav}${drift}${toolbar}<div class="settings"><div class="settings-body">${page}</div></div>`;
 }
 
 // Selected management reads: the signed value and its provenance — the record that set it (never crediting the founder
@@ -527,8 +566,6 @@ function reconOf(state: FoldState) {
   };
 }
 
-// The fold under a lede says what it holds; the bare "Why?" of a row's own note stays where a reason is given.
-const MORE_ABOUT = "More about this";
 const MAX_PENDING_READS = 50;
 const FOLD_AT = 8;
 
@@ -616,7 +653,7 @@ async function hasQuietBasis(
       return false;
     }
   }
-  if (board === null || board.run.state !== "COMPLETE") return false;
+  if (board === null || !scanFinished(board.run.state)) return false;
   const id = RunId.safeParse(board.run.run_id);
   if (!id.success) return false;
   const getFindings = ctx.deps.store.state?.getFindings;
@@ -799,7 +836,7 @@ async function checkAdvisories(ctx: RequestContext): Promise<ConsoleResponse> {
       ctx.deps.log.debug("console.read.failed", { read: "advisory_check", error: errorInfo(e) });
     }
   }
-  return redirect(`/settings?advisories=${ok ? "asked" : "failed"}#w-knowledge`);
+  return redirect(`/settings?tab=watching&advisories=${ok ? "asked" : "failed"}#w-knowledge`);
 }
 
 /** The agents line of the live record the latest run wrote, or why there is none. */
@@ -807,7 +844,18 @@ function agentsLiveOf(live: LiveRead): AgentsLive {
   return live.kind === "ok" ? { kind: "line", line: live.snap.agent } : { kind: live.kind };
 }
 
-// The whole page: every section, with the Agents section's Bedrock check or Watching's access-entry check when a keeper
+// The groups of Watching whose own content only explains their rows: what the last scan read, and what a limit costs.
+const EXPLAINED_GROUPS: ReadonlySet<string> = new Set([
+  "w-accounts",
+  "w-regions",
+  "w-clusters",
+  "w-network",
+  "w-budgets",
+  "w-knowledge",
+  "w-lists",
+]);
+
+// The page of one section, with the Agents section's Bedrock check or Watching's access-entry check when a keeper
 // just ran it.
 async function noticeReadOf(ctx: RequestContext, board: DashboardInput | null): Promise<string> {
   const store = ctx.deps.store;
@@ -851,7 +899,64 @@ async function noticeReadOf(ctx: RequestContext, board: DashboardInput | null): 
   return `${head}<p>${escHtml(parts.slice(0, 2).join(" "))}</p><details class="fold"><summary>Delivery details</summary><p>${escHtml(parts.slice(2).join(" "))}</p></details>`;
 }
 
-async function fullSettings(ctx: RequestContext, checked: Checked | null) {
+/**
+ * Whether Turn on would sign the activation of a preparation: it is the last Defend record to take effect (one from
+ * before a later activation or turn-off is over, however long its window), and the reviewed draft is its next stage.
+ */
+function awaitsActivation(state: FoldState, draft: string | null, now: number): boolean {
+  const last = state.decisions
+    .filter((d) => d.status === "applied" && (d.kind === "defend.enable" || d.kind === "defend.disable"))
+    .at(-1);
+  if ((last?.defend_preparation_expires_ms ?? 0) <= now) return false;
+  if (draft === null) return true;
+  try {
+    return readDefendDeployment(JSON.parse(draft).defend_deployment)?.stage === "activate";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a pause of an enabled Defend may be missing: what it holds, or a part of its newest records, was not read. */
+const pauseUnread = (state: FoldState | null, holds: Awaited<ReturnType<typeof defendHeld>>): boolean =>
+  state !== null && defendConfig(state) !== null && (holds === null || holds.pause_incomplete === true);
+
+/** The index: the signed record, the last full scan, the license, where alerts go and, while Defend is on, its pause. */
+async function settingsIndex(ctx: RequestContext): Promise<ConsoleResponse> {
+  const input = await settingsInput(ctx);
+  const finding = (input.find ?? "") !== "";
+  const [licence, delivery, deployment, holds, installWindow] = await Promise.all([
+    readLicense(ctx),
+    input.state === null ? null : readAlertDelivery(ctx),
+    input.state === null ? null : deploymentOf(ctx, input.state),
+    input.state !== null && defendConfig(input.state) !== null ? defendHeld(ctx, "all") : null,
+    readInstallWindow(ctx, input.state),
+  ]);
+  const banner = installWindowNeedsClose(installWindow) ? installWindowNoticeHtml(installWindow) : "";
+  const pause = { verifierPause: holds?.verifier_pause != null, pauseUnread: pauseUnread(input.state, holds) };
+  const index = { licence, delivery, deployment, ...pause };
+  const installed = ctx.deps.config.installedScanner ? { installedScanner: true as const } : {};
+  return settingsPage(
+    ctx,
+    `${banner}${settingsBody({ ...input, ...installed, index })}${finding ? "" : placeScript(ctx.nonce)}`,
+  );
+}
+
+const CHECK_SECTION: Readonly<Partial<Record<CheckId, SectionId>>> = Object.freeze({
+  bedrock_access: "agents",
+  eks_access_entries: "watching",
+  email_confirmed: "alerts",
+});
+
+/** The page of one section, or the index when the address names none. */
+function fullSettings(ctx: RequestContext, checked: Checked | null): Promise<ConsoleResponse> {
+  const tab =
+    (checked === null ? undefined : CHECK_SECTION[checked.check]) ?? parseSettingsTab(ctx.req.query.get("tab"));
+  return tab === null || findQuery(ctx.req.query.get("find")) !== ""
+    ? settingsIndex(ctx)
+    : sectionOfSettings(ctx, tab, checked);
+}
+
+async function sectionOfSettings(ctx: RequestContext, tab: SectionId, checked: Checked | null) {
   const [input, licence, holds, steps, live, defendFailure] = await Promise.all([
     settingsInput(ctx),
     readLicense(ctx),
@@ -860,16 +965,13 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
     readLive(ctx),
     ctx.deps.defendCreateFailure?.().catch(() => null),
   ]);
-  const tab = parseSettingsTab(ctx.req.query.get("tab"));
   const people = input.state === null ? "" : peopleSection(await peopleInput(ctx, input.state));
   const admission =
-    input.state !== null && (tab === null || tab === "people")
-      ? await admissionSettings(ctx, input.state, input.access)
-      : "";
+    input.state !== null && tab === "people" ? await admissionSettings(ctx, input.state, input.access) : "";
   // what Defend holds now (the verifier's head) and the intents for its Undo forms, for a keeper.
   const now = ctx.now.getTime();
   // what each order in force did, read from the verifier's ledger; none are read while no order is in force.
-  const inForce = input.state === null ? [] : ordersInForce(input.state, { early: now, late: now });
+  const inForce = input.state === null ? [] : ordersInForce(input.state, wholeSecondNow(now));
   const state = input.state;
   const deployment = await deploymentOf(ctx, state);
   const cfg = state === null ? null : defendConfig(state);
@@ -900,13 +1002,21 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
           "live intake",
         ),
   ]);
+  const retainedDraft =
+    state === null || input.access.kind !== "keeper"
+      ? null
+      : ((await ctx.deps.authority?.retainedDefendDraft?.(state).catch(() => null)) ?? null);
+  // what Turn on carries forward. A signed preparation already holds its choice, so its activation carries nothing.
+  const prepared = state !== null && cfg === null && awaitsActivation(state, retainedDraft, now);
+  const standing =
+    state === null || cfg !== null || prepared || input.access.kind !== "keeper"
+      ? null
+      : await carriedWhileOff(state, ctx.deps.authority);
   const controls: DefendControls = {
     homeRegion: ctx.deps.homeRegion,
-    retainedReview: Boolean(
-      state &&
-        input.access.kind === "keeper" &&
-        (await ctx.deps.authority?.retainedDefendDraft?.(state).catch(() => null)),
-    ),
+    standing,
+    omitted: state === null ? [] : omittedInDraft(state, retainedDraft),
+    retainedReview: Boolean(retainedDraft),
     access:
       input.access.kind === "keeper"
         ? {
@@ -915,6 +1025,8 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
           }
         : input.access,
     contested: contestedActionRows(holds?.live ?? []).join(""),
+    verifierPause: holds?.verifier_pause ?? null,
+    pauseIncomplete: pauseUnread(state, holds),
     holds: holds === null || holds.live.some((row) => row.state === "unread") ? null : heldRows(holds, now),
     ...(activity === undefined ? {} : { activity }),
     history: [...awsHistory, ...liveHistory].sort((a, b) => a.account.localeCompare(b.account)),
@@ -953,8 +1065,8 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
     state === null ? null : ctx.deps.store.hourly?.().catch(() => null),
     readLiveAudit(ctx.deps, ctx.now),
     readInstallWindow(ctx, state),
-    tab === null || tab === "watching" ? parameterRowsView(ctx, state) : undefined,
-    state !== null && (tab === null || tab === "watching") ? consoleEmberScan(ctx, state) : null,
+    tab === "watching" ? parameterRowsView(ctx, state) : undefined,
+    state !== null && tab === "watching" ? consoleEmberScan(ctx, state) : null,
   ]);
   const schedule = scheduleOf(state, now, { profile: ctx.deps.config.config.scan.profile });
   const computedNext = nextScheduledRun(schedule, board?.run.finished ?? null, ctx.now);
@@ -1015,13 +1127,18 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
             now_ms: now,
             advisories,
           });
-          return WATCHING_GROUPS.map((g) => ({
-            ...g,
-            before:
+          return WATCHING_GROUPS.map((g) => {
+            const own =
               parts[g.id] +
               (g.id === "w-cloudtrail" ? auditScopeHtml(liveAudit(lane, now, state, board, reads)) : "") +
-              (g.id === "w-matters" ? emberStatusHtml(state, emberScan, input.access, now) : ""),
-          }));
+              (g.id === "w-matters" ? emberStatusHtml(state, emberScan, input.access, now) : "");
+            // A fresh answer to a button in the group stands open.
+            const fresh =
+              (g.id === "w-clusters" && watchingCheck !== null) || (g.id === "w-knowledge" && advisories?.note != null);
+            return EXPLAINED_GROUPS.has(g.id)
+              ? { ...g, before: "", about: aboutHtml(own, fresh) }
+              : { ...g, before: own };
+          });
         })();
   const stages = input.state === null ? null : stageStatus(input.state, input.journal);
   const windowBanner = installWindowNeedsClose(installWindow) ? installWindowNoticeHtml(installWindow) : "";
@@ -1050,26 +1167,11 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
             ? {}
             : {
                 ...(!ctx.deps.config.installedScanner
-                  ? {
-                      agents: agentsSection({
-                        policy,
-                        checkIntent: keeper
-                          ? ctx.deps.intents.issue(ctx.identity.key, AGENTS_CHECK_FORM, ctx.now.getTime())
-                          : null,
-                        check: agentsCheck?.answer ?? null,
-                        checkable: ctx.deps.checks !== undefined,
-                        // The ledger's own word first; else the Region the inventory places the hub's stack in, as Install does.
-                        region: input.state.genesis?.hub?.home_region ?? hubRegionOf(footprint),
-                        live: agentsLiveOf(live),
-                        preview: live.kind === "ok" && Boolean(live.snap.label),
-                        ...(agentsCheck !== null && agentsCheck.answer === null ? { checkFailed: true } : {}),
-                      }),
-                    }
+                  ? {}
                   : { agents: installedAiLine(input.state, live.kind === "ok" ? live.snap : null) }),
                 alerts:
                   alertRefusalHtml(input.state, input.journal) +
                   (stages?.reason ?? "") +
-                  noticeRead +
                   alertsSection({
                     state: stages?.state ?? input.state,
                     pendingStages: await pendingStagesOf(ctx, input.state),
@@ -1078,6 +1180,7 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
                     runIntent: keeper
                       ? ctx.deps.intents.issue(ctx.identity.key, targetPaths({ kind: "run" }).draftForm, now)
                       : null,
+                    added: await channelsAdded(input.state, ctx.deps.authority?.body),
                     emailTests: await readAlertTests(ctx, input.state, input.journal),
                     checkIntent: keeper ? ctx.deps.intents.issue(ctx.identity.key, ALERTS_CHECK_FORM, now) : null,
                     check: alertsCheck?.answer ?? null,
@@ -1091,8 +1194,7 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
                         }),
                     ...(alertsCheck !== null && alertsCheck.answer === null ? { checkFailed: true } : {}),
                     ...(alertsCheck?.failure === undefined ? {} : { checkFailure: alertsCheck.failure }),
-                  }) +
-                  `<p class="muted">${escHtml(HEALTH_ALERT_PRIVACY)}</p>`,
+                  }),
               }),
           defend:
             deployment === null && defendFailure
@@ -1111,13 +1213,34 @@ async function fullSettings(ctx: RequestContext, checked: Checked | null) {
                   board?.extras_reason,
                 ) + proposals,
         },
-        after: { people: admission, exceptions: defendExclusions(input.state) + neverSilenced() },
+        after: { people: admission, exceptions: defendExclusions(input.state) },
+        about: {
+          ...(input.state === null || ctx.deps.config.installedScanner
+            ? {}
+            : {
+                agents: agentsSection({
+                  policy,
+                  checkIntent: keeper
+                    ? ctx.deps.intents.issue(ctx.identity.key, AGENTS_CHECK_FORM, ctx.now.getTime())
+                    : null,
+                  check: agentsCheck?.answer ?? null,
+                  checkable: ctx.deps.checks !== undefined,
+                  // The ledger's own word first; else the Region the inventory places the hub's stack in, as Install does.
+                  region: input.state.genesis?.hub?.home_region ?? hubRegionOf(footprint),
+                  live: agentsLiveOf(live),
+                  preview: live.kind === "ok" && Boolean(live.snap.label),
+                  ...(agentsCheck !== null && agentsCheck.answer === null ? { checkFailed: true } : {}),
+                }),
+              }),
+          ...(input.state === null
+            ? {}
+            : { alerts: `${noticeRead}<p class="muted">${escHtml(HEALTH_ALERT_PRIVACY)}</p>` }),
+          exceptions: exceptionsAbout(),
+        },
+        aboutFresh: agentsCheck !== null,
         ...(watching === undefined ? {} : { groups: { watching } }),
         tab,
-      }) +
-      ((input.find ?? "") !== "" || parseSettingsTab(ctx.req.query.get("tab")) !== null
-        ? ""
-        : `<section class="card" data-settings-links><p class="muted">${escHtml(SETTINGS_TABS_WORDS.health_moved)} <a href="/install/reference/health">${escHtml(SETTINGS_TABS_WORDS.open_health)}</a></p><p class="muted">${escHtml(SETTINGS_TABS_WORDS.footprint_moved)} <a href="/install/reference/footprint">${escHtml(SETTINGS_TABS_WORDS.open_footprint)}</a></p></section>`),
+      }),
   );
 }
 
@@ -1135,6 +1258,49 @@ function settingWait(key: string, state: FoldState): string {
     return line === null ? "" : `<p>${escHtml(line)}</p>`;
   }
   return "";
+}
+
+/** A change that was not saved: the reason, for the top of the setting's own page, and what the person posted. */
+export interface ChangeNotSaved {
+  readonly notice: (formHref: string) => string;
+  readonly posted: URLSearchParams;
+  readonly intent: string;
+}
+
+/** The setting's page with the change form the person posted filled in again, or null when it draws no such form. */
+function withTyped(page: string, key: string, not: ChangeNotSaved): string | null {
+  // A list draws a form per entry: the one they posted is the one with the same hidden choice.
+  const same = (form: string) =>
+    form.includes(`<input type="hidden" name="key" value="${escHtml(key)}">`) &&
+    [...form.matchAll(/<input type="hidden" name="(?:op|item|subject)"[^>]*>/g)].every(
+      ([tag]) => escHtml(not.posted.get(tagName(tag)) ?? "") === tagValue(tag),
+    );
+  const form = (page.match(/<form [\s\S]*?<\/form>/g) ?? []).find(same);
+  return form === undefined ? null : page.replace(form, () => typedAgain(form, not.posted, not.intent));
+}
+
+/**
+ * The page of the setting whose change could not be saved: the reason first, then the same form with everything the
+ * person typed. Null when that page has no form for it.
+ */
+export async function changeNotSavedPage(
+  ctx: RequestContext,
+  key: string,
+  not: ChangeNotSaved,
+): Promise<ConsoleResponse | null> {
+  const query = new URLSearchParams();
+  const subject = not.posted.get("subject");
+  if (subject !== null) query.set("subject", subject);
+  const page = await settingChange({ ...ctx, params: { key }, req: { ...ctx.req, query } });
+  const typed = page.status === 200 ? withTyped(page.body, key, not) : null;
+  if (typed === null) return null;
+  const block = `<div class="setting" id="${rowId(key)}">`;
+  return { ...page, status: 422, body: typed.replace(block, () => not.notice(`#${rowId(key)}-change`) + block) };
+}
+
+/** Settings › Alerts as it is now, for the answer to a form there that was not saved. */
+export function alertsTab(ctx: RequestContext): Promise<ConsoleResponse> {
+  return fullSettings({ ...ctx, req: { ...ctx.req, query: new URLSearchParams({ tab: "alerts" }) } }, null);
 }
 
 async function settingChange(ctx: RequestContext): Promise<ConsoleResponse> {
@@ -1209,6 +1375,8 @@ function draftAccounts(ctx: RequestContext): Promise<ConsoleResponse> {
       }),
     );
   }
+  // The picker's own choices go along: a change that has to wait for a scan gives the picker back as it was filled in.
+  for (const name of ["mode", "account"]) for (const v of ctx.req.form?.getAll(name) ?? []) form.append(name, v);
   return draft.handle({ ...ctx, params: { kind: "policy.change" }, req: { ...ctx.req, form } });
 }
 

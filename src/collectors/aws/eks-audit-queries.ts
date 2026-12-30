@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SELF_NAMESPACE, SELF_SA_PREFIX } from "../../normalise/eks-audit.js";
+import { SELF_NAMESPACE, SELF_SA_PREFIX, SYSTEM_NAMESPACE, TOKEN_CONTROLLER } from "../../normalise/eks-audit.js";
 
 // The `eks-audit` collector's Logs Insights side, pure: the query texts it sends, the row shapes it accepts back, and
 // what a row is evidence of (multi-cluster).
@@ -35,10 +35,13 @@ const POD_UID = "`user.extra.authentication.kubernetes.io/pod-uid.0`";
 const IAM_MAPPED =
   "(ispresent(user.extra.arn.0) or ispresent(user.extra.canonicalArn.0) or ispresent(user.extra.principalId.0) or ispresent(user.extra.sessionName.0))";
 const IAM_ARN = "user.extra.canonicalArn.0";
+// The kind of credential, from the id the API server gave it. Insights carries an absent field through a comparison as
+// null: made present first, so a request with no credential id reads as neither kind.
+const CREDENTIAL_KIND = `coalesce(strcontains(${CREDENTIAL}, "JTI="), 0) as jwt, coalesce(strcontains(${CREDENTIAL}, "X509SHA256="), 0) as client_cert`;
 const RBAC_OBJECT = 'if(objectRef.apiGroup = "rbac.authorization.k8s.io", objectRef.name, "")';
-const REQUEST_FIELDS = `| fields ispresent(${CREDENTIAL}) as has_credential, (ispresent(${POD}) or ispresent(${NODE})) as bound, ispresent(impersonatedUser.username) as impersonated, (objectRef.resource = "configmaps" and objectRef.namespace = "kube-system" and objectRef.name = "aws-auth") as aws_auth, strcontains(userAgent, "kube-controller-manager/") as controller_manager, ${IAM_MAPPED} as iam_mapped, (ispresent(${POD}) and ispresent(${POD_UID})) as pod_bound, strcontains(userAgent, "kube-scheduler/") as scheduler, strcontains(userAgent, "kube-apiserver/") as apiserver, ${IAM_ARN} as iam_arn`;
+const REQUEST_FIELDS = `| fields ispresent(${CREDENTIAL}) as has_credential, (ispresent(${POD}) or ispresent(${NODE})) as bound, ispresent(impersonatedUser.username) as impersonated, (objectRef.resource = "configmaps" and objectRef.namespace = "kube-system" and objectRef.name = "aws-auth") as aws_auth, strcontains(userAgent, "kube-controller-manager/") as controller_manager, ${IAM_MAPPED} as iam_mapped, (ispresent(${POD}) and ispresent(${POD_UID})) as pod_bound, strcontains(userAgent, "kube-scheduler/") as scheduler, strcontains(userAgent, "kube-apiserver/") as apiserver, ${IAM_ARN} as iam_arn, ${CREDENTIAL_KIND}`;
 const CLASS_FIELDS = `${REQUEST_FIELDS}, ${RBAC_OBJECT} as rbac_object`;
-const CLASS_BY = `user.username, verb, objectRef.apiGroup, objectRef.resource, objectRef.subresource, objectRef.namespace, ${DECISION}, responseStatus.code, has_credential, bound, impersonated, aws_auth, controller_manager, iam_mapped, pod_bound, scheduler, apiserver, iam_arn`;
+const CLASS_BY = `user.username, verb, objectRef.apiGroup, objectRef.resource, objectRef.subresource, objectRef.namespace, ${DECISION}, responseStatus.code, has_credential, bound, impersonated, aws_auth, controller_manager, iam_mapped, pod_bound, scheduler, apiserver, iam_arn, jwt, client_cert`;
 const CLASS_AGGREGATES =
   "| stats count(*) as n, min(@timestamp) as first, max(@timestamp) as last, count_distinct(sourceIPs.0) as sources";
 // Keep RBAC creates distinct from other objects without splitting unrelated audit rows by name.
@@ -128,10 +131,9 @@ export const ROUTINE_WORK: readonly RoutineWork[] = [
   ...work("system:kube-scheduler", "scheduler", [["pods", "binding", [""], ["create"]], EVENTS]),
   ...work("system:node:", "node", [["pods", "status", [""], ["patch", "update"]], EVENTS]),
 ];
-const CRED_ID = "`user.extra.authentication.kubernetes.io/credential-id.0`";
 // Insights carries an absent field through a comparison as null, and null through `and`, `or` and `not`: every value
 // the routine test reads is made present first.
-const CRED_FIELDS = `| fields coalesce(strcontains(${CRED_ID}, "JTI="), 0) as jwt, coalesce(strcontains(${CRED_ID}, "X509SHA256="), 0) as client_cert, coalesce(controller_manager, 0) as cm_agent, coalesce(scheduler, 0) as sched_agent, coalesce(objectRef.resource, "") as res, coalesce(objectRef.subresource, "") as sub, coalesce(objectRef.apiGroup, "") as grp`;
+const CRED_FIELDS = `| fields coalesce(controller_manager, 0) as cm_agent, coalesce(scheduler, 0) as sched_agent, coalesce(objectRef.resource, "") as res, coalesce(objectRef.subresource, "") as sub, coalesce(objectRef.apiGroup, "") as grp`;
 const CREDENTIAL_TEXT: Readonly<Record<Credential, string>> = {
   controller: "cm_agent and jwt and not bound and not iam_mapped",
   scheduler: "sched_agent and client_cert and not bound and not iam_mapped",
@@ -159,7 +161,9 @@ const ROUTINE = `(${MACHINE_IDS.map((m) => `routine_${idField(m)}`).join(" or ")
 const SELF_ADMISSION =
   `(impersonated and impersonatedUser.username like /^system:serviceaccount:/) or ` +
   `(objectRef.namespace = "${SELF_NAMESPACE}" and verb in ${SELF_WRITE_VERBS} and not ${ROUTINE}) or ` +
-  '(objectRef.resource = "serviceaccounts" and objectRef.subresource = "token" and verb = "create" and not (user.username like /^system:node:/))';
+  '(objectRef.resource = "serviceaccounts" and objectRef.subresource = "token" and verb = "create" and not (user.username like /^system:node:/)) or ' +
+  // A Secret made in kube-system, and the token controller's write that says it holds a service account's token.
+  `(res = "secrets" and grp = "" and sub = "" and objectRef.namespace = "${SYSTEM_NAMESPACE}" and (verb = "create" or (verb = "update" and user.username = "${TOKEN_CONTROLLER}")))`;
 // Past the result cap the rows kept are the first in this order: impersonation, then anyone but the machinery (its
 // identities with their credentials, as ROUTINE holds them, and the install's own pods).
 const MACHINERY = `(${[...MACHINE_IDS.map(idField), `(pod_bound and strcontains(user.username, "${SELF_SA_PREFIX}"))`].join(" or ")})`;
@@ -171,7 +175,7 @@ export const SELF_ADMISSION_QUERY = [
   ROUTINE_FIELDS,
   `| filter ${SELF_ADMISSION}`,
   `| fields ${MACHINERY} as machinery`,
-  `${CLASS_AGGREGATES} by ${CLASS_BY}, objectRef.name, impersonatedUser.username, jwt, client_cert, machinery`,
+  `${CLASS_AGGREGATES} by ${CLASS_BY}, objectRef.name, impersonatedUser.username, machinery`,
   "| sort impersonated desc, machinery asc, n desc",
 ].join("\n");
 
@@ -241,6 +245,9 @@ const when = z
 const text = z.string().min(1).max(512);
 const optionalText = z.string().max(512).optional();
 
+// The statuses CloudWatch Logs bills nothing after.
+export const INSIGHTS_ENDED: ReadonlySet<string> = new Set(["Complete", "Failed", "Cancelled", "Timeout"]);
+
 // A result row as GetQueryResults hands it over: [{field, value}] per row, folded to one object first.
 export type ResultRow = Record<string, string>;
 
@@ -290,6 +297,9 @@ export const ClassRow = z.object({
   scheduler: flag,
   apiserver: flag,
   iam_arn: optionalText,
+  // The kind of credential: a service-account token or a client certificate.
+  jwt: flag,
+  client_cert: flag,
   n: count,
   first: when,
   last: when,
@@ -300,9 +310,6 @@ export type ClassRow = z.infer<typeof ClassRow>;
 export const SelfAdmissionRow = ClassRow.extend({
   "objectRef.name": optionalText,
   "impersonatedUser.username": optionalText,
-  // The kind of credential: a service-account token or a client certificate.
-  jwt: flag,
-  client_cert: flag,
 });
 export type SelfAdmissionRow = z.infer<typeof SelfAdmissionRow>;
 
@@ -410,6 +417,14 @@ export function classifyRow(r: ClassRow): AuditClass[] {
 export function isSelfAdmission(r: SelfAdmissionRow): boolean {
   const target = r["impersonatedUser.username"] ?? "";
   if (r.impersonated && target.startsWith("system:serviceaccount:")) return true;
+  if (
+    r["objectRef.resource"] === "secrets" &&
+    !r["objectRef.apiGroup"] &&
+    !r["objectRef.subresource"] &&
+    r["objectRef.namespace"] === SYSTEM_NAMESPACE &&
+    (r.verb === "create" || (r.verb === "update" && r["user.username"] === TOKEN_CONTROLLER))
+  )
+    return true;
   if (r["objectRef.namespace"] === SELF_NAMESPACE && WRITE_VERBS.has(r.verb) && !routine(r)) return true;
   return (
     r["objectRef.resource"] === "serviceaccounts" &&
@@ -476,7 +491,7 @@ export function streamTotals(rows: readonly ProbeRow[]): Record<StreamKind, Stre
 // The whole group is scanned by every query whatever the stream filter says (Insights filters after the read), so the
 // rate is the group's, and the hours a budget buys are shared by every query the collector will send.
 export function affordableHours(budgetBytes: number, bytesPerHour: number, queries: number, want: number): number {
-  if (want <= 0 || queries <= 0) return 0;
+  if (want <= 0 || queries <= 0 || budgetBytes <= 0) return 0;
   if (bytesPerHour <= 0) return want;
   return Math.max(0, Math.min(want, Math.floor(budgetBytes / (bytesPerHour * queries))));
 }

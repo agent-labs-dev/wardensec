@@ -2,19 +2,25 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { Finding, Sev } from "../../src/model/index.js";
 import type { FullPipeRun } from "../../src/replay/fullpipe.js";
 import { BENIGN_MECHANICS } from "../../src/rules/benign/catalog.js";
 import { loadCatalog, PHASE1_RULE_IDS } from "../../src/rules/catalog.js";
 import { RULES } from "../../src/rules/index.js";
 import { BENIGN, OUT_OF_SCOPE, TECHNIQUES } from "../../src/selfplay/corpus.js";
+import { DAY_MS } from "../../src/selfplay/estate.js";
 import {
   type BenignGenerator,
+  type Expectation,
   playBenign,
   playVariant,
+  scoreVariant,
+  T0,
   type Technique,
   type Variant,
 } from "../../src/selfplay/play.js";
 import { GENERATOR, type Played, play, readScore, renderScore, type Score } from "../../src/selfplay/score.js";
+import { Rand } from "../../src/testing/rng.js";
 import { drops, parentScore, ROOT, unexcused } from "./ratchet.js";
 
 // one technique per phase-1 rule, each a set of variants an adversary would run, replayed through the full pipeline
@@ -107,7 +113,64 @@ describe("self-play techniques", () => {
     for (const [id, hits] of Object.entries(pinned.variants)) {
       const r = played.attack.get(id);
       expect(r?.hits, id).toEqual([...hits].sort());
-      expect(r?.detected, id).toBe(hits.length > 0);
+      expect(r?.findings, id).toEqual(pinned.variant_findings?.[id]);
+    }
+    for (const t of TECHNIQUES) {
+      const detected = t.variants.filter((v) => played.attack.get(v.id)?.detected === true).length;
+      expect(detected, t.rule).toBe(pinned.techniques[t.rule]?.detected);
+    }
+  });
+
+  it("counts only findings a customer is told about, above info", () => {
+    for (const [id, r] of played.attack) {
+      for (const f of r.findings) {
+        expect(["NEW", "CHANGED", "REOPENED", "BASELINE"], `${id}: ${f.check}`).toContain(f.state);
+        expect(f.severity, `${id}: ${f.check}`).not.toBe("info");
+      }
+    }
+    for (const v of TECHNIQUES.flatMap((t) => t.variants)) {
+      for (const x of v.expect) expect(x.min, `${v.id}: ${x.title}`).not.toBe("info");
+    }
+  });
+
+  it("does not count a check that is still learning its baseline", async () => {
+    const variants = TECHNIQUES.flatMap((t) => t.variants).filter((v) => v.prior_days !== undefined);
+    expect(variants.map((v) => v.id)).toEqual([
+      "V-018.secret-sweep",
+      "V-018.parameter-path-decrypt",
+      "V-026.model-access-and-logging-cut",
+    ]);
+    for (const { prior_days: _mature, ...v } of variants) {
+      const r = await playVariant(v, control);
+      expect(r.detected, v.id).toBe(false);
+      expect(r.fresh.length, v.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("misses a variant whose check is filed too low, in a state nobody is told, or beside one that never fired", () => {
+    const V026 = TECHNIQUES.find((t) => t.rule === "V-026")?.variants[0] as Variant;
+    const [first, second] = V026.expect;
+    const at = T0 + DAY_MS;
+    // A finding of each expected check, on a record the quiet day does not hold.
+    const template = control.findings[0] as Finding;
+    const filed = (x: Expectation | undefined, over: Partial<Finding> = {}): Finding => ({
+      ...template,
+      rule_id: x?.rule ?? "",
+      title: x?.title ?? "",
+      state: "NEW",
+      severity: { floor: "info", ceiling: "critical", assigned: "critical", reasons: [] },
+      facts: { ...template.facts, code: "PROBE", check: "PROBE" },
+      evidence: [{ ref: `t/${new Rand(at).uuid()}`, fields: [], ahash_at_eval: "a".repeat(64) }],
+      ...over,
+    });
+    const score = (...findings: Finding[]) => scoreVariant(V026, { ...control, findings }, control);
+    const other = filed(second);
+    expect(score(filed(first), other).detected).toBe(true);
+    expect(score(other)).toMatchObject({ detected: false, hits: [`V-026 ${second?.title}`] });
+    const info = { floor: "info", ceiling: "critical", assigned: "info", reasons: [] } as const;
+    expect(score(filed(first, { severity: { ...info, reasons: [] } }), other).detected).toBe(false);
+    for (const state of ["LEARNING", "UNOBSERVED", "SUPPRESSED", "SHADOW", "RESOLVED", "PERSISTING"] as const) {
+      expect(score(filed(first, { state }), other).detected, state).toBe(false);
     }
   });
 
@@ -128,7 +191,9 @@ describe("self-play techniques", () => {
       expect,
     });
     const standing = await playVariant(
-      noop([{ rule: "V-041", title: "IAM role trusts an identity provider that does not exist in its account" }]),
+      noop([
+        { rule: "V-041", title: "IAM role trusts an identity provider that does not exist in its account", min: "low" },
+      ]),
       control,
     );
     expect(standing.detected).toBe(false);
@@ -137,7 +202,7 @@ describe("self-play techniques", () => {
     const wrong = await playVariant(
       {
         ...(borrowed as Variant),
-        expect: [{ rule: "V-002", title: "GuardDuty detector absent in an enabled region" }],
+        expect: [{ rule: "V-002", title: "GuardDuty detector absent in an enabled region", min: "low" }],
       },
       control,
     );
@@ -267,6 +332,17 @@ describe("score and ratchet", () => {
         "control-day",
       ]);
       expect(unexcused(base(), now)).toHaveLength(5);
+    });
+
+    it("finds a check that still fires at a lower severity", () => {
+      const at = (severity: Sev): Score => ({
+        ...base(),
+        variant_findings: { "V-001.a": [{ check: "V-001 A", state: "NEW", severity }] },
+      });
+      expect(drops(at("high"), at("medium"))).toEqual([{ technique: "V-001", what: "V-001.a severity fell: V-001 A" }]);
+      expect(drops(at("high"), base())).toHaveLength(1);
+      expect(drops(at("high"), at("critical"))).toEqual([]);
+      expect(drops(base(), at("low"))).toEqual([]);
     });
 
     it("lets a ratchet entry added in this commit excuse its own technique only", () => {

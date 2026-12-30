@@ -96,10 +96,16 @@ function webIdentityStatement(pin: { orgId: string } | { accounts: readonly stri
   });
 }
 
-async function taskSubnetsReachGateway(ctx: InstallContext, vpcId: string, gateway: Endpoint | undefined) {
+async function taskSubnetsReachGateway(
+  deps: RowDeps,
+  ctx: InstallContext,
+  vpcId: string,
+  gateway: Endpoint | undefined,
+) {
   const stack = await readStack(ctx.aws, STACK_NAMES.runtime, undefined, { conclusive: true });
-  if (!stack || !["CREATE_COMPLETE", "UPDATE_COMPLETE"].includes(stack.status) || stack.outputs.VpcId !== vpcId)
-    return false;
+  const standsAsBefore = stack?.status === "UPDATE_ROLLBACK_COMPLETE" && deps.putBack?.(stack.id) === true;
+  if (!stack || !(standsAsBefore || ["CREATE_COMPLETE", "UPDATE_COMPLETE"].includes(stack.status))) return false;
+  if (stack.outputs.VpcId !== vpcId) return false;
   const subnets = [...(stack.outputs.AppSubnetIds ?? "").split(","), stack.outputs.ProxySubnetId ?? ""];
   if (subnets.length !== 3 || new Set(subnets).size !== 3 || !subnets.every((id) => /^subnet-[0-9a-f]{8,17}$/.test(id)))
     return false;
@@ -286,7 +292,7 @@ async function checkEndpoints(deps: RowDeps, ctx: InstallContext): Promise<Check
   // Existing endpoints alone are not evidence that A06 created the hub.
   if (hub === null)
     return rowResult(ctx, "R5", "not_needed", R5.beforeHub(vpcId), [], fixOf(R5.beforeHubFix(), docLink));
-  if (ecs && !(await taskSubnetsReachGateway(ctx, vpcId, s3Gateway)))
+  if (ecs && !(await taskSubnetsReachGateway(deps, ctx, vpcId, s3Gateway)))
     return rowResult(
       ctx,
       "R5",

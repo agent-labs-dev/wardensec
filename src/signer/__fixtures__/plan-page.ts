@@ -1,24 +1,24 @@
-import { IntentSigner } from "../../console/intent.js";
+import { DEFEND_INTENT_TTL_MS, IntentSigner } from "../../console/intent.js";
 import { signerPage } from "../page.js";
-import { openPage, type SignerTab, testAuthenticator } from "./browser.js";
+import { draftedAt, openPage, type SignerTab, testAuthenticator } from "./browser.js";
 
 export const HOST = "sign.wardensec.example.com";
 export const CONSOLE = "https://wardensec.example.com";
 export const keeper = testAuthenticator("", HOST);
 const CRED = [{ id: keeper.credential.id, key_class: "device_bound" }];
 export const FACTS = { install_sha256: "a".repeat(64), signer_key_class: "device_bound" };
-export const INTENT = new IntentSigner(Buffer.alloc(32, 3)).issue(
-  "sub-alice",
-  "defend:plan-sign",
-  Date.parse("2026-10-19T03:01:00Z"),
-);
+/** The console's token for a plan's hand-off, as issued at `atMs`. */
+export const intentIssued = (atMs: number): string =>
+  new IntentSigner(Buffer.alloc(32, 3)).issue("sub-alice", "defend:plan-sign", atMs, DEFEND_INTENT_TTL_MS);
+export const INTENT = intentIssued(Date.now());
 
-// The signer serves one instance, and a plan is for one: by default the page is served for the plan's own instance.
+// The signer serves one instance, and a plan is for one: by default the page is served for the plan's own instance, and
+// opened as the plan is drafted.
 export function open(
   text: string,
   o: Record<string, unknown> = {},
   get?: (x: unknown) => Promise<unknown>,
-  served: { instanceId?: string; installSha256?: string } = {},
+  served: { instanceId?: string; installSha256?: string; now?: number } = {},
 ): SignerTab {
   const planned = (() => {
     try {
@@ -48,6 +48,7 @@ export function open(
   return openPage(html, {
     hash: Buffer.from(JSON.stringify(link)).toString("base64url"),
     hostname: HOST,
+    now: served.now ?? draftedAt(text),
     ...(get === undefined ? {} : { get }),
   });
 }

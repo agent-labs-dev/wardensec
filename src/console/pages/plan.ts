@@ -1,5 +1,5 @@
 import { PLAN_REFUSAL_WORDS } from "../../defend/plan-words.js";
-import { RECOVERY_WARNING, REFUSAL_WORDS } from "../../defend/words.js";
+import { REFUSAL_WORDS } from "../../defend/words.js";
 import { escHtml } from "../../render/escape.js";
 import { planLabel, planSeal } from "../../verifier/plan/challenge.js";
 import type { PlanRefusal, ResponsePlan, Step } from "../../verifier/plan/records.js";
@@ -19,6 +19,7 @@ import {
   estateHtml,
   type LiveSnapshot,
   NOT_RUNNING_WORDS,
+  type PlanStepRun,
   type PlanView,
   planIn,
   quotedHtml,
@@ -30,8 +31,11 @@ import {
   type AliasOf,
   accountWords,
   displayWords,
+  eachUndoes,
+  notUndoneWords,
   originHandle,
   PLAN_STATE_WORDS,
+  type PlanDecision,
   planBlocks,
   previewLines,
   STEP_STATUS_WORDS,
@@ -39,12 +43,13 @@ import {
   targetAccount,
   targetDisplay,
 } from "../plan/words.js";
-import { canSignCasePlan, planAskFormId } from "../routes/defend.js";
+import { canSignCasePlan, planAskFormId, planCheckMeans } from "../routes/defend.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
-import { boxWhy } from "../words/blocks.js";
+import { boxWhy, clockDayWords } from "../words/blocks.js";
 import { DEFEND_ACCESS_WORDS } from "../words/defend-access.js";
 import { attackLicence } from "../words/plain.js";
-import { SIGN_PATH_WORDS as SW, timeLeftWords } from "../words/sign-path.js";
+import { PLAN_CHECK_WORDS as CW } from "../words/plan-check.js";
+import { DECISION_WORDS as DW, SIGN_PATH_WORDS as SW, timeLeftWords } from "../words/sign-path.js";
 import { CASE_STATUS_WORDS } from "../words/status.js";
 import {
   createdResourceOffer,
@@ -57,7 +62,6 @@ import {
 } from "./case-response.js";
 import { severityHtml } from "./severity.js";
 import { actorAnchor } from "./swarm-svg.js";
-import { whyText } from "./why.js";
 
 // ("Response"): the response panel and the plan page.
 
@@ -120,6 +124,10 @@ interface Controls {
    */
   readonly signHtml?: string;
   readonly waitingForApproval?: boolean;
+  /** Under the steps of a plan where some wait: what "one more check" is on this install. */
+  readonly means?: string;
+  /** A signed plan drawn from the ledger, which the live record does not hold: its state and how far it is. */
+  readonly ledger?: { readonly state: string; readonly progress: string };
   /** The case's actors, so each step names the tree node it contains as the case's tree names it. */
   readonly actors?: readonly Actor[];
   /** The case is an active attack, which licenses the attack words in the plan's part name. */
@@ -134,10 +142,12 @@ function controlsFor(
   lock: DefendLock | null,
   aliasOf?: AliasOf,
   kase?: Case | null,
+  means = "",
 ): Controls {
   return {
     ready,
     lock,
+    means,
     recording: ctx.deps.live?.recording === true,
     signer: ctx.role !== "viewer",
     ...(aliasOf === undefined ? {} : { aliasOf }),
@@ -198,7 +208,33 @@ export function signBoxHtml(o: {
 
 export { planReadPath, planSignPath };
 
-function signAction(c: Controls, plan: PlanView, now: Date, onCase: boolean, primary: boolean): string {
+/** What breaks if this plan is signed: what runs, what stops working, who can still administer, how it ends. */
+export function decisionHtml(d: PlanDecision): string {
+  const row = (term: string, body: string) => `<div><dt>${escHtml(term)}</dt><dd>${body}</dd></div>`;
+  const stops = d.stops
+    .map(
+      (x) =>
+        `<li><b>${quotedHtml(x.target)}</b> <span>${escHtml(x.impact)}</span> <span class="use" data-tone="${x.use.tone}">${quotedHtml(x.use.text)}</span></li>`,
+    )
+    .join("");
+  const more = d.more === 0 ? "" : `<p class="muted">${escHtml(DW.more(d.more))}</p>`;
+  const found = d.admin.state === "found" ? `<p class="warn" data-admin-row="found">${escHtml(d.admin.text)}</p>` : "";
+  const admin =
+    d.admin.state === "found" ? "" : row(DW.admin, `<p data-admin-row="${d.admin.state}">${escHtml(d.admin.text)}</p>`);
+  const ends = [d.ends, d.not_self_undone.length === 0 ? "" : notUndoneWords(d.not_self_undone)].filter(
+    (x) => x !== "",
+  );
+  return `<section class="decision-card" data-decision>${found}<dl>${row(DW.when, escHtml(d.when))}${row(DW.stops, `<ul>${stops}</ul>${more}`)}${admin}${row(DW.ends, escHtml(ends.join(" ")))}</dl></section>`;
+}
+
+function signAction(
+  c: Controls,
+  plan: PlanView,
+  decision: PlanDecision,
+  now: Date,
+  onCase: boolean,
+  primary: boolean,
+): string {
   const drafted = plan.execution.state === "drafted" && plan.execution.signed_at === null;
   const seal = planSeal(plan.plan_sha256).words;
   const expires = Date.parse(plan.plan.expires_at);
@@ -222,7 +258,7 @@ function signAction(c: Controls, plan: PlanView, now: Date, onCase: boolean, pri
       // The case goes straight into the signer, which shows the check words; the plan page keeps the sign box.
       sign = reviewActionHtml(plan, now.getTime(), ' data-plan-field="sign"', {
         primary,
-        recovery: !plan.plan.drill,
+        ...(plan.plan.drill ? {} : { decision: decision.one_line }),
         fullPlan: false,
       });
     } else if (c.signer && !onCase) {
@@ -239,8 +275,9 @@ function signAction(c: Controls, plan: PlanView, now: Date, onCase: boolean, pri
       sign = `<p class="plan-why" data-plan-field="sign">${escHtml(c.ready.ok ? "" : c.ready.text)}</p>`;
     }
   }
-  const recovery = !onCase && drafted && !plan.plan.drill ? `<p class="warn">${escHtml(RECOVERY_WARNING)}</p>` : "";
-  return `${recovery}${sign}${signedLine}`;
+  const card = !onCase && drafted && c.ledger === undefined && !plan.plan.drill ? decisionHtml(decision) : "";
+  const decide = card === "" || sign === "" ? `${card}${sign}` : `<div class="plan-decide">${card}${sign}</div>`;
+  return `${decide}${signedLine}`;
 }
 
 function stepTime(run: PlanView["execution"]["steps"][number] | undefined): string {
@@ -275,13 +312,14 @@ function stepHtml(
   b: StepBlock,
   onCase: boolean,
   sharedAccount: string | undefined,
+  shared: GroupShared | null = null,
 ): string {
   const run = plan.execution.steps.find((r) => r.n === s.n);
   const status = run?.status ?? "pending";
-  // "Held" is the plan's second tranche: it waits for a second keeper. The plain tag says that; the term is in Details.
+  // A step of the plan's second part: it runs only after one more check. What that check is stands under the steps.
   const held =
     b.held && status === "pending" && c.waitingForApproval !== false
-      ? `<span class="tag" title="Waits for a second approver's signature or your mailed confirmation; you can cancel it before it runs.">waits for a second approver</span>`
+      ? `<span class="tag">${escHtml(CW.held_tag)}</span>`
       : "";
   const critical = b.critical ? `<span class="tag tag-critical">critical</span>` : "";
   const stage = b.secure ? `<span class="tag">closes the way in</span>` : "";
@@ -290,11 +328,8 @@ function stepHtml(
       ? `Undo for ${b.box} after it runs.`
       : `Undo until ${clockOf(new Date(Date.parse(run.finished_at) + s.time_box_s * 1000).toISOString())}.`;
   const result = run?.result ?? null;
-  const notes = stepNotesHtml(b.notes);
-  const tranche =
-    held !== ""
-      ? "<li>Second waiting step (held): it runs only after a second approver signs or you confirm by mail.</li>"
-      : "";
+  const notes = stepNotesHtml(b.notes.filter((n) => shared?.notes.has(n) !== true));
+  const tranche = held === "" ? "" : `<li>${escHtml(CW.held_detail)}</li>`;
   const row = `<li class="step" data-step="${s.n}" data-status="${status}" data-k="${plan.plan_id}-${s.n}" data-s="${status}"><div class="step-n mono">${s.n}</div>`;
   const outcome = `<p class="step-result" data-step-field="result"${result === null ? " hidden" : ""}>${result === null ? "" : sentenceHtml(result)}</p>`;
   const controls = `<div class="step-side"><span class="step-status" data-step-field="status">${escHtml(STEP_STATUS_WORDS[status])}</span><span class="step-time mono" data-step-field="time"${run?.started_at === null || run?.started_at === undefined ? "" : ` data-started="${escHtml(run.started_at)}"`}>${escHtml(stepTime(run))}</span></div>`;
@@ -311,29 +346,100 @@ function stepHtml(
       s.facts.look_alike_of !== undefined && warningsRaw !== ""
         ? `<div class="step-attention">${warningsRaw}</div>`
         : warningsRaw;
-    return `${row}<div class="step-main"><p class="case-step-line"><span><b class="step-verb">${escHtml(b.verb)}</b> <span class="case-step-target">${quotedHtml(target)}</span>${held}${critical}</span> <span class="case-step-duration">${escHtml(b.box)}</span></p>${warnings}${failed}${outcome}</div>${controls}</li>`;
+    return `${row}<div class="step-main"><p class="case-step-line"><span><b class="step-verb">${escHtml(b.verb)}</b> <span class="case-step-target">${quotedHtml(target)}</span>${held}${critical}</span> <span class="case-step-duration">${escHtml(b.box)}</span></p><p class="step-impact">${escHtml(b.impact)}</p>${warnings}${failed}${outcome}</div>${controls}</li>`;
   }
-  // What the step does, to which node, and for how long and why, read without opening anything; the dry run's call and
-  // the undo call stay in the step's technical details.
+  // What it costs, how the target was used and when it ends read without opening anything. How the step does it, its
+  // dry run and its undo call stand in the technical details.
+  const ends = !b.self_undo
+    ? DW.stays
+    : run?.finished_at === null || run?.finished_at === undefined
+      ? DW.undoes_after(b.box)
+      : DW.undoes_at(clockOf(new Date(Date.parse(run.finished_at) + s.time_box_s * 1000).toISOString()));
   const notesWrapped =
     s.facts.look_alike_of !== undefined && notes !== "" ? `<div class="step-attention">${notes}</div>` : notes;
-  return `${row}<div class="step-main"><p class="step-head"><b class="step-verb" data-signed>${escHtml(b.verb)}</b> ${held}${critical}${stage}</p><p class="step-does" data-signed>${escHtml(b.does)}</p><p class="step-target mono">${escHtml(b.target)}</p>${nodesHtml(c, plan, s)}${notesWrapped}${s.dry_run.outcome === "would_fail" ? `<p class="step-warn">Tested: ${escHtml(dryRunWords(s))}</p>` : ""}<p class="step-meta">${escHtml(SW.lasts_short(b.box))}</p>${whyText(SW.lasts_why(boxWhy(s.act)))}${outcome}<details class="step-more"><summary>${escHtml(SW.technical)}</summary><ul class="step-facts"><li>Tested: ${escHtml(dryRunWords(s))}</li><li>Lasts ${escHtml(b.box)} (its time box). <span data-step-field="undo-until">${escHtml(undoUntil)}</span></li><li data-signed>Undo: ${escHtml(b.undo)}</li>${tranche}</ul></details></div>${controls}</li>`;
+  const tags = `${held}${critical}${stage}`;
+  const target = `<p class="step-target mono">${escHtml(b.target)}</p>`;
+  // In a group, the verb, the cost and an end that all of its steps share stand once above them.
+  const head =
+    shared === null
+      ? `<p class="step-head"><b class="step-verb" data-signed>${escHtml(b.verb)}</b> ${tags}</p>${target}`
+      : `${target}${tags === "" ? "" : `<p class="step-head">${tags}</p>`}`;
+  const impact = shared === null ? `<p class="step-impact">${escHtml(b.impact)}</p>` : "";
+  const meta = shared?.box != null && run?.finished_at == null ? "" : `<p class="step-meta">${escHtml(ends)}</p>`;
+  return `${row}<div class="step-main">${head}${nodesHtml(c, plan, s)}${impact}<p class="step-use use" data-tone="${b.use.tone}">${quotedHtml(b.use.text)}</p>${meta}${notesWrapped}${s.dry_run.outcome === "would_fail" ? `<p class="step-warn">Tested: ${escHtml(dryRunWords(s))}</p>` : ""}${outcome}<details class="step-more"><summary>${escHtml(SW.technical)}</summary><p class="step-does" data-signed>${escHtml(b.does)}</p><ul class="step-facts"><li>Tested: ${escHtml(dryRunWords(s))}</li><li>Lasts ${escHtml(b.box)} (its time box). ${escHtml(SW.lasts_why(boxWhy(s.act)))} <span data-step-field="undo-until">${escHtml(undoUntil)}</span></li><li data-signed>Undo: ${escHtml(b.undo)}</li>${tranche}</ul></details></div>${controls}</li>`;
 }
 
-function followHtml(plan: PlanView, blocks: ReturnType<typeof planBlocks>, onCase: boolean): string {
+/** What every step of a group has in common, said once above it: how long each lasts, and the notes all of them carry. */
+interface GroupShared {
+  readonly box: string | null;
+  readonly notes: ReadonlySet<string>;
+}
+
+type PlanStep = readonly [Step, StepBlock];
+
+/** A step a person must read by itself: a name close to another's, a step that would fail, an administrator's last way in. */
+const standsAlone = (s: Step): boolean =>
+  s.facts.look_alike_of !== undefined || s.dry_run.outcome === "would_fail" || s.caveats.includes("last_admin_path");
+
+/** The steps in the order they run, with neighbours that do the same thing to different targets as one group. */
+export function stepGroups(steps: readonly PlanStep[]): (readonly [PlanStep, ...PlanStep[]])[] {
+  const groups: [PlanStep, ...PlanStep[]][] = [];
+  for (const step of steps) {
+    const last = groups.at(-1);
+    const same = last !== undefined && last[0][0].act === step[0].act && last[0][1].held === step[1].held;
+    if (same && !standsAlone(last[0][0]) && !standsAlone(step[0])) last.push(step);
+    else groups.push([step]);
+  }
+  return groups;
+}
+
+function stepsHtml(c: Controls, plan: PlanView, steps: readonly PlanStep[], heading: "h2" | "h3"): string {
+  const list = (items: string, label: string) => `<ol class="steps" aria-label="${escHtml(label)}">${items}</ol>`;
+  let alone = "";
+  const parts: string[] = [];
+  const close = () => {
+    if (alone !== "") parts.push(list(alone, "The steps, in order"));
+    alone = "";
+  };
+  for (const group of stepGroups(steps)) {
+    const [, b] = group[0];
+    if (group.length === 1) {
+      alone += stepHtml(c, plan, group[0][0], b, false, undefined);
+      continue;
+    }
+    close();
+    const shared: GroupShared = {
+      box: b.self_undo && group.every(([, x]) => x.box === b.box) ? b.box : null,
+      notes: new Set(b.notes.filter((n) => group.every(([, x]) => x.notes.includes(n)))),
+    };
+    const items = group.map(([s, x]) => stepHtml(c, plan, s, x, false, undefined, shared)).join("");
+    const ends = shared.box === null ? "" : `<p class="step-meta">${escHtml(eachUndoes(shared.box))}</p>`;
+    parts.push(
+      `<section class="step-group" data-step-group><${heading}><span class="step-verb" data-signed>${escHtml(b.verb)}</span> <span class="count">(${group.length})</span></${heading}><p class="step-impact">${escHtml(b.impact)}</p>${ends}${stepNotesHtml([...shared.notes])}${list(items, b.verb)}</section>`,
+    );
+  }
+  close();
+  return parts.join("");
+}
+
+function followHtml(c: Controls, plan: PlanView, blocks: ReturnType<typeof planBlocks>, onCase: boolean): string {
   const f = plan.plan.follow;
   if (f === null) return "";
   const e = plan.execution.follow;
   const origin = originHandle(plan.plan.steps);
   const signed = onCase ? plan.plan.preview.find((line) => line.startsWith("Follow until ")) : undefined;
+  // The clause is on from the signature: a signed plan speaks about now.
+  const drafted = c.ledger === undefined && plan.execution.signed_at === null;
+  const clause = drafted ? blocks.follow : blocks.follow_signed;
+  const verbatim = drafted && e === null ? signed : undefined;
   const state =
     e === null
-      ? signed === undefined
-        ? (blocks.follow ?? "")
-        : displayWords(signed)
+      ? verbatim === undefined
+        ? (clause ?? "")
+        : displayWords(verbatim)
       : `${e.armed ? "On" : "Off"}: anything new ${origin} or what it created makes is contained as it appears. ${e.contained} so far, up to ${e.max}, until ${clockOf(e.until)}.`;
   const from =
-    (signed !== undefined && e === null) || blocks.follow_from === null
+    verbatim !== undefined || blocks.follow_from === null
       ? ""
       : ` <span class="muted">${escHtml(blocks.follow_from)}</span>`;
   return `<p class="plan-follow"><span data-plan-field="follow" data-origin="${escHtml(origin)}">${escHtml(state)}</span>${from}</p>`;
@@ -354,6 +460,10 @@ function tasksHtml(
   return `<div class="plan-tasks"><${heading}>You do these yourself (${items.length})</${heading}><ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul></div>`;
 }
 
+/** The state line of a signed plan drawn from the ledger: no live field, for no live record holds it. */
+const ledgerStatus = (l: NonNullable<Controls["ledger"]>): string =>
+  `<p class="plan-meta"><span class="plan-state">${escHtml(l.state)}</span><span class="mono">${escHtml(l.progress)}</span></p>`;
+
 function progressWords(plan: PlanView): string {
   const steps = plan.execution.steps;
   const done = steps.filter((s) => s.status === "done").length;
@@ -361,7 +471,7 @@ function progressWords(plan: PlanView): string {
   if (plan.execution.signed_at === null) {
     const held = plan.plan.steps.filter((s) => s.tranche === "held").length;
     // With nothing held, the sign box says "13 steps · one signature"; the count is said once.
-    return held === 0 ? "" : SW.counts(total - held, held);
+    return held === 0 ? "" : CW.counts(total - held, held);
   }
   return `${done} of ${total} done`;
 }
@@ -375,7 +485,7 @@ function caseStepDetails(plan: PlanView, steps: readonly StepBlock[]): string {
   const explanations = [...kinds].map(
     ([act, b]) => `<li><b>${escHtml(b.verb)}</b> ${escHtml(b.does)} ${escHtml(SW.lasts_why(boxWhy(act)))}</li>`,
   );
-  const waiting = steps.some((b) => b.held) ? `<p>${escHtml(SW.case_waiting)}</p>` : "";
+  const waiting = steps.some((b) => b.held) ? `<p>${escHtml(CW.case_waits)}</p>` : "";
   return `<details class="fold case-step-details" id="step-details-${plan.plan_id}"><summary>What these steps do</summary>${waiting}<ul>${explanations.join("")}</ul><p>${escHtml(SW.steps_end)}</p></details>`;
 }
 
@@ -394,28 +504,33 @@ export function planHtml(
     ? ""
     : `<p class="label"${stageLic}>${escHtml(stageWord)}</p>`;
   const words = previewLines(plan.plan).map(escHtml).join("\n");
-  const signedYet = plan.execution.signed_at !== null;
+  const signedYet = c.ledger !== undefined || plan.execution.signed_at !== null;
   const blocks = planBlocks(plan.plan, c.aliasOf);
   const byN = new Map(blocks.steps.map((b) => [b.n, b]));
   const accounts = new Set(plan.plan.steps.map((s) => targetAccount(s.target)));
   const sharedAccount = onCase && accounts.size === 1 ? [...accounts][0] : undefined;
-  const steps = plan.plan.steps
-    .map((s) => {
-      const b = byN.get(s.n);
-      return b === undefined ? "" : stepHtml(c, plan, s, b, onCase, sharedAccount);
-    })
-    .join("");
+  const steps = plan.plan.steps.flatMap((s): PlanStep[] => {
+    const b = byN.get(s.n);
+    return b === undefined ? [] : [[s, b]];
+  });
   const status = `<p class="plan-meta"><span class="plan-state" data-plan-field="state">${escHtml(PLAN_STATE_WORDS[plan.execution.state])}</span><span class="mono" data-plan-field="progress">${c.waitingForApproval === false && !signedYet ? "" : escHtml(progressWords(plan))}</span></p><p class="plan-gone" data-plan-field="gone" hidden>The case changed, so this version can no longer be signed. Loading the current one.</p>`;
   const title = `${eyebrow}<${h} class="plan-title">${sentenceHtml(plan.title)}</${h}>`;
-  const head = `<header class="plan-head">${title}${status}</header>`;
-  const sign = signAction(c, plan, now, onCase, opts.primary ?? true);
-  const list = `<ol class="steps" aria-label="The steps, in order">${steps}</ol>`;
+  const head = `<header class="plan-head">${title}${c.ledger === undefined ? status : ledgerStatus(c.ledger)}</header>`;
+  const sign = signAction(c, plan, blocks.decision, now, onCase, opts.primary ?? true);
+  const means =
+    c.means === undefined || c.means === "" || c.waitingForApproval === false || !blocks.steps.some((b) => b.held)
+      ? ""
+      : `<p class="plan-ends">${escHtml(c.means)}</p>`;
+  const rows = onCase
+    ? `<ol class="steps" aria-label="The steps, in order">${steps.map(([s, b]) => stepHtml(c, plan, s, b, onCase, sharedAccount)).join("")}</ol>`
+    : stepsHtml(c, plan, steps, h === "h1" ? "h2" : "h3");
+  const list = `${rows}${means}`;
   const tasks = tasksHtml(
     blocks,
     plan.stage === "contain" ? (c.exposed ?? []) : [],
     h === "h1" ? "h2" : h === "h2" ? "h3" : "h4",
   );
-  const follow = followHtml(plan, blocks, onCase);
+  const follow = followHtml(c, plan, blocks, onCase);
   const summary = `Plan as signed (text) · names and UTC times expanded · ${escHtml(planLabel(plan.plan_sha256))}`;
   const original =
     c.recording || onCase
@@ -445,7 +560,8 @@ export async function responsePanel(ctx: RequestContext, snap: LiveSnapshot, c: 
   const secure = r.secure_plan_id === null ? null : planIn(snap, r.secure_plan_id);
   const signer =
     lock === null && facts.mode === "defend" && (contain !== null || secure !== null) && (await canSignCasePlan(ctx));
-  const ctl = { ...controlsFor(ctx, ready, lock, await accountAliases(ctx), c), signer };
+  const means = await planCheckMeans(ctx);
+  const ctl = { ...controlsFor(ctx, ready, lock, await accountAliases(ctx), c, means), signer };
   const noResponse = facts.mode === "unknown" || (facts.mode === "defend" && facts.state === "none");
   const observation =
     (noResponse || facts.mode === "watch") && deployment?.kind !== "active"
@@ -507,11 +623,16 @@ function livePage(
   crumb: string,
   body: string,
   at: string,
-  more: { readonly active?: "defend"; readonly caseId?: string } = {},
+  more: {
+    readonly active?: "defend";
+    readonly caseId?: string;
+    readonly status?: number;
+    readonly refreshSeconds?: number;
+  } = {},
 ): ConsoleResponse {
   const clock = `<span class="live-clock mono" data-live-clock>${escHtml(clockOf(at))}</span><span class="live-beat mono" data-live-field="last_event"></span>`;
   return html(
-    200,
+    more.status ?? 200,
     shell({
       title,
       nonce: ctx.nonce,
@@ -521,6 +642,7 @@ function livePage(
       crumb,
       headRight: clock,
       body: `${body}${planScript(ctx.nonce)}`,
+      ...(more.refreshSeconds === undefined ? {} : { refreshSeconds: more.refreshSeconds }),
       // a page about one case: the shell's attack strip leaves it out here.
       ...(more.caseId === undefined ? {} : { attackCaseId: more.caseId }),
     }),
@@ -570,7 +692,8 @@ async function planPage(ctx: RequestContext): Promise<ConsoleResponse> {
   }
   const c = caseIn(snap, plan.case_id);
   const ready = await signReadiness(ctx);
-  const ctl = controlsFor(ctx, ready, await defendLock(ctx), await accountAliases(ctx), c);
+  const means = await planCheckMeans(ctx);
+  const ctl = controlsFor(ctx, ready, await defendLock(ctx), await accountAliases(ctx), c, means);
   const next =
     plan.stage === "contain" && c !== null
       ? (() => {
@@ -586,6 +709,58 @@ async function planPage(ctx: RequestContext): Promise<ConsoleResponse> {
   return livePage(ctx, "Response plan", crumb, body, snap.at, { caseId: plan.case_id });
 }
 
+/** What the ledger says of a signed plan's steps (routes/defend.ts planProgress). */
+export interface PlanProgress {
+  readonly runs: readonly PlanStepRun[];
+  readonly total: number;
+  readonly done: number;
+  /** Steps of the first part that have no outcome yet, and steps that ended without taking effect. */
+  readonly running: number;
+  readonly failed: number;
+  /** Whether the leaked key still works; null when no step of this plan turns one off. */
+  readonly key: "on" | "off" | null;
+}
+
+/** Where the one more check of a signed plan stands, on an install where one person approves (planCheckOf). */
+export type PlanCheck =
+  | {
+      readonly kind: "words";
+      /** When the steps run if this is confirmed now, and when the words end. */
+      readonly run_ms: number;
+      readonly until_ms: number;
+      readonly mail: "sent" | "coming" | "pending" | "missing";
+      /** The newest words were wrong: as typed, and the tries that are left. */
+      readonly wrong: { readonly typed: string; readonly tries: number } | null;
+      /** All words of this plan that were wrong: typed again they are refused at once and cost no try. */
+      readonly known: readonly string[];
+      /** Words typed a while ago that Warden has not answered. */
+      readonly late_ms: number | null;
+    }
+  | { readonly kind: "checking"; readonly typed_ms: number; readonly run_ms: number }
+  | { readonly kind: "confirmed"; readonly run_ms: number }
+  | { readonly kind: "ended"; readonly why: "cancelled" | "refused" | "expired" | "over"; readonly at_ms: number }
+  | { readonly kind: "unread" };
+
+export interface PlanCheckInput {
+  readonly check: PlanCheck;
+  /** How many steps wait. */
+  readonly waits: number;
+  /** The approver answers here; anyone else reads where it stands and gets no form. */
+  readonly you: boolean;
+  /** Why the steps cannot be confirmed now although they wait: the page then asks for no words. */
+  readonly blocked: string | null;
+  /** The form's token, while the words can be typed. */
+  readonly intent: string | null;
+  /** The passkey page's link for the cancel, while the steps wait. */
+  readonly cancel: string | null;
+  /** The one button after an end: the newest plan, or the same steps planned again. */
+  readonly next: string;
+  /** What this post was refused for, and the words as they were typed. */
+  readonly refused?: { readonly typed: string; readonly why: string };
+  /** A second tab confirmed after the first one did. */
+  readonly again?: boolean;
+}
+
 /** What the sign page draws, read and checked by the Defend route (routes/defend.ts responsePlanRoute). */
 export interface SignPageInput {
   readonly plan: ResponsePlan;
@@ -595,9 +770,120 @@ export interface SignPageInput {
   readonly notes: string;
   readonly second: string;
   readonly waitingForApproval: boolean;
+  /** What "one more check" is on this install, for the line under the steps. */
+  readonly means: string;
+  /** One approver, signed: how far the plan is, and the check that still waits. */
+  readonly progress?: PlanProgress;
+  readonly check?: PlanCheckInput;
+  readonly status?: number;
 }
 
-function draftedView(plan: ResponsePlan, hash: string, expired: boolean): PlanView {
+const doneWords = (p: PlanProgress | undefined, over = false): string[] =>
+  p === undefined
+    ? []
+    : [
+        CW.done(p.done, p.total),
+        ...(p.running === 0 || over ? [] : [CW.running(p.running)]),
+        ...(p.failed === 0 ? [] : [CW.not_worked(p.failed)]),
+      ];
+
+/** The four words, asked for where the plan stands. Drawn first on the page: nothing else on it is more urgent. */
+function wordsForm(plan: ResponsePlan, x: PlanCheckInput, c: Extract<PlanCheck, { kind: "words" }>, now: Date): string {
+  const lede =
+    c.mail === "sent" || c.mail === "coming"
+      ? `<p>${escHtml(c.mail === "sent" ? CW.lede : CW.lede_coming)}</p>`
+      : `<p class="warn">${escHtml(c.mail === "pending" ? CW.no_mail_pending : CW.no_mail_missing)} <a href="/settings?tab=alerts">${escHtml(CW.no_mail_open)}</a></p><div class="policy-form"><div class="button-row">${x.next}</div></div><p>${escHtml(CW.lede_anyway)}</p>`;
+  const why =
+    x.refused !== undefined
+      ? x.refused.why
+      : c.wrong !== null
+        ? `${CW.wrong} ${CW.tries(c.wrong.tries)}`
+        : c.late_ms !== null
+          ? CW.late(clockDayWords(c.late_ms, now.getTime()))
+          : "";
+  const typed = x.refused?.typed ?? c.wrong?.typed ?? "";
+  const error = why === "" ? "" : `<p class="banner warn" id="plan-words-why" role="alert">${escHtml(why)}</p>`;
+  const marks =
+    why === ""
+      ? ' aria-describedby="plan-words-until"'
+      : ' aria-invalid="true" aria-describedby="plan-words-why plan-words-until" autofocus';
+  const until = new Date(c.until_ms).toISOString();
+  const minutes = Math.max(1, Math.floor((c.run_ms - now.getTime()) / 60_000));
+  return `${lede}<form method="post" action="/defend/plans/${escHtml(plan.plan_id)}/confirm" class="policy-form"><input type="hidden" name="intent" value="${escHtml(x.intent ?? "")}"><label for="plan-words">${escHtml(CW.label)}</label><input type="text" id="plan-words" name="words" value="${escHtml(typed)}"${marks} autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128" required><p class="hint" id="plan-words-until">${escHtml(CW.until(clockDayWords(c.until_ms, now.getTime())))} <time data-countdown="${escHtml(until)}">${escHtml(countdown(until, now))}</time></p>${error}<div class="button-row"><button type="submit" class="primary">${escHtml(CW.confirm)}</button></div></form><p>${escHtml(CW.after(x.waits, clockDayWords(c.run_ms, now.getTime()), minutes))}</p>`;
+}
+
+/** Before the passkey page: what it will show, in open text, and one button. */
+export function planConfirmHandoff(x: {
+  readonly typed: string;
+  readonly seal: string;
+  readonly plan: string;
+  readonly link: string;
+}): string {
+  return `<div class="card"><h1>${escHtml(CW.confirm)}</h1><p>${escHtml(CW.handoff)}</p><p>${escHtml(CW.handoff_typed)} <b>${escHtml(x.typed)}</b><br>${escHtml(CW.handoff_seal)} <b>${escHtml(x.seal)}</b></p><p><a class="button primary" href="${escHtml(x.link)}">${escHtml(CW.handoff_open)}</a></p><p class="muted">Plan <code>${escHtml(x.plan)}</code></p></div>`;
+}
+
+/** The one more check of a signed plan, in every state it can be in: one headline, one sentence, one thing to do. */
+function planCheckHtml(plan: ResponsePlan, x: PlanCheckInput, p: PlanProgress | undefined, now: Date): string {
+  const c = x.check;
+  const total = plan.steps.length;
+  const at = (ms: number) => clockDayWords(ms, now.getTime());
+  const runs = (ms: number) => (ms > now.getTime() ? CW.runs_at(x.waits, at(ms)) : CW.runs_now(x.waits));
+  const key = p?.key === "on" ? [CW.key_on] : p?.key === "off" ? [CW.key_off] : [];
+  const cancel =
+    x.cancel === null ? "" : `<p><a class="button" href="${escHtml(x.cancel)}">${escHtml(CW.cancel(x.waits))}</a></p>`;
+  const para = (lines: readonly string[]) => (lines.length === 0 ? "" : `<p>${escHtml(lines.join(" "))}</p>`);
+  let title: string[] = [CW.signed(x.you), ...key];
+  let body: string;
+  if (c.kind === "words") {
+    const ask =
+      x.blocked !== null
+        ? `<p class="warn">${escHtml(x.blocked)}</p>${x.blocked === CW.replaced ? x.next : ""}`
+        : x.you
+          ? wordsForm(plan, x, c, now)
+          : "";
+    body = `${para([...doneWords(p), CW.needs(x.waits, total, x.you)])}${ask}${cancel}`;
+  } else if (c.kind === "checking") {
+    title = [CW.checking_title(x.you)];
+    body = `${para([CW.checking(at(c.typed_ms)), CW.checking_then(x.waits, at(c.run_ms))])}<p><a class="button primary" href="${escHtml(planReadPathOf(plan))}">${escHtml(CW.look_again)}</a></p>${cancel}`;
+  } else if (c.kind === "confirmed") {
+    title = [x.again === true ? CW.confirmed_before : CW.confirmed(x.you), runs(c.run_ms)];
+    body = `${para(doneWords(p))}${cancel}`;
+  } else if (c.kind === "ended") {
+    title =
+      c.why === "expired"
+        ? [CW.ended(at(c.at_ms)), CW.nothing_more]
+        : [...(c.why === "cancelled" ? [CW.cancelled] : c.why === "refused" ? [CW.refused] : []), CW.never(x.waits)];
+    body = `${para(doneWords(p, true))}${x.next}`;
+  } else body = `<p class="warn">${escHtml(CW.unread)}</p>`;
+  return `<section class="card" data-plan-check="${c.kind}"><h1>${escHtml(title.join(" "))}</h1>${body}</section>`;
+}
+
+const planReadPathOf = (plan: ResponsePlan): string => `/defend/plans/${plan.plan_id}`;
+
+/** The state in the head of a signed plan. Without its history the page says that it is signed, and no number. */
+function ledgerState(p: PlanProgress | undefined): NonNullable<Controls["ledger"]> {
+  if (p === undefined) return { state: CW.state_signed, progress: "" };
+  return {
+    state: p.done === p.total ? PLAN_STATE_WORDS.done : CW.state_signed,
+    progress: `${p.done} of ${p.total} done`,
+  };
+}
+
+/**
+ * While Warden works on the plan (the first steps run, the mail is on its way, the words are checked) the page asks
+ * again by itself, so its headline stays true. Never while words are typed. A refused form has another address than
+ * the plan: it goes to the plan.
+ */
+const AGAIN_S = 15;
+const againScript = (nonce: string, plan: ResponsePlan): string =>
+  `<script nonce="${escHtml(nonce)}">setTimeout(function again() { var w = document.getElementById("plan-words"), p = "${escHtml(planReadPathOf(plan))}"; if (w !== null && (w.value !== "" || w === document.activeElement)) setTimeout(again, ${AGAIN_S * 1000}); else if (location.pathname === p) location.reload(); else location.replace(p); }, ${AGAIN_S * 1000});</script>`;
+
+function draftedView(
+  plan: ResponsePlan,
+  hash: string,
+  state: PlanView["execution"]["state"],
+  progress: PlanProgress | undefined,
+): PlanView {
   const secure = plan.steps.length > 0 && plan.steps.every((s) => s.stage === "secure");
   return {
     plan_id: plan.plan_id,
@@ -607,45 +893,69 @@ function draftedView(plan: ResponsePlan, hash: string, expired: boolean): PlanVi
     title: [secure ? "Close the way in" : "Contain what this case found"],
     plan,
     execution: {
-      state: expired ? "expired" : "drafted",
+      state,
       signed_at: null,
       signed_by: null,
-      steps: plan.steps.map((s) => ({
-        n: s.n,
-        status: "pending",
-        started_at: null,
-        finished_at: null,
-        result: null,
-        evidence: [],
-      })),
+      steps: [
+        ...(progress?.runs ??
+          plan.steps.map(
+            (s): PlanStepRun => ({
+              n: s.n,
+              status: "pending",
+              started_at: null,
+              finished_at: null,
+              result: null,
+              evidence: [],
+            }),
+          )),
+      ],
       follow: null,
     },
     supersedes: null,
   };
 }
 
-/** The plan's one sign path: the sign box sits above the steps, so the button and the check words are above the fold. */
+/**
+ * The plan's one sign path: the sign box sits above the steps, so the button and the check words are above the fold.
+ * After the signature of a single approver the check that still waits stands there, above everything else.
+ */
 export async function signPlanPage(ctx: RequestContext, input: SignPageInput): Promise<ConsoleResponse> {
   const read = await readLive(ctx).catch(() => null);
   const snap = read === null ? null : snapOf(read);
   const live = snap === null ? null : planIn(snap, input.plan.plan_id);
   const kase = snap === null ? null : caseIn(snap, input.plan.case_id);
   const expired = ctx.now.getTime() > Date.parse(input.plan.expires_at);
+  // A plan whose one more check is drawn is signed, also when its history cannot be read: the live record may still
+  // call it a draft, and the page's script would take a draft that ends away with the words that are being typed.
+  const signed = input.check !== undefined || input.progress !== undefined;
   // The live record's execution and title when it holds this plan; the verifier's bytes are what is drawn and signed.
   const view: PlanView =
-    live === null
-      ? draftedView(input.plan, input.plan_hash, expired)
+    live === null || signed
+      ? draftedView(input.plan, input.plan_hash, signed ? "signed" : expired ? "expired" : "drafted", input.progress)
       : { ...live, plan: input.plan, plan_sha256: input.plan_hash };
   const ready = await signReadiness(ctx);
   const ctl: Controls = {
-    ...controlsFor(ctx, ready, await defendLock(ctx), await accountAliases(ctx), kase),
+    ...controlsFor(ctx, ready, await defendLock(ctx), await accountAliases(ctx), kase, input.means),
     signHtml: input.sign,
     waitingForApproval: input.waitingForApproval,
+    ...(signed ? { ledger: ledgerState(input.progress) } : {}),
   };
+  const now = snap === null ? ctx.now : recordNow(snap, ctx.now);
+  const check = input.check === undefined ? "" : planCheckHtml(input.plan, input.check, input.progress, ctx.now);
+  const waits = input.check?.check;
+  const checking = waits?.kind === "checking";
+  const again =
+    checking || (waits?.kind === "words" && (waits.mail === "coming" || (input.progress?.running ?? 0) > 0));
   const at = snap?.at ?? ctx.now.toISOString();
-  const body = `<div class="response sign-page" data-response-case="${escHtml(input.plan.case_id)}">${kase === null ? "" : caseLine(kase)}${planHtml(ctl, view, snap === null ? ctx.now : recordNow(snap, ctx.now), { heading: "h1" })}${input.second}${input.notes}<p class="live-off" data-live-off hidden>The live record stopped answering. What is shown is as of the last update.</p></div>`;
+  const body = `<div class="response${check === "" ? " sign-page" : ""}" data-response-case="${escHtml(input.plan.case_id)}">${check}${kase === null ? "" : caseLine(kase)}${planHtml(ctl, view, now, { heading: check === "" ? "h1" : "h2" })}${input.second}${input.notes}<p class="live-off" data-live-off hidden>The live record stopped answering. What is shown is as of the last update.</p></div>${again ? againScript(ctx.nonce, input.plan) : ""}`;
   const crumb = `<a href="/c/${escHtml(input.plan.case_id)}">The case</a> › Response plan`;
-  return livePage(ctx, "Response plan", crumb, body, at, { active: "defend", caseId: input.plan.case_id });
+  return livePage(ctx, "Response plan", crumb, body, at, {
+    active: "defend",
+    caseId: input.plan.case_id,
+    ...(input.status === undefined ? {} : { status: input.status }),
+    // Without scripts: only where no words can be typed, and only on the plan's own address.
+    ...(checking && input.status === undefined ? { refreshSeconds: AGAIN_S } : {}),
+  });
 }
 
 const ID = `(?<id>${PLAN_ID.source.slice(1, -1)})`;

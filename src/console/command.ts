@@ -49,6 +49,7 @@ import {
   readStackObservation,
 } from "../gate/journal.js";
 import { verifyStocked } from "../gate/release-load.js";
+import { effectiveAdoptions } from "../gate/release-return.js";
 import { retainedPlanAnchor, retainedPlanKey } from "../install/defend-plan-request.js";
 import { loadDeploymentReview, memberReviewKey } from "../install/deployment-review.js";
 import { hubWatchOrganization } from "../install/hub-names.js";
@@ -86,7 +87,7 @@ import { advisoriesBucketOf } from "../run/vuln-chain.js";
 import { getDashboardProposals } from "../state/dashboard-proposals.js";
 import { awsErrorName } from "../state/errors.js";
 import { currentReadCalls } from "../state/read-calls.js";
-import { StateStore } from "../state/s3.js";
+import type { StateStore } from "../state/s3.js";
 import { TrustedClock, type TrustedTime } from "../time/trusted.js";
 import { DefendStore } from "../verifier/store.js";
 import { reviewChannelDeployment } from "./authority/channel-deployment.js";
@@ -98,6 +99,7 @@ import {
   reviewRegionPolicy,
   reviewStackSetting,
 } from "./authority/deployment-setting.js";
+import { basisScanOf, newestFinishedScan } from "./authority/effect-draft.js";
 import { type LastUsedRead, lastUsedOf } from "./authority/last-used.js";
 import { prepareMemberScopeReview } from "./authority/member-deployment.js";
 import { consolePairing } from "./authority/pairing.js";
@@ -125,7 +127,8 @@ import { hubParameterReader } from "./routes/footprint.js";
 import { nextFullScanAt } from "./routes/read.js";
 import { ruleWizardReads } from "./rule-reads.js";
 import { createConsoleServer } from "./server.js";
-import { type StockedRead, stockedReader } from "./stocked-releases.js";
+import { ConsoleStateStore } from "./state-writes.js";
+import { type StockedReader, stockedReader } from "./stocked-releases.js";
 import { ConsoleStore } from "./store.js";
 import type { AuthorityConsoleDeps, ConsoleDeps, ConsoleGenesis, ConsoleLicenseRead, PeopleSource } from "./types.js";
 import { packReaders, vendorPacksReader } from "./vendor-packs.js";
@@ -357,7 +360,7 @@ export interface ConsoleAuthoritySource {
   readonly reviewDeploymentSetting?: AuthorityConsoleDeps["reviewDeploymentSetting"];
   readonly reviewReleaseDeployment?: AuthorityConsoleDeps["reviewReleaseDeployment"];
   /** the stocked releases, each verified as the install service verifies it; absent, Version offers none. */
-  readonly stocked?: (adopted: string | null) => Promise<StockedRead | null>;
+  readonly stocked?: StockedReader;
 }
 
 export interface ConsoleAuthority {
@@ -562,21 +565,22 @@ export function wireAuthority(
 }
 
 /**
- * what a quieting change is judged against, from the newest complete run's report-hash-checked board in the state
- * bucket. A change on an allowlist or asset row names what it quiets there, so it has a basis only when that run
- * measured this exact change against the value it changes now (policy/measure.ts); otherwise none, never a guess.
+ * what a quieting change is judged against, from the newest finished run's report-hash-checked board in the state
+ * bucket. A run that stopped at a limit is a finished run: the review names what it did not read. A change on an
+ * allowlist or asset row names what it quiets there, so it has a basis only when that run measured this exact change
+ * against the value it changes now (policy/measure.ts); otherwise none, never a guess.
  */
 export function newestRunBasis(
   store: Pick<ConsoleStore, "dashboard" | "state">,
 ): NonNullable<AuthorityConsoleDeps["quietBasis"]> {
   return async (change, state) => {
-    const dash = await store.dashboard();
-    if (dash === null || dash.run.state !== "COMPLETE") return null;
+    const dash = await newestFinishedScan(store);
+    if (dash === null) return null;
     const runId = RunId.safeParse(dash.run.run_id);
     if (!runId.success) return null;
     const board = await store.state.getFindings(runId.data);
     if (board === null) return null;
-    const run = { run_id: board.run_id, report_hash: board.report_hash };
+    const run = { run_id: board.run_id, report_hash: board.report_hash, scan: basisScanOf(dash) };
     if (POLICY_KEY_TABLE[change.key]?.ceiling !== true) return { ...run, quiets: [], quiets_total: 0 };
     const ask = quietAsk(state, change);
     const m =
@@ -811,6 +815,12 @@ export function awsAuthoritySource(
   // The chart names no release bucket: it is this install's own, as gateJournalSource names it.
   const running = releaseFromEnv({ WARDEN_RELEASE_BUCKET: `wardensec-release-${account}-${m[2]}`, ...env });
   const releaseBucket = running.bucket;
+  const settingScope = (adopted: string) => ({
+    account,
+    region,
+    installId,
+    upgraded: running.release?.release_sha256 === adopted,
+  });
   const access: LedgerAccess = {
     account,
     sources: (bucket: string, signal: AbortSignal) => sdkSources(s3, iam, bucket, signal, runLedger),
@@ -932,7 +942,7 @@ export function awsAuthoritySource(
       }
       const credentials = await awsCredentials(env, ctx.log);
       const cfn = cloudFormationClient({ region, credentials: () => credentials, deadlineMs: 4000 });
-      return reviewDefendStandDown(cfn, { account, region, installId }, verified.release, templates);
+      return reviewDefendStandDown(cfn, settingScope(digest), verified.release, templates);
     },
     async reviewChannelDeployment(state, fields, openings, previous, sealer) {
       const digest = state.trust.adopted?.release_sha256;
@@ -973,7 +983,7 @@ export function awsAuthoritySource(
       if (template === null) return null;
       const credentials = await awsCredentials(env, ctx.log);
       const cfn = cloudFormationClient({ region, credentials: () => credentials, deadlineMs: 4000 });
-      const scope = { account, region, installId };
+      const scope = settingScope(hash);
       if (effect.key === "sensors.flowlogs") return reviewFlowLogPolicy(cfn, scope, verified.release, template, effect);
       if (effect.key !== "scope.regions") return null;
       const facts = await readStackObservation(gateJournalSource(s3, account, installId), Date.now());
@@ -1014,7 +1024,7 @@ export function awsAuthoritySource(
       const file = verified.release.text.files.find(({ name }) => name === `wardensec-${stack}.yaml`);
       const template = file === undefined ? null : await source.get(`sha256/${file.sha256}`);
       if (template === null) return null;
-      const scope = { account, region, installId };
+      const scope = settingScope(setting.release_sha256);
       const intent = await reviewStackSetting(cfn, scope, verified.release, setting, template);
       if (intent === null || stack !== "hub" || !setting.changes.some(({ name }) => name === "ReconEnabled"))
         return intent;
@@ -1074,6 +1084,8 @@ export function awsAuthoritySource(
 }
 
 const STOCKED_TTL_MS = 5 * 60_000;
+/** How old a Region's forwarding receipt may be on the pages. */
+const REGIONAL_AUDIT_TTL_MS = 30_000;
 
 /** The most a journal object may be: the gate writes codes and hashes, a few kilobytes. */
 const MAX_JOURNAL_BYTES = 1024 * 1024;
@@ -1155,12 +1167,15 @@ export async function prepareConsole(
   // No provider, incomplete provider keys, or a load balancer outside this region: refused before anything is built.
   const identity = verifierFor(c, region, fetchFn ?? proxiedFetch(albKeyProxyEnv(env, loaded.config.state.bucket)));
   const clock = () => new Date();
-  const state = new StateStore({
-    s3: s3ClientOf({ region, requestHandler: createRequestHandler(env) }),
-    bucket: loaded.config.state.bucket,
-    instance_id: loaded.config.instance_id,
-    log: ctx.log,
-  });
+  const state = new ConsoleStateStore(
+    {
+      s3: s3ClientOf({ region, requestHandler: createRequestHandler(env) }),
+      bucket: loaded.config.state.bucket,
+      instance_id: loaded.config.instance_id,
+      log: ctx.log,
+    },
+    ctx.log,
+  );
   const operators = loaded.operators ?? NO_OPERATORS;
   const source = awsAuthoritySource(ctx, loaded, region, env, over, state);
   const { signer } = await loadIntentKey(state, clock(), ctx.log);
@@ -1223,6 +1238,7 @@ export async function prepareConsole(
     ...observation,
     homeRegion: region,
     config: loaded,
+    ecsTask: env.WARDEN_RUNTIME === "ecs" || env.ECS_CONTAINER_METADATA_URI_V4 !== undefined,
     operators,
     store,
     identity,
@@ -1467,7 +1483,12 @@ export async function prepareConsole(
       () => readStackObservation(journal, clock().getTime()),
       () => clock().getTime(),
     );
-    deps.regionalAudit = () => readRegionalAuditReceipts(journal);
+    // Two readers ask on every live poll, and each read is a listing and one object per Region.
+    deps.regionalAudit = shortCache(
+      () => readRegionalAuditReceipts(journal),
+      () => clock().getTime(),
+      REGIONAL_AUDIT_TTL_MS,
+    );
     deps.gateJournal = async () => {
       const rows = await readJournalEntries(journal);
       if (rows === null) return null;
@@ -1495,9 +1516,7 @@ export async function prepareConsole(
       return {
         organizationScoped: hubWatchOrganization(folded.genesis?.params ?? []),
         current:
-          folded.status === "folded" && folded.degraded === null
-            ? (folded.install_records.adoptions.filter(({ lane }) => lane === "effective").at(-1) ?? null)
-            : null,
+          folded.status === "folded" && folded.degraded === null ? (effectiveAdoptions(folded).at(-1) ?? null) : null,
       };
     };
     deps.gateAdoption = async () => {

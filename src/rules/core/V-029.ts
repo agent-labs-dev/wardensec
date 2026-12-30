@@ -58,6 +58,11 @@ export const TITLES: Readonly<Record<Code, string>> = {
   NODE_IDENTITY_OFF_NODE: "Node identity used from off the node",
 };
 
+// The same check on the two ways into a pod's network: no command runs, so the row does not say that one did.
+export const POD_TUNNEL_TITLE = "Port-forward or proxy into a pod";
+const POD_TUNNELS: ReadonlySet<string> = new Set(["portforward", "proxy"]);
+const POD_ENTRIES: ReadonlySet<string> = new Set(["exec", "attach", ...POD_TUNNELS]);
+
 const ATTCK: Readonly<Record<Code, readonly AttckId[]>> = {
   ANONYMOUS_ALLOWED: ["T1190", "T1613"],
   RBAC_WRITE_BY_NON_DEPLOYER: ["T1098"],
@@ -95,7 +100,12 @@ const DAILY: readonly { id: Code; needs: readonly EvidenceKind[] }[] = [
 
 export const CHECKS: readonly CheckDecl[] = [
   ...HOURLY.map((c) => ({ id: c.id, mode: "log" as const, needs: [c.need], titles: [TITLES[c.id]] })),
-  ...DAILY.map((c) => ({ id: c.id, mode: "log" as const, needs: [...c.needs], titles: [TITLES[c.id]] })),
+  ...DAILY.map((c) => ({
+    id: c.id,
+    mode: "log" as const,
+    needs: [...c.needs],
+    titles: c.id === CODES.EXEC_OR_ATTACH ? [TITLES[c.id], POD_TUNNEL_TITLE] : [TITLES[c.id]],
+  })),
 ];
 const DAILY_IDS: ReadonlySet<string> = new Set(DAILY.map((c) => c.id));
 
@@ -120,6 +130,7 @@ export const Request = z.looseObject({
   impersonated_user_h: KeyedHashSchema.optional(),
   impersonates_wardensec: z.boolean().optional(),
   token_subject_h: KeyedHashSchema.optional(),
+  fills_token_secret: z.boolean().optional(),
   name_h: KeyedHashSchema.optional(),
 });
 export type Request = z.infer<typeof Request>;
@@ -248,7 +259,7 @@ const FIELDS: Readonly<Record<Code, readonly FieldPath[]>> = {
     "material.impersonated_user_h",
     "material.impersonates_wardensec",
   ],
-  TOKEN_FOR_SYSTEM_SA: [...REQUEST_FIELDS, "material.namespace", "material.token_subject_h"],
+  TOKEN_FOR_SYSTEM_SA: [...REQUEST_FIELDS, "material.namespace", "material.token_subject_h", "material.name_h"],
   SELF_NAMESPACE_WRITE_BY_NON_DEPLOYER: [...REQUEST_FIELDS, "material.self_namespace"],
   EXEC_OR_ATTACH: [...REQUEST_FIELDS, "material.namespace", "material.namespace_h"],
   SECRET_LIST_BY_NON_CONTROL_PLANE: [...REQUEST_FIELDS, "material.namespace", "material.namespace_h"],
@@ -361,7 +372,10 @@ function finding(
   return makeFinding(rule, ctx.clock, {
     conditionKeys: identity.keys,
     mode: "log",
-    title: TITLES[g.code],
+    title:
+      g.code === CODES.EXEC_OR_ATTACH && POD_TUNNELS.has((g.rows[0] as Row).m.subresource ?? "")
+        ? POD_TUNNEL_TITLE
+        : TITLES[g.code],
     account: g.account,
     ...(g.region === "global" ? {} : { region: g.region }),
     ...(g.cluster === undefined ? {} : { cluster: g.cluster }),
@@ -412,7 +426,7 @@ function anonymousAllowed(rule: Rule, ctx: RuleCtx): Finding[] {
     const critical =
       WRITE_VERBS.has(m.verb ?? "") ||
       m.resource === "secrets" ||
-      (m.resource === "pods" && (m.subresource === "exec" || m.subresource === "attach"));
+      (m.resource === "pods" && POD_ENTRIES.has(m.subresource ?? ""));
     return finding(rule, ctx, g, critical ? "critical" : "high", {
       verb: m.verb ?? "",
       resource: m.resource ?? "",
@@ -529,7 +543,16 @@ function selfAdmission(
   const groups = new Map<string, Group>();
   // The install's own writes group apart, row by row, so a judged write never shares a finding with them.
   const own = new Map<string, Group>();
-  for (const row of rows(ctx, "eksaudit.self_admission")) {
+  const read = rows(ctx, "eksaudit.self_admission");
+  // The Secrets of kube-system the token controller filled with a service account's token, by cluster and name.
+  const secretAt = (row: Row): string =>
+    [row.record.source.account, row.record.source.region, row.record.source.cluster ?? "", row.m.name_h ?? ""].join(
+      "|",
+    );
+  const tokenSecrets = new Set(
+    read.filter((r) => r.m.fills_token_secret === true && answered(r.m) && r.m.name_h !== undefined).map(secretAt),
+  );
+  for (const row of read) {
     const m = row.m;
     // Impersonation succeeded whatever the target was then allowed to do: the row exists because the API server
     // accepted the impersonation, so the answer does not decide this one.
@@ -549,6 +572,16 @@ function selfAdmission(
       (kubeSystem(m) || (m.token_subject_h !== undefined && managers.has(m.token_subject_h)))
     )
       add(groups, CODES.TOKEN_FOR_SYSTEM_SA, `${principalKey(m)}:${m.token_subject_h ?? ""}`, row);
+    // A token kept in a Secret is a token minted for a kube-system account, whoever made the Secret: no component does.
+    if (
+      live.has(CODES.TOKEN_FOR_SYSTEM_SA) &&
+      m.resource === "secrets" &&
+      m.verb === "create" &&
+      kubeSystem(m) &&
+      answered(m) &&
+      tokenSecrets.has(secretAt(row))
+    )
+      add(groups, CODES.TOKEN_FOR_SYSTEM_SA, `${principalKey(m)}:secret:${m.name_h ?? ""}`, row);
     // A node writes its own pods' status and events in every namespace, confined there by the Node authorizer.
     const nodeOwn =
       m.identity === "node" && ((m.resource === "pods" && m.subresource === "status") || m.resource === "events");
@@ -603,7 +636,8 @@ function selfAdmission(
       return finding(rule, ctx, g, "high", {
         principal_h: principalKey(m),
         identity: identityOf(g),
-        subject_h: m.token_subject_h ?? "",
+        // A token kept in a Secret names no account in the audit log: the row says it was a Secret.
+        ...(m.token_subject_h === undefined ? { resource: m.resource ?? "" } : { subject_h: m.token_subject_h }),
         kube_system: kubeSystem(m),
       });
     // Judged either way; when the run held no proof of the install's own works, the finding says it could not tell.
@@ -626,11 +660,7 @@ function sensitive(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>): Finding
     const m = row.m;
     if (!answered(m)) continue;
     const ns = m.namespace ?? m.namespace_h ?? "";
-    if (
-      live.has(CODES.EXEC_OR_ATTACH) &&
-      m.resource === "pods" &&
-      (m.subresource === "exec" || m.subresource === "attach")
-    )
+    if (live.has(CODES.EXEC_OR_ATTACH) && m.resource === "pods" && POD_ENTRIES.has(m.subresource ?? ""))
       add(groups, CODES.EXEC_OR_ATTACH, `${principalKey(m)}:${ns}:${m.subresource}`, row);
     const person = m.identity === "iam_mapped" || m.identity === "other" || m.identity === "anonymous";
     if (
@@ -697,12 +727,25 @@ function deniedBursts(rule: Rule, ctx: RuleCtx): Finding[] {
   });
 }
 
+// Work objects a controller creates and removes all day, so their volume alone says nothing about it.
+const TRANSIENT_OBJECTS: ReadonlySet<string> = new Set(["pods", "jobs", "events", "leases", "nodeclaims"]);
+
+function cleansUp(m: Request): boolean {
+  return (
+    m.identity === "service_account" &&
+    m.impersonated === false &&
+    m.resource !== undefined &&
+    TRANSIENT_OBJECTS.has(m.resource)
+  );
+}
+
 function deleteBursts(rule: Rule, ctx: RuleCtx, managers: ReadonlySet<string>): Finding[] {
   const groups = new Map<string, Group>();
   for (const row of rows(ctx, "eksaudit.delete")) {
     const m = row.m;
     // GitOps prunes, controllers garbage-collect, a kubelet removes its own terminated pods.
     if (!answered(m) || m.identity === "control_plane" || m.identity === "node" || isDeployer(m, managers)) continue;
+    if (cleansUp(m)) continue;
     add(groups, CODES.DELETE_BURST, principalKey(m), row);
   }
   return [...groups.values()].flatMap((g) => {
@@ -952,7 +995,7 @@ export const V029: Rule = {
   id: RULE_ID,
   version: VERSION,
   title: "EKS audit-log behaviors",
-  titles: Object.values(TITLES),
+  titles: [...Object.values(TITLES), POD_TUNNEL_TITLE],
   pack: "core",
   mode: ["log"],
   band: ["high", "critical"],

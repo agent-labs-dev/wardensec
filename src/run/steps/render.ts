@@ -107,6 +107,10 @@ async function previousAccountReads(
   return intervals;
 }
 
+// What the sweep counts: the evidence detectors, and the authorization header, which evidence does not record.
+const SWEEP_CLASSES = [...DetectorId.options, "authorization"] as const;
+export const sweepClass = (name: string) => closedMember(SWEEP_CLASSES, name);
+
 // The board, built beside the digest from the same input.
 async function buildDashboard(
   ctx: StepContext,
@@ -156,7 +160,7 @@ async function buildDashboard(
     const pages = renderDashboard(input);
     // The detector and the count, never the value: the page elided it and the log must not carry it back.
     for (const [detector, count] of Object.entries(pages.elided)) {
-      ctx.log.warn("dashboard.sweep.elided", { detector: closedMember(DetectorId.options, detector), count });
+      ctx.log.warn("dashboard.sweep.elided", { detector: sweepClass(detector), count });
     }
     const summary = input.history.runs.at(-1);
     if (summary === undefined) throw new Error("today's summary missing from the board history");
@@ -355,6 +359,7 @@ export function stage(): Stage {
     // four-character prefix — never the text that tripped the gate.
     ctx.log.error("render.digest.refused", { violations: violationFields(first.violations) });
     c.failure = { step: "render", code: "REDACTION_FAILURE" };
+    c.onlyReportRefused = state === "COMPLETE" || state === "PARTIAL";
     degrade(c, "DEGRADED", "REDACTION_FAILURE");
     const refusedInput: DigestInput = failureInput(input, "REDACTION_FAILURE");
     // The board is not posted, so the gate's refusal does not empty it: the findings the channel could not carry are on

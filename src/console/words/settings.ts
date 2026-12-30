@@ -134,7 +134,7 @@ export const WAIT_WORDS = Object.freeze({
 export const DERIVED_AWS_EFFECT: Readonly<Record<string, string>> = Object.freeze({
   "sensors.flowlogs": "the network flow-log sensor in Warden's main AWS stack",
   "scope.regions":
-    "the allowed AWS egress Regions in Warden's main AWS stack (and the global reconciliation stack when enabled)",
+    "the allowed AWS egress Regions in Warden's main AWS stack (and in the stack that checks AWS's global services, when it is on)",
   "scope.accounts":
     "the member-account filter and account list in Warden's organization stack (and Defend's member stacks in those accounts while Defend is on)",
   "scope.clusters": "each watched member stack's cluster reader access list",
@@ -149,6 +149,32 @@ export const DERIVED_AWS_EFFECT: Readonly<Record<string, string>> = Object.freez
   "agents.model_target": "the AI model access settings in Warden's main AWS stack",
   "witness.channels":
     "the alert and notice topic subscriptions and webhook egress allowlist in Warden's main AWS stack",
+});
+
+/** The scan a change is judged by, as its review names it, and what that scan did not read. */
+export const BASIS_SCAN_WORDS = Object.freeze({
+  scan: (when: string) => `Based on the scan of ${when}.`,
+  reads: (made: string, tried: string) => `It finished ${made} of ${tried} reads.`,
+  missing: (n: number, count: string) =>
+    n === 1
+      ? "Findings from the missing read are not counted here."
+      : `Findings from the ${count} missing reads are not counted here.`,
+  limits: "It finished with limits, so it may have missed findings.",
+});
+
+/** A form that has to wait for a scan: when the next one starts, a button for one now, and the form as it was typed. */
+export const SCAN_FIRST_WORDS = Object.freeze({
+  title: "Not saved",
+  next: (when: string) => `The next one starts at ${when}.`,
+  next_counts: (when: string) => `It starts at ${when}.`,
+  running: (since: string) => `One started at ${since} and is still running.`,
+  start: "Start a scan now",
+  new_tab: "Opens in a new tab.",
+  kept: "Everything you typed is still in",
+  form: "the form below",
+  again: "Send it again when the scan has finished.",
+  // The note on the request for that scan, which its own review shows before anyone signs it.
+  why: (what: string) => `Needed before this change can be signed: ${what}`,
 });
 
 /** Why the console would not draft a setting change; one sentence per closed refusal word. */
@@ -193,10 +219,10 @@ export const EFFECT_REFUSAL_WORDS = Object.freeze({
   expires_refused: "This change makes Warden louder, and louder changes do not end. Leave the end date empty.",
   expires_too_long: "That end date is further away than this setting allows.",
   bad_expires: "The end date must be a day after today.",
-  basis_unavailable: failureCopy`No finished run shows what this would quiet yet, so it cannot be signed. Try after the next run.`,
-  measure_queued:
-    "No finished run has measured what this would quiet, so it cannot be signed yet. The next run measures it: open this form again after that run finishes.",
-  measure_unavailable: failureCopy`No finished run has measured what this would quiet, and the console could not ask the next run to measure it. Nothing was drafted.`,
+  basis_unavailable: failureCopy`Warden needs one finished full scan first.`,
+  basis_unread: failureCopy`The results of the last full scan did not load. Try again in a minute, or start a new scan.`,
+  measure_queued: "Warden first has to count the findings this would quiet. The next full scan does that.",
+  measure_unavailable: failureCopy`Warden first has to count the findings this would quiet, and the request for that count failed. Try again in a minute.`,
   bad_ceiling: "The most it may quiet in one run is outside what the console allows for this change.",
   bad_note: "Say why in 1 to 200 characters.",
 });
@@ -342,7 +368,6 @@ export const SCOPE_FORM_WORDS = Object.freeze({
 export const SETTINGS_PAGE = Object.freeze({
   title: "Settings",
   lede: "Every setting Warden has. An approver signs each change with a passkey. Review shows the approvals and waiting period for each change. Settings you changed show in full. The rest show their default value.",
-  sections_label: "Sections",
   back: "Back to Settings",
   no_setting: "There is no setting by that name in this release.",
   all_default: (n: number) => `${n} settings, all at their defaults`,
@@ -455,7 +480,7 @@ export const LICENCE_WORDS = Object.freeze({
   ends: "Ends",
   add: "Add license",
   replace: "Replace license",
-  replace_hint: "The new license takes over once signed; the old one stays in the ledger.",
+  replace_hint: "The new license takes over once signed; the old one stays in the signed record.",
   verified_ok: "Verified: signed by the vendor, valid for this account.",
   verified_not_bound: "Verified: signed by the vendor, valid for any account.",
   verified_bad: "Verification failed: see checks below.",
@@ -628,7 +653,7 @@ export const DEFEND_WORDS = Object.freeze({
   // With no Defend licence the state's word is "locked", as on the Defend page and everywhere else; "off" is for an
   // install that holds the licence and has Defend turned off.
   locked: "Defend is locked on this install. Warden records findings without taking action.",
-  on: "Defend is on. The Defend page shows whether it is acting right now, or paused by Warden itself.",
+  on: "Defend is on. The Defend page shows whether it is acting right now.",
   classes: (list: string) => `It may act on: ${list}.`,
   classes_unread: failureCopy`The kinds of action it may take are on the Defend page.`,
   // (-8 "at once"): a choice made at setup turns on when the founder answers the setup terminal's readback (A17) and
@@ -640,7 +665,19 @@ export const DEFEND_WORDS = Object.freeze({
   enable_approvals:
     "A change turning Defend on is waiting for approval. Once approved, it waits out its waiting period before Defend turns on.",
   chosen: (list: string) => `Chosen at setup: ${list}.`,
+  paused_label: "Paused",
+  pause_unread_label: failureCopy`On, pause not known`,
   paused: "Defend is paused: it takes no action while the pause stands.",
+  // The line above is a recovery's pause. Each cause that stands is said, so overlapping pauses are never one.
+  paused_signed: "An approver paused Defend. Defend starts nothing new while that pause stands.",
+  // The verifier's own pause: it stands until a signed Resume, whatever the approvers' own pauses say.
+  verifier_paused:
+    "Warden paused Defend because it found a change it had not planned. Defend starts nothing new until an approver signs Resume.",
+  resume_at: (when: string) => `Resume is signed. That pause ends at ${when}.`,
+  resume_due: "Resume is signed. That pause ends after the next check.",
+  resume_again: "A new wrong write was found. Sign Resume again.",
+  resume_link: "Resume in Settings",
+  pause_unread: failureCopy`Not all of Defend's newest records could be read, so a pause or its times may be missing here. Reload the page.`,
   removal: (until: string) => `Defend takes no new action while the signed removal is in force, until ${until}.`,
   waiting: "A change to Defend is waiting for approval.",
   waiting_link: "See what is waiting",
@@ -656,7 +693,8 @@ export const DEFEND_WORDS = Object.freeze({
 export const DEFEND_CONTROL_WORDS = Object.freeze({
   order_access: {
     license: "A Defend license is required for standing orders.",
-    ledger: "The ledger check failed. Open Ledger and resolve the reported problem before issuing an order.",
+    ledger:
+      "The check of the signed record failed. Open Ledger and resolve the reported problem before issuing an order.",
     deployment: "Turn on Defend and finish deployment before issuing a standing order.",
     keeper: "An approver can issue a standing order.",
   },
@@ -675,9 +713,13 @@ export const DEFEND_CONTROL_WORDS = Object.freeze({
   turn_off: "Turn off",
   turn_off_lede: "Defend stops starting anything new. What it holds now ends at its own time, or when you undo it.",
   pause: "Pause now",
-  pause_lede: "Defend starts nothing while the pause stands. It takes effect at once; another approver can end it.",
+  pause_lede:
+    "Defend starts nothing while the pause stands. It takes effect at once; another approver can end it. An action that has already changed something finishes its remaining steps.",
   resume: "Resume",
   resume_lede: "Defend may act again on plans approvers sign.",
+  resume_wait: (wait: string) =>
+    `Review what Warden found on the Defend page first. With one approver, this Resume takes effect ${wait} after it is signed.`,
+  resume_review: "Review what Warden found on the Defend page first.",
   limits: "Limits",
   limits_lede: "The most Defend may hold or do at once. Each limit stays within what Warden allows.",
   block_sets_label: "WAF IP sets",
@@ -693,6 +735,7 @@ export const DEFEND_CONTROL_WORDS = Object.freeze({
   detection_exceptions_link: "Exceptions",
   protect_label: "Never act on these identities (one unique id per line)",
   protected_now: "Never acted on now",
+  protected_carried: "Protected before Defend was turned off, and protected again when it is on",
   stop_protecting: "Stop protecting",
   breakglass_label: "Break-glass identities (an ARN and its unique id per line; at most three)",
   deploy_assumers_label:
@@ -844,21 +887,32 @@ export const REHEARSAL_WORDS = Object.freeze({
 /** Why the console would not draft a Settings › Defend form (console/authority/defend-forms.ts). */
 export const DEFEND_FORM_WORDS: Readonly<Record<string, string>> = Object.freeze({
   no_class: "Choose at least one kind of action Defend may take.",
-  no_install: "The ledger names no account for Defend to act in yet.",
+  no_install: "The signed record names no account for Defend to act in yet.",
   is_on: "Defend is already on.",
   is_off: "Defend is off, so there is nothing of it to pause, turn off or limit.",
   no_change: "The form changes nothing Defend has now.",
   bad_cap: "A limit is not a whole number within what Warden allows.",
   bad_identity: "An identity is not one Warden can read: give its unique id, or its ARN and unique id.",
-  bad_settings: "The console could not build a change the ledger reads from this form.",
+  bad_settings: "The console could not build a change that fits the signed record from this form.",
   bad_order:
-    "The order is not one the ledger reads: check its name, its hours, its time zone, its regions and its numbers.",
+    "The order does not fit the signed record: check its name, its hours, its time zone, its regions and its numbers.",
   no_order: "That standing order is not in force.",
   rehearsing: "The order is still rehearsing. Open its report once the rehearsal is over.",
   bad_report: "The report could not be read because no usable copy was returned. Open it again.",
   no_licence: "This install has no Defend licence. Get one from Settings › Defend.",
+  prior_unread: failureCopy`The settings approvers signed before Defend was turned off could not be read. No usable copy was returned, so nothing was drafted. Reload and try again.`,
+  review_unpublished:
+    "The install service has not published a new review yet, so nothing was drafted. It publishes one within about an hour. Reload Settings then.",
+  protected_full:
+    "The protected list holds at most 64 identities and 4,096 bytes, so nothing was drafted. Choose Stop protecting for some, then review again. These do not fit:",
   ...MANAGED_FORM_WORDS,
 });
+
+/** The same, followed by the identities the refusal is about. */
+export function defendFormWords(d: { readonly refusal: string; readonly names?: readonly string[] }): string | null {
+  const words = DEFEND_FORM_WORDS[d.refusal] ?? null;
+  return words === null || d.names === undefined ? words : `${words} ${d.names.join(", ")}.`;
+}
 
 /**
  * The default's why in screen words, for a row whose release sentence (kernel/data/defaults.json) uses a builder word
@@ -1068,7 +1122,7 @@ export const WATCHING_WORDS = Object.freeze({
   last_full_never_but: "No scan has read every planned scope yet:",
   newest_scan: "The newest scan ran",
   global_reads: "Global services",
-  account_reads: (completed: number, planned: number) => `${completed} of ${planned} planned scopes completed`,
+  account_reads: (completed: number, planned: number) => `${completed} of ${planned} service checks completed`,
   assume_role_denied: "AssumeRole AccessDenied",
   picker_mode: "Which accounts Warden is allowed to watch",
   picker_all: "All accounts, including any added later",
@@ -1197,7 +1251,7 @@ export const PEOPLE_WORDS = Object.freeze({
   email_at_door: "Their email address",
   display_initials: "How Warden names them (initials are enough)",
   fingerprint_only:
-    "The ledger keeps only a keyed fingerprint of the address. The address goes to the install service alone, which makes their sign-in.",
+    "The signed record keeps only a keyed fingerprint of the address. The address goes to the install service alone, which makes their sign-in.",
   invite_viewer: (signatures: number, hold: string, wait: string) => [
     `Review the invite and collect ${signatures} passkey ${signatures === 1 ? "signature" : "signatures"}.`,
     `Allow ${hold} for an approver to cancel unexpected access. Without confirmed notice, sign-in waits at least ${wait} from approval.`,
@@ -1274,5 +1328,5 @@ export const PEOPLE_WORDS = Object.freeze({
     "Use a passkey to sign in to the console; keep your password and authenticator app as a backup.",
   sign_in_passkey_off: "Passkey sign-in is off on this install; sign in with your password and authenticator app.",
   degraded: (why: string) =>
-    `The console could not read the whole ledger (${why}), so it offers no button here. The history is incomplete. Check the console log.`,
+    `The console could not read the whole signed record (${why}), so it offers no button here. The history is incomplete. Check the console log.`,
 } as const);

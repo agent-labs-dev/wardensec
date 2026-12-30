@@ -1,13 +1,25 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { cycleId, isoSeconds, serialiseReceipt } from "../../lane/receipt.js";
+import { RunId } from "../../model/primitives.js";
+import { dashboardHistory, dashboardInput, dashRunId } from "../../render/__fixtures__/dashboard.js";
+import { sweepDashboardInput } from "../../render/dashboard.js";
+import type { DashboardHistory, DashboardInput } from "../../render/dashboard-types.js";
+import { manifestFor } from "../../state/__fixtures__/fakes.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, browserHeaders, consoleHarness, VIEWER } from "../__fixtures__/signing.js";
 import { UNREAD_WORDS } from "../live-read.js";
 import { stateLiveSource } from "../live-source.js";
 import { estate, type LiveSnapshot, NOT_RUNNING_WORDS, say } from "../model/cases.js";
+import { LANE_STALE_MS } from "../model/live-audit.js";
 import { handleConsoleRequest } from "../server.js";
+import { dayClockWords } from "../words/verdict.js";
+
+vi.mock("../../render/dashboard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../render/dashboard.js")>();
+  return { ...actual, sweepDashboardInput: vi.fn(actual.sweepDashboardInput) };
+});
 
 // GET /live.json: behind the whole gate, conditional on the live source's version, and honest when there is none.
 
@@ -350,14 +362,129 @@ describe("GET /live.json", () => {
 
 it("invalidates an unchanged snapshot when a failed board read changes only the verdict", async () => {
   const { h, get } = await harness(scenario());
-  h.deps.store.dashboard = async () => null;
+  const later = (ms: number) => {
+    h.clock.now = new Date(h.clock.now.getTime() + ms);
+  };
   const good = await get(VIEWER);
-  const headers = { "if-none-match": good.headers.etag as string };
-  h.clock.now = new Date(h.clock.now.getTime() + 1000);
-  expect((await get(VIEWER, headers)).status).toBe(304);
+  expect(JSON.parse(good.body).verdict.kind).toBe("working");
+  later(1000);
+  expect((await get(VIEWER, { "if-none-match": good.headers.etag as string })).status).toBe(304);
+  // The last known state stands for a quarter of an hour, and says when it was read.
   h.deps.store.dashboard = () => Promise.reject(new Error("denied"));
-  const changed = await get(VIEWER, headers);
+  const held = await get(VIEWER, { "if-none-match": good.headers.etag as string });
+  expect(held.status).toBe(200);
+  expect(held.headers.etag).not.toBe(good.headers.etag);
+  expect(JSON.parse(held.body).verdict.summary).toMatch(/ Last read at \d\d:\d\d UTC\.$/);
+  later(1000);
+  expect((await get(VIEWER, { "if-none-match": held.headers.etag as string })).status).toBe(304);
+  // After that the same failed read changes the state, and nothing else in the answer.
+  later(LANE_STALE_MS);
+  const changed = await get(VIEWER, { "if-none-match": held.headers.etag as string });
   expect(changed.status).toBe(200);
-  expect(changed.headers.etag).not.toBe(good.headers.etag);
-  expect(JSON.parse(changed.body).verdict.kind).toBe("action_needed");
+  expect(changed.headers.etag).not.toBe(held.headers.etag);
+  expect(JSON.parse(changed.body).verdict).toMatchObject({ kind: "working_with_gaps", label: "Warden: state unknown" });
+  const rest = (body: string) => ({
+    ...JSON.parse(body),
+    verdict: null,
+    install_window: null,
+    snapshot_age_s: null,
+    last_event_age_s: null,
+  });
+  expect(rest(changed.body)).toEqual(rest(held.body));
+});
+
+// The one state on every page, and here: a full scan that could not write its run record is no read.
+it("does not name a full scan that could not write its run record as the last full scan", async () => {
+  const { h, get } = await harness(scenario());
+  const board = await h.deps.store.dashboard();
+  const row = board?.history.runs.at(-1);
+  if (board === null || row === undefined) throw new Error("missing scans");
+  const before = { ...row, started: "2026-09-09T06:00:00Z" };
+  h.deps.store.dashboard = () => Promise.resolve({ ...board, history: { ...board.history, runs: [before] } });
+  const run_id = RunId.parse(board.run.run_id);
+  const { instance_id } = h.state;
+  const said = async (): Promise<string> => JSON.parse((await get(VIEWER)).body).verdict.summary;
+  const named = (at: string) => `Last full scan ${dayClockWords(at, h.clock.now.getTime())}`;
+  await h.state.putRunStart({ v: 1, run_id, instance_id, started: board.run.started, trigger: "scheduled" });
+  await h.state.putManifest(manifestFor(run_id, { instance_id, state: "COMPLETE" }));
+  expect(await said()).toContain(named(board.run.started));
+  await h.state.putUnrecorded({
+    v: 1,
+    run_id,
+    instance_id,
+    profile: "full",
+    state: "COMPLETE",
+    at: board.run.finished,
+    failed: ["ledger"],
+    codes: ["LEDGER_WRITE_FAILED"],
+  });
+  expect(await said()).toContain(named(before.started));
+  expect(await said()).not.toContain(named(board.run.started));
+});
+
+describe("the sweep behind a live poll", () => {
+  // A full scan with one of Warden's own findings on it, and two change checks since.
+  async function polled(fresh: boolean) {
+    const { h, get } = await harness(scenario());
+    const full = (await h.deps.store.dashboard()) as DashboardInput;
+    const own = full.findings.find((f) => f.rule_id === "V-025");
+    if (own === undefined) throw new Error("the harness seeds one of Warden's own findings");
+    const after = Date.parse(full.run.finished);
+    const change = (i: number): DashboardInput => ({
+      ...dashboardInput(),
+      run: {
+        ...dashboardInput().run,
+        run_id: dashRunId(100 + i),
+        started: new Date(after + i * 60_000).toISOString(),
+        finished: new Date(after + i * 60_000 + 30_000).toISOString(),
+      },
+    });
+    const base = dashboardHistory().runs.at(-1) as DashboardHistory["runs"][number];
+    const boards = { full, newest: change(2), earlier: change(1) };
+    const runs = [boards.earlier, boards.newest].map((b) => ({
+      ...base,
+      state: "COMPLETE" as const,
+      run_id: b.run.run_id,
+      started: b.run.started,
+    }));
+    const hand = (b: DashboardInput) => (fresh ? structuredClone(b) : b);
+    h.deps.store.dashboard = async () => hand(boards.full);
+    h.deps.store.hourly = async () => ({ history: { schema_version: 1, runs }, board: hand(boards.newest) });
+    h.deps.store.earlierChangeBoards = async () => ({ boards: [hand(boards.earlier)], incomplete: false });
+    return { h, get, boards };
+  }
+
+  it("sweeps each board once while the store hands out the same one, and a new board on its first poll", async () => {
+    const { h, get, boards } = await polled(false);
+    const sweeps = vi.mocked(sweepDashboardInput);
+    sweeps.mockClear();
+    const first = await get(VIEWER);
+    expect(first.status).toBe(200);
+    for (const board of [boards.full, boards.newest, boards.earlier]) {
+      expect(sweeps.mock.calls.some(([raw]) => raw === board)).toBe(true);
+    }
+    sweeps.mockClear();
+    const headers = { "if-none-match": first.headers.etag as string };
+    expect((await get(VIEWER, headers)).status).toBe(304);
+    expect((await get(VIEWER)).body).toBe(first.body);
+    expect(sweeps).not.toHaveBeenCalled();
+
+    const fewer = { ...boards.full, findings: boards.full.findings.filter((f) => f.severity !== "critical") };
+    h.deps.store.dashboard = async () => fewer;
+    const changed = await get(VIEWER, headers);
+    expect(changed.status).toBe(200);
+    expect(sweeps.mock.calls.filter(([raw]) => raw === fewer)).toHaveLength(1);
+    expect(JSON.parse(changed.body).open_findings).not.toEqual(JSON.parse(first.body).open_findings);
+  });
+
+  it("answers every poll as a sweep of a newly read board does, body and ETag", async () => {
+    const [held, read] = [await polled(false), await polled(true)];
+    for (let i = 0; i < 3; i++) {
+      const [a, b] = [await held.get(VIEWER), await read.get(VIEWER)];
+      expect(a.status).toBe(200);
+      expect(a.body).toBe(b.body);
+      expect(a.headers.etag).toBe(b.headers.etag);
+      for (const { h } of [held, read]) h.clock.now = new Date(h.clock.now.getTime() + 1_500);
+    }
+  });
 });

@@ -3560,7 +3560,7 @@ describe("Defend's state-bucket statements (defend 3.3; DF-S34)", () => {
     expect(ask(ON, VERIFIER, "s3:GetObject", CASE)).toBe("allow");
   });
 
-  it("limits lifecycle cleanup to alert and dashboard versions, install checks, lane hits and Defend history without delete grants", () => {
+  it("limits lifecycle cleanup to alert, dashboard and lease versions, install checks, lane hits and windows, and Defend history without delete grants", () => {
     const lifecycle = ((hub.Resources as CfnObject).StateBucket as CfnObject).Properties as CfnObject;
     expect(lifecycle.ObjectLockConfiguration).toEqual({
       ObjectLockEnabled: "Enabled",
@@ -3572,6 +3572,7 @@ describe("Defend's state-bucket statements (defend 3.3; DF-S34)", () => {
       ["install-ring-expire", "console/install-checks/", INSTALL_CHECK_RETENTION_DAYS],
       ["install-checks-expire", "console/runs/.install-checks/", INSTALL_CHECK_RETENTION_DAYS],
       ["lane-counted-hits-expire", "lane/hits/", COUNTED_HITS_RETENTION_DAYS],
+      ["lane-window-expire", "lane/window/", 30],
     ] as const;
     const expectedAlways = expireRules.flatMap(([id, rel, days]): CfnObject[] => [
       {
@@ -3609,6 +3610,7 @@ describe("Defend's state-bucket statements (defend 3.3; DF-S34)", () => {
       ["alert-publish-versions", "notify/alert-publishes"],
       ["dashboard-versions", "dashboard/"],
       ["change-dashboard-versions", "profiles/log/dashboard/"],
+      ["lease-versions", "leases/"],
     ].map(([Id, rel]) => ({
       Id,
       Status: "Enabled",
@@ -4080,8 +4082,12 @@ describe("Defend in one account", () => {
 
   it("pages on a change to the verifier's code-signing settings as on any other change to its code", () => {
     const pattern = JSON.stringify(defend.Resources.DefendWatcherRule?.Properties.EventPattern);
+    const prefixes = [...pattern.matchAll(/\{"prefix":"(\w+Function)"\}/g)].map(([, prefix = ""]) => prefix);
     for (const verb of ["UpdateFunctionCode", "PutFunctionCodeSigningConfig", "DeleteFunctionCodeSigningConfig"])
-      expect(pattern, verb).toContain(`{"prefix":"${verb}"}`);
+      expect(
+        prefixes.some((prefix) => verb.startsWith(prefix)),
+        verb,
+      ).toBe(true);
   });
   // Code signing ("ProtectDefend" row): the verifier runs only code the install's own profile
   // signed, the profile is the customer's, and the signed-code bucket takes signed zips and nothing else.

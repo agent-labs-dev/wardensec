@@ -7,14 +7,7 @@ import type { ChatAnswer, Sentence } from "../model/cases.js";
 import { estate } from "../model/cases.js";
 import { type AdvisoryPageModel, ANSWER_KINDS, type AnswerKind, type AnswerLine } from "../model/vuln-detail.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
-import {
-  ADVISORY_WORDS,
-  ANSWER_HEADING,
-  ANSWER_LEDE,
-  answerWords,
-  countLines,
-  whenWords,
-} from "../words/vuln-detail.js";
+import { ADVISORY_WORDS, answerWords, countLines, whenWords } from "../words/vuln-detail.js";
 import { EXPLOITED_WORD, KIND_WORD, VULN_PAGE_WORDS } from "../words/vulns.js";
 import { isDemoId } from "./vuln-links.js";
 import { heldBy, readVulnState } from "./vuln-read.js";
@@ -73,37 +66,61 @@ export type AdvisoryPageState =
   | { readonly kind: "first_run" }
   | { readonly kind: "unread"; readonly sentence?: string; readonly at?: string };
 
-export function answerLineHtml(l: AnswerLine): string {
+function resourceName(l: AnswerLine): string {
   const link =
     l.handle.startsWith("res-") || l.handle.startsWith("e/") ? `/vulnerabilities/r/${encodeURI(l.handle)}` : null;
-  const name = link === null ? untrustedHtml(l.name) : `<a href="${escHtml(link)}">${untrustedHtml(l.name)}</a>`;
-  return `<tr><td data-label="What">${name}</td><td data-label="Kind">${escHtml(KIND_WORD[l.kind])}</td><td data-label="Answer">${escHtml(answerWords(l.why))}</td></tr>`;
+  return link === null ? untrustedHtml(l.name) : `<a href="${escHtml(link)}">${untrustedHtml(l.name)}</a>`;
+}
+
+function groupBy<K>(rows: readonly AnswerLine[], key: (l: AnswerLine) => K): Map<K, AnswerLine[]> {
+  const out = new Map<K, AnswerLine[]>();
+  for (const l of rows) {
+    const k = key(l);
+    const had = out.get(k);
+    if (had === undefined) out.set(k, [l]);
+    else had.push(l);
+  }
+  return out;
+}
+
+/** The answers as one sentence for each reason, with the resources it covers listed once beneath it, by kind. */
+export function answersByReason(rows: readonly AnswerLine[]): string {
+  return [...groupBy(rows, (l) => answerWords(l.why))]
+    .map(
+      ([reason, same]) =>
+        `<p>${escHtml(reason)}</p><dl class="kv">${[...groupBy(same, (l) => l.kind)]
+          .map(
+            ([kind, of]) =>
+              `<dt>${escHtml(ADVISORY_WORDS.kind_count(KIND_WORD[kind], of.length))}</dt><dd>${of.map(resourceName).join(" ")}</dd>`,
+          )
+          .join("")}</dl>`,
+    )
+    .join("");
 }
 
 function answerSection(m: AdvisoryPageModel): string {
   const lines = countLines(m);
   const lists = (kind: AnswerKind): readonly AnswerLine[] | null =>
     m.answers.state === "computed" ? m.answers.lists[kind] : kind === "affected" ? m.answers.affected : null;
-  const blocks = ANSWER_KINDS.map((kind) => {
+  const blocks: string[] = [];
+  const none: string[] = [];
+  for (const kind of ANSWER_KINDS) {
     const rows = lists(kind);
     const count = lines.find((l) => l.kind === kind)?.text ?? "";
-    if (rows === null) {
-      return `<section class="card vanswer" data-answer="${kind}"><h3>${escHtml(ANSWER_HEADING[kind])}</h3><p class="muted">${escHtml(count)}</p></section>`;
+    if (rows === null || rows.length === 0) {
+      none.push(`<li data-answer="${kind}">${escHtml(count)}</li>`);
+      continue;
     }
-    const body =
-      rows.length === 0
-        ? `<p class="empty-line">${escHtml(ADVISORY_WORDS.answers_none)}</p>`
-        : `<table class="vtbl"><thead><tr><th>What</th><th>Kind</th><th>Answer</th></tr></thead><tbody>${rows
-            .slice(0, LIST_ROWS)
-            .map(answerLineHtml)
-            .join(
-              "",
-            )}</tbody></table>${rows.length > LIST_ROWS ? `<p class="muted">${escHtml(ADVISORY_WORDS.more(rows.length - LIST_ROWS))}</p>` : ""}`;
-    return `<section class="card vanswer" data-answer="${kind}"><h3>${escHtml(ANSWER_HEADING[kind])}</h3><p class="lede">${escHtml(ANSWER_LEDE[kind])}</p><p><b>${escHtml(count)}</b></p>${body}</section>`;
-  }).join("");
+    const more =
+      rows.length > LIST_ROWS ? `<p class="muted">${escHtml(ADVISORY_WORDS.more(rows.length - LIST_ROWS))}</p>` : "";
+    blocks.push(
+      `<div data-answer="${kind}"><h3>${escHtml(count)}</h3>${answersByReason(rows.slice(0, LIST_ROWS))}${more}</div>`,
+    );
+  }
+  const rest = none.length === 0 ? "" : `<ul>${none.join("")}</ul>`;
   const basis =
     m.answers.state === "matches_only" ? `<p class="warn">${escHtml(ADVISORY_WORDS.answers_basis_matches)}</p>` : "";
-  return `<section id="answers"><h2>${escHtml(ADVISORY_WORDS.answers)}</h2>${basis}${blocks}</section>`;
+  return `<section class="card" id="answers"><h2>${escHtml(ADVISORY_WORDS.answers)}</h2>${basis}${blocks.join("")}${rest}</section>`;
 }
 
 function datesSection(m: AdvisoryPageModel): string {
@@ -152,6 +169,17 @@ function fixedSection(m: AdvisoryPageModel): string {
   return `<section class="card" id="fixed"><h2>${escHtml(W.fixed)}</h2>${body}</section>`;
 }
 
+const TITLE_MAX = 200;
+
+// The title is a third party's text, so the heading keeps the quoted-name chip, its hidden fence marks and its bidi
+// isolation (console/server.ts draws the same marks inside a code element). The span lets it take the heading's size.
+function headingName(title: string): string {
+  return untrustedHtml(title, { max: TITLE_MAX }).replace(
+    /<code class="estate-name"([^>]*)>‹([^<]*)›<\/code>/u,
+    '<span class="estate-name"$1><span class="nm"><span class="nm-q">‹</span>$2<span class="nm-q">›</span></span></span>',
+  );
+}
+
 function headSection(m: AdvisoryPageModel): string {
   const W = ADVISORY_WORDS;
   const demo = m.demo || isDemoId(m.id) ? ` <span class="demo-label">${escHtml(W.demo)}</span>` : "";
@@ -159,24 +187,24 @@ function headSection(m: AdvisoryPageModel): string {
   const canonical =
     link === null
       ? ""
-      : `<p><a href="${escHtml(link)}" rel="noopener noreferrer" target="_blank">${escHtml(W.source_link)}</a></p>`;
+      : ` · <a href="${escHtml(link)}" rel="noopener noreferrer" target="_blank">${escHtml(W.source_link)}</a>`;
+  const id = `<code>${escHtml(m.id)}</code>${demo}`;
+  return m.title === null
+    ? `<h1>${id}</h1><p class="lede">${escHtml(W.title_none)}${canonical}</p>`
+    : `<h1>${headingName(m.title)}</h1><p class="lede">${id}${canonical}</p>`;
+}
+
+function aboutSection(m: AdvisoryPageModel): string {
+  const W = ADVISORY_WORDS;
   const aliases =
     m.aliases.length === 0
-      ? `<p class="muted">${escHtml(W.aliases_none)}</p>`
-      : `<ul>${m.aliases.map((a) => `<li><a href="/vulnerabilities/a/${escHtml(a.id)}"><code>${escHtml(a.id)}</code></a></li>`).join("")}</ul>`;
-  const title =
-    m.title === null
-      ? `<p class="muted">${escHtml(W.title_none)}</p>`
-      : `<p class="vtitle">${untrustedHtml(m.title)}</p><p class="muted">${escHtml(W.title_note)}</p>`;
-  const learned =
-    m.learned_ms === null
-      ? `<p class="muted">${escHtml(W.not_learned)}</p>`
-      : `<p>${escHtml(W.learned_line(whenWords(m.learned_ms)))}</p>`;
-  const matched =
-    m.first_matched_ms === null
-      ? `<p class="muted">${escHtml(W.never_matched)}</p>`
-      : `<p>${escHtml(W.matched_line(whenWords(m.first_matched_ms)))}</p>`;
-  return `<h1><code>${escHtml(m.id)}</code>${demo}</h1><p class="lede">${escHtml(W.lede)}</p><section class="card" id="about"><h2>${escHtml(W.title_head)}</h2>${title}${canonical}<h3>${escHtml(W.aliases)}</h3>${aliases}<p class="muted">${escHtml(W.aliases_note)}</p><h3>${escHtml(W.learned)}</h3>${learned}${matched}</section>`;
+      ? escHtml(W.aliases_none)
+      : m.aliases
+          .map((a) => `<a href="/vulnerabilities/a/${escHtml(a.id)}"><code>${escHtml(a.id)}</code></a>`)
+          .join(" ");
+  const learned = m.learned_ms === null ? W.not_learned : W.learned_line(whenWords(m.learned_ms));
+  const matched = m.first_matched_ms === null ? W.never_matched : W.matched_line(whenWords(m.first_matched_ms));
+  return `<section class="card" id="about"><h2>${escHtml(W.aliases)}</h2><p>${aliases}</p><h2>${escHtml(W.learned)}</h2><p>${escHtml(learned)} ${escHtml(matched)}</p></section>`;
 }
 
 /** The page's body for the state the reader found. */
@@ -191,7 +219,15 @@ export function advisoryBody(state: AdvisoryPageState, id: string): string {
   if (state.kind === "not_found")
     return `${head}<section class="card"><p class="empty-line">${escHtml(W.not_found)}</p></section>${back}`;
   const m = state.model;
-  return [headSection(m), datesSection(m), exploitSection(m), fixedSection(m), answerSection(m), back].join("");
+  return [
+    headSection(m),
+    answerSection(m),
+    fixedSection(m),
+    exploitSection(m),
+    datesSection(m),
+    aboutSection(m),
+    back,
+  ].join("");
 }
 
 export async function advisoryState(ctx: Pick<RequestContext, "deps" | "now">, id: string): Promise<AdvisoryPageState> {

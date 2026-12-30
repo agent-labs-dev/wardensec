@@ -16,6 +16,12 @@ export type IdentityClass = (typeof IDENTITY_CLASSES)[number];
 export const AGENT_CLASSES = ["controller_manager", "scheduler", "apiserver", "other"] as const;
 export type AgentClass = (typeof AGENT_CLASSES)[number];
 
+// The credential the API server recorded for a request, by the kind its credential id names: a service-account token
+// (`JTI=`), a client certificate (`X509SHA256=`), or neither. The API server writes it, so unlike the agent the caller
+// cannot choose it.
+export const CREDENTIAL_TYPES = ["service_account_token", "client_certificate", "other"] as const;
+export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
+
 // The controller manager's per-controller identities (`--use-service-account-credentials`, upstream's controller
 // names).
 const CONTROLLER_SERVICE_ACCOUNTS: readonly string[] = [
@@ -90,6 +96,21 @@ export const CONTROL_PLANE_IDENTITIES: ReadonlyMap<string, AgentClass> = new Map
   ...EKS_COMPONENT_USERS.map((u): [string, AgentClass] => [u, "other"]),
 ]);
 
+const CONTROLLER_PREFIX = "system:serviceaccount:kube-system:";
+const CERTIFICATE_USERS: ReadonlySet<string> = new Set(["system:kube-controller-manager", "system:kube-scheduler"]);
+
+// Whether a request carries the credential the component of that name authenticates with. A controller's account holds
+// a token bound to no pod and no node; the scheduler and the controller manager itself hold a certificate of the
+// cluster's CA. A stolen or minted token bound to a pod, or a Secret's token (which has no id), is neither. Unknown is
+// not held: only an explicit false says a token is unbound. The other names are no service account's, so no token of
+// one authenticates as them.
+function componentCredential(user: string, raw: IdentityInput): boolean {
+  if (user.startsWith(CONTROLLER_PREFIX))
+    return raw.credential_type === "service_account_token" && raw.bound === false && raw.pod_bound === false;
+  if (CERTIFICATE_USERS.has(user)) return raw.credential_type === "client_certificate" && raw.bound === false;
+  return true;
+}
+
 export const ANONYMOUS_USER = "system:anonymous";
 const NODE_PREFIX = "system:node:";
 const SA_PREFIX = "system:serviceaccount:";
@@ -104,6 +125,8 @@ export interface IdentityInput {
   iam_mapped?: unknown;
   iam_other_account?: unknown;
   pod_bound?: unknown;
+  bound?: unknown;
+  credential_type?: unknown;
   impersonated?: unknown;
   agent_class?: unknown;
 }
@@ -131,7 +154,8 @@ export function identityClass(raw: IdentityInput): IdentityClass {
     return "iam_mapped";
   }
   const agent = CONTROL_PLANE_IDENTITIES.get(user);
-  if (agent !== undefined && !impersonated && raw.agent_class === agent) return "control_plane";
+  if (agent !== undefined && !impersonated && raw.agent_class === agent && componentCredential(user, raw))
+    return "control_plane";
   if (user.startsWith(SA_PREFIX) && raw.pod_bound === true && !impersonated) return "service_account";
   return "other";
 }
@@ -147,11 +171,36 @@ export function agentClassOf(flags: {
   return "other";
 }
 
+export function credentialTypeOf(flags: { jwt: boolean; client_cert: boolean }): CredentialType {
+  if (flags.jwt) return "service_account_token";
+  if (flags.client_cert) return "client_certificate";
+  return "other";
+}
+
 // The service account a TokenRequest mints for, as the username its token will authenticate as: the form
 // `admission.managers` is written in, so V-029 matches the keyed hash of one against the other.
 export function tokenSubject(namespace: unknown, name: unknown): string | undefined {
   if (typeof namespace !== "string" || typeof name !== "string" || namespace === "" || name === "") return undefined;
   return `${SA_PREFIX}${namespace}:${name}`;
+}
+
+// The one writer that fills a service-account-token Secret: the controller manager's token controller writes the token
+// into every Secret of that type, and updates no other. The audit log never carries a Secret's type, so this write is
+// what tells such a Secret from any other of the same namespace.
+export const TOKEN_CONTROLLER = "system:kube-controller-manager";
+export const SYSTEM_NAMESPACE = "kube-system";
+
+export function fillsTokenSecret(
+  raw: IdentityInput & { verb?: unknown; resource?: unknown; subresource?: unknown; namespace?: unknown },
+): boolean {
+  return (
+    raw.username === TOKEN_CONTROLLER &&
+    raw.verb === "update" &&
+    raw.resource === "secrets" &&
+    raw.subresource === undefined &&
+    raw.namespace === SYSTEM_NAMESPACE &&
+    identityClass(raw) === "control_plane"
+  );
 }
 
 // Whether an impersonation target is one of the install's own service accounts.

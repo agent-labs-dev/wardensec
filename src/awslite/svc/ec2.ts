@@ -3,6 +3,7 @@ import type { Page } from "../protocol.js";
 import { ProtocolInputError } from "../protocol.js";
 import { type QueryInput, type QueryValue, queryClient } from "../query.js";
 import { bool, int, list, opt, req, str, struct } from "../shape.js";
+import { XML_LIMITS } from "../xml.js";
 import { taskAttachmentReader } from "./ecs-isolation.js";
 import { accessEntryClient } from "./eks.js";
 import { kubeApi } from "./eks-kube.js";
@@ -55,6 +56,8 @@ const MAX_TAGS = 50;
 const MAX_GROUPS_PER_ENI = 16;
 const MAX_RESULTS = 1000;
 const LIST_PAGE = { maxResponseBytes: LIST_PAGE_MAX_RESPONSE_BYTES };
+// Every endpoint carries its policy, up to 20,480 characters by AWS's quota, whether or not Warden made it.
+const ENDPOINT_POLICIES = { xmlLimits: { ...XML_LIMITS, maxTextChars: 65_536 } };
 
 export interface Tag {
   readonly key: string;
@@ -917,7 +920,7 @@ export function ec2Client(opts: ServiceOptions): Ec2Client {
           ? { VpcEndpointId: asked, NextToken: checkToken(token) }
           : { Filter: filtersIn([{ name: "vpc-id", values: [vpc] }]), ...page(token, undefined, "limit") },
         struct({ Endpoints: req(items(VPCE), { name: "vpcEndpointSet" }), Token }),
-        byIds ? undefined : LIST_PAGE,
+        byIds ? ENDPOINT_POLICIES : { ...LIST_PAGE, ...ENDPOINT_POLICIES },
       );
       const wanted = new Set(asked);
       const out = r.value.Endpoints.map((e) => {

@@ -1,7 +1,11 @@
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { TransportError, type TransportFailure } from "../../awslite/http.js";
+import type { AccountId } from "../../model/primitives.js";
 import type { FeedTestKey } from "../../release/__fixtures__/roots.js";
 import { canonicalJson, type Json } from "../../release/canon.js";
+import type { RootState } from "../../release/root.js";
+import { FetchStatusSchema, runVulnChain } from "../../run/vuln-chain.js";
 import { rec } from "../__fixtures__/bucket.js";
 import {
   delegationBody,
@@ -16,7 +20,7 @@ import {
 } from "../__fixtures__/feed.js";
 import { baselineChain, type ChainState } from "../chain.js";
 import { DELEGATION_NAMESPACE, type VerifiedDelegation } from "../delegation.js";
-import { CATCHUP_CTX, DELTA_CTX, type Head, SHARD_CTX } from "../format.js";
+import { BOUNDS, CATCHUP_CTX, DELTA_CTX, type Head, SHARD_CTX } from "../format.js";
 import { emptyGuard } from "../guard.js";
 import type { FetchStatus } from "../stale.js";
 import { loadKnowledge, OBJECTS } from "../store.js";
@@ -118,11 +122,24 @@ function install(served: Map<string, Buffer>) {
   const files = new Map<string, Buffer>();
   const writes: string[] = [];
   const urls: string[][] = [];
+  // A key whose read fails, and how.
+  const faults = new Map<string, Error>();
+  // What happens while a key is being read, before its bytes are back.
+  const during = new Map<string, () => void>();
   let now = new Date(ACCEPTED);
+  let root: RootState | null = t.state;
   const bucket: AdvisoriesBucket = {
+    // As the deployed client reads: an object past the cap is a failed read, not an answer.
     get: (key, maxBytes) => {
+      during.get(key)?.();
+      const fault = faults.get(key);
+      if (fault !== undefined) return Promise.reject(fault);
       const b = files.get(key);
-      return Promise.resolve(b === undefined ? null : b.length > maxBytes ? new Uint8Array(maxBytes + 1) : b);
+      if (b !== undefined && b.length > maxBytes)
+        return Promise.reject(
+          new TransportError("too_large", `response declared ${b.length} bytes, over the cap of ${maxBytes}`),
+        );
+      return Promise.resolve(b ?? null);
     },
     putOnce(key, bytes) {
       writes.push(key);
@@ -158,7 +175,7 @@ function install(served: Map<string, Buffer>) {
     sleep: () => Promise.resolve(),
     getter,
     bucket,
-    roots: () => Promise.resolve(t.state),
+    roots: () => Promise.resolve(root),
     sources: feedSources(),
     mode: "live",
   };
@@ -166,7 +183,12 @@ function install(served: Map<string, Buffer>) {
     files,
     writes,
     urls,
+    faults,
+    during,
     fetch: () => runFetch(deps, { now: true }),
+    root(state: RootState | null) {
+      root = state;
+    },
     at(iso: string) {
       now = new Date(iso);
     },
@@ -687,6 +709,136 @@ describe("a new install after a reset", () => {
   });
 });
 
+describe("a reset onto a snapshot the bucket already names", () => {
+  const MANIFEST = OBJECTS.manifest(5);
+  const SHARD = OBJECTS.shard(5, "osv-npm");
+
+  /** Head 99 held, then the reset to head N, whose snapshot is the one held; `spoil` changes the bucket in between. */
+  async function resetOver(spoil: (files: Map<string, Buffer>) => void) {
+    const { f, i } = await holding99();
+    const [manifest, shard] = [i.files.get(MANIFEST) as Buffer, i.files.get(SHARD) as Buffer];
+    const hN = f.signed({ seq: N, issued: "2026-11-12T17:30:00Z", serial: 2 });
+    const d2 = f.delegation(2, "2026-11-12T12:00:00Z", "2026-12-12T12:00:00Z", {
+      reset: { seq: N, head_sha256: hN.sha256 },
+    });
+    f.serve({ delegation: d2, head: hN, at: { [N]: hN } });
+    spoil(i.files);
+    i.writes.length = 0;
+    const r = await i.fetch();
+    return { f, i, r, manifest, shard };
+  }
+
+  const flipped = (b: Buffer) => {
+    const c = Buffer.from(b);
+    c[c.length - 5] = (c[c.length - 5] as number) ^ 1;
+    return c;
+  };
+  /** The same signed body under signatures that do not count: the digest a head names still matches it. */
+  const unsigned = (b: Buffer) => feedSigned((JSON.parse(b.toString()) as { body: Json }).body, [t.feed.a, t.feed.c]);
+
+  it.each<[string, (files: Map<string, Buffer>) => void, string[]]>([
+    ["a shard that is gone", (files) => files.delete(SHARD), [SHARD]],
+    ["a shard that changed", (files) => files.set(SHARD, flipped(files.get(SHARD) as Buffer)), [SHARD]],
+    ["a shard cut short", (files) => files.set(SHARD, (files.get(SHARD) as Buffer).subarray(0, 20)), [SHARD]],
+    [
+      "a manifest whose signatures fail",
+      (files) => files.set(MANIFEST, unsigned(files.get(MANIFEST) as Buffer)),
+      [MANIFEST],
+    ],
+    [
+      "both",
+      (files) => {
+        files.set(MANIFEST, unsigned(files.get(MANIFEST) as Buffer));
+        files.delete(SHARD);
+      },
+      [SHARD, MANIFEST],
+    ],
+    ["a shard past its bound", (files) => files.set(SHARD, Buffer.alloc(BOUNDS.shard + 1)), [SHARD]],
+    ["a manifest past its bound", (files) => files.set(MANIFEST, Buffer.alloc(BOUNDS.manifest + 1)), [MANIFEST]],
+    ["nothing wrong", () => undefined, []],
+  ])("puts back verified bytes for %s, and the scanner follows", async (_, spoil, replaced) => {
+    const { i, r, manifest, shard } = await resetOver(spoil);
+    expect(r).toMatchObject({ outcome: "written", seq: N });
+    expect(i.writes.filter((k) => k.startsWith("snapshot/"))).toEqual(replaced);
+    expect(i.files.get(SHARD)?.equals(shard)).toBe(true);
+    expect(i.files.get(MANIFEST)?.equals(manifest)).toBe(true);
+    const k = await scan(i.files, "2026-11-12T18:05:00Z", RELEASE_BASELINE);
+    expect(k.fallback).toBe(null);
+    expect(k.view.size).toBe(1);
+  });
+
+  it("does not move the head or spend the reset while a missing shard cannot be had", async () => {
+    const { f, i, d1 } = await holding99();
+    const shard = i.files.get(SHARD) as Buffer;
+    const hN = f.signed({ seq: N, issued: "2026-11-12T17:30:00Z", serial: 2 });
+    const d2 = f.delegation(2, "2026-11-12T12:00:00Z", "2026-12-12T12:00:00Z", {
+      reset: { seq: N, head_sha256: hN.sha256 },
+    });
+    f.serve({ delegation: d2, head: hN, at: { [N]: hN } });
+    i.files.delete(SHARD);
+    f.served.delete(`sha256/${sha(shard)}`);
+    expect((await i.fetch()).outcome).toBe("failed");
+    expect(i.headSeq()).toBe(99);
+    expect(i.files.get(OBJECTS.delegation)?.equals(d1)).toBe(true);
+    expect(i.chain()).toMatchObject({ last: { seq: 99 }, resetSerial: 0 });
+    f.served.set(`sha256/${sha(shard)}`, shard);
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: N });
+    expect(i.files.get(SHARD)?.equals(shard)).toBe(true);
+  });
+
+  it.each<[TransportFailure, string]>([
+    ["network", SHARD],
+    ["deadline", SHARD],
+    ["bad_request", SHARD],
+    ["network", MANIFEST],
+  ])("fails the run on a %s failure reading %s, and replaces nothing", async (failure, key) => {
+    const { f, i } = await holding99();
+    const hN = f.signed({ seq: N, issued: "2026-11-12T17:30:00Z", serial: 2 });
+    const d2 = f.delegation(2, "2026-11-12T12:00:00Z", "2026-12-12T12:00:00Z", {
+      reset: { seq: N, head_sha256: hN.sha256 },
+    });
+    f.serve({ delegation: d2, head: hN, at: { [N]: hN } });
+    const fault = new TransportError(failure, "no answer");
+    i.faults.set(key, fault);
+    i.writes.length = 0;
+    await expect(i.fetch()).rejects.toBe(fault);
+    expect(i.writes).toEqual([]);
+    expect(i.headSeq()).toBe(99);
+    i.faults.clear();
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: N });
+  });
+
+  it("puts back a delta past its bound", async () => {
+    const { i } = await holding99();
+    const delta = i.files.get(OBJECTS.delta(99)) as Buffer;
+    i.files.set(OBJECTS.delta(99), Buffer.alloc(BOUNDS.delta + 1));
+    i.files.delete(CHAIN_KEY);
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: 99 });
+    expect(i.files.get(OBJECTS.delta(99))?.equals(delta)).toBe(true);
+  });
+
+  it("stores the snapshot's new signatures when an ordinary fetch finds the old ones no longer count", async () => {
+    const { f, i } = await holding99();
+    const manifest = i.files.get(MANIFEST) as Buffer;
+    i.files.set(MANIFEST, unsigned(manifest));
+    f.serve({
+      delegation: f.delegation(1, "2026-11-03T07:23:23Z", "2026-12-03T07:23:23Z"),
+      head: f.signed({ seq: 101, issued: "2026-11-12T17:30:00Z" }),
+    });
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: 101 });
+    expect(i.files.get(MANIFEST)?.equals(manifest)).toBe(true);
+  });
+
+  it("checks the shards again when the chain it kept is gone", async () => {
+    const { i } = await holding99();
+    const shard = i.files.get(SHARD) as Buffer;
+    i.files.delete(CHAIN_KEY);
+    i.files.set(SHARD, flipped(shard));
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: 99 });
+    expect(i.files.get(SHARD)?.equals(shard)).toBe(true);
+  });
+});
+
 describe("an install past the reset head when the reset arrives", () => {
   it("does not spend the reset while its head is withheld or is another head, and keeps it once served", async () => {
     const f = feedServer();
@@ -744,5 +896,260 @@ describe("a first head replayed long after it was signed", () => {
     expect(await i.fetch()).toMatchObject({ outcome: "written", seq: N + 193 });
     const k3 = await scan(i.files, "2026-11-14T06:15:00Z", k2.chain, { delegation: k2.delegation, feedSeq: N + 97 });
     expect(k3.watermark?.feed_seq).toBe(N + 193);
+  });
+});
+
+describe("what a fork left in the bucket", () => {
+  it("replaces the fork's delta and snapshot under the serials the recovered feed uses again", async () => {
+    const f = feedServer();
+    const d1 = f.delegation(1, "2026-11-03T07:23:23Z", "2026-12-03T07:23:23Z");
+    // The fork, signed by both feed keys: its own snapshot 6 and delta N.
+    const forkSnapshot = f.manifest(6, "2026-11-06T17:00:00Z");
+    const fork = f.signed({ seq: N, issued: HEAD_99_ISSUED, snapshot: forkSnapshot });
+    f.serve({ delegation: d1, head: fork });
+    const i = install(f.served);
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: N });
+    const line = gzipSync(ndjson([{ v: 1, ctx: SHARD_CTX, name: "osv-npm", serial: 6 }, rec("a", "CVE-2026-0666")]));
+    i.files.set(OBJECTS.delta(N), Buffer.from("the fork's delta"));
+    i.files.set(OBJECTS.shard(6, "osv-npm"), line);
+
+    // The vendor resets every install onto its own head N, which names another snapshot 6.
+    const snapshot = f.manifest(6, "2026-11-12T17:00:00Z");
+    expect(snapshot.manifest_sha256).not.toBe(forkSnapshot.manifest_sha256);
+    const hN = f.signed({ seq: N, issued: "2026-11-12T17:30:00Z", serial: 2, snapshot });
+    const d2 = f.delegation(2, "2026-11-12T12:00:00Z", "2026-12-12T12:00:00Z", {
+      reset: { seq: N, head_sha256: hN.sha256 },
+    });
+    f.serve({ delegation: d2, head: hN, at: { [N]: hN } });
+    i.at(SIX_DAYS_ON);
+    const from = i.writes.length;
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: N });
+
+    expect(sha(i.files.get(OBJECTS.delta(N)) as Buffer)).toBe(hN.body.deltas[0]?.sha256);
+    expect(i.files.get(OBJECTS.manifest(6))?.equals(f.served.get(`sha256/${snapshot.manifest_sha256}`) as Buffer)).toBe(
+      true,
+    );
+    expect(i.files.get(OBJECTS.shard(6, "osv-npm"))?.equals(line)).toBe(false);
+    // The snapshot's files before its manifest, and the head after both.
+    const wrote = i.writes.slice(from);
+    expect(wrote.indexOf(OBJECTS.shard(6, "osv-npm"))).toBeLessThan(wrote.indexOf(OBJECTS.manifest(6)));
+    expect(wrote.indexOf(OBJECTS.manifest(6))).toBeLessThan(wrote.indexOf(OBJECTS.head));
+
+    const k = await scan(i.files, "2026-11-12T18:05:00Z", null);
+    expect(k.fallback).toBeNull();
+    expect(k.watermark).toMatchObject({ source: "feed", feed_seq: N });
+    expect([...k.view.values()].map((r) => r.advisory.id)).toEqual(["CVE-2026-0001"]);
+  });
+
+  it("leaves a delta and a snapshot that are the ones the head names, and does not fetch them again", async () => {
+    const f = feedServer();
+    const d1 = f.delegation(1, "2026-11-03T07:23:23Z", "2026-12-03T07:23:23Z");
+    const h99 = f.signed({ seq: 99, issued: HEAD_99_ISSUED });
+    f.serve({ delegation: d1, head: h99 });
+    const i = install(f.served);
+    expect((await i.fetch()).outcome).toBe("written");
+    const next = f.signed({ seq: 100, issued: "2026-11-06T18:10:00Z", prev: h99.sha256 });
+    // Head 100 lists delta 99 as well, as the feed's heads do.
+    const body: Head = { ...next.body, deltas: [...h99.body.deltas, ...next.body.deltas] };
+    f.serve({ delegation: d1, head: { bytes: feedSigned(body, BOTH) } });
+    i.at("2026-11-06T18:20:00Z");
+    const from = i.writes.length;
+    expect((await i.fetch()).outcome).toBe("written");
+    const wrote = i.writes.slice(from);
+    expect(wrote).toContain(OBJECTS.delta(100));
+    expect(wrote).not.toContain(OBJECTS.delta(99));
+    expect(wrote.filter((key) => key.startsWith("snapshot/"))).toEqual([]);
+    expect(i.urls.at(-1)).not.toContain(`sha256/${h99.body.deltas[0]?.sha256}`);
+  });
+});
+
+describe("a split view the fetch refuses", () => {
+  it("names another head for the seq held in its status", async () => {
+    const { f, i, d1 } = await holding99();
+    f.serve({ delegation: d1, head: f.signed({ seq: 99, issued: "2026-11-06T17:52:00Z" }) });
+    expect((await i.fetch()).outcome).toBe("failed");
+    expect(i.status().rejected).toEqual({ kind: "head", check: "split_view", since: "2026-11-12T18:00:00.000Z" });
+    expect(i.headSeq()).toBe(99);
+  });
+
+  it("names a second delegation for the serial held, though the run goes on with the one held", async () => {
+    const { f, i, h99 } = await holding99();
+    const h100 = f.signed({ seq: 100, issued: "2026-11-06T18:50:00Z", prev: h99.sha256 });
+    i.at("2026-11-06T19:00:00Z");
+    f.serve({
+      delegation: f.delegation(1, "2026-11-03T07:23:24Z", "2026-12-03T07:23:23Z"),
+      head: h100,
+    });
+    expect(await i.fetch()).toMatchObject({ outcome: "written", seq: 100 });
+    expect(i.status()).toMatchObject({
+      last_success: "2026-11-06T19:00:00.000Z",
+      last_error: null,
+      rejected: { kind: "delegation", check: "split_view", since: "2026-11-06T19:00:00.000Z" },
+    });
+    // Gone once the feed serves the one held again.
+    f.serve({
+      delegation: f.delegation(1, "2026-11-03T07:23:23Z", "2026-12-03T07:23:23Z"),
+      head: f.signed({ seq: 101, issued: "2026-11-06T19:05:00Z", prev: h100.sha256 }),
+    });
+    i.at("2026-11-06T19:15:00Z");
+    expect((await i.fetch()).outcome).toBe("written");
+    expect(i.status().rejected).toBeUndefined();
+  });
+
+  const HEAD_SPLIT = { kind: "head", check: "split_view", since: "2026-11-12T18:00:00.000Z" };
+  /** Head 99 held, and another head 99 refused as a split view. */
+  async function splitOver99() {
+    const held = await holding99();
+    held.f.serve({ delegation: held.d1, head: held.f.signed({ seq: 99, issued: "2026-11-06T17:52:00Z" }) });
+    await held.i.fetch();
+    expect(held.i.status().rejected).toEqual(HEAD_SPLIT);
+    held.i.at("2026-11-12T18:15:00Z");
+    return held;
+  }
+  /** The split views the scheduled scan raises from what the fetch function left. */
+  const raised = async (files: Map<string, Buffer>) => {
+    const r = await runVulnChain({
+      sources: { objects: memoryObjects(files), root: t.state, baseline: null },
+      platforms: [],
+      now: new Date("2026-11-12T18:20:00Z"),
+      hub: "123456789012" as AccountId,
+      mode: "live",
+      prior: null,
+      sealed: null,
+    });
+    return r.signals.filter((s) => s.code === "ADVISORIES_SPLIT_VIEW").map((s) => s.facts);
+  };
+
+  it("keeps it through a run that cannot verify the release root, so the scan still raises it", async () => {
+    const { f, i, d1, h99 } = await splitOver99();
+    i.root(null);
+    expect((await i.fetch()).outcome).toBe("failed");
+    expect(i.status()).toMatchObject({ last_error: "signature", rejected: HEAD_SPLIT });
+    expect(await raised(i.files)).toEqual([{ kind: "head", since: HEAD_SPLIT.since }]);
+    // A verified fetch of the head held settles it.
+    i.root(t.state);
+    f.serve({ delegation: d1, head: h99 });
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    expect(i.status().rejected).toBeUndefined();
+    expect(await raised(i.files)).toEqual([]);
+  });
+
+  it("keeps it while the feed is down, and under a later refusal of another kind", async () => {
+    const { f, i, d1 } = await splitOver99();
+    f.served.delete("delegation");
+    f.served.delete("head");
+    expect((await i.fetch()).outcome).toBe("failed");
+    expect(i.status()).toMatchObject({
+      last_error: "http_status",
+      // The delegation and the head both failed at the one source: one entry for it.
+      failed: [{ source: "r2", error: "http_status", status: 404 }],
+      rejected: HEAD_SPLIT,
+    });
+    // The scan's strict reader takes that status, so the split view is still raised.
+    expect(FetchStatusSchema.safeParse(i.status()).error).toBeUndefined();
+    expect(await raised(i.files)).toEqual([{ kind: "head", since: HEAD_SPLIT.since }]);
+    f.serve({ delegation: d1, head: f.signed({ seq: N, issued: "2026-11-12T18:10:00Z" }) });
+    const r = await i.fetch();
+    expect(r.signals).toContainEqual(expect.objectContaining({ check: "seq_jump" }));
+    expect(i.status().rejected).toEqual(HEAD_SPLIT);
+  });
+
+  it("keeps one between two delegations until a fetch of a current head reads the one held, or a newer one", async () => {
+    const { f, i, d1, h99 } = await holding99();
+    const other = f.delegation(1, "2026-11-03T07:23:24Z", "2026-12-03T07:23:23Z");
+    f.serve({ delegation: other, head: h99 });
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    const split = { ...HEAD_SPLIT, kind: "delegation" };
+    expect(i.status().rejected).toEqual(split);
+    i.at("2026-11-12T18:15:00Z");
+    f.served.delete("delegation");
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    expect(i.status().rejected).toEqual(split);
+    // Another head for the seq held does not take its place, so the held head coming back cannot clear it.
+    f.served.set("head", f.signed({ seq: 99, issued: "2026-11-06T17:52:00Z" }).bytes);
+    const second = await i.fetch();
+    expect(second.outcome).toBe("failed");
+    expect(second.signals).toContainEqual(expect.objectContaining({ kind: "head", check: "split_view" }));
+    expect(i.status().rejected).toEqual(split);
+    f.served.set("head", h99.bytes);
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    expect(i.status().rejected).toEqual(split);
+    // The delegation held comes back, but under the head that has expired: that is no successful fetch.
+    f.serve({ delegation: d1, head: h99 });
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    expect(i.status()).toMatchObject({ last_success: "2026-11-06T18:05:00.000Z", rejected: split });
+    // Nor does a newer delegation settle it there, or a later head that has expired too.
+    const d2 = f.delegation(2, "2026-11-12T12:00:00Z", "2026-12-12T12:00:00Z");
+    f.serve({ delegation: d2, head: f.signed({ seq: 100, issued: "2026-11-12T11:00:00Z", prev: h99.sha256 }) });
+    expect((await i.fetch()).outcome).toBe("written");
+    expect(i.status().rejected).toEqual(split);
+    expect(await raised(i.files)).toEqual([{ kind: "delegation", since: split.since }]);
+    // A current head does not settle it either while the feed serves no delegation.
+    const h102 = f.signed({ seq: 102, issued: "2026-11-12T18:10:00Z" });
+    f.serve({ delegation: d2, head: h102 });
+    f.served.delete("delegation");
+    expect((await i.fetch()).outcome).toBe("written");
+    expect(i.status()).toMatchObject({ last_success: "2026-11-12T18:15:00.000Z", rejected: split });
+    // Nor when the head it left in the bucket cannot be read back to say it is current.
+    f.serve({ delegation: d2, head: h102 });
+    i.faults.set(OBJECTS.head, new TransportError("deadline", "no answer"));
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    expect(i.status().rejected).toEqual(split);
+    i.faults.clear();
+    expect((await i.fetch()).outcome).toBe("unchanged");
+    expect(i.status().rejected).toBeUndefined();
+    expect(await raised(i.files)).toEqual([]);
+  });
+
+  it("settles one between two delegations with a current head under the delegation held", async () => {
+    const { f, i, d1, h99 } = await holding99();
+    f.serve({ delegation: f.delegation(1, "2026-11-03T07:23:24Z", "2026-12-03T07:23:23Z"), head: h99 });
+    await i.fetch();
+    expect(i.status().rejected).toEqual({ ...HEAD_SPLIT, kind: "delegation" });
+    i.at("2026-11-12T18:15:00Z");
+    f.serve({ delegation: d1, head: f.signed({ seq: 100, issued: "2026-11-12T18:10:00Z", prev: h99.sha256 }) });
+    expect((await i.fetch()).outcome).toBe("written");
+    expect(i.status().rejected).toBeUndefined();
+  });
+
+  it("keeps one between two delegations when the head expires before it is read back", async () => {
+    const { f, i, d1, h99 } = await holding99();
+    f.serve({ delegation: f.delegation(1, "2026-11-03T07:23:24Z", "2026-12-03T07:23:23Z"), head: h99 });
+    await i.fetch();
+    const split = { ...HEAD_SPLIT, kind: "delegation" };
+    expect(i.status().rejected).toEqual(split);
+    // Head 100 has a second left when the fetch starts, and is a second past its expiry once read back.
+    const h100 = f.signed({ seq: 100, issued: "2026-11-12T18:10:00Z", prev: h99.sha256 });
+    f.serve({ delegation: d1, head: h100 });
+    i.at("2026-11-13T00:09:59Z");
+    i.during.set(OBJECTS.head, () => i.at("2026-11-13T00:10:01Z"));
+    expect((await i.fetch()).outcome).toBe("written");
+    expect(i.status()).toMatchObject({
+      last_success: "2026-11-06T18:05:00.000Z",
+      last_attempt: "2026-11-13T00:09:59.000Z",
+      head: { seq: 100, expired_since: "2026-11-13T00:10:00.000Z" },
+      rejected: split,
+    });
+    // A head still inside its lifetime once read back settles it.
+    f.serve({
+      delegation: d1,
+      head: f.signed({ seq: 101, issued: "2026-11-13T00:05:00Z", prev: h100.sha256 }),
+    });
+    i.during.set(OBJECTS.head, () => i.at("2026-11-13T00:10:03Z"));
+    expect((await i.fetch()).outcome).toBe("written");
+    expect(i.status()).toMatchObject({ last_success: "2026-11-13T00:10:01.000Z", head: { expired_since: null } });
+    expect(i.status().rejected).toBeUndefined();
+  });
+
+  it("keeps any other refusal through a run that cannot verify the release root", async () => {
+    const { f, i, d1 } = await holding99();
+    f.serve({ delegation: d1, head: f.signed({ seq: N, issued: "2026-11-12T17:30:00Z" }) });
+    await i.fetch();
+    const refused = { kind: "head", check: "seq_jump", since: HEAD_SPLIT.since };
+    expect(i.status().rejected).toEqual(refused);
+    i.root(null);
+    i.at("2026-11-12T18:15:00Z");
+    await i.fetch();
+    expect(i.status().rejected).toEqual(refused);
   });
 });

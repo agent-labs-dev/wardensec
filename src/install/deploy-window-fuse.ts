@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { parseUnknown } from "../json/parse.js";
 import { redactString } from "../redact/log-text.js";
 import { releaseCommand } from "../release/command.js";
-import type { SettlementMarkers, WindowLease, WindowReport } from "./deploy-window.js";
+import type { SettlementMarkers, WindowLease } from "./deploy-window.js";
+import type { StackDeparture, StackSendReads, WindowHolder, WindowReport } from "./window-context.js";
 
 export interface StackRef {
   readonly region: string;
@@ -47,7 +48,10 @@ export interface SerialWindowControl {
   begin(lease: WindowLease, tags: Readonly<Record<string, string>>): Promise<void>;
   activate(lease: WindowLease): Promise<void>;
   claim(ref: OperationRef, request: Uint8Array): Promise<void>;
-  dispatch(lease: WindowLease): Promise<void>;
+  dispatch(lease: WindowLease, departure?: StackDeparture): Promise<void>;
+  /** Returns a claim this process just submitted to `granted`. Only for a request that cannot have left it. */
+  undispatch?(): Promise<void>;
+  /** Records that AWS answered. A failure here follows the send, so it rejects as an unknown outcome. */
   acknowledgeDispatch?(): Promise<void>;
   /** Only retire can release a verified deletion marker while handing the lease to its next stack. */
   terminal(retired?: WindowLease): Promise<void>;
@@ -102,7 +106,10 @@ export interface WindowPort {
   stackOperation(ref: StackRef): Promise<string | null>;
   /** Newest first. An earlier exact operation needs the complete, ordered chain of approved terminal events. */
   stackHistory?(ref: OperationRef, tokens: readonly string[]): Promise<boolean>;
+  /** Recovery's reads for a request the journal says was submitting when its process stopped. */
+  readonly stackSends?: StackSendReads;
   now(): number;
+  wallNow?(): number;
   /** S3's time from the shared journal, where one exists and takes writes; null or absent otherwise. */
   serverNow?(): Promise<number | null>;
   sleep(ms: number): Promise<void>;
@@ -1758,6 +1765,15 @@ export class WindowUnconfirmed extends WindowJournalHold {
 export class WindowSettling extends WindowJournalHold {
   constructor(readonly retryAt: number) {
     super(`The deploy window is settling. Recheck at ${new Date(retryAt).toISOString()}.`);
+  }
+}
+
+export class WindowHeld extends WindowJournalHold {
+  constructor(
+    message: string,
+    readonly holder: WindowHolder,
+  ) {
+    super(message);
   }
 }
 

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { GUARD_DUTY_WORDS } from "../console/words/guardduty.js";
 import { countOpenFindings, firstRaised, OPEN_STATES } from "../model/finding-counts.js";
 import { knownGoodCandidatesOf } from "../model/known-good.js";
@@ -13,6 +14,7 @@ import { markerReason, sameScope } from "../fieldpolicy/finding-value.js";
 import type { StageResult } from "../llm/stage.js";
 import type { FindingVerdict } from "../llm/verify.js";
 import { hubAccountOf } from "../model/config.js";
+import { GUARD_DUTY_FINDING_TYPE, guardDutyTypeName } from "../model/guardduty.js";
 import { ECS_NOT_THERE_HEADING, ECS_NOT_THERE_LINES } from "../model/hosting-words.js";
 import {
   AGGREGATE_WINDOW_DAYS,
@@ -45,6 +47,7 @@ import {
   ENDPOINT_UNRESOLVED,
   receiptReadGaps,
 } from "../model/receipt.js";
+import { CLOUDFORMATION_PRINCIPAL } from "../normalise/events.js";
 import type { HandleTable, SideTableEntry } from "../normalise/handles.js";
 import type { RuleStatusRow } from "../policy/shadow.js";
 import { denylistHits } from "../redact/denylist.js";
@@ -87,9 +90,11 @@ import {
 import { REPLAY_COVERAGE } from "../replay/coverage.js";
 import {
   type EvidenceScan,
+  nameable,
   projectBoardCitations,
   projectEvidence,
   projectedScalars,
+  projectGuardDutyGroup,
   projectRefs,
   projectScope,
   safeEvidenceText,
@@ -155,15 +160,14 @@ export function whatSegments(f: Finding, made?: ReadonlySet<string>, held: HeldH
   for (const text of findingContextWords(f.rule_id, facts)) out.push({ kind: "text", text });
   if (f.rule_id === "V-010" && facts.code === ADMIN_KEY_MFA)
     for (const sentence of keyPostureWords(facts)) out.push({ kind: "text", text: sentence });
-  const shown = held.shown(f, made === undefined || made.has(f.fingerprint));
+  const shown = nameable(f, held.shown(f, made === undefined || made.has(f.fingerprint)));
   for (const r of shownFirst(shown, MAX_WHAT_HANDLES)) {
     // A resource with no name this run can give is told by its kind, never by another run's number.
     if (r.own !== null) out.push({ kind: "handle", handle: r.own });
     else out.push({ kind: "text", text: staticText(`${r.type} ${NAME_UNREAD}`) ?? "resource" });
   }
-  if (shown.length > MAX_WHAT_HANDLES) {
-    out.push({ kind: "text", text: `+${shown.length - MAX_WHAT_HANDLES} more` });
-  }
+  const others = shown.length - MAX_WHAT_HANDLES;
+  if (others > 0) out.push({ kind: "text", text: `and ${others} ${others === 1 ? "other" : "others"}` });
   pushDefined(out, quarantineSegment(f));
   pushDefined(out, byDesignSegment(f));
   pushDefined(out, boardHeldSegment(f));
@@ -192,6 +196,9 @@ function pushDefined<T>(into: T[], value: T | undefined): void {
 // Observed line, the HTML board.
 const ISO_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
+// Why an identity its owner declared or quarantined keeps its full severity (V-041 `lowering_withheld`).
+const UNREAD_POLICY = "but not everything on it was read, so the severity is";
+
 export function quarantineSegment(f: Finding): WhatSegment | undefined {
   const facts = projectedScalars(f);
   const raw = facts.quarantine_delete_after;
@@ -200,6 +207,11 @@ export function quarantineSegment(f: Finding): WhatSegment | undefined {
   const day = typeof raw === "string" && ISO_DAY.test(raw) ? raw : undefined;
   if (facts.quarantine_hold === true && day !== undefined) {
     return { kind: "text", text: `already quarantined (deny-all), removal due ${day}` };
+  }
+  if (facts.quarantine_watch === true && facts.lowering_withheld === true && day !== undefined) {
+    // The policy nobody read may be the deny-all itself: then only the date is known.
+    const state = facts.quarantined === true ? "already quarantined (deny-all), removal" : "tagged for removal,";
+    return { kind: "text", text: `${state} due ${day}, ${UNREAD_POLICY} not held` };
   }
   if (facts.quarantine_overdue === true && day !== undefined) {
     return { kind: "text", text: `quarantined, removal was due ${day} and the identity is still there` };
@@ -211,7 +223,7 @@ export function quarantineSegment(f: Finding): WhatSegment | undefined {
     const days = facts.quarantine_horizon_days;
     return {
       kind: "text",
-      text: `quarantined (deny-all), but removal is dated ${day} — ${days} days out, past the 14-day watch, so the severity is not held`,
+      text: `quarantined (deny-all), but removal is dated ${day}, ${days} days out, past the 14-day watch, so the severity is not held`,
     };
   }
   if (facts.quarantined === true && facts.quarantine_scheduled === false) {
@@ -243,14 +255,15 @@ export function byDesignSegment(f: Finding): WhatSegment | undefined {
   const day = byDesignDay(f);
   return {
     kind: "text",
-    text: `kept idle by design${word === undefined ? "" : ` (${word})`}${day === undefined ? "" : `, review lapses ${day}`}`,
+    text: `kept idle by design${word === undefined ? "" : ` (${word})`}${day === undefined ? "" : `, review lapses ${day}`}${facts.lowering_withheld === true ? `, ${UNREAD_POLICY} not lowered` : ""}`,
   };
 }
 
-// Which shelf an open finding belongs on (render/dashboard-types.ts `parked`).
+// Which shelf an open finding belongs on (render/dashboard-types.ts `parked`). One whose policies were not all read asks
+// for that today, whatever its owner declared.
 export function parkedOf(f: Finding): { why: "quarantine" | "by_design"; until?: string } | undefined {
   const facts = projectedScalars(f);
-  if (!OPEN_STATES.has(f.state)) return undefined;
+  if (!OPEN_STATES.has(f.state) || facts.lowering_withheld === true) return undefined;
   if (facts.quarantine_hold === true) {
     const raw = facts.quarantine_delete_after;
     const day = typeof raw === "string" && ISO_DAY.test(raw) ? raw : undefined;
@@ -622,16 +635,58 @@ export function boardInputOf(
 const IAC_UA: ReadonlySet<EventRecord["ua_class"]> = new Set(["terraform", "gitops"]);
 const SUGGESTION_SHARE = 0.9;
 const MAX_SUGGESTED = 4;
+const ROLE_ARN = /^arn:[a-z-]+:iam::[0-9]{12}:role\/\S+$/;
 
-// baseline: the IaC-shaped assumed-role sessions behind >= 90 % of the window's write events, as string handles over
-// the principal's own side-table text.
-export function suggestedDeployers(events: readonly EventRecord[], handles: HandleTable): string[] {
+const CloudFormationTrust = z.looseObject({
+  Statement: z.array(
+    z.looseObject({
+      Effect: z.string(),
+      Principal: z.looseObject({ Service: z.array(z.string()).optional() }).optional(),
+    }),
+  ),
+});
+
+// Whether only CloudFormation can assume the role. A stack made without a role of its own calls with the session of
+// whoever made it, so a call CloudFormation passed on says nothing about the role by itself.
+function cloudFormationOnly(role: EvidenceRecord): boolean {
+  const trust = CloudFormationTrust.safeParse(role.material.AssumeRolePolicyDocument);
+  if (!trust.success) return false;
+  const allowed = trust.data.Statement.filter((s) => s.Effect === "Allow");
+  return (
+    allowed.length > 0 &&
+    allowed.every(
+      ({ Principal: p }) =>
+        p !== undefined &&
+        Object.keys(p).length === 1 &&
+        p.Service?.length === 1 &&
+        p.Service[0] === CLOUDFORMATION_PRINCIPAL,
+    )
+  );
+}
+
+// baseline: the roles behind >= 90 % of the window's write events whose sessions are IaC-shaped or CloudFormation's, as
+// string handles over the role's own ARN. The deployer list is matched against the role (normalise/events.ts
+// isDeployer), so a session ARN on it would never match, and a session ARN omits the role's path: the text is that of
+// the role record this run read whose ARN hash is the session's issuer, and a role with no such record is not named.
+// A person's Identity Center session and AWS's own roles are never a deployer.
+export function suggestedDeployers(
+  events: readonly EventRecord[],
+  handles: HandleTable,
+  evidence: readonly EvidenceRecord[],
+): string[] {
   const writes = events.filter((e) => !e.read_only);
   if (writes.length === 0) return [];
+  const roles = new Map<unknown, EvidenceRecord>();
+  for (const r of evidence) if (r.kind === "iam.role") roles.set(r.material.Arn_h, r);
   const counts = new Map<string, number>();
   for (const e of writes) {
-    if (e.principal.type !== "AssumedRole" || !IAC_UA.has(e.ua_class)) continue;
-    counts.set(e.principal.handle, (counts.get(e.principal.handle) ?? 0) + 1);
+    const { type, session_issuer_h, sso, slr, wd_own } = e.principal;
+    if (type !== "AssumedRole" || session_issuer_h === undefined) continue;
+    if (sso === true || slr === true || wd_own === true) continue;
+    const role = roles.get(session_issuer_h);
+    if (role === undefined) continue;
+    if (!IAC_UA.has(e.ua_class) && !(e.invoked_by === CLOUDFORMATION_PRINCIPAL && cloudFormationOnly(role))) continue;
+    counts.set(role.resource.handle, (counts.get(role.resource.handle) ?? 0) + 1);
   }
   const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   const out: string[] = [];
@@ -639,7 +694,7 @@ export function suggestedDeployers(events: readonly EventRecord[], handles: Hand
   for (const [handle, n] of ranked) {
     if (out.length >= MAX_SUGGESTED) break;
     const text = handles.expand(handle)?.text;
-    if (text === undefined || text.length === 0) continue;
+    if (text === undefined || !ROLE_ARN.test(text)) continue;
     out.push(handles.string(text));
     covered += n;
     if (covered / writes.length >= SUGGESTION_SHARE) break;
@@ -916,7 +971,7 @@ export function buildDigestInput(args: DigestArgs): DigestInput {
       evidence_records: args.evidence.length,
       standing: { critical: sev.critical, high: sev.high, medium: sev.medium },
       learning: args.warmDays < AGGREGATE_WINDOW_DAYS,
-      suggested_deployers: suggestedDeployers(args.events, args.handles),
+      suggested_deployers: suggestedDeployers(args.events, args.handles, args.evidence),
     };
   }
   if (isBoardDayOf(args.now, args.settings)) {
@@ -1098,6 +1153,11 @@ function observedSentence(
     if (regions.length > 0) return `No GuardDuty detector in ${regions.join(", ")}.`;
   }
   const facts = projectedScalars(f);
+  // This check names no bucket: the number is what it has to say.
+  if (facts.check === "bucket_detail_unread" && typeof facts.buckets === "number") {
+    const n = facts.buckets;
+    return `${n.toLocaleString("en-US")} S3 ${n === 1 ? "bucket was" : "buckets were"} not checked for public access.`;
+  }
   const observation = whatSegments(f, made, held)
     .map((seg) => segmentText(seg, handles, accounts))
     .join(" ")
@@ -1140,6 +1200,15 @@ export interface DashboardArgs {
   hosting?: "ecs";
 }
 
+/** GuardDuty's type for its alert, by AWS's own name. The whole one comes first: the short fact can be "unknown". */
+export function guardDutyTypeOf(f: Finding): string | null {
+  if (f.rule_id !== "V-019") return null;
+  const short = projectedScalars(f).gd_type;
+  for (const type of [projectGuardDutyGroup(f).type, typeof short === "string" ? guardDutyTypeName(short) : undefined])
+    if (type !== undefined && GUARD_DUTY_FINDING_TYPE.test(type)) return safeEvidenceText(type).slice(0, 112);
+  return null;
+}
+
 export function dashboardFinding(
   f: Finding,
   args: Pick<
@@ -1174,20 +1243,18 @@ export function dashboardFinding(
   });
   const region = f.region;
   const alias = args.accounts.find((a) => a.id === f.account)?.alias;
-  const shown = held.shown(f, made);
+  const shown = nameable(f, held.shown(f, made));
   const named = shownFirst(shown, 20).map((r) => {
     const own = r.own;
     const name = own === null ? undefined : fullName(handles.expand(own));
     return { type: r.type, handle: r.handle, ...(name === undefined ? {} : { name: safeResourceName(name, r.type) }) };
   });
-  const nativeType =
-    f.rule_id === "V-019" && typeof facts.gd_type === "string" && markerReason(facts.gd_type) === undefined
-      ? safeEvidenceText(facts.gd_type).slice(0, 112)
-      : null;
+  const nativeType = guardDutyTypeOf(f);
   const out: DashboardFinding = {
     fid: f.finding_id,
     rule_id: f.rule_id,
-    title: nativeType === null ? title : `${title.slice(0, 73)} · ${nativeType} (${f.finding_id.slice(-8)})`,
+    // The console reads GuardDuty's type back from here (console/words/row.ts alertType).
+    title: nativeType === null ? title : `${title.slice(0, 73)} · ${nativeType}`,
     severity: f.severity.assigned,
     state: f.state,
     age_days: f.age_days,

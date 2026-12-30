@@ -207,7 +207,7 @@ function expectConsoleHeaders(headers: IncomingHttpHeaders, asset = false) {
   const nonce = /script-src 'nonce-([A-Za-z0-9+/]{24})'/.exec(csp)?.[1];
   expect(nonce).toBeDefined();
   expect(headers).toMatchObject({
-    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src data:; connect-src 'self'; form-action 'self' https://${COGNITO_DOMAIN}; frame-ancestors 'none'; base-uri 'none'`,
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src data:; connect-src 'self'; form-action 'self' https://${COGNITO_DOMAIN} https://${SIGN_HOST}; frame-ancestors 'none'; base-uri 'none'`,
     "referrer-policy": "same-origin",
     "strict-transport-security": "max-age=31536000",
     "x-content-type-options": "nosniff",
@@ -358,7 +358,9 @@ describe.each(PROVIDERS)("the console's front door under %s", (provider) => {
       const csp = out.headers["content-security-policy"] ?? "";
       expect(csp).toMatch(/^default-src 'none'; script-src 'nonce-[A-Za-z0-9+/=]+'/);
       expect(csp).toContain(
-        provider === "alb-cognito" ? `; form-action 'self' https://${COGNITO_DOMAIN}; ` : "; form-action 'self'; ",
+        provider === "alb-cognito"
+          ? `; form-action 'self' https://${COGNITO_DOMAIN} https://${SIGN_HOST}; `
+          : "; form-action 'self'; ",
       );
       expect(out.headers["referrer-policy"]).toBe("same-origin");
       expect(out.headers["strict-transport-security"]).toBe("max-age=31536000");
@@ -445,7 +447,7 @@ describe.each(PROVIDERS)("the console's front door under %s", (provider) => {
     expect(ok.headers["content-type"]).toBe("text/html; charset=utf-8");
     const missing = await send(r({ url: "/nowhere" }));
     expect(missing.status).toBe(404);
-    expect(missing.body).toContain("<title>Not found · Warden AI</title>");
+    expect(missing.body).toContain("<title>Page not found. · Warden AI</title>");
     expect(missing.body).toContain(`<link rel="stylesheet" href="${CONSOLE_CSS_PATH}">`);
     // the first-paint rule is the one inline style a page carries; nothing else is inlined.
     expect(withoutFirstPaint(missing.body)).not.toContain("<style");
@@ -550,6 +552,59 @@ describe.each(PROVIDERS)("the console's front door under %s", (provider) => {
       expect(out.body, body).toContain("did not carry an intent token this console issued");
       expect(logged(deps).at(-1), body).toMatchObject({ intent: reason, intent_issued_key: null });
     }
+  });
+
+  it("ties a failed page to its log lines by a random id on the answer, and says it failed at error", async () => {
+    const deps = depsFor("alb-cognito");
+    const boom = await handleConsoleRequest(req(deps, { url: "/boom" }), deps, routes);
+    const id = boom.headers["x-warden-request"];
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    const said = logged(deps).filter((l) => l.level === "error");
+    expect(said.map((l) => [l.level, l.msg, l.request_id, l.status, l.path])).toEqual([
+      ["error", "console.route.failed", id, undefined, "/boom"],
+      ["error", "console.request", id, 500, "/boom"],
+    ]);
+    expect(deps.lines.join("")).not.toContain("secret detail");
+    const again = await handleConsoleRequest(req(deps, { url: "/" }), deps, routes);
+    expect(again.headers["x-warden-request"]).not.toBe(id);
+    expect(logged(deps).filter((l) => l.msg === "console.request")).toHaveLength(2);
+    expect(logged(deps).filter((l) => l.msg === "console.request")[1]).toMatchObject({
+      level: "info",
+      request_id: again.headers["x-warden-request"],
+    });
+    // A cached asset belongs to no one request, and an id a client sends is never taken.
+    const css = await handleConsoleRequest(req(deps, { url: CONSOLE_CSS_PATH }), deps, routes);
+    expect(css.headers).not.toHaveProperty("x-warden-request");
+    const forged = await handleConsoleRequest(
+      req(deps, { url: "/", headers: { "x-warden-request": "f".repeat(32) } }),
+      deps,
+      routes,
+    );
+    expect(forged.headers["x-warden-request"]).not.toBe("f".repeat(32));
+  });
+
+  it("logs a page's own polls at debug while they answer, and at error when they do not", async () => {
+    const deps = depsFor("alb-cognito");
+    let status = 200;
+    const polls = ["/live.json", "/api/now"].map(
+      (path): Route => ({
+        method: "GET",
+        pattern: new RegExp(`^${path.replace(".", "\\.")}$`),
+        template: path,
+        role: "viewer",
+        handle: () => Promise.resolve({ status, contentType: "application/json", body: "{}" }),
+      }),
+    );
+    for (status of [200, 304, 503])
+      for (const url of ["/live.json", "/api/now"]) await handleConsoleRequest(req(deps, { url }), deps, polls);
+    expect(logged(deps).map((l) => [l.level, l.status])).toEqual([
+      ["debug", 200],
+      ["debug", 200],
+      ["debug", 304],
+      ["debug", 304],
+      ["error", 503],
+      ["error", 503],
+    ]);
   });
 
   it("never leaks a handler's error, never redirects off the origin, and sets no cookie but the sign-out's", async () => {
@@ -726,6 +781,7 @@ const POST_PATHS: readonly { path: string; from: "console" | "signer" }[] = [
   { path: "/defend/a/0123456789ab/undo", from: "console" },
   { path: "/defend/a/0123456789ab/renew", from: "console" },
   { path: "/defend/plans/01J9Q7ZZZZZZZZZZZZZZZZZZZZ/undo", from: "console" },
+  { path: "/defend/plans/01J9Q7ZZZZZZZZZZZZZZZZZZZZ/confirm", from: "console" },
   { path: "/defend/plans/01J9Q7ZZZZZZZZZZZZZZZZZZZZ/renew", from: "console" },
   { path: "/defend/undo-all", from: "console" },
   { path: "/defend/confirm/decide", from: "signer" },
@@ -1220,11 +1276,12 @@ describe("the request log", () => {
     expect(subs.length).toBeGreaterThan(0);
     for (const sub of subs) expect(known.has(String(sub.h)), String(sub.h)).toBe(true);
     // The operator's own requests carry the operator's hash and no other.
-    // In request order: the three identities' page loads, then the operator's two posts.
+    // In request order: the three identities' page loads, then the operator's two posts and the page that failed.
     expect(subs.map((sub) => sub.h)).toEqual([
       hashOf("op@example.com"),
       hashOf("viewer@example.com"),
       hashOf("stranger@example.com"),
+      hashOf("op@example.com"),
       hashOf("op@example.com"),
       hashOf("op@example.com"),
     ]);
@@ -1444,7 +1501,7 @@ describe("the old routes redirect", () => {
     ["/setup", "/install#placement"],
     ["/health", "/install#health"],
     ["/release", "/install#version"],
-    ["/footprint", "/install#footprint"],
+    ["/footprint", "/install/reference/footprint"],
     ["/uninstall", "/install#uninstall"],
     ["/coverage", "/settings#watching"],
     ["/clusters", "/settings#w-clusters"],

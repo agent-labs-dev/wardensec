@@ -6,6 +6,7 @@ import { CHECKS, type CheckAnswer } from "../../../checks/catalogue.js";
 import { alertDelivery, emailCheckFacts } from "../../../notify/alert-delivery.js";
 import { escHtml } from "../../../render/html-escape.js";
 import { DAY, keeperId, Ledger, MIN, newKey } from "../../../testing/authority-ledger.js";
+import { WEBHOOK_URL_MAX_CHARS } from "../../../witness/courier/webhook.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { AUTHORITY_DRAFT_FORM } from "../../authority/draft.js";
@@ -181,8 +182,11 @@ describe("Settings › Alerts", () => {
       ]),
     );
     // A staged value is typed into a password field and never echoed.
-    expect(html).toMatch(/<input type="password" id="s-stage-slack-value" name="value" maxlength="160"/);
-    expect(html).toMatch(/<input type="password" id="s-stage-webhook-value" name="value" maxlength="512"/);
+    // Both fields take as many characters as the address check does, so a browser never cuts a pasted one short.
+    for (const id of ["s-stage-slack-value", "s-stage-webhook-value"])
+      expect(html).toContain(
+        `<input type="password" id="${id}" name="value" maxlength="${WEBHOOK_URL_MAX_CHARS}" autocomplete="off" required>`,
+      );
   });
 
   it("adds a channel from an applied stage no channel uses, named by its fingerprint's end and its class", () => {
@@ -269,11 +273,11 @@ describe("Settings › Alerts", () => {
         ],
       }),
     );
-    expect(html).toContain("Asked · signed ledger");
+    expect(html).toContain("Asked · signed record");
     expect(html).toContain("Published · AWS accepted");
     expect(html).toContain("2026-10-22T10:00:01.000Z");
     expect(html).toContain("Publish acceptance unverified");
-    expect(html).toContain("A confirmed subscription does not confirm receipt");
+    expect(html).toContain("check your inbox to confirm delivery");
     expect(html).not.toContain("Confirmed received");
   });
 
@@ -541,6 +545,136 @@ describe("Settings › Alerts", () => {
   });
 });
 
+describe("Settings › Alerts: one question for one address", () => {
+  const NIGHT = { ...ALARM, channel_id: "C-0000000e", fp: "5".repeat(64) };
+  const listed = (...channels: readonly object[]): FoldState => {
+    const state = stateOf(ledger());
+    const read = channels.map((c) => ({ format: null, events: null, keeper_id: null, ...c }));
+    return { ...state, witness_records: { ...state.witness_records, channels: read } } as unknown as FoldState;
+  };
+  const pager = (confirmed: number, pending = 0): Partial<AlertsSectionInput> => ({
+    delivery: {
+      ...alertDelivery({ scan: null, defendWaiting: false }),
+      topics: { at: AT, pager: { confirmed, pending }, notice: null },
+    },
+  });
+  const part = (html: string, id: string) => {
+    const at = html.indexOf(`<details class="setting-change" id="s-ch-${id}">`);
+    return at < 0 ? "" : html.slice(at, html.indexOf("</details>", at));
+  };
+  const change = (state: FoldState, over: Partial<AlertsSectionInput> = {}, id = ALARM.channel_id) =>
+    part(alertsSection(input(state, over)), id);
+
+  it("asks what to do and ticks no answer", () => {
+    const html = alertsSection(input(listed(ALARM, OWNER, NIGHT, ROOM, HOOK)));
+    expect(html).not.toMatch(/<input type="radio"[^>]* checked/);
+    for (const c of [ALARM, NIGHT, ROOM]) {
+      const form = part(html, c.channel_id);
+      expect(form).toContain("<legend><strong>What do you want to do with this address?</strong></legend>");
+      expect(form).toContain('<input type="radio" name="op" value="remove" required> Remove it</label>');
+    }
+    const form = part(html, ALARM.channel_id);
+    // The new address stands right under the choice that needs it.
+    expect(form).toMatch(
+      /value="restage" required> Replace it with another address<\/label><label for="([^"]+)">New address<\/label><input type="email" id="\1" name="address"/,
+    );
+    // The owner address is changed in Install, so it has no form here.
+    expect(part(html, OWNER.channel_id)).toBe("");
+    expect(alertsSection(input(listed(ALARM, OWNER, NIGHT), { access: { kind: "viewer" } as never }))).not.toMatch(
+      /name="op"|name="address"/,
+    );
+  });
+
+  it("does not offer to remove the last alarm address, and says why", () => {
+    const form = change(listed(ALARM, OWNER));
+    expect(form).not.toContain('value="remove"');
+    expect(form).not.toContain('type="radio"');
+    expect(form).toContain('<input type="hidden" name="op" value="restage">');
+    expect(form).toMatch(/name="address" maxlength="254" required>/);
+    expect(form).toContain(
+      "You cannot remove this address yet. This list must keep one alarm address, or alerts could reach nobody. Add a new alarm address first.",
+    );
+  });
+
+  it("gives the steps instead of a form while AWS confirmed only this alarm address", () => {
+    const steps = change(listed(ALARM, OWNER), pager(1));
+    expect(steps).not.toContain("<form");
+    expect(steps).toContain(W.only_confirmed);
+    expect(steps.match(/<li>/g)).toHaveLength(3);
+    expect(steps).toContain('<a class="button primary" href="#s-add-email-address">Add the new address</a>');
+    // The link lands on the field, which a browser opens its closed part for.
+    expect(alertsSection(input(listed(ALARM, OWNER), pager(1)))).toContain('id="s-add-email-address"');
+    const caution = `${W.one_confirmed} ${W.see_which}`;
+    expect(change(listed(ALARM, OWNER, NIGHT), pager(1, 1))).toContain(caution);
+    expect(change(listed(ALARM, OWNER, NIGHT), pager(1))).toContain(caution);
+    expect(change(listed(ALARM, OWNER, NIGHT), pager(2))).not.toContain(caution);
+    expect(change(listed(ALARM, OWNER, NIGHT), pager(2))).toContain('value="remove"');
+  });
+
+  it("names the masked address after a check, only when it can be no other", () => {
+    const check = {
+      check: "email_confirmed",
+      status: "done",
+      source: "aws",
+      at: AT,
+      items: [],
+      email_recipients: { "wardensec-pager": [{ hint: "o***@e***", state: "confirmed" }] },
+    } as CheckAnswer;
+    const one = alertsSection(input(listed(ALARM, OWNER, HOOK), { check }));
+    expect(part(one, ALARM.channel_id)).toContain("What do you want to do with o***@e***?");
+    expect(one).toContain("AWS shows it as o***@e***.");
+    const two = alertsSection(input(listed(ALARM, OWNER, NIGHT), { check }));
+    expect(part(two, ALARM.channel_id)).toContain("What do you want to do with this address?");
+    expect(two).not.toContain("AWS shows it as");
+  });
+
+  it("tells two alarm addresses apart by the day each was added", () => {
+    const rows = (night: string) => {
+      const added = new Map([
+        [ALARM.channel_id, Date.parse("2026-10-03T09:00:00Z")],
+        [NIGHT.channel_id, Date.parse(night)],
+      ]);
+      return alertsSection(input(listed(ALARM, OWNER, NIGHT), { added }));
+    };
+    const html = rows("2026-10-15T09:00:00Z");
+    expect(html).toContain('<p class="setting-value">Added on 3 Oct 2026. The address itself is hidden.</p>');
+    expect(html).toContain('<p class="setting-value">Added on 15 Oct 2026. The address itself is hidden.</p>');
+    expect(html).not.toContain("fingerprint");
+    // Two of one day are told apart by the id that the review page names too.
+    const alike = rows("2026-10-03T21:00:00Z");
+    for (const c of [ALARM, NIGHT])
+      expect(alike).toContain(`>${c.channel_id}. Added on 3 Oct 2026. The address itself is hidden.</p>`);
+  });
+
+  it("shows the alarm address given at setup, and where it is changed", () => {
+    const state = listed(OWNER);
+    const param = (stack: string, name: string, value: string) => ({
+      stack,
+      name,
+      value_sha256: fp(value),
+      by: null,
+      until_ms: null,
+      shown: null,
+    });
+    const installed = (value: string, ...channels: readonly object[]) => {
+      const params = [param("gate", "PagerEmail", value), param("hub", "PagerEndpoint", "")];
+      return {
+        ...listed(OWNER, ...channels),
+        install_records: { ...state.install_records, params },
+      } as FoldState;
+    };
+    expect(alertsSection(input(installed("")))).toContain(escHtml(W.none_email));
+    const html = alertsSection(input(installed("pager@example.com")));
+    expect(html).not.toContain(escHtml(W.none_email));
+    expect(html.match(/<h4>Pager \(alarms\)<\/h4>/g)).toHaveLength(1);
+    expect(html).toContain(
+      'href="/install/reference/parameters#param-gate-PagerEmail">Change it in Install › Parameters',
+    );
+    // Two alarm addresses exist, so the one confirmed address may be either of them.
+    expect(change(installed("pager@example.com", ALARM), pager(1))).toContain("<form");
+  });
+});
+
 describe("the page and its routes", () => {
   const KEY = new Uint8Array(32).fill(9);
 
@@ -577,7 +711,7 @@ describe("the page and its routes", () => {
     const h = await harness([], true);
     h.deps.config.hosting = "ecs";
     for (const viewer of [ALICE, VIEWER]) {
-      const page = await h.get(viewer, "/settings");
+      const page = await h.get(viewer, "/settings?tab=alerts");
       expect(page.status).toBe(200);
       expect(page.body).not.toContain("require EKS hosting");
       expect(page.body).toContain('id="s-alert-slack"');
@@ -664,9 +798,9 @@ describe("the page and its routes", () => {
 
   it("shows digest and signed finding export controls while unused metrics settings stay hidden", async () => {
     const h = await harness([]);
-    const page = await h.get(ALICE, "/settings");
+    const page = await h.get(ALICE, "/settings?tab=alerts");
     expect(page.status).toBe(200);
-    const alerts = page.body.slice(page.body.indexOf('id="alerts"'), page.body.indexOf('id="exceptions"'));
+    const alerts = page.body.slice(page.body.indexOf('id="alerts"'));
     expect(alerts).toContain(W.email);
     expect(alerts).toContain('name="alert_test"');
     expect(alerts).toContain('id="s-digest-min_severity"');
@@ -752,7 +886,7 @@ describe("the page and its routes", () => {
       AUTHORITY_DRAFT_FORM,
     );
     expect(add.status).toBe(200);
-    expect(add.body).toContain("Makes Warden louder");
+    expect(add.body).toContain("Add pager@example.com. It gets alarms.");
     const rm = await h.post(
       ALICE,
       "/authority/witness.channels/draft",
@@ -760,6 +894,7 @@ describe("the page and its routes", () => {
       AUTHORITY_DRAFT_FORM,
     );
     expect(rm.status).toBe(200);
+    expect(rm.body).toContain("Remove the Slack report address. After this, nobody gets reports.");
     expect(rm.body).toContain(
       "Waits 1 hour with two approvers, 24 hours with one approver, and mails the old address and the owner address",
     );
@@ -815,9 +950,7 @@ describe("Settings › Alerts: Slack prerequisites before the channel signature"
     );
     expect(soloHtml).toContain("Staging waits 1 hour, adds no channel");
     expect(soloHtml).toContain("Report and approver notice addresses wait 24 hours.");
-    expect(soloHtml).toContain(
-      "Removing a channel, replacing its address or moving a confirmation address waits 24 hours",
-    );
+    expect(soloHtml).toContain("The change waits 24 hours. Warden mails the old address and the owner address");
     expect(soloHtml).toContain("root approval after 24 hours.");
 
     const pairState = stateOf(ledger({ hosts: ["hooks.example.com"] }));
@@ -838,9 +971,7 @@ describe("Settings › Alerts: Slack prerequisites before the channel signature"
     );
     expect(pairHtml).toContain("Staging takes effect at once after approval, adds no channel");
     expect(pairHtml).toContain("Report and approver notice addresses wait 1 hour.");
-    expect(pairHtml).toContain(
-      "Removing a channel, replacing its address or moving a confirmation address waits 1 hour",
-    );
+    expect(pairHtml).toContain("The change waits 1 hour. Warden mails the old address and the owner address");
     expect(pairHtml).toContain("root approval after 1 hour.");
     expect(pairHtml).not.toContain("24 hours");
   });

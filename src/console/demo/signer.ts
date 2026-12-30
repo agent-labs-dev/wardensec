@@ -1,7 +1,8 @@
 import { escHtml } from "../../render/dashboard.js";
 import { PLAN_DATA, PLAN_WORDS_JS, SIGNER_CSS } from "../../signer/page.js";
 import { FAVICON_LINK } from "../css.js";
-import { DEMO_BANNER_CSS, DEMO_PREVIEW_WORDS, demoBannerHtml, demoExplainHtml } from "./banner.js";
+import { THEME_COLOR_META, THEME_TOGGLE_HTML } from "../theme.js";
+import { DEMO_BANNER_CSS, demoBannerHtml, demoPreviewHtml } from "./banner.js";
 import { DEMO_STATE_KEY } from "./runtime.js";
 import { DEMO_DIR, DEMO_INSTALL_URL, DEMO_WARRANT_PATH } from "./site.js";
 
@@ -79,7 +80,7 @@ export const DEMO_SIGN_WORDS = {
 } as const;
 
 function shell(title: string, mainId: string, body: string, script: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="strict-origin"><title>${escHtml(title)} · Warden AI signer</title>${FAVICON_LINK}<style>${SIGNER_CSS}${DEMO_SIGNER_CSS}${DEMO_FINAL_CSS}${DEMO_BANNER_CSS}</style><script src="/${DEMO_DIR}/manifest.js"></script><script src="/${DEMO_DIR}/runtime.js"></script></head><body>${demoBannerHtml()}${demoExplainHtml()}<header class="top"><span class="brand">Warden signer</span><span class="demo-mark" title="Demo: nothing is signed">Demo</span></header><main id="${mainId}" data-page="${mainId}"><p class="demo-preview" role="note" data-demo-preview>${escHtml(DEMO_PREVIEW_WORDS)}</p>${body}</main><script src="/${DEMO_DIR}/${script}"></script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="strict-origin"><title>${escHtml(title)} · Warden AI signer</title>${FAVICON_LINK}${THEME_COLOR_META}<script src="/${DEMO_DIR}/theme.js"></script><style>${SIGNER_CSS}${DEMO_SIGNER_CSS}${DEMO_FINAL_CSS}${DEMO_BANNER_CSS}</style><script src="/${DEMO_DIR}/manifest.js"></script><script src="/${DEMO_DIR}/runtime.js"></script></head><body>${demoBannerHtml()}<header class="top"><span class="brand">Warden signer</span><span class="demo-mark" title="Demo: nothing is signed">Demo</span>${THEME_TOGGLE_HTML}</header><main id="${mainId}" data-page="${mainId}">${demoPreviewHtml()}${body}</main><script src="/${DEMO_DIR}/${script}"></script></body></html>`;
 }
 
 /** /sign/: a plan, a plan control or a decision, as the signer lays it out, ending at the passkey step. */
@@ -433,14 +434,16 @@ ${PLAN_WORDS_JS}
     try { var b = JSON.parse(d.exact); return b && b.kind === PLAN.kind && Array.isArray(b.steps) ? b : null; } catch (e) { return null; }
   };
   // The plan as blocks, each account named as the plan page names it (the console's aliases, never signed).
+  var write = function (parent, text) { parent.textContent = text; return parent; };
   var blocks = function (b, aliases) {
     var v = planBlocksOf(b, aliases);
     var held = b.steps.filter(function (s) { return s.tranche === 'held'; }).length;
     var head = el('section', 'defend-act defend-plan');
+    if (!b.drill) head.appendChild(decisionCard(v.decision, write));
     head.appendChild(el('p', 'line needs', held > 0
-      ? 'One signature runs the now steps at once. The held steps wait for another keeper\u2019s signature, or your confirmation by mail and the hold; they can be canceled until they run.'
+      ? 'The waiting steps need another approver’s signature, or your confirmation by mail and a waiting period. You can cancel them until they run.'
       : 'One signature covers the whole plan.'));
-    head.appendChild(el('p', 'line counts', v.counts));
+    if (b.drill) head.appendChild(el('p', 'line counts', v.counts));
     if (b.created || b.expires_at) {
       head.appendChild(el('p', 'line times', 'Signed plan window (UTC): drafted ' + String(b.created || '') + ', expires ' + String(b.expires_at || '') + '.'));
     }
@@ -458,7 +461,7 @@ ${PLAN_WORDS_JS}
       var h = el('p', 'step-head');
       h.appendChild(el('b', 'verb', x.verb));
       if (x.secure) h.appendChild(el('span', 'tag', 'closes the way in'));
-      if (x.held) h.appendChild(el('span', 'tag', 'waits for a second keeper'));
+      if (x.held) h.appendChild(el('span', 'tag', 'waits for one more check'));
       if (x.critical) h.appendChild(el('span', 'tag tag-critical', 'critical'));
       body.appendChild(h);
       body.appendChild(el('p', 'step-target', x.target));
@@ -469,9 +472,9 @@ ${PLAN_WORDS_JS}
           body.appendChild(el('p', 'note target-ref', 'Target reference (' + resolved.kind + '): ' + resolved.ref));
         }
       }
-      body.appendChild(el('p', 'note does', x.does));
+      stepCost(body, x, write);
       x.notes.forEach(function (n) { body.appendChild(el('p', 'note', n)); });
-      body.appendChild(el('p', 'note undo', 'For ' + x.box + '. Undo: ' + x.undo));
+      body.appendChild(stepHow(x));
       li.appendChild(body);
       ol.appendChild(li);
     });

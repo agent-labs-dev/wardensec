@@ -20,7 +20,8 @@ import {
 } from "../__fixtures__/estate.js";
 import { LIMITS, runChecklist } from "../checks/index.js";
 import type { CheckResult, RowId } from "../checks/types.js";
-import { CHECK, ESTATE, PAGE, RESPONSES } from "../copy.js";
+import { SATISFIED } from "../context.js";
+import { CHECK, ESTATE, PAGE, RESPONSES, ROWS } from "../copy.js";
 import { CHECKS_NEEDING_AN_INSIDE_READER, readEstate } from "../estate.js";
 import { linkAllowed } from "../links.js";
 import { renderChecklist } from "./checklist.js";
@@ -351,15 +352,91 @@ describe("the checklist page", () => {
   });
 });
 
-// The estate screen is the first thing /install renders. Its properties are different from a row's: it offers nothing
+// What stands on the page before anything is opened: closed folds cut to their summaries, then the markup removed.
+function standing(html: string): string {
+  let main = html.slice(html.indexOf("<body"));
+  for (let before = ""; before !== main; ) {
+    before = main;
+    main = main.replace(
+      /<details[^>]*>(<summary>(?:(?!<details)[\s\S])*?<\/summary>)(?:(?!<details)[\s\S])*?<\/details>/g,
+      "$1",
+    );
+  }
+  return unescapeHtml(main.replace(/<[^>]+>/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+describe("what the setup page asks of a reader", () => {
+  it("names steps by their titles: no row code is printed, folds included", async () => {
+    for (const opts of [{}, UNFINISHED, GREENFIELD]) {
+      const { html } = await page(opts);
+      const text = unescapeHtml(html.slice(html.indexOf("<body")).replace(/<[^>]+>/g, " "));
+      expect(text).not.toMatch(/\bR(?:[1-9]|1[0-4])\b/);
+    }
+  });
+
+  it("stands under 600 words until something is opened", async () => {
+    for (const opts of [{}, UNFINISHED, GREENFIELD]) {
+      expect(standing((await page(opts)).html).split(" ").length).toBeLessThan(600);
+    }
+  });
+
+  it("puts the next open step first and in full, a problem before anything else", async () => {
+    const { html, results } = await page(UNFINISHED);
+    const next = results.find((r) => r.status === "problem");
+    if (next?.fix === undefined) throw new Error("the fixture has no problem to fix");
+    const card = html.slice(html.indexOf('<div class="row next'), html.indexOf('<section class="row'));
+    expect(html.indexOf('class="row ')).toBe(html.indexOf('class="row next'));
+    expect(standing(`<body>${card}`)).toContain(ROWS[next.id].title);
+    expect(card).toContain(escapeHtml(next.summary));
+    expect(card).toContain('class="fix"');
+    // Its line in the list points back up instead of printing the step twice.
+    expect(html.split(escapeHtml(next.summary)).length).toBe(2);
+    expect(standing(html)).toContain(`${results.filter((r) => SATISFIED.has(r.status)).length} of`);
+  });
+
+  it("folds a finished step to its title and state, and keeps its evidence inside", async () => {
+    const { html, results } = await page(UNFINISHED);
+    const finished = results.filter((r) => r.status === "done" && r.evidence.length > 0);
+    expect(finished.length).toBeGreaterThan(0);
+    const text = standing(html);
+    for (const row of finished) {
+      expect(text).toContain(ROWS[row.id].title);
+      expect(text).not.toContain(row.summary);
+      expect(html).toContain(escapeHtml(row.summary));
+    }
+  });
+
+  it("leads to the console once every step is done, and from every message page", () => {
+    const e = estate();
+    const results: CheckResult[] = (["R1", "R3"] as const).map((id) => ({
+      id,
+      status: "done",
+      summary: "Fine.",
+      evidence: [],
+      observedAt: NOW.toISOString(),
+    }));
+    const { html } = renderChecklist(
+      { settings: e.deps.settings, viewerEmail: OPERATOR, results, onlyFinish: false, openDays: 1, estate: null },
+      NONCE,
+    );
+    expect(standing(html)).toContain(PAGE.allDone);
+    expect(hrefs(html)).toContain(`https://${CONSOLE}/`);
+    expect(hrefs(messagePage({ nonce: NONCE, heading: PAGE.title, sentence: RESPONSES.notFound }))).toContain("/");
+  });
+});
+
+// The estate screen follows the steps on /install. Its properties are different from a row's: it offers nothing
 // to click, and it explains the one step in the install that asks the operator to leave the page.
 describe("the estate screen on the setup page", () => {
-  it("renders before the first row, so the estate is what the operator reads first", async () => {
+  it("renders after the steps, so the next open step is what the operator reads first", async () => {
     const { html } = await page();
     const lead = html.indexOf(escapeHtml(ESTATE.heading));
     const firstRow = html.indexOf('class="row ');
     expect(lead).toBeGreaterThan(-1);
-    expect(firstRow).toBeGreaterThan(lead);
+    expect(firstRow).toBeGreaterThan(-1);
+    expect(firstRow).toBeLessThan(lead);
   });
 
   it("offers nothing to click: it prints the commands, and says Warden will not run them", async () => {
@@ -438,22 +515,22 @@ describe("the estate screen on the setup page", () => {
     const total = view.authority.length;
 
     const allMine = renderEstate({ ...view, authority: view.authority.map((a) => ({ ...a, yours: true })) });
-    expect(unescapeHtml(allMine)).toContain(`${total} authorities, and every one of them is yours.`);
-    expect(unescapeHtml(allMine)).not.toContain("could not establish");
+    expect(unescapeHtml(allMine)).toContain(`${total} approvals needed. All of them are yours.`);
+    expect(unescapeHtml(allMine)).not.toContain("cannot tell");
 
     const oneObserved = renderEstate({
       ...view,
       authority: view.authority.map((a, i) => ({ ...a, yours: i === 0 ? true : null })),
     });
     expect(unescapeHtml(oneObserved)).toContain(
-      `${total} authorities, and none of them is known to be not yours, and for ${total - 1} of them Warden cannot tell from here.`,
+      `${total} approvals needed. Warden cannot tell from here who gives ${total - 1} of them.`,
     );
 
     const someoneElse = renderEstate({
       ...view,
       authority: view.authority.map((a, i) => ({ ...a, yours: i === 0 ? false : null })),
     });
-    expect(unescapeHtml(someoneElse)).toContain(`${total} authorities, and at least 1 of them is not yours.`);
+    expect(unescapeHtml(someoneElse)).toContain(`${total} approvals needed. At least 1 is from someone else.`);
   });
 
   it("escapes a hostile cluster name, bucket name and error code", async () => {

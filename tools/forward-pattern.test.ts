@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LANE_UNCARRIED_NAMES, NOISE_NAMES } from "../src/lane/noise.js";
+import { LANE_RULE_WHAT } from "../src/lane/rules/index.js";
 import { EVENT_FAMILIES } from "../src/model/event.js";
+import { MANAGEMENT_ONLY } from "../src/model/lane-forward.js";
 import * as F from "../src/rules/clauses/__fixtures__/trail.js";
 import { CLAUSE_DELIVERY, type ClauseDelivery, fastClauses } from "../src/rules/clauses/delivery.js";
 import { type Inventory, trailViewOfRaw } from "../src/rules/clauses/trail-view.js";
@@ -106,6 +108,28 @@ it("delivers named hub decoy reads directly to the Watch queue", () => {
   expect(matchesPattern(pattern, { ...listed, account })).toBe(false);
 });
 
+it("says of the decoy rule only what its events carry: any write, and the hub's named reads", () => {
+  const rule = ALL_RULES.find((r) => r.id === "HubTrailDecoys");
+  const arms =
+    (rule?.props.EventPattern as unknown as { $or: { detail: { eventName: string[] } }[] } | undefined)?.$or ?? [];
+  const said: Record<string, RegExp> = {
+    GetSecretValue: /decoy secret or parameter read/,
+    BatchGetSecretValue: /decoy secret or parameter read/,
+    GetParameter: /decoy secret or parameter read/,
+    GetParameters: /decoy secret or parameter read/,
+    GetParametersByPath: /decoy secret or parameter read/,
+    AssumeRole: /role assumption/,
+    GetCallerIdentity: /key identity check/,
+  };
+  const carried = arms.flatMap((a) => a.detail.eventName);
+  expect([...carried].sort()).toEqual(Object.keys(said).sort());
+  const what = LANE_RULE_WHAT["LR-02"];
+  for (const name of carried) expect(what, name).toMatch(said[name] as RegExp);
+  expect(what).toMatch(/any write/);
+  expect(what).toMatch(/home Region/);
+  expect(what).not.toMatch(/any touch/i);
+});
+
 describe("the forwarder's pattern is generated", () => {
   it("is the pattern rendered into the member template and the organization's StackSet", () => {
     expect(forwarderIn("wardensec-member.yaml")).toEqual(forwarderPattern());
@@ -114,8 +138,10 @@ describe("the forwarder's pattern is generated", () => {
 
   it("carries every write name of intelligence's event families and drops every noise and read-only name", () => {
     const fwd = forwarderPattern();
-    // The read and data families are named uncarried (src/model/lane-forward.ts) because their events are reads.
-    const reads = new Set<string>(LANE_UNCARRIED_NAMES);
+    // The forwarder drops the reads itself. An S3 object write is a data event with readOnly false: it passes the
+    // forwarder and is dropped at the hub bus (the describe below).
+    const dataWrites = new Set<string>(EVENT_FAMILIES.object_data.filter((n) => n !== "GetObject"));
+    const reads = new Set<string>(LANE_UNCARRIED_NAMES.filter((n) => !dataWrites.has(n)));
     for (const name of new Set(Object.values(EVENT_FAMILIES).flat())) {
       const e = envelope(F.event({ eventName: name, readOnly: reads.has(name) }));
       expect(matchesPattern(fwd, e), name).toBe(!reads.has(name) && !NOISE_NAMES.includes(name));
@@ -526,6 +552,46 @@ describe("the ECR push forwarder", () => {
     expect(lane?.props.EventPattern).toEqual({
       source: [{ prefix: "aws." }],
       "detail-type": ["AWS API Call via CloudTrail", "AWS Console Sign In via CloudTrail"],
+      detail: { eventCategory: MANAGEMENT_ONLY },
     });
+  });
+});
+
+describe("data events stop at the hub bus", () => {
+  const RULES = ["LaneInRule", "IntakeRule", "OrderWideRule"] as const;
+  const pattern = (id: string) => ALL_RULES.find((r) => r.id === id)?.props.EventPattern as Pattern;
+  // Every field the wide order rule asks for, so only the category can decide.
+  const raw = (over: F.Raw) => F.instanceCall(F.PUBLIC_IP, { readOnly: false, ...over });
+  const s3 = (eventName: string, eventCategory: string) =>
+    envelope(raw({ eventName, eventSource: "s3.amazonaws.com", eventCategory }));
+
+  it.each(RULES)("%s drops S3 object writes and network activity, and keeps management writes", (id) => {
+    const put = s3("PutObject", "Data");
+    // The forwarder lets it through: the call is a write.
+    expect(matchesPattern(forwarderPattern(), put)).toBe(true);
+    for (const name of ["PutObject", "DeleteObject", "CopyObject", "UploadPart"])
+      expect(matchesPattern(pattern(id), s3(name, "Data")), name).toBe(false);
+    expect(matchesPattern(pattern(id), s3("PutObject", "NetworkActivity"))).toBe(false);
+    expect(matchesPattern(pattern(id), s3("PutBucketPolicy", "Management"))).toBe(true);
+    // A record with no category is kept: dropping it would lose events silently.
+    const bare = raw({ eventName: "PutBucketPolicy", eventSource: "s3.amazonaws.com" }) as Record<string, unknown>;
+    delete bare.eventCategory;
+    expect(matchesPattern(pattern(id), envelope(bare as F.Raw))).toBe(true);
+  });
+
+  it.each(["LaneInRule", "IntakeRule"])("%s keeps a console sign-in, with a category and without one", (id) => {
+    const signIn = { ...F.event({ eventName: "ConsoleLogin", eventSource: "signin.amazonaws.com" }) } as Record<
+      string,
+      unknown
+    >;
+    delete signIn.readOnly;
+    delete signIn.eventCategory;
+    for (const e of [signIn, { ...signIn, eventCategory: "Management" }])
+      expect(matchesPattern(pattern(id), envelope(e as F.Raw, "AWS Console Sign In via CloudTrail"))).toBe(true);
+  });
+
+  it("leaves every forwarder as installed, so an upgrade or a rollback reads as no tampering", () => {
+    for (const r of ALL_RULES.filter((x) => /^(Hub)?TrailForwarder$/.test(x.id)))
+      expect(JSON.stringify(r.props.EventPattern), r.file).not.toContain("eventCategory");
   });
 });

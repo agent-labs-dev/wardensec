@@ -21,7 +21,7 @@ import { CASE_ID, mergedInto, readLive } from "../pages/case-words.js";
 import { casesBody, casesParts, singlesWeek } from "../pages/cases.js";
 import { chatRunning, recordsOnly } from "../pages/chat.js";
 import { readFold } from "../pages/ledger.js";
-import { headClock, liveHead } from "../pages/now.js";
+import { headClock } from "../pages/now.js";
 import { signingFor } from "../pages/pending.js";
 import { planScript, responsePanel } from "../pages/plan.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
@@ -131,7 +131,7 @@ const cases: Route = {
     );
     return page(ctx, 200, "Cases", `${body}${mail}`, {
       demoLabel: read.snap.label,
-      headRight: liveHead(snap, Number.isFinite(at) ? at : ctx.now.getTime(), false, undefined, null, audit),
+      headRight: headClock(Number.isFinite(at) ? at : ctx.now.getTime()),
     });
   },
 };
@@ -256,14 +256,13 @@ const casePage: Route = {
       return page(ctx, 200, "Model-found case", caseBody(read.snap, c), { crumb: crumbFor(c.case_id) });
     }
     // the response panel with its one Sign action, and its live script once for the page.
-    const [panel, records, held, ended, notices, forms, audit, snap] = await Promise.all([
+    const [panel, records, held, ended, notices, forms, snap] = await Promise.all([
       responsePanel(ctx, read.snap, c),
       readContain(ctx),
       heldNow(ctx),
       singlesEnded(ctx),
       ctx.deps.caseNotices?.().catch(() => "unread" as const),
       decideForms(ctx, read.snap, c),
-      readerAudit(ctx, read.snap),
       caseReadAtRequest(ctx, read.snap),
     ]);
     const contain = containStrip(records, c);
@@ -276,7 +275,7 @@ const casePage: Route = {
       crumb: crumbFor(c.case_id, c),
       attackCaseId: c.case_id,
       demoLabel: read.snap.label,
-      headRight: liveHead(snap, Number.isFinite(at) ? at : ctx.now.getTime(), false, undefined, null, audit),
+      headRight: headClock(Number.isFinite(at) ? at : ctx.now.getTime()),
     });
   },
 };

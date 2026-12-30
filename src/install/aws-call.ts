@@ -3,6 +3,7 @@ import { isWardenSubject, pagerSubject } from "../awslite/pager-subject.js";
 import { requireApprovedStackTags } from "../awslite/stack-tags.js";
 import { CFN_GUARDED_READS } from "./cfn-reconciliation-table.js";
 import { STACK_NAMES } from "./contract.js";
+import { measuresNetwork, recordRoundTrip } from "./network-profile.js";
 import {
   dispatchCloudFormation,
   freshRoleAdmission,
@@ -11,6 +12,7 @@ import {
   type SignedIamRequest,
   serialStackRequest,
   serialStackRequestBytes,
+  stackDepartureContext,
   windowContext,
 } from "./window-context.js";
 
@@ -56,10 +58,17 @@ export interface AwsCallOptions {
   singleAttempt?: boolean;
   /** Receive the authenticated response Date from a single successful S3 request. */
   s3ResponseDate?: (date: unknown) => void;
+  /** Receive the Date header of every answer, for a caller that needs AWS's own time. */
+  responseDate?: (date: unknown) => void;
   /** The base-stack read that supplies hosting evidence to the window guard itself. */
   windowHostingEvidence?: boolean;
   /** Recheck a signed deadline after loading the SDK and resolving credentials. */
   beforeSend?: () => void;
+  /**
+   * Called each time the request is handed to the AWS client, after every window check. A throw stops that send.
+   * `clockOffsetMs` is what the client adds to this computer's clock when it signs, learned from AWS's answers.
+   */
+  onSend?: (clockOffsetMs: number) => void;
   // Defaults to the caller's region; route53domains answers in us-east-1 only.
   region?: string;
 }
@@ -574,6 +583,7 @@ interface SdkCommand {
 }
 
 interface SdkClient {
+  readonly config?: { readonly systemClockOffset?: number };
   send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
 }
 type Constructor<T> = new (arg: unknown) => T;
@@ -706,6 +716,7 @@ export function runtimeAwsCaller(opts: {
         guarded || reservation !== undefined || callOpts.singleAttempt === true || retryRead !== undefined;
       const clientKey = `${service}@${region}${singleSend ? ":once" : ""}`;
       let client = clients.get(clientKey);
+      let warm = client !== undefined;
       if (client === undefined) {
         client = new (ClientClass as Constructor<SdkClient>)({
           region,
@@ -725,6 +736,12 @@ export function runtimeAwsCaller(opts: {
               ? { ...input, Subject: pagerSubject(input.Subject) }
               : input;
           const command = new (CommandClass as Constructor<SdkCommand>)(request);
+          // From here this caller can tell a request that was refused before the wire from one that left.
+          const departure =
+            guarded && !CFN_GUARDED_READS.has(action) && command.middlewareStack
+              ? stackDepartureContext.getStore()
+              : undefined;
+          departure?.track();
           const budget =
             service === "cloudformation" && (action === "CreateChangeSet" || action === "ExecuteChangeSet")
               ? heldDispatchCheck.getStore()
@@ -798,8 +815,10 @@ export function runtimeAwsCaller(opts: {
               },
             );
           }
-          const responseDate = callOpts.s3ResponseDate;
-          if (responseDate && service === "s3" && callOpts.singleAttempt === true) {
+          const responseDate =
+            callOpts.responseDate ??
+            (service === "s3" && callOpts.singleAttempt === true ? callOpts.s3ResponseDate : undefined);
+          if (responseDate) {
             command.middlewareStack?.add(
               (next) => async (args) => {
                 const result = await next(args);
@@ -810,12 +829,28 @@ export function runtimeAwsCaller(opts: {
               {
                 step: "deserialize",
                 priority: "low",
-                name: "readS3ServerDate",
+                name: "readServerDate",
               },
             );
           }
+          // Added last, so it runs after every other check, next to the transport.
+          if (departure)
+            command.middlewareStack?.add(
+              (next) => (args) => {
+                const { request } = args as { request?: SignedIamRequest };
+                departure.leave(request?.headers?.["x-amz-date"]);
+                return next(args);
+              },
+              { step: "deserialize", priority: "low", name: "recordStackDeparture" },
+            );
+          callOpts.onSend?.(client.config?.systemClockOffset ?? 0);
           arm();
+          // Only a connection already open times the network. Setup's budgets follow what its own reads take.
+          const timed = warm && measuresNetwork(pair);
+          const sent = performance.now();
           raw = await Promise.race([client.send(command, { abortSignal: controller.signal }), timedOut]);
+          warm = true;
+          if (timed) recordRoundTrip(performance.now() - sent);
         } catch (e) {
           if (e instanceof AwsCallError) throw e;
           const { code, httpStatus } = errorCode(e);

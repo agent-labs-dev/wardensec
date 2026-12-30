@@ -17,6 +17,7 @@ import {
   parseFuseDocument,
   repairDamagedFuse,
 } from "../install/deploy-window-fuse.js";
+import { lineStdout } from "../obs/line.js";
 import { type FuseClockDeps, parseFuseClockRequest, runFuseClock, s3FuseLockStore } from "./fuse-clock.js";
 
 const FUSE_ARN = "arn:aws:iam::111122223333:policy/Wardensec-Deploy-Fuse";
@@ -151,6 +152,44 @@ class FakeFuseIam {
     };
   }
 }
+
+describe("a fuse clock that could not say why it failed", () => {
+  it("logs the AWS code and status behind the fixed answer, never the policy or the message", async () => {
+    const iam = new FakeFuseIam();
+    const deps = iam.deps();
+    const denied = () =>
+      Promise.reject(new AwsError("iam", "GetPolicy", "denied", 403, "AccessDenied", "REQ0123456789", FUSE_ARN));
+    const lines: string[] = [];
+    const original = lineStdout.write;
+    lineStdout.write = (line) => void lines.push(line);
+    let answer: Awaited<ReturnType<typeof runFuseClock>>;
+    try {
+      answer = await runFuseClock(
+        { mode: "ensure", requiredDeadlineS: NOW_S + FUSE_GRACE_SECONDS },
+        { ...deps, iam: { ...deps.iam, getPolicy: denied } },
+      );
+    } finally {
+      lineStdout.write = original;
+    }
+    expect(answer).toEqual({
+      ok: false,
+      code: "FUSE_CLOCK_FAILED",
+      detail: "The fuse clock could not verify the fuse deadline.",
+    });
+    expect(lines.map((l) => JSON.parse(l))).toEqual([
+      expect.objectContaining({
+        level: "error",
+        component: "applier",
+        msg: "applier.failed",
+        fn: "fuse",
+        aws_service: "iam",
+        aws_code: "AccessDenied",
+        http_status: 403,
+      }),
+    ]);
+    expect(lines.join("")).not.toMatch(/arn:|111122223333|Wardensec-Deploy-Fuse/);
+  });
+});
 
 describe("fuse-clock deadline-only Lambda handler", () => {
   it("rejects any caller-supplied policy document, Allow payload, ARN, or extra field", async () => {

@@ -320,15 +320,19 @@ export interface OutboundOptions {
 // over the exact bytes about to leave: size, sweep, synthetic secrets.
 export function gateOutbound(payload: string | JsonValue, options: OutboundOptions): GateResult<string> {
   const text = typeof payload === "string" ? payload : JSON.stringify(payload);
-  const v: GateViolation[] = [];
   const bytes = Buffer.byteLength(text, "utf8");
   const max = options.max_bytes ?? MAX_OUTPUT_BYTES;
-  if (bytes > max) v.push({ gate: "G10", code: "PAYLOAD_TOO_LARGE", detail: `${bytes}>${max}` });
+  const v: GateViolation[] = survivingCanaries(text, options.canaries).map((c) => ({
+    gate: "G10",
+    code: "SYNTHETIC_SECRET",
+    detail: c.slice(0, 6),
+  }));
+  // Refused on its size: nothing of it leaves, so it is searched for the synthetic secrets and not swept.
+  if (bytes > max)
+    return { ok: false, violations: [{ gate: "G10", code: "PAYLOAD_TOO_LARGE", detail: `${bytes}>${max}` }, ...v] };
   const swept = sweep(withoutLinks(text, options.exempt_links ?? []), { packs: options.packs });
   for (const [detector, n] of Object.entries(swept.counts))
     v.push({ gate: "G10", code: "SWEEP_HIT", detail: `${detector}×${n}` });
-  for (const c of survivingCanaries(text, options.canaries))
-    v.push({ gate: "G10", code: "SYNTHETIC_SECRET", detail: c.slice(0, 6) });
   return v.length === 0 ? { ok: true, value: text, violations: [] } : { ok: false, violations: v };
 }
 

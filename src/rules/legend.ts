@@ -104,13 +104,13 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
   "V-010": {
     active_keys: d("Count of access key records joined to this user whose Status is Active"),
     add_user_to_group: d(
-      "True when a cited grant allows iam:AddUserToGroup on Resource * with no restricting condition",
+      "True when a cited grant allows iam:AddUserToGroup, as far as grant_reach says, with no restricting condition",
     ),
     admin_by_arn: d(
       "True when admin equivalence came from the attached policy ARN alone, its document absent from the snapshot",
     ),
     attach_user_policy: d(
-      "True when a cited grant allows iam:AttachUserPolicy on Resource * with no restricting condition",
+      "True when a cited grant allows iam:AttachUserPolicy, as far as grant_reach says, with no restricting condition",
     ),
     aws_managed_grants: d("Count of the cited granting documents for this clause that are AWS-managed policies"),
     blast_radius: d(
@@ -125,7 +125,7 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
       "Clause fired: wildcard admin, NotAction admin, admin managed, privesc, kms star, workload read, group marker",
     ),
     collector: d("Collector whose read left a group record out, always iam, set on the group marker only"),
-    combo_actions: d("Count of the IAM escalation combo actions this principal is granted on Resource *"),
+    combo_actions: d("Count of the IAM escalation combo actions this principal is granted, as far as grant_reach says"),
     conditioned_privesc: d(
       "True when the escalation grant holds only under a restricting condition, reported one band lower",
     ),
@@ -134,10 +134,10 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     ),
     console: d("True when the user record has a login profile or its credential report row says password_enabled"),
     create_access_key: d(
-      "True when a cited grant allows iam:CreateAccessKey on a bare Resource * with no restricting condition",
+      "True when a cited grant allows iam:CreateAccessKey, as far as grant_reach says, with no restricting condition",
     ),
     create_policy_version: d(
-      "True when a cited grant allows iam:CreatePolicyVersion on Resource * with no restricting condition",
+      "True when a cited grant allows iam:CreatePolicyVersion, as far as grant_reach says, with no restricting condition",
     ),
     customer_grants: d("Count of the cited granting documents for this clause that are customer-managed policies"),
     eks_observed: d(
@@ -146,6 +146,9 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     external_trust: d("True when the roles trust policy admits any principal or an AWS principal from another account"),
     granting_documents: d("Count of distinct policy documents cited as granting this clause"),
     guard_removal: d("True when a broad IAM grant still permits removing a limiting boundary or policy"),
+    grant_reach: d(
+      "What is left of the widest cited grant that is not on every resource: kind is every one of a kind, self the principal",
+    ),
     group_grants: d(
       "Count of the cited granting documents the user holds through a group, each also counted by origin",
     ),
@@ -166,49 +169,68 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     last_used_days: d("Days since the most recent recorded use across role, password and access key last-used dates"),
     mfa: d("True when the user record lists at least one MFA device"),
     nodegroup_role: d("True when an EKS nodegroup record names this role as its node role"),
-    pass_role: d("True when a cited grant allows iam:PassRole on Resource * with no restricting condition"),
-    pass_role_create_function: d("True when the principal holds both PassRole and lambda:CreateFunction on Resource *"),
-    pass_role_run_instances: d("True when the principal holds both PassRole and ec2:RunInstances on Resource *"),
+    pass_role: d(
+      "True when a cited grant allows iam:PassRole, as far as grant_reach says, with no restricting condition",
+    ),
+    pass_role_create_function: d(
+      "True when the principal holds both PassRole and an unrestricted lambda:CreateFunction",
+    ),
+    pass_role_run_instances: d("True when the principal holds both PassRole and an unrestricted ec2:RunInstances"),
     pod_identity: d("True when an EKS pod identity association record names this role"),
     principal: d("Kind of the principal record this finding is about: user or role"),
     attach_group_policy: d(
-      "True when a cited grant allows iam:AttachGroupPolicy on Resource * with no restricting condition",
+      "True when a cited grant allows iam:AttachGroupPolicy, as far as grant_reach says, with no restricting condition",
     ),
     update_login_profile: d(
-      "True when a cited grant allows iam:UpdateLoginProfile on Resource * with no restricting condition",
+      "True when a cited grant allows iam:UpdateLoginProfile, as far as grant_reach says, with no restricting condition",
     ),
     attach_role_policy: d(
-      "True when a cited grant allows iam:AttachRolePolicy on Resource * with no restricting condition",
+      "True when a cited grant allows iam:AttachRolePolicy, as far as grant_reach says, with no restricting condition",
     ),
     create_login_profile: d(
-      "True when a cited grant allows iam:CreateLoginProfile on Resource * with no restricting condition",
+      "True when a cited grant allows iam:CreateLoginProfile, as far as grant_reach says, with no restricting condition",
     ),
-    create_role: d("True when a cited grant allows iam:CreateRole on Resource * with no restricting condition"),
+    create_role: d(
+      "True when a cited grant allows iam:CreateRole, as far as grant_reach says, with no restricting condition",
+    ),
     put_group_policy: d(
-      "True when a cited grant allows iam:PutGroupPolicy on Resource * with no restricting condition",
+      "True when a cited grant allows iam:PutGroupPolicy, as far as grant_reach says, with no restricting condition",
     ),
-    put_role_policy: d("True when a cited grant allows iam:PutRolePolicy on Resource * with no restricting condition"),
-    put_user_policy: d("True when a cited grant allows iam:PutUserPolicy on Resource * with no restricting condition"),
+    put_role_policy: d(
+      "True when a cited grant allows iam:PutRolePolicy, as far as grant_reach says, with no restricting condition",
+    ),
+    put_user_policy: d(
+      "True when a cited grant allows iam:PutUserPolicy, as far as grant_reach says, with no restricting condition",
+    ),
     s3_get_object: d("True when a cited grant allows s3:GetObject on Resource * with no restricting condition"),
-    secret_read: d("True when a cited grant allows a Secrets Manager get-secret-value action on Resource *"),
+    secret_read: d(
+      "True when a cited grant allows a Secrets Manager get-secret-value action, as far as grant_reach says",
+    ),
     set_default_policy_version: d(
-      "True when a cited grant allows iam:SetDefaultPolicyVersion on Resource * with no restricting condition",
+      "True when a cited grant allows iam:SetDefaultPolicyVersion, as far as grant_reach says, with no restricting condition",
     ),
     shape: d("service for workload trust or a user with neither console password nor MFA device; human; else unknown"),
-    sts_assume_role: d("True when a cited grant allows sts:AssumeRole on Resource * with no restricting condition"),
+    sts_assume_role: d(
+      "True when a cited grant allows sts:AssumeRole, as far as grant_reach says, with no restricting condition",
+    ),
     trust_oidc: d("True when the roles trust policy allows an OIDC federated principal"),
     trust_service: d("True when the roles trust policy allows an AWS service principal"),
     unresolved_attachments: d(
       "Count of managed policies attached to the principal whose document is not in the snapshot",
     ),
     update_assume_role_policy: d(
-      "True when a cited grant allows iam:UpdateAssumeRolePolicy on Resource * with no restricting condition",
+      "True when a cited grant allows iam:UpdateAssumeRolePolicy, as far as grant_reach says, with no restricting condition",
     ),
     users_in_groups: d(
       "Count of users in this account in at least one group whose record was not read this run, cited or not",
     ),
     vacuous_conditions: d(
       "Count of condition entries on Allow statements on Resource * that restrict nothing, such as IfExists",
+    ),
+  },
+  "V-011": {
+    org_id_unread_statements: d(
+      "Statements held to an organization id this run could not compare with your own, and left as scoped",
     ),
   },
   "V-011a": {
@@ -746,7 +768,9 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     ...CONDITION,
     admin_direct: d("True when this user has admin from its own attached managed or inline policies"),
     admin_via_group: d("Always unobserved: this rule reads the users own documents only; V-010 weighs group grants"),
-    code: d("Which clause raised this: burst, mint, post_revocation, post_revocation_unobserved or multi_active"),
+    code: d(
+      "Which clause raised this: burst, mint, post_revocation, post_revocation_unobserved, multi_active or quarantined",
+    ),
     cross_user: d("True when the caller that minted the key is not the user the key belongs to"),
     cross_user_mints: d(
       "Count of mints in this burst whose key went to a user other than the caller, deployer sessions included",
@@ -1757,7 +1781,7 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
       "Count of EKS cluster records naming this role as their cluster role, over every region this run read",
     ),
     consumer_gap: d(
-      "Why the scope is partial: none, ec2_unread, eks_unread, k8s_not_resident or service_consumers_unread",
+      "Why partial: none, ec2_unread, eks_unread, k8s_not_resident, service_consumers_unread or account_consumers_unread",
     ),
     consumer_instance_profiles: d(
       "Count of instance profiles holding this role, from the profile records and the roles own list",
@@ -1783,7 +1807,7 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     ),
     default_tier: d("Privilege tier the rule computes for the default version of this policy, such as scoped or data"),
     dormant_by_design: d(
-      "True when a live allowlist entry declares this identity kept idle by design, lowering the floor by one",
+      "True when a live allowlist entry declares this identity kept idle by design; lowered_by says if it lowered the floor",
     ),
     dormant_by_design_expired: d(
       "True when every allowlist entry naming this identity has lapsed, so none lowers the floor",
@@ -1805,7 +1829,7 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
       "True when every Allow statement that lets an outsider in carries a restricting sts ExternalId condition",
     ),
     floor_without_allowlist: d(
-      "Severity floor this finding would carry if no live allowlist entry named this identity",
+      "Severity floor without the allowlist entry naming this identity, stated only when the entry lowered the floor",
     ),
     freshness_sensitive: d(
       "True marks a claim resting on a last-use timestamp, which moves as soon as the identity is used again",
@@ -1830,6 +1854,9 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     launch_templates_read: d(
       "False says launch templates and launch configurations are unread, so a profile may be wired in one",
     ),
+    lowering_withheld: d(
+      "True when an entry or a quarantine would lower the floor but a policy was not read whole, so nothing lowered it",
+    ),
     marker: d("Which unobserved marker this is: key for one access key, account for a whole accounts users"),
     mfa_active: d("Read from the cited credential report row: true when that user has an MFA device active"),
     missing_providers: d(
@@ -1853,7 +1880,7 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     provider_kind: d("Kind of identity provider in question: saml, oidc_eks for a cluster issuer, or oidc_other"),
     quarantine_delete_after: d("The removal date on the roles quarantine, the day part of its delete-after tag"),
     quarantine_hold: d(
-      "True when the removal date is still ahead and inside the watch, which caps this finding at medium",
+      "True when a removal date inside the watch caps this finding at medium; false when it caps nothing",
     ),
     quarantine_horizon_days: d(
       "Days from this run to the removal date, stated when that date sits beyond the watch allowed",
@@ -1862,9 +1889,12 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     quarantine_scheduled: d(
       "True when the quarantined role carries a removal date at all; false when nothing says when it ends",
     ),
+    quarantine_watch: d(
+      "True while the removal date on the quarantine is ahead and inside the watch, so nothing removes the identity yet",
+    ),
     quarantined: d("True when an inline policy on the role denies every action on every resource with no condition"),
     removal_path: d(
-      "Fix the rule prescribes, such as delete, remove_statement, detach_consumer or quarantine_then_delete",
+      "Fix prescribed, such as delete, remove_statement, restrict_trust, detach_consumer or quarantine_then_delete",
     ),
     resource_policy_scope: d(
       "Always partial: only some resource policies are read, so a grant naming this identity may be unseen",
@@ -1879,6 +1909,9 @@ const BASE_FACT_LEGEND: Readonly<Partial<Record<RuleId, RuleLegend>>> = {
     ),
     ssh_public_keys_read: d(
       "False says SSH public keys are collected by nothing, so none can be ruled out for this user",
+    ),
+    trust_management: d(
+      "True when the organization's management account can assume this member account's role, so the role is kept",
     ),
     trust_account_roots: d(
       "Count of AWS account and account root principals named across the Allow statements of this trust",

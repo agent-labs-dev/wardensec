@@ -40,6 +40,18 @@ export function classifyName(name: string): NameClass {
   return { SecretNamed: token || recovery || SECRET_NAME.test(name), TokenNamed: token, RecoveryNamed: recovery };
 }
 
+// A parameter whose last segment ends in one of these holds where a secret is or how one is handled, not the secret.
+const SETTING_SEGMENT = /[-_](arn|id|url|ttl|days|region|path|name|mode|count)$/i;
+// Two ids are credentials themselves: an access key id, and the secret id a vault takes as a password.
+const CREDENTIAL_ID_SEGMENT = /(access[_-]?key|secret)[_-]?id$/i;
+// A parameter's class. The words of such a last segment do not count; those of the path above it still do, so a value
+// kept under a path of secrets is judged as before, and so is a secret kept under a path that ends in a setting word.
+export function classifyParameterName(name: string): NameClass {
+  const cut = name.lastIndexOf("/") + 1;
+  const last = name.slice(cut);
+  return classifyName(SETTING_SEGMENT.test(last) && !CREDENTIAL_ID_SEGMENT.test(last) ? name.slice(0, cut) : name);
+}
+
 const opt = z.string().optional();
 const loose = <T extends z.ZodRawShape>(shape: T) => z.looseObject(shape);
 const when = z.union([z.date(), z.string()]).optional();
@@ -229,7 +241,7 @@ function parameterBody(p: NonNullable<Parameters["Parameters"]>[number], where: 
   set(body, "Type", type);
   set(body, "Tier", oneOf(TIERS, p.Tier));
   set(body, "DataType", oneOf(DATA_TYPES, p.DataType));
-  Object.assign(body, classifyName(name));
+  Object.assign(body, classifyParameterName(name));
   body.CustomKey = key.custom;
   set(body, "KmsKeyArn", "arn" in key ? key.arn : undefined);
   body.HasExpiration = (p.Policies ?? []).some((x) => x.PolicyType === "Expiration");

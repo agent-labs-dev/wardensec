@@ -241,7 +241,7 @@ describe("signed listener policy remedies", () => {
           body_c14n: body,
           hold_until: new Date(NOW + 60_000).toISOString().replace(".000Z", "Z"),
         },
-        { console_origin: "https://console.example.test" },
+        {},
       );
       expect(held.text).toContain("Undo now");
       expect(held.text).not.toContain("warden defend undo --print");

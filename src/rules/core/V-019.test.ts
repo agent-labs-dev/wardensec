@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../../model/index.js";
 import { copyFor } from "../../render/templates.js";
-import { baseInput, healthyReceipts, OTHER_ACCOUNT, REGION, receipt } from "../__fixtures__/estate.js";
+import { ACCOUNT, baseInput, healthyReceipts, OTHER_ACCOUNT, REGION, receipt } from "../__fixtures__/estate.js";
 import { detectorRecord } from "../__fixtures__/V-002.js";
 import {
   archiveCall,
@@ -133,6 +133,62 @@ describe("V-019 GD_ARCHIVED", () => {
       expect(f?.facts.archive_calls).toBe(0);
       expect(f?.facts.principal_h).toBeUndefined();
     }
+  });
+
+  describe("a member account whose suppression rules live in the administrator account", () => {
+    const NOTE = "The GuardDuty administrator account was not read, so its suppression rules could not be checked.";
+    const archived = gdFinding("member", { archived: true });
+    const member = detectorRecord();
+    const admin = (over: Parameters<typeof detectorRecord>[0] = {}) =>
+      detectorRecord({
+        account: OTHER_ACCOUNT,
+        id: "admin-detector",
+        archive_filter: true,
+        administrator: null,
+        ...over,
+      });
+    const judged = (evidence: Input["evidence"], events: Input["events"] = []) =>
+      byCheck(run({ evidence: [archived, ...(evidence ?? [])], events }), "GD_ARCHIVED").map((f) => [
+        f.severity.floor,
+        f.coverage_note,
+      ]);
+
+    it("an enabled administrator filter in the same Region explains the archive", () => {
+      expect(judged([member, admin()])).toEqual([]);
+    });
+
+    it("a filter that cannot act on this member explains nothing", () => {
+      expect(judged([member, admin({ status: "DISABLED" })])).toEqual([["high", undefined]]);
+      expect(judged([member, admin({ archive_filter: false })])).toEqual([["high", undefined]]);
+      // The filter is in another Region, so the administrator's detector here was not read.
+      expect(judged([member, admin({ region: "us-west-2" })])).toEqual([["high", NOTE]]);
+      expect(judged([detectorRecord({ status: "DISABLED" }), admin()])).toEqual([["high", undefined]]);
+    });
+
+    it("only an enabled relationship with another account names an administrator", () => {
+      for (const administrator of [
+        null,
+        { account: OTHER_ACCOUNT, status: "Disabled" },
+        { account: OTHER_ACCOUNT, status: "Invited" },
+        { account: ACCOUNT, status: "Enabled" },
+      ]) {
+        expect(judged([detectorRecord({ administrator }), admin()])).toEqual([["high", undefined]]);
+      }
+    });
+
+    it("an unread administrator keeps the finding and says what was not checked", () => {
+      expect(judged([member])).toEqual([["high", NOTE]]);
+    });
+
+    it("a manual call on the finding is reported whatever the administrator filters", () => {
+      const call = archiveCall(minutesAgo(20), { target: "member" });
+      const fs = run({ evidence: [archived, member, admin()], events: [call] });
+      expect(fs).toHaveLength(1);
+      expect(fs[0]?.severity.floor).toBe("high");
+      expect(fs[0]?.facts).toMatchObject({ archive_calls: 1, principal_h: OPERATOR_H });
+      // The call stands on its own, so an unread administrator leaves nothing open.
+      expect(judged([member], [call])).toEqual([["high", undefined]]);
+    });
   });
 
   it("matches any target in an archive request and ignores later calls for other targets", () => {

@@ -65,7 +65,10 @@ export function closeActiveJournal(
   recover = false,
   baseArn?: string,
 ): ActiveJournal {
+  // The exact version-3 head behind the last view handed out: its successor is written from it.
+  let shown: CloseHead | undefined;
   async function view(head: CloseHead): Promise<SerialHead> {
+    shown = head;
     const { state } = head;
     if (state.phase === "released" && state.final) await port.blobs.get(state.final);
     const lock = state.baseUpdate;
@@ -114,7 +117,11 @@ export function closeActiveJournal(
     clock: port.journal.clock,
     async replace(old, data) {
       if (!old) throw new WindowJournalHold("Protocol 3 requires an initial admission.");
-      const current = await port.journal.current(old);
+      // The conditional write names the exact version it replaces, so another writer's change refuses it there.
+      const current =
+        shown?.version === old.version && shown.etag === old.etag && shown.state.revision === old.state.revision
+          ? shown
+          : await port.journal.current(old);
       if (
         ((!recover || (current.state.sample !== null && "kind" in current.state.sample)) &&
           ["sample1", "finalizing", "recovery"].includes(current.state.phase)) ||
@@ -362,6 +369,8 @@ export async function closeTerminalBytes(
     readonly requests: readonly string[];
     readonly pairs: readonly (readonly [string, string])[];
   },
+  /** Recovery alone: whether the request a marker was written for is proved never to have started an operation. */
+  neverStarted?: (ref: MarkedStack) => Promise<boolean>,
 ): Promise<Buffer> {
   const terminal: [string, string, string | null][] = [];
   const writes = await retainedStackWrites(port, retained.requests);
@@ -372,7 +381,7 @@ export async function closeTerminalBytes(
     const status = await raw.stackStatus(ref);
     if (status !== null && inProgress(status))
       throw new WindowJournalHold("A marked stack still needs the deploy role.");
-    if ((await raw.stackOperation(ref)) !== ref.token && writes.dispatched(ref)) {
+    if ((await raw.stackOperation(ref)) !== ref.token && writes.dispatched(ref) && !(await neverStarted?.(ref))) {
       const tokens = writes.executions(ref);
       const chain = tokens.slice(0, tokens.indexOf(ref.token) + 1);
       // Never accept a stale token merely because it exists in history. Every successor
@@ -403,7 +412,7 @@ export async function closeWindowWriter(
   deps: {
     readonly execution: string;
     readonly verifySession?: SerialWindowAuthority["verifySession"];
-    readonly verify: (binding: SerialBinding) => ReturnType<Closing["approval"]>;
+    readonly verify: (binding: SerialBinding, seen?: SerialHead) => ReturnType<Closing["approval"]>;
     readonly nextRun?: Pick<SerialBinding, "run" | "plan">;
     readonly recoverExpired?: (head: SerialHead) => Promise<SerialHead>;
     readonly afterSeal?: (head: CloseHead) => Promise<void>;

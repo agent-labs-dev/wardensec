@@ -133,7 +133,7 @@ function snapshot(shell: (typeof SHELLS)[number], test: Case, pack: boolean, leg
     if (pack && end === 3) writeFileSync(join(w.tmp, "root-3.txt"), root3);
     if (!legacy && pack) mkdirSync(join(w.tmp, "rk", "root"), { recursive: true });
     // Start at the walk boundary. Both walkers use the current launcher helpers, shell options, real signatures,
-    // and identical inputs. The shipped entry points are separately covered by launcher.test.ts.
+    // and identical inputs. The shipped entry points are separately covered by trust-fetch.test.ts.
     const script = launcherText().replace(/\nmain "\$@"\n$/, "\n");
     expect(script).not.toBe(launcherText());
     const call = legacy

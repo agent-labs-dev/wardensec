@@ -285,7 +285,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#123",
@@ -375,7 +376,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#126",
@@ -465,7 +467,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#129",

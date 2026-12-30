@@ -70,6 +70,15 @@ const Statement = z
     NotAction: Select.optional(),
     Resource: Select.optional(),
     NotResource: Select.optional(),
+    // What the normaliser says beside the entries of either; the entries decide here.
+    ResourceEvery: z.unknown().optional(),
+    ResourceSome: z.unknown().optional(),
+    ResourceSelf: z.unknown().optional(),
+    ResourceShape: z.unknown().optional(),
+    NotResourceEvery: z.unknown().optional(),
+    NotResourceSelf: z.unknown().optional(),
+    NotResourceSome: z.unknown().optional(),
+    NotResourceShape: z.unknown().optional(),
     Condition: Conditions.min(1).optional(),
   })
   .refine(

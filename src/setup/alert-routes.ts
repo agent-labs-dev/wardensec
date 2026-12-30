@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AwsError } from "../awslite/http.js";
 import {
   CONFIRM_TOKEN,
   CONFIRM_TOPIC_NAME,
@@ -9,14 +10,17 @@ import {
 } from "../cli/defend-confirm.js";
 import { formatStop, type Stop } from "../cli/stop-format.js";
 import { AWS_RETRY, AwsCallError, callAllListed, isTransient } from "../install/aws-call.js";
+import { STACK_NAMES } from "../install/contract.js";
 import { GLOBAL_REGION } from "../model/primitives.js";
 import { recordedReleaseCommand, releaseCommand, shortCommand } from "../release/command.js";
 import { ACT } from "./act-record.js";
 import { readClosingAdmission } from "./admission.js";
 import { type Answers, alertEmailOf, noticeEmailOf, ownerEmailOf } from "./answers.js";
 import type { SetupAws } from "./aws.js";
-import { type AwsFailureClass, awsFailureClass } from "./aws-failure-words.js";
+import { type AwsFailureClass, awsFailureClass, awsReadFailure } from "./aws-failure-words.js";
 import { raiseSetupRefusal } from "./refusal.js";
+import { classifyExpiry } from "./session.js";
+import { describeEachResource, describeOneStack } from "./stack-reads.js";
 
 const Listed = z.object({
   Subscriptions: z
@@ -557,6 +561,190 @@ export function alertConfirmationStop(
   return formatStop(alertConfirmationIssue(line, recipients, opts)).lines.join("\n");
 }
 
+// The stack parameters that hold the addresses of the two topics in the home Region, one address or one for each slot,
+// and where a person changes them. Up to v0.1.0 the hub resources named here had a filter, which an upgrade takes off.
+const PARAMETERS_PAGE = "Install › Parameters";
+const ALERTS_PAGE = "Settings › Alerts";
+const DEPLOYED_ADDRESSES = [
+  { topic: PAGER_TOPIC_NAME, stack: STACK_NAMES.gate, parameter: "PagerEmail", page: PARAMETERS_PAGE },
+  { topic: PAGER_TOPIC_NAME, stack: STACK_NAMES.hub, parameter: "PagerEndpoint", page: PARAMETERS_PAGE },
+  { topic: PAGER_TOPIC_NAME, stack: STACK_NAMES.hub, parameter: "AlertTopicSubscriptions", page: ALERTS_PAGE },
+  { topic: NOTICE_TOPIC_NAME, stack: STACK_NAMES.hub, parameter: "OwnerEmail", page: PARAMETERS_PAGE },
+  {
+    topic: NOTICE_TOPIC_NAME,
+    stack: STACK_NAMES.hub,
+    parameter: "NoticeEmail",
+    page: PARAMETERS_PAGE,
+    filtered: () => "NoticeSubscription",
+  },
+  {
+    topic: NOTICE_TOPIC_NAME,
+    stack: STACK_NAMES.hub,
+    parameter: "NoticeTopicSubscriptions",
+    page: ALERTS_PAGE,
+    filtered: (slot: number) => `NoticeChannelSubscription${slot + 1}`,
+  },
+] as const satisfies readonly {
+  topic: AlertTopicName;
+  stack: string;
+  parameter: string;
+  page: string;
+  filtered?: (slot: number) => string;
+}[];
+
+const SubscriptionResource = z.object({
+  StackResources: z.array(z.object({ PhysicalResourceId: z.string().optional() })).optional(),
+});
+
+interface OpenAddress {
+  readonly topic: AlertTopicName;
+  readonly address: string;
+  readonly page: string;
+  readonly filtered: boolean;
+  readonly state: "awaiting confirmation" | "no longer subscribed" | "subscribed again outside Warden";
+}
+
+/** Whether the deployed hub still filters its notice addresses. An unread template counts as filtering. */
+function hubFiltersNotices(aws: SetupAws): Promise<boolean> {
+  const read = aws.call(
+    "cloudformation",
+    "GetTemplate",
+    { StackName: STACK_NAMES.hub, TemplateStage: "Original" },
+    z.object({ TemplateBody: z.string() }),
+  );
+  return read.then(
+    ({ TemplateBody }) => /FilterPolicy: *\{ *"audience"/.test(TemplateBody),
+    () => true,
+  );
+}
+
+/** The ARN of the subscription each hub resource holds. A resource the stack does not have is left out. */
+async function hubSubscriptions(aws: SetupAws, logicalIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  const reads = logicalIds.map((logicalId) => ({ stack: STACK_NAMES.hub, logicalId }));
+  const found = await describeEachResource(aws, reads, SubscriptionResource);
+  return new Map(
+    found.flatMap((out, i) => {
+      const arn = out?.StackResources?.[0]?.PhysicalResourceId;
+      return arn?.startsWith("arn:") ? [[logicalIds[i] as string, arn] as const] : [];
+    }),
+  );
+}
+
+/**
+ * The look at the alert addresses before a hub update is signed. AWS deletes a subscription that nobody confirms, or
+ * that somebody unsubscribes, and CloudFormation cannot change one that is gone, even when the address was subscribed
+ * again by hand: the signed update would roll back. Such an address is the returned stop. An unconfirmed address the
+ * update leaves alone is one line, and so is a failed read. `signed`: the release is adopted while the hub still runs the
+ * earlier one, and the console plans no change of a hub setting in that state.
+ */
+export async function upgradeAddressStop(
+  aws: SetupAws,
+  at: { readonly partition: string; readonly region: string; readonly account: string },
+  release: string,
+  say: (lines: string[]) => void,
+  signed = false,
+): Promise<string | null> {
+  const open: OpenAddress[] = [];
+  const unread = (error: unknown) =>
+    say([
+      `Setup could not read which alert addresses are confirmed (${classifyReadError(error).errorCode}). Check them in ${ALERTS_PAGE} before you sign: the hub update rolls back when AWS has deleted one.`,
+    ]);
+  try {
+    const [filters, gate, hub, ...lists] = await Promise.all([
+      hubFiltersNotices(aws),
+      describeOneStack(aws, STACK_NAMES.gate),
+      describeOneStack(aws, STACK_NAMES.hub),
+      ...([PAGER_TOPIC_NAME, NOTICE_TOPIC_NAME] as const).map(async (topic) => {
+        const arn = confirmTopicArn(at, topic);
+        const input = { TopicArn: arn };
+        const listed = await callAllListed(aws, "sns", "ListSubscriptionsByTopic", input, Listed, "Subscriptions");
+        const email = (listed.Subscriptions ?? []).filter((sub) => sub.Protocol === "email");
+        const confirmed = email.filter((sub) => isConfirmedForTopic(sub, arn));
+        const endpoints = (subs: typeof email) => new Set(subs.map((sub) => sub.Endpoint.toLowerCase()));
+        return {
+          topic,
+          arns: new Set(confirmed.map((sub) => sub.SubscriptionArn)),
+          confirmed: endpoints(confirmed),
+          pending: endpoints(email.filter((sub) => sub.SubscriptionArn === "PendingConfirmation")),
+        };
+      }),
+    ]);
+    const deployed = DEPLOYED_ADDRESSES.flatMap((source) => {
+      const parameters = (source.stack === STACK_NAMES.gate ? gate : hub)?.Parameters;
+      if (
+        source.parameter === "PagerEndpoint" &&
+        parameters?.find((p) => p.ParameterKey === "PagerProtocol")?.ParameterValue !== "email"
+      )
+        return [];
+      const value = parameters?.find((p) => p.ParameterKey === source.parameter)?.ParameterValue ?? "";
+      return value.split(",").flatMap((entry, slot) => {
+        const address = entry.trim();
+        const resource = filters && "filtered" in source ? source.filtered(slot) : null;
+        return address === "" ? [] : [{ topic: source.topic, page: source.page, address, resource }];
+      });
+    });
+    const held = await hubSubscriptions(
+      aws,
+      deployed.flatMap(({ resource }) => resource ?? []),
+    ).catch((error: unknown) => {
+      unread(error);
+      return new Map<string, string>();
+    });
+    for (const { topic, page, address, resource } of deployed) {
+      const list = lists.find((l) => l.topic === topic);
+      const key = address.toLowerCase();
+      const confirmed = list?.confirmed.has(key) === true;
+      const arn = resource === null ? undefined : held.get(resource);
+      if (confirmed && (arn === undefined || list?.arns.has(arn))) continue;
+      const state = confirmed
+        ? "subscribed again outside Warden"
+        : list?.pending.has(key)
+          ? "awaiting confirmation"
+          : "no longer subscribed";
+      open.push({ topic, address, page, filtered: resource !== null, state });
+    }
+  } catch (error) {
+    unread(error);
+    return null;
+  }
+  const words = (some: readonly OpenAddress[]) =>
+    [...new Set(some.map((o) => `${o.address} (${o.topic}, ${o.state})`))].join(", ");
+  for (const page of [PARAMETERS_PAGE, ALERTS_PAGE]) {
+    const quiet = open.filter((o) => !o.filtered && o.page === page);
+    if (quiet.length > 0) say([`These addresses get no alerts: ${words(quiet)}. Confirm or replace them in ${page}.`]);
+  }
+  const blocking = open.filter((o) => o.filtered);
+  if (blocking.length === 0) return null;
+  const pending = blocking.some((o) => o.state === "awaiting confirmation");
+  const lost = blocking.filter((o) => o.state !== "awaiting confirmation");
+  const gone = (page: string) => !signed && lost.some((o) => o.page === page);
+  return formatStop({
+    code: raiseSetupRefusal("ALERTS_UNCONFIRMED", "APPROVED"),
+    cause: `The hub update cannot change ${blocking.length === 1 ? "this notice address" : "these notice addresses"}: ${words(blocking)}.`,
+    detail: [
+      `The update changes the subscription of each notice address. ${STACK_NAMES.hub} rolls back when AWS has deleted one, and AWS deletes an address that nobody confirms.`,
+      ...(pending ? ["Confirm an address that awaits confirmation with the link in its AWS subscription mail."] : []),
+      ...(gone(PARAMETERS_PAGE)
+        ? [`Change or clear the install's own notice address in ${PARAMETERS_PAGE} and sign that change first.`]
+        : []),
+      ...(gone(ALERTS_PAGE)
+        ? [`Replace an approver's notice address in ${ALERTS_PAGE} and sign that change first.`]
+        : []),
+      ...(gone(PARAMETERS_PAGE) || gone(ALERTS_PAGE)
+        ? ["Give a different address: the same one again makes no new subscription."]
+        : []),
+      ...(signed && lost.length > 0
+        ? [
+            "The new release is signed, but the hub does not run it yet, so the console cannot change this address now. A repair would roll back again. Keep the running release serving and contact support.",
+          ]
+        : []),
+    ],
+    next: pending
+      ? pinnedAlertsConfirmCommand(release)
+      : releaseCommand("upgrade", undefined, signed ? [] : ["--plan"], release),
+  }).lines.join("\n");
+}
+
 /** A route's stop as one structured issue, for a caller that renders stops through its own screen and record. */
 export function alertRouteIssue(obs: AlertRouteObservation): Stop {
   if (obs.state === "read_failed") {
@@ -690,7 +878,7 @@ export type AlertCheckpointResult =
       readonly state: "session";
       readonly polls: number;
       readonly waitedMs: number;
-      readonly waited: true;
+      readonly waited: boolean;
       readonly observations: readonly AlertRouteObservation[];
     };
 
@@ -774,7 +962,43 @@ export async function waitForAlertCheckpoint(input: AlertCheckpointInput): Promi
   if (observations.every((obs) => obs.state === "confirmed")) return result("confirmed");
   const blocked = observations.find(blocksAtOnce);
   if (blocked !== undefined) return { ...stopped(blocked.line), ...routeStopWith(blocked, input.resume) };
-  const grant = await input.deployGrant().catch(() => ({ closed: false as const, why: "the read failed" }));
+  const session = () => ({
+    state: "session" as const,
+    polls,
+    waitedMs: Math.max(0, now() - startedAt),
+    waited,
+    observations,
+  });
+  let grant: Awaited<ReturnType<typeof input.deployGrant>>;
+  try {
+    grant = await input.deployGrant();
+  } catch (error) {
+    const expiry = classifyExpiry(error);
+    if (expiry === "expired") {
+      input.say([
+        "The AWS session expired while checking the deploy window. Setup needs a fresh session before it can wait for confirmation.",
+      ]);
+      return session();
+    }
+    if (error instanceof AwsCallError || error instanceof AwsError) {
+      const call =
+        error instanceof AwsCallError
+          ? error
+          : new AwsCallError(error.service, error.operation, error.code, error.status);
+      const why = awsReadFailure(call.service, call.action, call);
+      const kind = awsFailureClass(call);
+      const next =
+        kind === "access"
+          ? `Ask your AWS administrator to grant the caller ${call.service}:${call.action}, then resume.`
+          : kind === "temporary" || expiry === "network"
+            ? "Wait for AWS to respond again, then resume."
+            : "Check the reported AWS error, then resume.";
+      return stopped(`The deploy window could not be read back closed. ${why}. ${next}`);
+    }
+    return stopped(
+      "The deploy window could not be read back closed. Run `warden setup window-status` for details, then resume.",
+    );
+  }
   windowClosed = !grant.closed ? "unread" : grant.access ? "read" : "no-access";
   if (!grant.closed)
     return stopped(
@@ -813,7 +1037,7 @@ export async function waitForAlertCheckpoint(input: AlertCheckpointInput): Promi
           ? "The approval ends before the mail is confirmed, so Warden has not started."
           : "Your sign-in ends before the mail is confirmed; setup needs a fresh session, which waits again.",
       ]);
-      return { state: "session", polls, waitedMs: Math.max(0, now() - startedAt), waited: true, observations };
+      return session();
     }
     await sleep(Math.min(bound.pollMs, left));
     polls += 1;

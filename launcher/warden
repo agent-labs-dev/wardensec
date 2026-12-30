@@ -8,7 +8,8 @@
 # state), releases/<release>/ (verified files, hard links into cache/sha256/<hex>), cache/, estate/, run/<pid>/.
 # Every command that fetches repeats the installer's checks against the stored trust (never the built-in root again):
 # the root chain, the index's release-key threshold with counters above the stored ones, an unbroken history from the
-# stored index, freshness, and the release threshold and file hashes. Root and release keys may be
+# stored index (or from the exact index a newer root's signed reset names), freshness, and the release threshold and
+# file hashes. Root and release keys may be
 # software keys (a password manager's SSH agent) or security keys; each signer's class and custody is printed, a root
 # may require security keys, ask for distinct custodies and delay every new release line, and an index may withdraw a
 # pending release. It fetches releases only from the build profile origin (or reads a bundle) and contacts
@@ -73,8 +74,25 @@ wd_relname() {
   [ "${#1}" -le 40 ]
 }
 
-# A bundle this launcher cannot open names its way on: bundle fetch, on a machine that reaches the site, writes one it can.
-wd_bad() { wd_die "$1" "the $2 is not well formed." "" "$([ "$1" != BUNDLE ] || wd_release_command 'bundle fetch' "${wd_to-}")"; } # @refusal ADOPTED_RECORD LOCAL @refusal BUNDLE LOCAL @refusal INDEX_GRAMMAR LOCAL @refusal RELEASE_GRAMMAR LOCAL @refusal ROOT_GRAMMAR LOCAL @refusal SETUP_RECORD LOCAL
+# What to do about a file that is missing or fails its check, by where it came from: this machine's own records, a
+# release stored here (wd_src is wd_w/none), a bundle, or the website. Fetching a release again replaces its stored copy.
+wd_again() {
+  case "$1:${wd_src-}" in
+    ADOPTED_RECORD:*) wd_say "warden refresh" ;;
+    SETUP_RECORD:*) wd_say "Restore $(wd_quote_argument "$wd_data/estate") from your backup, then repeat this command. With no backup, email $WD_SUPPORT_CONTACT." ;;
+    TRUST* | ROOT*: | stored*) wd_say "Run the one-line installer from https://wardensec.ai/install again. If it also stops, send the code above to $WD_SECURITY_CONTACT." ;;
+    fetch:) wd_say "Check the network and HTTPS proxy on this machine, then repeat this command." ;;
+    BUNDLE*) wd_fetch_command "${wd_to:-${wd_bundle_release-}}" ;;
+    *:) wd_say "Repeat this command once from another network. If it stops again, do not install this release. Send the code above to $WD_SECURITY_CONTACT." ;;
+    "$1:${wd_w-}/none") wd_release_command 'bundle fetch' "$wd_rel" ;;
+    *) wd_fetch_command "${wd_to:-${wd_bundle_release-}}" ;;
+  esac
+}
+
+# With no release named, name the newest installable one in the verified index stored here, if it lists one.
+wd_fetch_command() { wd_fetch=${1:-$(wd_local_now_hint 2>/dev/null)} || wd_fetch=''; if [ -n "$wd_fetch" ]; then wd_release_command 'bundle fetch' "$wd_fetch"; else wd_say "See warden help bundle to download a release bundle."; fi; }
+
+wd_bad() { wd_die "$1" "The $2 is damaged or incomplete." "" "$(wd_again "$1")"; } # @refusal ADOPTED_RECORD LOCAL @refusal BUNDLE LOCAL @refusal INDEX_GRAMMAR LOCAL @refusal RELEASE_GRAMMAR LOCAL @refusal ROOT_GRAMMAR LOCAL @refusal SETUP_RECORD LOCAL
 
 wd_option_error() {
   wd_flag=${1%%=*}
@@ -82,10 +100,42 @@ wd_option_error() {
   wd_destination=$(wd_option_destination "$wd_flag"); wd_die USAGE "$wd_flag is not supported.${wd_destination:+ It is accepted by $wd_destination.}" "" "${wd_destination:+warden help ${wd_destination#warden }}" # @refusal USAGE LOCAL
 }
 
-wd_damaged() { wd_die TRUST_DAMAGED "the stored trust is damaged; reinstall with the one-line installer."; } # @refusal TRUST_DAMAGED LOCAL
+wd_damaged() { wd_die TRUST_DAMAGED "The signing keys and release index stored on this machine are damaged." "" "$(wd_again TRUST)"; } # @refusal TRUST_DAMAGED LOCAL
+
+wd_untrusted() { wd_die TRUST_MISSING "Warden is not installed on this machine." "" "Follow https://wardensec.ai/install to download, check and run install.sh, then repeat this command."; } # @refusal TRUST_MISSING LOCAL
+
+# Name a mistyped command and the closest real one. Only plain names are echoed.
+wd_unknown() {
+  case $1 in '' | [!a-zA-Z]* | *[!a-zA-Z\ -]*) wd_die USAGE "Unknown command." "" "warden help --all" ;; esac # @refusal USAGE LOCAL
+  [ "${#1}" -le 40 ] || wd_die USAGE "Unknown command." "" "warden help --all" # @refusal USAGE LOCAL
+  wd_near=$(printf '%s\n' "$WD_COMMAND_HELP" | awk -F '\t' -v a="$1" '
+    function min(x, y) { return x < y ? x : y }
+    function distance(b,  i, j, m, n, d, cost) {
+      m = length(a); n = length(b)
+      for (i = 0; i <= m; i++) d[i, 0] = i
+      for (j = 0; j <= n; j++) d[0, j] = j
+      for (i = 1; i <= m; i++) for (j = 1; j <= n; j++) {
+        cost = substr(a, i, 1) != substr(b, j, 1)
+        d[i, j] = min(min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost)
+        if (i > 1 && j > 1 && substr(a, i, 1) == substr(b, j - 1, 1) && substr(a, i - 1, 1) == substr(b, j, 1)) d[i, j] = min(d[i, j], d[i - 2, j - 2] + 1)
+      }
+      return d[m, n]
+    }
+    BEGIN { best = length(a) < 4 ? 2 : 3; if (a ~ /^instal/) { name = "setup"; best = 0 } }
+    NF > 2 && !seen[$1]++ { got = distance($1); if (got < best) { best = got; name = $1 } }
+    END { print name }')
+  wd_die USAGE "Unknown command \"$1\".${wd_near:+ Did you mean \"$wd_near\"?}" "" "warden help${wd_near:+ $wd_near}" # @refusal USAGE LOCAL
+}
+
+# The console address in the saved setup answers, or nothing.
+wd_console_url() {
+  wd_answers=$wd_data/estate/answers.json
+  [ ! -f "$wd_answers" ] || [ -L "$wd_answers" ] || LC_ALL=C awk '/^ *"zone": "[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z]+",?$/ { n++; split($0, f, /"/); zone=f[4] } END { if (n == 1 && length(zone) <= 245) print "https://console." zone }' "$wd_answers" 2>/dev/null || :
+}
+wd_open_page() { wd_url=$(wd_console_url); printf 'Open %s in the Warden console%s' "$1" "${wd_url:+: $wd_url}"; }
 
 # The console page that handles the requested command.
-wd_page() { case $1 in doctor) echo Health ;; values) echo Settings ;; *) echo 'Install › Parameters' ;; esac; }
+wd_page() { case $1 in doctor) echo Health ;; values) echo Settings ;; findings) echo Findings ;; cases) echo Cases ;; *) echo 'Install › Parameters' ;; esac; }
 
 # GET one release path into the work directory as NAME: one host, HTTPS only, no redirect, no query. With a bundle
 # as the source it copies the same path from the unpacked bundle instead, and touches no network. Every component of
@@ -95,7 +145,7 @@ wd_get() {
   if [ -n "$wd_src" ]; then [ -f "$wd_src/$1" ] && [ ! -L "$wd_src/$1" ] && cp "$wd_src/$1" "$wd_w/$2" || return 1; else
     [ -z "${wd_offline-}" ] || return 1
     wd_roots=${AWS_CA_BUNDLE:-${SSL_CERT_FILE:-${CURL_CA_BUNDLE:-}}}
-    if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then [ -f "$NODE_EXTRA_CA_CERTS" ] && [ -r "$NODE_EXTRA_CA_CERTS" ] || wd_die CA_BUNDLE "NODE_EXTRA_CA_CERTS must name a readable file."; if [ -z "$wd_roots" ]; then for wd_gsys in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do [ -r "$wd_gsys" ] && { wd_roots=$wd_gsys; break; }; done; fi; (if [ -n "$wd_roots" ]; then cat "$wd_roots" && printf '\n'; fi && cat "$NODE_EXTRA_CA_CERTS") > "$wd_w/ca.pem" 2>/dev/null || return 1; wd_roots=$wd_w/ca.pem; fi # @refusal CA_BUNDLE LOCAL
+    if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then [ -f "$NODE_EXTRA_CA_CERTS" ] && [ -r "$NODE_EXTRA_CA_CERTS" ] || wd_die CA_BUNDLE "NODE_EXTRA_CA_CERTS must name a readable file." "" "Set NODE_EXTRA_CA_CERTS to a readable PEM file, or unset it, then repeat this command."; if [ -z "$wd_roots" ]; then for wd_gsys in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do [ -r "$wd_gsys" ] && { wd_roots=$wd_gsys; break; }; done; fi; (if [ -n "$wd_roots" ]; then cat "$wd_roots" && printf '\n'; fi && cat "$NODE_EXTRA_CA_CERTS") > "$wd_w/ca.pem" 2>/dev/null || return 1; wd_roots=$wd_w/ca.pem; fi # @refusal CA_BUNDLE LOCAL
     for wd_gwait in 1 3 0; do
     wd_ghttp=$(curl -q ${wd_roots:+--cacert "$wd_roots"} --proto '=https' --tlsv1.2 --max-redirs 0 --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-filesize "${3:-400000000}" ${wd_soft:+--max-time 10} -fsS -A warden-launcher -w '%{http_code}' ${3:+-D} ${3:+"$wd_w/pub.h"} -o "$wd_w/$2" "$WD_BASE/$1" 2>/dev/null) && wd_grc=0 || wd_grc=$?
     if [ "$wd_grc" -eq 0 ] && [ "$wd_ghttp" = 200 ]; then break; fi
@@ -184,6 +234,7 @@ wd_root_check() {
       else if (NF == 3) { if ($3 !~ /^[0-9]+$/ || length($3) > 10) bad = 1 }
       else if (NF != 6 || $3 != "serial" || $5 != "seq" || $4 !~ /^[1-9][0-9]*$/ || $6 !~ /^[1-9][0-9]*$/ || length($4) > 9 || length($6) > 9) bad = 1
     }
+    $1 == "reset" { if (NF != 3 || $2 !~ /^[1-9][0-9]*$/ || length($2) > 9 || $3 !~ /^[0-9a-f]+$/ || length($3) != 64) bad = 1 }
     END {
       if (!("root" in t) || !("release" in t) || !("witness" in t)) bad = 1
       # Threshold 1 is the one-release-key shape only (root.ts); no root requires more cosigners than it lists.
@@ -201,20 +252,20 @@ wd_root_check() {
 
 wd_verify_root() {
   wd_verifier root . "$1" 2>/dev/null && return 0
-  wd_node_support || wd_die NODE_MLDSA "Warden needs Node.js 22.21+ with OpenSSL 3.5 or later for ML-DSA-87. Install it and check node on PATH." # @refusal NODE_MLDSA LOCAL
+  wd_node_support || wd_die NODE_MLDSA "Warden needs Node.js 22.21+ with OpenSSL 3.5 or later for ML-DSA-87." "" "Install it, check that node is on PATH, then repeat this command." # @refusal NODE_MLDSA LOCAL
   return 1
 }
 
 wd_root_ok() {
   case $(wd_root_check "$1" "$2") in ok) ;;
-    witness) [ "$(wd_thr "$1" witness)" = 2 ] && wd_verify_root "$1" || wd_die WITNESS_REQUIRED "Root $2 needs a supported log and two witnesses." ;; # @refusal WITNESS_REQUIRED LOCAL
-    hybrid) wd_verify_root "$1" || wd_bad ROOT_GRAMMAR "root $2" ;; # @refusal ROOT_GRAMMAR LOCAL
-    test) wd_die ROOT_TEST "root $2 is a test root." ;; # @refusal ROOT_TEST LOCAL
-    unattested) wd_die ROOT_KEY_UNATTESTED "root $2 requires attested security keys and lists one without an attestation." ;; # @refusal ROOT_KEY_UNATTESTED LOCAL
-    below) wd_die ROOT_KEY_CLASS_BELOW_REQUIRED "root $2 lists a key below the class it requires." ;; # @refusal ROOT_KEY_CLASS_BELOW_REQUIRED LOCAL
-    custody) wd_die ROOT_THRESHOLD "root $2 asks for distinct custodies its keys cannot meet." ;; # @refusal ROOT_THRESHOLD LOCAL
-    newer) wd_die LAUNCHER_TOO_OLD "root $2 needs a newer launcher: run the one line from https://wardensec.ai/install again." ;; # @refusal LAUNCHER_TOO_OLD LOCAL
-    *) wd_bad ROOT_GRAMMAR "root $2" ;; # @refusal ROOT_GRAMMAR LOCAL
+    witness) [ "$(wd_thr "$1" witness)" = 2 ] && wd_verify_root "$1" || wd_die WITNESS_REQUIRED "Root $2 needs a supported log and two witnesses." "" "$(wd_again ROOT)" ;; # @refusal WITNESS_REQUIRED LOCAL
+    hybrid) wd_verify_root "$1" || wd_bad ROOT_GRAMMAR "file for root $2" ;; # @refusal ROOT_GRAMMAR LOCAL
+    test) wd_die ROOT_TEST "Root $2 is a test root. It cannot approve real Warden releases." "" "$(wd_again ROOT)" ;; # @refusal ROOT_TEST LOCAL
+    unattested) wd_die ROOT_KEY_UNATTESTED "Root $2 requires attested security keys but lists one without an attestation." "" "$(wd_again ROOT)" ;; # @refusal ROOT_KEY_UNATTESTED LOCAL
+    below) wd_die ROOT_KEY_CLASS_BELOW_REQUIRED "Root $2 lists a key weaker than the kind it requires." "" "$(wd_again ROOT)" ;; # @refusal ROOT_KEY_CLASS_BELOW_REQUIRED LOCAL
+    custody) wd_die ROOT_THRESHOLD "Root $2 requires signers in separate custody, and its keys do not provide that." "" "$(wd_again ROOT)" ;; # @refusal ROOT_THRESHOLD LOCAL
+    newer) wd_die LAUNCHER_TOO_OLD "Root $2 needs a newer launcher." "" "Run the one-line installer from https://wardensec.ai/install again." ;; # @refusal LAUNCHER_TOO_OLD LOCAL
+    *) wd_bad ROOT_GRAMMAR "file for root $2" ;; # @refusal ROOT_GRAMMAR LOCAL
   esac
 }
 
@@ -263,10 +314,10 @@ wd_need() {
   if [ "$3" = INDEX_UNSIGNED ]; then
     if [ -n "$wd_rejected" ]; then set -- "$1" "$2" "$3" "$wd_rejected"; elif [ "$wd_got" -gt 0 ]; then set -- "$1" "$2" "$3" "Not enough valid signatures. Missing signatures for:$wd_missing."; fi
   fi
-  [ "$wd_got" -ge "$wd_th" ] || wd_die "$3" "$4" # @refusal INDEX_UNSIGNED LOCAL @refusal RELEASE_UNSIGNED LOCAL @refusal ROOT_UNSIGNED_BY_ITSELF LOCAL @refusal ROOT_UNSIGNED_BY_PREVIOUS LOCAL
+  [ "$wd_got" -ge "$wd_th" ] || wd_die "$3" "$4" "" "$(wd_again "$3")" # @refusal INDEX_UNSIGNED LOCAL @refusal RELEASE_UNSIGNED LOCAL @refusal ROOT_UNSIGNED_BY_ITSELF LOCAL @refusal ROOT_UNSIGNED_BY_PREVIOUS LOCAL
   grep -qx distinct-custody "$1" || return 0
   [ "$(awk '{ print $3 }' "$wd_w/cnt" | sort -u | wc -l | tr -d ' ')" -ge "$wd_th" ] ||
-    wd_die ROOT_CUSTODY_DUPLICATE "the counted signatures share a custody; the root asks for distinct ones." # @refusal ROOT_CUSTODY_DUPLICATE LOCAL
+    wd_die ROOT_CUSTODY_DUPLICATE "The signatures come from too few separate custodies for this root." "" "$(wd_again "$3")" # @refusal ROOT_CUSTODY_DUPLICATE LOCAL
 }
 
 # The time each release line of index NEW was first seen: a line STATE's index OLD already
@@ -284,21 +335,22 @@ wd_first_issued() {
 
 # Every release line of the current index wd_i, oldest first: `<name> <seq> <sha256> <date> <channel> <state> <time>`,
 # where state is revoked, withdrawn, minimum, pending, bad-date or ok, and time is when the line becomes adoptable: its first-seen
-# time plus the delay.
+# time plus the delay. A revoked line ends in the signed reason instead: cve, broken or withdrawn. Withdrawn comes first:
+# it is the only stronger word that the index can still add to a release that it has already revoked.
 wd_lines() {
   # The delay is the longer of those of the root the index names and the newest stored root.
   wd_dl=$(awk '$1 == "delay" && $2 + 0 > d { d = $2 + 0 } END { print d + 0 }' "$wd_w/root-$wd_x_root.txt" "$wd_w/root-$wd_newest.txt")
   LC_ALL=C awk -v now="$(date -u +%s)" -v delay="$wd_dl" -v pick="${1-}" -v want="${2-}" -v lo="${3:-0}" -v floor="${wd_stopped_floor-}" -v allow_min="${wd_allow_min-}" "$WD_TIME_AWK"'
     FNR == 1 { fn++ }; fn == 1 { if ($1 == "first-issued") fi[$2] = $3; next }
-    $1 == "issued" { iss = $2 }; $1 == "minimum" { min = $2 + 0 }; $1 == "revoke" { gone[$2] = 1 }; $1 == "withdraw" { withdrawn[$2] = 1 }
+    $1 == "issued" { iss = $2 }; $1 == "minimum" { min = $2 + 0 }; $1 == "revoke" { gone[$2] = $3 }; $1 == "withdraw" { withdrawn[$2] = 1 }
     $1 == "release" && NF == 5 { $6 = $5; $5 = "-" }
     $1 == "release" && NF == 6 { line[++n] = $0; if ($2 == floor) candidate = ($6 == "candidate") }
     END {
       for (i = (pick ? n : 1); i >= 1 && i <= n; i += (pick ? -1 : 1)) {
         split(line[i], f, " "); at = ep((f[3] in fi) ? fi[f[3]] : iss) + delay * 3600
-        st = (f[2] in gone) ? "revoked" : (f[3] in withdrawn) ? "withdrawn" : (f[3] + 0 < min && !allow_min) ? "minimum" : (at > now + 0) ? "pending" : "ok"
+        st = (f[3] in withdrawn) ? "withdrawn" : (f[2] in gone) ? "revoked" : (f[3] + 0 < min && !allow_min) ? "minimum" : (at > now + 0) ? "pending" : "ok"
         signed = ep(f[5]); if (st == "ok" && (signed < 0 || iso(signed) != f[5])) st = "bad-date"
-        if (!pick || (want != "" && f[2] == want) || (want == "" && (f[6] == "stable" || (candidate && f[6] == "candidate")) && f[3] + 0 >= lo + 0 && (st == "ok" || st == "bad-date"))) print f[2], f[3], f[4], f[5], f[6], st, iso(at)
+        if (!pick || (want != "" && f[2] == want) || (want == "" && (f[6] == "stable" || (candidate && f[6] == "candidate")) && f[3] + 0 >= lo + 0 && (st == "ok" || st == "bad-date"))) print f[2], f[3], f[4], f[5], f[6], st, (st == "revoked" ? gone[f[2]] : iso(at))
       }
     }' "$wd_w/fi" "$wd_i"
 }
@@ -307,12 +359,12 @@ wd_lines() {
 wd_load_trust() {
   wd_t=$wd_data/trust
   [ -f "$wd_t/state" ] && [ -f "$wd_t/index.txt" ] ||
-    wd_die TRUST_MISSING "there is no stored trust; install with the one-line installer first." # @refusal TRUST_MISSING LOCAL
+    wd_untrusted
   wd_rs=$(wd_val "$wd_t/state" root-serial) && wd_is=$(wd_val "$wd_t/state" index-serial) &&
     wd_ih=$(wd_val "$wd_t/state" index-sha256) && wd_int "$wd_rs" && [ "$wd_rs" -le 999 ] && wd_int "$wd_is" &&
     wd_hex "$wd_ih" || wd_damaged
   [ "$(wd_sha "$wd_t/index.txt")" = "$wd_ih" ] && [ "$(wd_val "$wd_t/index.txt" serial)" = "$wd_is" ] || wd_damaged
-  wd_index_fields "$wd_t/index.txt" || wd_bad INDEX_GRAMMAR "stored release index" # @refusal INDEX_GRAMMAR LOCAL
+  wd_index_fields "$wd_t/index.txt" || wd_die INDEX_GRAMMAR "The release index stored on this machine is damaged or incomplete." "" "$(wd_again stored)" # @refusal INDEX_GRAMMAR LOCAL
   wd_n=0 wd_newest=$wd_rs
   while [ "$wd_n" -lt "$wd_rs" ]; do
     wd_n=$((wd_n + 1))
@@ -349,18 +401,18 @@ wd_chain() {
     if [ -n "${3-}" ]; then
       [ -f "$wd_r" ] && [ -f "$wd_prev" ] || wd_damaged
     else
-      wd_get "root/$wd_next.txt" "root-$wd_next.txt" || wd_die ROOT_FETCH "root $wd_next could not be fetched." # @refusal ROOT_FETCH LOCAL
+      wd_get "root/$wd_next.txt" "root-$wd_next.txt" || wd_die ROOT_FETCH "The file for root $wd_next could not be fetched." "" "$(wd_again fetch)" # @refusal ROOT_FETCH LOCAL
       wd_root_ok "$wd_r" "$wd_next"
       awk 'NR == FNR { if ($1 == "distrust" || $1 == "retire") need[$0] = 1; next } { delete need[$0] }
         END { for (l in need) exit 1 }' "$wd_prev" "$wd_r" ||
-        wd_die ROOT_DISTRUST_DROPPED "root $wd_next drops a distrust or retire line." # @refusal ROOT_DISTRUST_DROPPED LOCAL
+        wd_die ROOT_DISTRUST_DROPPED "Root $wd_next drops a distrust or retire line that the root before it carried." "" "$(wd_again ROOT)" # @refusal ROOT_DISTRUST_DROPPED LOCAL
     fi
     wd_root_successor "$wd_prev" "$wd_r"
     wd_count wardensec-root-v1 root "$wd_prev" "root/$wd_next.txt" "$wd_r" "$wd_r" root
-    wd_need "$wd_prev" root ROOT_UNSIGNED_BY_PREVIOUS "root $wd_next lacks the previous root's signatures." # @refusal ROOT_UNSIGNED_BY_PREVIOUS LOCAL
+    wd_need "$wd_prev" root ROOT_UNSIGNED_BY_PREVIOUS "Root $wd_next is not signed by enough keys of the root before it." # @refusal ROOT_UNSIGNED_BY_PREVIOUS LOCAL
     [ -z "${3-}" ] || wd_keep_sigs "$3" "$wd_next.txt"
     wd_count wardensec-root-v1 root "$wd_r" "root/$wd_next.txt" "$wd_r" "$wd_r" root
-    wd_need "$wd_r" root ROOT_UNSIGNED_BY_ITSELF "root $wd_next lacks its own signatures." # @refusal ROOT_UNSIGNED_BY_ITSELF LOCAL
+    wd_need "$wd_r" root ROOT_UNSIGNED_BY_ITSELF "Root $wd_next is not signed by enough of its own keys." # @refusal ROOT_UNSIGNED_BY_ITSELF LOCAL
     [ -z "${3-}" ] || wd_keep_sigs "$3" "$wd_next.txt"
     [ -z "${3-}" ] || cp "$wd_r" "$3/$wd_next.txt"
     set -- "$wd_next" "$2" "${3-}"
@@ -375,11 +427,17 @@ wd_appends() {
     END { for (l in need) bad = 1; exit bad }' "$1" "$2"
 }
 
+# The serial of the index PREV when the root the index in wd_x_* names resets to exactly that hash; else nothing.
+wd_reset_of() { awk -v p="$1" '$1 == "reset" && NF == 3 && $3 "" == p "" { print $2 }' "$wd_w/root-$wd_x_root.txt"; }
+
+# A bundle cannot be made or read without the index at SERIAL, the one a signed root's reset names.
+wd_no_target() { wd_die INDEX_FETCH "Release index $1 could not be fetched with its signatures and the hash a signed root's reset names." "" "$(wd_again fetch)"; } # @refusal INDEX_FETCH LOCAL
+
 # Args: the fetched hash (or "missing") and the serial where the history broke.
 wd_forked() {
-  printf '%s\n' "warden: stopped (INDEX_HISTORY_FORKED): the release history does not continue from the index this launcher stored." \
+  printf '%s\n' "warden: stopped (INDEX_HISTORY_FORKED): The release history does not continue from the index this launcher stored." \
     "  stored  serial $wd_is sha256 $wd_ih" "  fetched serial $2 sha256 $1" \
-    "  archive $WD_BASE/log/$2.txt" >&2
+    "  archive $WD_BASE/log/$2.txt" "Next:" "  $(wd_again INDEX)" >&2
   exit 1
 }
 
@@ -389,11 +447,11 @@ wd_forked() {
 wd_index() {
   wd_i=$wd_w/index.txt
   if ! wd_get index.txt index.txt; then
-    [ -z "$wd_src" ] || wd_die BUNDLE_INDEX_MISSING "the bundle holds no release index." # @refusal BUNDLE_INDEX_MISSING LOCAL
+    [ -z "$wd_src" ] || wd_die BUNDLE_INDEX_MISSING "The bundle has no release index, so Warden cannot check it." "" "$(wd_again BUNDLE)" # @refusal BUNDLE_INDEX_MISSING LOCAL
     [ -n "$wd_soft" ] || case "$wd_cmd:$wd_verb" in
-      setup:eks-access | rollback: | uninstall:) wd_die INDEX_FETCH "The release index could not be fetched. For offline use, supply the verified release archive with --bundle <file>. $WD_CA_HINT" ;; # @refusal INDEX_FETCH LOCAL
+      setup:eks-access | rollback: | uninstall:) wd_die INDEX_FETCH "The release index could not be fetched. $WD_CA_HINT" "" "Check the network, or work offline by adding --bundle <file> with a verified release archive. Then repeat this command." ;; # @refusal INDEX_FETCH LOCAL
       setup:?*) wd_die INDEX_FETCH "The release index could not be fetched from $WD_BASE. Store a verified release with setup first, then repeat this command. $WD_CA_HINT" "" "warden help setup" ;; # @refusal INDEX_FETCH LOCAL
-      setup: | upgrade: | base-update:) wd_die INDEX_FETCH "the release index could not be fetched from $WD_BASE; offline, name a bundle with --bundle <file>. $WD_CA_HINT" ;; *) wd_die INDEX_FETCH "the release index could not be fetched from $WD_BASE. $WD_CA_HINT" ;; esac # @refusal INDEX_FETCH LOCAL @refusal INDEX_FETCH LOCAL
+      setup: | upgrade: | base-update:) wd_die INDEX_FETCH "The release index could not be fetched from $WD_BASE. $WD_CA_HINT" "" "Check the network, or work offline by adding --bundle <file> with a verified release archive. Then repeat this command." ;; *) wd_die INDEX_FETCH "The release index could not be fetched from $WD_BASE. $WD_CA_HINT" "" "$(wd_again fetch)" ;; esac # @refusal INDEX_FETCH LOCAL @refusal INDEX_FETCH LOCAL
     # The stored index stands in, fresh until it expires (wd_online holds what changes AWS to that).
     wd_fresh='' && wd_index_fields "$wd_w/index.old" && awk -v a="$wd_x_exp" -v b="$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'BEGIN { exit !(a > b) }' && wd_fresh=1
     rm -f "$wd_i"; wd_unchecked=1; return
@@ -415,33 +473,38 @@ wd_index() {
   [ "$wd_ns" -le "$wd_is" ] || wd_index_state=$wd_w/state.old
   wd_count wardensec-index-v1 release "$wd_top" index.txt "$wd_i" "$wd_w/root-$wd_newest.txt" "index:$wd_ns" "$wd_index_state"
   wd_need "$wd_top" release INDEX_UNSIGNED "No signature from a trusted release key was found." # @refusal INDEX_UNSIGNED LOCAL
-  [ "$wd_ns" -ge "$wd_is" ] || wd_die INDEX_ROLLED_BACK "the website serves an older index than this launcher has already seen." # @refusal INDEX_ROLLED_BACK LOCAL
+  [ "$wd_ns" -ge "$wd_is" ] || wd_die INDEX_ROLLED_BACK "The release index from $([ -n "$wd_src" ] && printf 'the bundle' || printf 'the website') is older than the one this machine already has." "" "$(wd_again INDEX)" # @refusal INDEX_ROLLED_BACK LOCAL
   [ "$wd_ns" != "$wd_is" ] || [ "$wd_nh" = "$wd_ih" ] || wd_forked "$wd_nh" "$wd_is"
   if [ "$wd_ns" != "$wd_is" ]; then
     # `issued` is the signer's claim: never ahead of this clock (5 minutes' skew) and never before the stored index's.
     wd_issued_ok "$wd_x_iss" "$(wd_val "$wd_w/index.old" issued)" || case $? in
-      1) wd_die INDEX_ISSUED_FUTURE "the release index claims an issue time ahead of this machine's clock." ;; # @refusal INDEX_ISSUED_FUTURE LOCAL
-      *) wd_die INDEX_ISSUED_REGRESSED "the release index claims an issue time before the stored index's." ;; # @refusal INDEX_ISSUED_REGRESSED LOCAL
+      1) wd_die INDEX_ISSUED_FUTURE "The release index is dated ahead of this machine's clock." "" "Check the date and time on this machine, then repeat this command." ;; # @refusal INDEX_ISSUED_FUTURE LOCAL
+      *) wd_die INDEX_ISSUED_REGRESSED "The new release index is dated before the one this machine already has." "" "$(wd_again INDEX)" ;; # @refusal INDEX_ISSUED_REGRESSED LOCAL
     esac
-    [ "$wd_nr" -ge "$wd_rs" ] || wd_die INDEX_ROOT_OLD "the release index is signed under an older root than the one stored." # @refusal INDEX_ROOT_OLD LOCAL
+    [ "$wd_nr" -ge "$wd_rs" ] || wd_die INDEX_ROOT_OLD "The release index is signed under an older root than the one this machine already has." "" "$(wd_again INDEX)" # @refusal INDEX_ROOT_OLD LOCAL
     # A key that already counted on this serial or a later one counts again only on the identical bytes.
     awk -v s="$wd_ns" -v h="$wd_nh" 'NR == FNR { c[$1] = 1; next } $1 == "seen" && ($2 in c) && s + 0 <= $3 + 0 && $4 != h { bad = 1 }
       END { exit bad }' "$wd_w/cnt" "$wd_w/state.old" ||
-      wd_die SIGNATURE_SERIAL_REGRESSED "a key signed an index at or below a serial it already signed, with other bytes." # @refusal SIGNATURE_SERIAL_REGRESSED LOCAL
+      wd_die SIGNATURE_SERIAL_REGRESSED "A release key signed this index after signing a different one with the same or a later serial." "" "$(wd_again INDEX)" # @refusal SIGNATURE_SERIAL_REGRESSED LOCAL
     mv "$wd_w/ctr" "$wd_w/index-ctr" && cp "$wd_w/cnt" "$wd_w/index-cnt"
-    # History: every serial between the stored one and the new one, each naming the hash of the one before.
-    wd_ph=$wd_ih wd_pf=$wd_w/index.old wd_s=$((wd_is + 1)) wd_seen=$wd_ns
-    while [ "$wd_s" -lt "$wd_ns" ]; do
-      wd_get "log/$wd_s.txt" "log-$wd_s.txt" || wd_forked missing "$wd_s"
-      wd_lf=$wd_w/log-$wd_s.txt
-      if ! wd_index_fields "$wd_lf" || [ "$wd_x_serial" != "$wd_s" ] || [ "$wd_x_prev" != "$wd_ph" ] || ! wd_appends "$wd_pf" "$wd_lf"; then
-        wd_forked "$(wd_sha "$wd_lf")" "$wd_s"
+    # History: back from the new index to the stored one, each naming the hash of the one before it. A root's reset sets
+    # aside what followed the index it names, the stored index too, but only for an index under a root newer than the
+    # stored index's that names that exact hash. After that the reset is spent.
+    wd_ph=$wd_nh wd_pf=$wd_i wd_s=$wd_ns wd_seen=''
+    while [ "$wd_s" -gt "$wd_is" ]; do
+      wd_seen="$wd_seen $wd_s" wd_p=$wd_x_prev wd_reset=$(wd_reset_of "$wd_x_prev")
+      wd_b=${wd_reset:-$((wd_s - 1))} wd_lf=$wd_w/index.old
+      if [ "$wd_b" != "$wd_is" ] || [ "$wd_p" != "$wd_ih" ]; then
+        wd_int "$wd_b" && [ "$wd_b" -lt "$wd_s" ] && { [ "$wd_b" -gt "$wd_is" ] ||
+          { [ -n "$wd_reset" ] && [ "$wd_x_root" -gt "$(wd_val "$wd_w/index.old" root)" ]; }; } || wd_forked "$wd_ph" "$wd_s"
+        wd_lf=$wd_w/log-$wd_b.txt wd_lh=missing
+        wd_get "log/$wd_b.txt" "log-$wd_b.txt" && wd_lh=$(wd_sha "$wd_lf") && [ "$wd_lh" = "$wd_p" ] && wd_index_fields "$wd_lf" && [ "$wd_x_serial" = "$wd_b" ] ||
+          { [ -n "$wd_reset" ] && [ -n "$wd_keep" ] && wd_no_target "$wd_b"; wd_forked "$wd_lh" "$wd_b"; }
       fi
-      wd_seen="$wd_seen $wd_s"
-      wd_ph=$(wd_sha "$wd_lf") wd_pf=$wd_lf wd_s=$((wd_s + 1))
+      wd_appends "$wd_lf" "$wd_pf" || wd_forked "$wd_ph" "$wd_s"
+      wd_ph=$wd_p wd_pf=$wd_lf wd_s=$wd_b
     done
     wd_index_fields "$wd_i"
-    [ "$wd_x_prev" = "$wd_ph" ] && wd_appends "$wd_pf" "$wd_i" || wd_forked "$wd_nh" "$wd_ns"
     wd_first_issued "$wd_w/state.old" "$wd_w/index.old" "$wd_i" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$wd_w/fi"
     [ -z "$1" ] || wd_store_trust
   fi
@@ -482,7 +545,7 @@ wd_store_trust() {
   wd_put "$wd_i" trust/index.txt && wd_put "$wd_w/state.new" trust/state
 }
 
-wd_bad_release_date() { wd_die RELEASE_DATE_INVALID "the signed release date is invalid. Report this error to Warden support."; } # @refusal RELEASE_DATE_INVALID LOCAL
+wd_bad_release_date() { wd_die RELEASE_DATE_INVALID "The signed release date is invalid." "" "Send the code above to $WD_SUPPORT_CONTACT, or choose another release with warden releases."; } # @refusal RELEASE_DATE_INVALID LOCAL
 
 # Read the HTTPS publication receipt, or check the wait using the later of that time and the verified signed date.
 # Never trust bundle headers. Allow zero future skew in the receipt.
@@ -519,7 +582,7 @@ wd_pick() {
 
 wd_arch() {
   case $(uname -m) in x86_64 | amd64) echo amd64 ;; aarch64 | arm64) echo arm64 ;;
-    *) wd_die ARCH "this machine's architecture has no Warden image." ;; esac # @refusal ARCH LOCAL
+    *) wd_die ARCH "Warden has no image for this machine's architecture." "" "Run Warden on an x86_64 or arm64 machine." ;; esac # @refusal ARCH LOCAL
 }
 
 # Verifies release NAME's release.txt against the index line (sha256 SHA, seq SEQ, channel CH) and the release keys
@@ -527,16 +590,16 @@ wd_arch() {
 wd_release() {
   wd_rel=$1 wd_seq=$2 wd_rsha=$3 wd_ch=$4
   wd_f=$wd_w/release.txt
-  wd_get "$wd_rel/release.txt" release.txt || wd_die RELEASE_FETCH "the release record could not be fetched." # @refusal RELEASE_FETCH LOCAL
-  [ "$(wd_sha "$wd_f")" = "$wd_rsha" ] || wd_die RELEASE_HASH "the release record does not match the index." # @refusal RELEASE_HASH LOCAL
+  wd_get "$wd_rel/release.txt" release.txt || wd_die RELEASE_FETCH "The record for release $wd_rel could not be fetched." "" "$(wd_again fetch)" # @refusal RELEASE_FETCH LOCAL
+  [ "$(wd_sha "$wd_f")" = "$wd_rsha" ] || wd_die RELEASE_HASH "The record for release $wd_rel does not match the signed index." "" "$(wd_again RELEASE)" # @refusal RELEASE_HASH LOCAL
   wd_record "$wd_f" && [ "$(head -n 1 "$wd_f")" = "wardensec-release 2" ] && [ "$(wd_val "$wd_f" release)" = "$wd_rel" ] &&
     [ "$(wd_val "$wd_f" seq)" = "$wd_seq" ] && [ "$(wd_val "$wd_f" channel)" = "$wd_ch" ] || wd_bad RELEASE_GRAMMAR "release record" # @refusal RELEASE_GRAMMAR LOCAL
   wd_rr=$(wd_val "$wd_f" root) && wd_ml=$(wd_val "$wd_f" min-launcher) &&
     wd_int "$wd_rr" && [ "$wd_rr" -le "$wd_x_root" ] && [ -f "$wd_w/root-$wd_rr.txt" ] && wd_int "$wd_ml" ||
     wd_bad RELEASE_GRAMMAR "release record" # @refusal RELEASE_GRAMMAR LOCAL
-  [ "$wd_ml" -le "$WD_LAUNCHER" ] || wd_die LAUNCHER_TOO_OLD "release $wd_rel needs a newer launcher: run the one line from https://wardensec.ai/install again; it replaces this launcher and keeps the releases and environment records stored here. For a release less than 72 hours old, wait for that delay or use the installer with --now (end the install line with sh -s -- --to=$wd_rel --now)." # @refusal LAUNCHER_TOO_OLD LOCAL
+  [ "$wd_ml" -le "$WD_LAUNCHER" ] || wd_die LAUNCHER_TOO_OLD "Release $wd_rel needs a newer launcher. The installer replaces this launcher and keeps the releases and environment records stored here. For a release less than 72 hours old, wait for that delay or use the installer with --now (end the install line with sh -s -- --to=$wd_rel --now)." "" "Run the one-line installer from https://wardensec.ai/install again." # @refusal LAUNCHER_TOO_OLD LOCAL
   wd_count wardensec-release-v1 release "$wd_w/root-$wd_rr.txt" "$wd_rel/release.txt" "$wd_f" "$wd_top" "release:$wd_seq"
-  wd_need "$wd_w/root-$wd_rr.txt" release RELEASE_UNSIGNED "the release record lacks its signatures." # @refusal RELEASE_UNSIGNED LOCAL
+  wd_need "$wd_w/root-$wd_rr.txt" release RELEASE_UNSIGNED "The record for release $wd_rel is not signed by enough release keys." # @refusal RELEASE_UNSIGNED LOCAL
   if [ -n "$wd_hosting" ] && [ "$wd_cmd" = setup ] && [ "$wd_ml" -lt 3 ]; then wd_die RELEASE_TOO_OLD "$wd_rel is too old for this install."; elif [ -z "$wd_quiet" ]; then # @refusal RELEASE_TOO_OLD LOCAL
     awk -v n="$wd_got" -v t="$wd_th" '{ print "release signed by " $1 ", " ($2 == "software" ? "software key" : "security key") ($3 != "" ? ", self-reported custody label: " $3 : "") ", " n " of " t " needed" }' "$wd_w/cnt"
   fi
@@ -561,7 +624,7 @@ wd_keep_sigs() { for wd_p in "$wd_w/sigs"/*; do [ ! -f "$wd_p" ] || cp "$wd_p" "
 # installs releases/<release>/ as hard links into cache/sha256/<hex>. SCOPE is `all` or an architecture, which skips
 # the other architecture's image.
 # One release file (wd_fh, wd_fs) fetched by its hash into $wd_w/file and checked against its line.
-wd_fetch_one() { wd_get "sha256/$wd_fh" file </dev/null || wd_die FILE_FETCH "a file of the release could not be fetched."; wd_file_matches "$wd_w/file" "$wd_fs" "$wd_fh" || wd_die FILE_HASH "a file does not match the signed release."; } # @refusal FILE_FETCH LOCAL @refusal FILE_HASH LOCAL
+wd_fetch_one() { wd_get "sha256/$wd_fh" file </dev/null || wd_die FILE_FETCH "A file of release $wd_rel could not be fetched." "" "$(wd_again fetch)"; wd_file_matches "$wd_w/file" "$wd_fs" "$wd_fh" || wd_die FILE_HASH "A file of release $wd_rel does not match its signed record, so Warden did not use it." "" "$(wd_again FILE)"; } # @refusal FILE_FETCH LOCAL @refusal FILE_HASH LOCAL
 
 wd_files() {
   # Setup verifies again from the root built into its own image, using these same counted signatures.
@@ -585,29 +648,35 @@ wd_files() {
 }
 
 # log/S.txt and its counted signatures into $wd_w/ix/ as S.txt and S.txt.<kid>.sig: 0 when it is index S, carries its
-# root's release threshold and, given H, hashes to H. Leaves wd_x_* set to its fields.
+# root's release threshold and, given H, hashes to H. Leaves wd_x_* set to its fields. Once the newest root distrusts or
+# retires a release key of that root, H alone holds it, as setup and the install service hold it. Until then the
+# threshold stands, so a failed fetch never passes for history.
 wd_log_one() {
   wd_lf=$wd_w/ix/$1.txt
   wd_get "log/$1.txt" "ix/$1.txt" && wd_index_fields "$wd_lf" && [ "$wd_x_serial" = "$1" ] &&
     { [ -z "${2-}" ] || [ "$(wd_sha "$wd_lf")" = "$2" ]; } && [ -f "$wd_w/root-$wd_x_root.txt" ] || { rm -f "$wd_lf" && return 1; }
   wd_count wardensec-index-v1 release "$wd_w/root-$wd_x_root.txt" "log/$1.txt" "$wd_lf" "$wd_w/root-$wd_newest.txt" "index:$1"
-  wd_th=$(wd_thr "$wd_w/root-$wd_x_root.txt" release)
-  wd_int "$wd_th" && [ "$wd_got" -ge "$wd_th" ] || { rm -f "$wd_lf" && return 1; }
-  wd_keep_sigs "$wd_w/ix" "$1.txt"
+  wd_th=$(awk -v h="${2:+1}" 'NR == FNR { if (h && ($1 == "distrust" || $1 == "retire")) off[$2] = 1; next } $1 == "threshold" && $2 == "release" { t = $3 }
+    ($1 == "key" || $1 == "spki") && $3 == "release" && ($2 in off) { gone = 1 } END { print (gone ? 0 : t ? t : 1) }' "$wd_w/root-$wd_newest.txt" "$wd_w/root-$wd_x_root.txt")
+  [ "$wd_got" -ge "$wd_th" ] || { rm -f "$wd_lf" && return 1; }; wd_keep_sigs "$wd_w/ix" "$1.txt"
 }
 
 # The signed index history behind index.txt, staged for the release directory as index/<s>.txt: from serial-1
 # down to the published depth (64 indexes with index.txt), or to serial 1 for a bundle, while each serial is there,
-# signed, and the one the next names as prev. Setup verifies the run again; A03 stocks what the install lacks.
+# signed, and the one the next names as prev. A reset's target comes with the index that names it however far back it is:
+# the install service cannot take that index without it. Setup verifies the run again; A03 stocks what the install lacks.
+# Every step goes to a lower serial, so none replaces an index already staged. A target counts only with the hash the
+# reset names, and a bundle, made or read, stops without it.
 wd_log_run() (
   rm -rf "$wd_w/ix" && mkdir "$wd_w/ix"
-  wd_ph=$wd_x_prev wd_s=$((wd_x_serial - 1)) wd_lo=1
-  [ -n "$wd_src" ] || [ -n "$wd_keep" ] || [ "$wd_s" -le 63 ] || wd_lo=$((wd_s - 62))
-  while [ "$wd_s" -ge "$wd_lo" ]; do
-    if wd_log_one "$wd_s" "$wd_ph"; then wd_ph=$wd_x_prev
+  wd_ph=$wd_x_prev wd_at=$wd_x_serial wd_lo=1
+  [ -n "$wd_src" ] || [ -n "$wd_keep" ] || [ "$wd_at" -le 64 ] || wd_lo=$((wd_at - 63))
+  while wd_reset=$(wd_reset_of "$wd_ph") && wd_s=${wd_reset:-$((wd_at - 1))} && { [ -n "$wd_reset" ] || [ "$wd_s" -ge "$wd_lo" ]; }; do
+    if wd_int "$wd_s" && [ "$wd_s" -lt "$wd_at" ] && wd_log_one "$wd_s" "$wd_ph"; then :
+    elif [ -n "$wd_reset" ] && [ -n "$wd_keep$wd_src" ]; then wd_no_target "$wd_s"
     elif [ -z "$wd_keep" ]; then break
-    else wd_log_one "$wd_s" || wd_die INDEX_FETCH "the index log could not be fetched with its signatures (serial $wd_s)."; wd_ph=''; fi # @refusal INDEX_FETCH LOCAL
-    wd_s=$((wd_s - 1))
+    else wd_log_one "$wd_s" || wd_die INDEX_FETCH "Release index $wd_s could not be fetched with its signatures." "" "$(wd_again fetch)"; fi # @refusal INDEX_FETCH LOCAL
+    wd_ph=$wd_x_prev wd_at=$wd_s
   done
 )
 
@@ -619,10 +688,10 @@ wd_stage_roots() {
 wd_bundle_roots() {
   wd_bundle_root=2
   while [ "$wd_bundle_root" -le "$wd_x_root" ]; do
-    wd_get "root/$wd_bundle_root.txt" bundle-root || wd_die ROOT_FETCH "root $wd_bundle_root could not be fetched." # @refusal ROOT_FETCH LOCAL
+    wd_get "root/$wd_bundle_root.txt" bundle-root || wd_die ROOT_FETCH "The bundle has no file for root $wd_bundle_root." "" "$(wd_again BUNDLE)" # @refusal ROOT_FETCH LOCAL
     wd_root_ok "$wd_w/bundle-root" "$wd_bundle_root"
     cmp -s "$wd_w/bundle-root" "$wd_w/root-$wd_bundle_root.txt" ||
-      wd_die ROOT_UNSIGNED_BY_PREVIOUS "bundle root $wd_bundle_root differs from the verified root." # @refusal ROOT_UNSIGNED_BY_PREVIOUS LOCAL
+      wd_die ROOT_UNSIGNED_BY_PREVIOUS "Root $wd_bundle_root in the bundle differs from the one this machine verified." "" "$(wd_again BUNDLE)" # @refusal ROOT_UNSIGNED_BY_PREVIOUS LOCAL
     wd_bundle_root=$((wd_bundle_root + 1))
   done
   wd_stage_roots
@@ -636,23 +705,23 @@ wd_stage_index() {
 # Verify the archive itself before a command can select or run a release, even with a populated cache.
 wd_verify_bundle() {
   set -- "$wd_src"/v*/release.txt
-  [ "$#" -eq 1 ] && [ -f "$1" ] || wd_bad BUNDLE "bundle release" # @refusal BUNDLE LOCAL
+  [ "$#" -eq 1 ] && [ -f "$1" ] || wd_bad BUNDLE "release directory in the bundle" # @refusal BUNDLE LOCAL
   wd_bundle_release=${1%/*} wd_bundle_release=${wd_bundle_release##*/}
-  wd_relname "$wd_bundle_release" || wd_bad BUNDLE "bundle release" # @refusal BUNDLE LOCAL
+  wd_relname "$wd_bundle_release" || wd_bad BUNDLE "release directory in the bundle" # @refusal BUNDLE LOCAL
   wd_index ''
   wd_stage_index
   wd_bundle_line=$(awk -v r="$wd_bundle_release" '$1 == "release" && $2 == r && NF == 6 { print $3, $4, $6 }' "$wd_i")
   # shellcheck disable=SC2086
   set -f && set -- $wd_bundle_line && set +f
   [ "$#" -eq 3 ] && wd_int "$1" && wd_hex "$2" ||
-    wd_die RELEASE_HASH "the bundled release record does not match the index." # @refusal RELEASE_HASH LOCAL
+    wd_die RELEASE_HASH "The release record in the bundle does not match the signed index." "" "$(wd_again BUNDLE)" # @refusal RELEASE_HASH LOCAL
   wd_release "$wd_bundle_release" "$1" "$2" "$3"
   wd_bundle_roots
   while read -r wd_fn wd_fh wd_fs; do
     wd_fetch_one
   done <"$wd_w/files"
   [ -z "$wd_to" ] || [ "$wd_to" = "$wd_bundle_release" ] ||
-    wd_die RELEASE_PINNED "the bundle carries $wd_bundle_release, but --to names $wd_to. Use --to $wd_bundle_release to approve this bundle." # @refusal RELEASE_PINNED LOCAL
+    wd_die RELEASE_PINNED "The bundle carries $wd_bundle_release, but --to names $wd_to." "" "Repeat this command with --to $wd_bundle_release to approve this bundle." # @refusal RELEASE_PINNED LOCAL
 }
 
 # A supplied bundle already authenticated this index, without writing trust before its files checked out.
@@ -667,7 +736,7 @@ wd_obtain() {
   [ "${1-}" = online ] || wd_use_index "$wd_persist_trust"
   [ -n "$wd_bundle_release" ] && [ -n "$wd_src" ] || wd_stage_index
   if [ -z "$wd_fresh" ]; then
-    [ -n "$wd_to" ] || wd_die INDEX_EXPIRED_SELECTION_REQUIRED "the release index has expired; name a release with --to to use it anyway." # @refusal INDEX_EXPIRED_SELECTION_REQUIRED LOCAL
+    [ -n "$wd_to" ] || wd_die INDEX_EXPIRED_SELECTION_REQUIRED "The release index has expired, so a newer release may exist." "" "Repeat this command with --to <release> to use that release anyway." # @refusal INDEX_EXPIRED_SELECTION_REQUIRED LOCAL
     wd_say "freshness not proven: a newer release may exist."
   fi
   # An upgrade with no target picks only a release newer than the installed one.
@@ -677,10 +746,10 @@ wd_obtain() {
   # shellcheck disable=SC2086
   set -f && set -- $wd_pk && set +f
   case $1 in
-    revoked) wd_die RELEASE_REVOKED "release $wd_to is revoked." ;; # @refusal RELEASE_REVOKED LOCAL
-    withdrawn) wd_die RELEASE_WITHDRAWN "release $wd_to was withdrawn by a later index." ;; # @refusal RELEASE_WITHDRAWN LOCAL
-    minimum) wd_die RELEASE_BELOW_MINIMUM "release $wd_to is below the index's minimum." ;; # @refusal RELEASE_BELOW_MINIMUM LOCAL
-    pending) wd_die INDEX_NOT_YET_ADOPTABLE "release $wd_to is inside the root's delay: adoptable from $2; --now does not override this." ;; # @refusal INDEX_NOT_YET_ADOPTABLE LOCAL
+    revoked) wd_die RELEASE_REVOKED "Release $wd_to was revoked and cannot be installed." "" "warden releases" ;; # @refusal RELEASE_REVOKED LOCAL
+    withdrawn) wd_die RELEASE_WITHDRAWN "Release $wd_to was withdrawn and cannot be installed." "" "warden releases" ;; # @refusal RELEASE_WITHDRAWN LOCAL
+    minimum) wd_die RELEASE_BELOW_MINIMUM "Release $wd_to is below the minimum release in the signed index." "" "warden releases" ;; # @refusal RELEASE_BELOW_MINIMUM LOCAL
+    pending) wd_die INDEX_NOT_YET_ADOPTABLE "Release $wd_to is still in the waiting period the signed root sets: adoptable from $2. --now does not override this." "" "Repeat this command after $2." ;; # @refusal INDEX_NOT_YET_ADOPTABLE LOCAL
     young)
       case "$wd_cmd:$wd_verb:${wd_code-}" in
         setup:plan: | setup:show: | setup:answers: | setup::receipt)
@@ -693,7 +762,7 @@ wd_obtain() {
         try:*) wd_die RELEASE_TOO_YOUNG "$wd_to is installable from $2. Run the same command then, or use it early with --now." "" "$(wd_early_command try "$wd_to")" ;; # @refusal RELEASE_TOO_YOUNG LOCAL
       esac
       wd_die RELEASE_TOO_YOUNG "$wd_to is installable from $2. Run the same command then." ;; # @refusal RELEASE_TOO_YOUNG LOCAL
-    hash) wd_die RELEASE_HASH "the release record does not match the index." ;; # @refusal RELEASE_HASH LOCAL
+    hash) wd_die RELEASE_HASH "The release record${wd_to:+ for $wd_to} does not match the signed index." "" "$(wd_again RELEASE)" ;; # @refusal RELEASE_HASH LOCAL
     bad-date) wd_bad_release_date ;;
     missing)
       if [ -n "$wd_bundle_release" ]; then
@@ -705,7 +774,7 @@ wd_obtain() {
         wd_die RELEASE_PUBLICATION_UNPROVEN "The bundle has no publication time. Continue early only with approval for this release." "" "$(wd_early_command "$wd_hint_cmd" "$wd_bundle_release")" # @refusal RELEASE_PUBLICATION_UNPROVEN LOCAL
       fi
       wd_die RELEASE_PUBLICATION_UNPROVEN "Could not confirm when Warden was published. Check the release list and try again online." ;; # @refusal RELEASE_PUBLICATION_UNPROVEN LOCAL
-    absent) wd_die RELEASE_UNKNOWN "release $wd_to is not in the release index." ;; # @refusal RELEASE_UNKNOWN LOCAL
+    absent) wd_die RELEASE_UNKNOWN "Release $wd_to is not in the signed release index." "" "warden releases" ;; # @refusal RELEASE_UNKNOWN LOCAL
     none)
       if [ "$#" -eq 3 ]; then
         wd_previous=$(wd_lines | awk -v name="$2" -v lo="$wd_lo" '$1 == name { exit } $5 == "stable" && $6 == "withdrawn" && $2 + 0 >= lo + 0 { found = 1 } END { if (found) printf "An earlier release was withdrawn. " }')
@@ -723,13 +792,13 @@ wd_obtain() {
   esac
   # Plain setup after a setup --now that stopped before its first step: the release that planned the install is newer.
   wd_pr=$(cat "$wd_data/estate/planning-release" 2>/dev/null) && [ "$wd_cmd$wd_verb$wd_to" = setup ] && [ "$wd_pr" != "$1" ] && wd_relname "$wd_pr" && wd_held=$(wd_pick 1 "$wd_pr") || wd_held=''
-  case $wd_held in bad-date*) wd_bad_release_date ;; hash) wd_die RELEASE_HASH "the release record does not match the index." ;; missing) wd_die RELEASE_APPROVAL_REQUIRED "Could not confirm when $wd_pr was published. Continue early only with approval." "" "$(wd_early_command setup "$wd_pr")" ;; # @refusal RELEASE_HASH LOCAL @refusal RELEASE_APPROVAL_REQUIRED LOCAL
+  case $wd_held in bad-date*) wd_bad_release_date ;; hash) wd_die RELEASE_HASH "The release record for $wd_pr does not match the signed index." "" "$(wd_again RELEASE)" ;; missing) wd_die RELEASE_APPROVAL_REQUIRED "Could not confirm when $wd_pr was published. Continue early only with approval." "" "$(wd_early_command setup "$wd_pr")" ;; # @refusal RELEASE_HASH LOCAL @refusal RELEASE_APPROVAL_REQUIRED LOCAL
     "young "*) wd_die RELEASE_TOO_YOUNG "$wd_pr planned this install and is installable from ${wd_held#young }. Continue early only with approval." "" "$(wd_early_command setup "$wd_pr")" ;; esac # @refusal RELEASE_TOO_YOUNG LOCAL
   [ "$#" -ne 6 ] || wd_say "$5 is installable from $6."
   wd_relname "$1" && wd_int "$2" && wd_hex "$3" || wd_bad INDEX_GRAMMAR "release index" # @refusal INDEX_GRAMMAR LOCAL
   [ -n "$wd_age" ] || [ "$wd_cmd" = refresh ] || [ "$wd_choice" = own-release ] || [ "$wd_verb" = whoami ] || wd_say "You passed --now: this skips the 72-hour wait that gives a new release time to be checked by others."
   if [ -n "$wd_bundle_release" ] && [ -n "$wd_src" ]; then
-    [ "$1" = "$wd_bundle_release" ] || wd_die RELEASE_PINNED "the selected release $1 is not the verified bundle release $wd_bundle_release." # @refusal RELEASE_PINNED LOCAL
+    [ "$1" = "$wd_bundle_release" ] || wd_die RELEASE_PINNED "The selected release $1 is not the release in the bundle, $wd_bundle_release." "" "Repeat this command with --to $wd_bundle_release." # @refusal RELEASE_PINNED LOCAL
   else
     wd_release "$1" "$2" "$3" "$4" && { [ -n "$wd_src" ] || wd_published "$1" "$3" "" receipt >"$wd_w/rel/publication.txt" || :; }
   fi
@@ -739,7 +808,7 @@ wd_obtain() {
 # wdb/ with a plain lower-case name, or a release directory's THIRD-PARTY-NOTICES.txt, which the site served before it
 # served the notices as third-party-notices.txt (a name every installed launcher admits). Sets wd_src.
 wd_unbundle() {
-  [ -f "$1" ] || wd_die BUNDLE_MISSING "there is no bundle at that path." # @refusal BUNDLE_MISSING LOCAL
+  [ -f "$1" ] || wd_die BUNDLE_MISSING "There is no bundle at $(wd_quote_argument "$1")." "" "Check the path, then repeat this command. To download a bundle, see warden help bundle." # @refusal BUNDLE_MISSING LOCAL
   tar -tvf "$1" >"$wd_w/tv" 2>/dev/null && tar -tf "$1" >"$wd_w/tl" 2>/dev/null || wd_bad BUNDLE "bundle" # @refusal BUNDLE LOCAL
   LC_ALL=C awk '{ c = substr($1, 1, 1); if (c != "-" && c != "d") bad = 1 } END { exit bad }' "$wd_w/tv" &&
     LC_ALL=C awk '($0 !~ /^wdb\/([a-z0-9][a-z0-9._-]*\/?)*$/ && $0 !~ /^wdb\/v[0-9][0-9a-z.-]*\/THIRD-PARTY-NOTICES\.txt$/) || /\.\./ { bad = 1 } END { exit bad || NR == 0 }' "$wd_w/tl" ||
@@ -791,14 +860,15 @@ wd_cmd_bundle() {
     wd_positional=$wd_to wd_to=''
     wd_need_now_target 'bundle fetch' "$wd_positional"
   fi
+  [ -z "${wd_no_trust-}" ] || wd_untrusted
   wd_keep=$wd_w/out/wdb
   mkdir -p "$wd_keep" && printf 'wardensec-bundle 1\n' >"$wd_keep/format"
   wd_obtain
-  [ -n "$wd_fresh" ] || wd_die BUNDLE_INDEX_EXPIRED "a bundle must carry a fresh index." # @refusal BUNDLE_INDEX_EXPIRED LOCAL
-  wd_out=$PWD/warden-$wd_rel.wdb && [ ! -e "$wd_out" ] || wd_die BUNDLE_EXISTS "$(wd_quote_argument "warden-$wd_rel.wdb") already exists here." # @refusal BUNDLE_EXISTS LOCAL
+  [ -n "$wd_fresh" ] || wd_die BUNDLE_INDEX_EXPIRED "The release index has expired, and a bundle needs a current one." "" "Check the date and time on this machine. If they are right, repeat this command later." # @refusal BUNDLE_INDEX_EXPIRED LOCAL
+  wd_out=$PWD/warden-$wd_rel.wdb && [ ! -e "$wd_out" ] || wd_die BUNDLE_EXISTS "$(wd_quote_argument "warden-$wd_rel.wdb") already exists in this directory." "" "Move or delete that file, then repeat this command." # @refusal BUNDLE_EXISTS LOCAL
   wd_files all
   (cd "$wd_w/out" && COPYFILE_DISABLE=1 tar -cf "$wd_w/out.tar" wdb) && cp "$wd_w/out.tar" "$wd_data/tmp/b" && mv "$wd_data/tmp/b" "$wd_out" &&
-    [ -f "$wd_out" ] && [ ! -L "$wd_out" ] && cmp -s "$wd_w/out.tar" "$wd_out" || wd_die BUNDLE "Could not write and verify the bundle. Check free space and directory permissions." # @refusal BUNDLE LOCAL
+    [ -f "$wd_out" ] && [ ! -L "$wd_out" ] && cmp -s "$wd_w/out.tar" "$wd_out" || wd_die BUNDLE "Could not write and verify the bundle." "" "Check free space and directory permissions, then repeat this command." # @refusal BUNDLE LOCAL
   wd_say "Wrote $(wd_quote_argument "$wd_out")" "On the install host, from the bundle directory:" "  $(wd_release_command verify "$wd_rel") $(wd_quote_argument "./warden-$wd_rel.wdb")" "  $(wd_release_command setup "$wd_rel") --bundle $(wd_quote_argument "./warden-$wd_rel.wdb") --now"
 }
 
@@ -817,7 +887,7 @@ wd_cmd_verify() {
     wd_say "Verified $wd_to from the bundle against the stored trust."
     return 0
   fi
-  [ ! -e "$wd_data/releases" ] || { [ -d "$wd_data/releases" ] && [ -r "$wd_data/releases" ] && [ -x "$wd_data/releases" ]; } || wd_die RELEASE_NOT_STORED "The release directory is unreadable." # @refusal RELEASE_NOT_STORED LOCAL
+  [ ! -e "$wd_data/releases" ] || { [ -d "$wd_data/releases" ] && [ -r "$wd_data/releases" ] && [ -x "$wd_data/releases" ]; } || wd_die RELEASE_NOT_STORED "The directory that stores releases is unreadable." "" "Check the permissions on $(wd_quote_argument "$wd_data/releases"), then repeat this command." # @refusal RELEASE_NOT_STORED LOCAL
   set -- "$wd_data/releases"/*
   [ -e "$1" ] || [ -L "$1" ] || { wd_say "No release is stored yet."; return; }
   for wd_d do wd_local "${wd_d##*/}"; wd_say "Verified $wd_rel"; done
@@ -827,38 +897,80 @@ wd_cmd_verify() {
 # names, carries the release threshold, and every stored file matches its line. Sets wd_rel and wd_rd.
 wd_local() {
   wd_rel=$1 wd_rd=$wd_data/releases/$1
-  wd_relname "$wd_rel" && [ ! -L "$wd_rd" ] && [ -f "$wd_rd/release.txt" ] && [ ! -L "$wd_rd/release.txt" ] && [ -r "$wd_rd/release.txt" ] || wd_die RELEASE_NOT_STORED "release $wd_rel is not stored here." # @refusal RELEASE_NOT_STORED LOCAL
+  wd_relname "$wd_rel" && [ ! -L "$wd_rd" ] && [ -f "$wd_rd/release.txt" ] && [ ! -L "$wd_rd/release.txt" ] && [ -r "$wd_rd/release.txt" ] || wd_die RELEASE_NOT_STORED "Release $wd_rel is not stored on this machine." "" "$(! wd_relname "$wd_rel" || wd_release_command 'bundle fetch' "$wd_rel")" # @refusal RELEASE_NOT_STORED LOCAL
   wd_src=$wd_w/none wd_i=$wd_w/index.old
-  wd_index_fields "$wd_i" || wd_bad INDEX_GRAMMAR "stored release index" # @refusal INDEX_GRAMMAR LOCAL
+  wd_index_fields "$wd_i" || wd_die INDEX_GRAMMAR "The release index stored on this machine is damaged or incomplete." "" "$(wd_again stored)" # @refusal INDEX_GRAMMAR LOCAL
   wd_top=$wd_w/root-$wd_x_root.txt
   wd_line=$(awk -v r="$wd_rel" '$1 == "release" && $2 == r && NF == 6 { print $3, $4, $6 }' "$wd_i")
-  [ -n "$wd_line" ] || wd_die RELEASE_UNKNOWN "release $wd_rel is not in the stored index." # @refusal RELEASE_UNKNOWN LOCAL
-  rm -rf "$wd_w/none" && mkdir -p "$wd_w/none/$wd_rel" && cp "$wd_rd/release.txt"* "$wd_w/none/$wd_rel/"
+  [ -n "$wd_line" ] || wd_die RELEASE_UNKNOWN "Release $wd_rel is not in the release index stored on this machine." "" "warden releases" # @refusal RELEASE_UNKNOWN LOCAL
+  rm -rf "$wd_w/none" && mkdir -p "$wd_w/none/$wd_rel" && cp "$wd_rd/release.txt"* "$wd_w/none/$wd_rel/" || exit 1
   # shellcheck disable=SC2086
   set -f && set -- $wd_line && set +f
-  if [ -d "$wd_rd/witness" ]; then mkdir "$wd_w/none/$wd_rel/witness" && cp "$wd_rd/witness/"* "$wd_w/none/$wd_rel/witness/"; fi
-  wd_release "$wd_rel" "$1" "$2" "$3"
+  if [ -d "$wd_rd/witness" ]; then mkdir "$wd_w/none/$wd_rel/witness" && cp "$wd_rd/witness/"* "$wd_w/none/$wd_rel/witness/" || exit 1; fi
+  wd_release "$wd_rel" "$1" "$2" "$3" || exit 1
   wd_scope=all; [ "$wd_ml" -ge 3 ] || wd_scope=$(wd_arch) || exit 1
   while read -r wd_fn wd_fh wd_fs; do
     # Only a legacy, single-platform store can omit the opposite OCI layout. Check it if present.
     case $wd_scope:$wd_fn in amd64:image-linux-arm64.oci.tar | arm64:image-linux-amd64.oci.tar) [ -e "$wd_rd/$wd_fn" ] || [ -L "$wd_rd/$wd_fn" ] || continue ;; esac
-    case $wd_fn in image-linux-*.oci.tar) [ -e "$wd_rd/$wd_fn" ] || wd_die IMAGE_MISSING "release $wd_rel is missing a required image, $wd_fn." ;; esac # @refusal IMAGE_MISSING LOCAL
-    wd_file_matches "$wd_rd/$wd_fn" "$wd_fs" "$wd_fh" || wd_die FILE_HASH "a stored file of $wd_rel does not match the signed release." # @refusal FILE_HASH LOCAL
-  done <"$wd_w/files"
+    # The runner of a return needs only this machine's image, which wd_image_pick finds in the engine or stops on.
+    case $wd_loadable:$wd_fn in 1:image-linux-*.oci.tar) [ -e "$wd_rd/$wd_fn" ] || [ -L "$wd_rd/$wd_fn" ] || continue ;; esac
+    case $wd_fn in image-linux-*.oci.tar) [ -e "$wd_rd/$wd_fn" ] || wd_die IMAGE_MISSING "Release $wd_rel is stored here without a required image, $wd_fn." "" "$(wd_again IMAGE)" ;; esac # @refusal IMAGE_MISSING LOCAL
+    wd_file_matches "$wd_rd/$wd_fn" "$wd_fs" "$wd_fh" || wd_die FILE_HASH "Stored file $wd_fn does not match the signed record of release $wd_rel." "" "$(wd_again FILE)" # @refusal FILE_HASH LOCAL
+  done <"$wd_w/files" || exit 1
   wd_src=''
+}
+
+# Whether the signed record in FILE closes the console: one setting, EdgeEnabled of the edge stack to "no", or the
+# approval of that record, which carries its exact text. The image refuses a repeated field and any text that is not in
+# its one canonical form, so this reads only that form.
+wd_closes_console() {
+  [ "$(wc -c <"$1")" -le 65537 ] && LC_ALL=C awk '
+    function put(d, value,   path) {
+      path = at[d] SUBSEP (kind[d] == "{" ? key[d] : n[d]); if (path in v) bad = 1
+      v[path] = value; return path
+    }
+    # Every value of the JSON text T in v, by its path. An escape other than a quote or a backslash marks the value.
+    function load(t,   d, c, e, s, other) {
+      split("", v); split("", odd); d = 0; at[0] = kind[0] = key[0] = ""; n[0] = 0
+      while (t != "" && !bad && d >= 0) {
+        c = substr(t, 1, 1); t = substr(t, 2)
+        if (c == "\"") {
+          s = ""; other = 0
+          while (c != "") {
+            if (!match(t, /["\\]/)) { bad = 1; return }
+            c = substr(t, RSTART, 1); e = substr(t, RSTART + 1, 1); s = s substr(t, 1, RSTART - 1)
+            if (c == "\"") { t = substr(t, RSTART + 1); c = "" } else { t = substr(t, RSTART + 2); if (e != "\"" && e != "\\") { other = 1; s = s c }; s = s e }
+          }
+          if (kind[d] == "{" && match(t, /^[ \t\r\n]*:/)) { t = substr(t, RLENGTH + 1); key[d] = s; if (other) bad = 1 } else { e = put(d, s); if (other) odd[e] = 1 }
+        } else if (c == "{" || c == "[") { e = put(d, c); d++; at[d] = e; kind[d] = c; key[d] = ""; n[d] = 0 }
+        else if (c == "}" || c == "]") d--
+        else if (c == ",") n[d]++
+        else if (c !~ /[ \t\r\n]/) { match(t, /^[^][{}:," \t\r\n]*/); put(d, c substr(t, 1, RLENGTH)); t = substr(t, RLENGTH + 1) }
+      }
+      if (d != 0) bad = 1
+    }
+    # The text of the record that field NAME of the loaded one carries.
+    function inner(name,   path) { path = SUBSEP 0 SUBSEP name; if (!(path in v) || (path in odd)) bad = 1; else load(v[path]) }
+    { text = text $0 "\n" }
+    END {
+      load(text); inner("body_c14n"); top = SUBSEP 0 SUBSEP; if (!bad && v[top "kind"] == "approve") inner("ref_body_c14n")
+      one = top "changes" SUBSEP 0; exit !(!bad && v[top "kind"] == "install.params" && !((top "changes" SUBSEP 1) in v) && v[one SUBSEP "stack"] == "edge" && v[one SUBSEP "name"] == "EdgeEnabled" && v[one SUBSEP "shown"] == "no")
+    }' "$1"
 }
 
 # Refuses to run stored release wd_rel when the stored index (wd_i, as wd_local leaves it) has since revoked it or
 # raised its minimum above it, withdrawn it, or holds it inside the root's delay: the same rule wd_pick applies on the
-# fetch path.
+# fetch path. Closing the console only takes access away, so it still runs on a release that was revoked as broken. Code
+# that was withdrawn (signed without authority) or revoked for a security flaw never runs, not even for this.
 wd_admit() {
-  case $(wd_pick '' "$wd_rel") in
-    revoked*) wd_die RELEASE_REVOKED "$wd_rel was revoked.$(wd_way)" ;; # @refusal RELEASE_REVOKED LOCAL
-    withdrawn*) wd_die RELEASE_WITHDRAWN "$wd_rel was withdrawn.$(wd_way)" ;; # @refusal RELEASE_WITHDRAWN LOCAL
-    minimum*) if [ "${1-}" != move ] && [ "$wd_cmd" != rollback ] && { [ -z "$wd_plan_ref" ] || [ "$wd_verb" = whoami ]; }; then wd_say "Warning: $wd_rel is below the new-install minimum.$(wd_way)" >&2; else wd_die RELEASE_BELOW_MINIMUM "$wd_rel is below the minimum.$(wd_way)"; fi ;; # @refusal RELEASE_BELOW_MINIMUM LOCAL
-    pending*) wd_die INDEX_NOT_YET_ADOPTABLE "release $wd_rel is inside the root's delay." ;; # @refusal INDEX_NOT_YET_ADOPTABLE LOCAL
+  wd_admitted=$(wd_pick '' "$wd_rel") || :; case $wd_closing:$wd_admitted in "1:revoked broken") wd_say "Warning: $wd_rel was revoked.$(wd_way) Closing the console still works. Send the signed file with: warden authority submit --closing <file>" >&2; return ;; esac
+  case $wd_admitted in
+    revoked*) wd_die RELEASE_REVOKED "Release $wd_rel was revoked.$(wd_way)" "" "warden releases" ;; # @refusal RELEASE_REVOKED LOCAL
+    withdrawn*) wd_die RELEASE_WITHDRAWN "Release $wd_rel was withdrawn.$(wd_way)" "" "warden releases" ;; # @refusal RELEASE_WITHDRAWN LOCAL
+    minimum*) if [ "${1-}" != move ] && [ "$wd_cmd" != rollback ] && { [ -z "$wd_plan_ref" ] || [ "$wd_verb" = whoami ]; }; then wd_say "Warning: $wd_rel is below the new-install minimum.$(wd_way)" >&2; else wd_die RELEASE_BELOW_MINIMUM "Release $wd_rel is below the minimum release in the signed index.$(wd_way)" "" "warden releases"; fi ;; # @refusal RELEASE_BELOW_MINIMUM LOCAL
+    pending*) wd_die INDEX_NOT_YET_ADOPTABLE "Release $wd_rel is still in the waiting period the signed root sets: adoptable from ${wd_admitted#pending }. --now does not override this." "" "Repeat this command after ${wd_admitted#pending }." ;; # @refusal INDEX_NOT_YET_ADOPTABLE LOCAL
     bad-date*) wd_bad_release_date ;;
-    absent*) wd_die RELEASE_UNKNOWN "release $wd_rel is not in the release index." ;; # @refusal RELEASE_UNKNOWN LOCAL
+    absent*) wd_die RELEASE_UNKNOWN "Release $wd_rel is not in the signed release index." "" "warden releases" ;; # @refusal RELEASE_UNKNOWN LOCAL
   esac
   [ -z "$wd_unchecked" ] || wd_say "Could not check wardensec.ai for a withdrawal; running the installed $wd_rel." >&2
 }
@@ -871,7 +983,7 @@ wd_way() {
     FNR == NR { if ($1 == "release") seq[$2] = $3 + 0; next }
     $1 == "none" && NF == 3 && seq[$2] > current + 0 { hint = waitFor($2, $3) }
     $2 ~ /^[0-9]+$/ && NF >= 4 { hint = $2 + 0 > current + 0 ? " Run " sprintf(fmt, root, "upgrade", $1) "." : seq[$5] > current + 0 ? waitFor($5, $6) : " Run " sprintf(fmt, root, "rollback", $1) "." }
-    END { printf "%s", hint == "" ? " Run warden releases." : hint }' "$wd_i" -; set -- "$wd_data"/estate/*/adopted; [ ! -f "$wd_data/estate/installer-release" ] || [ -f "$1" ] || printf ' %s' "An install that has not had its first signature cannot move to another release: remove it with warden uninstall, then use the signed setup instructions for the release you intend to install."
+    END { printf "%s", hint == "" ? " Run warden releases." : hint }' "$wd_i" -; set -- "$wd_data"/estate/*/adopted; [ ! -f "$wd_data/estate/installer-release" ] || [ -f "$1" ] || printf ' %s' "An install that has not had its first signature cannot move to another release: remove it with warden uninstall, then follow the signed setup instructions at https://wardensec.ai/install."
 }
 
 wd_cmd_version() {
@@ -898,7 +1010,8 @@ wd_mount_ok() {
 # digest under the containerd store, the config digest under the classic store and under Podman. It is loaded only
 # when that id is absent, and run by that id, never by a tag.
 wd_image_pick() {
-  wd_ln=$(awk -v p="linux/$wd_a" '$1 == "image" && $2 == p { n++; m = $3; c = $4; f = NF } END { if (n == 1 && f == 4) print m, c }' "$wd_rd/release.txt")
+  wd_image_of=${1:-$wd_rel} wd_image_dir=$wd_rd; [ -z "${1-}" ] || wd_image_dir=$wd_data/releases/$1
+  wd_ln=$(awk -v p="linux/$wd_a" '$1 == "image" && $2 == p { n++; m = $3; c = $4; f = NF } END { if (n == 1 && f == 4) print m, c }' "$wd_image_dir/release.txt")
   # shellcheck disable=SC2086
   set -f && set -- $wd_ln && set +f
   [ "$#" -eq 2 ] && wd_hex "${1#sha256:}" && wd_hex "${2#sha256:}" && [ "${1%%:*}" = sha256 ] && [ "${2%%:*}" = sha256 ] ||
@@ -911,11 +1024,11 @@ wd_image_pick() {
     case $wd_ds in *io.containerd.snapshotter*) wd_store=containerd wd_image=$1 ;; esac
   fi
   if [ "$("$wd_engine" image inspect --format '{{.Id}}' "$wd_image" 2>/dev/null)" != "$wd_image" ]; then
-    [ -f "$wd_rd/image-linux-$wd_a.oci.tar" ] || wd_die IMAGE_MISSING "release $wd_rel has no image for this machine stored here." # @refusal IMAGE_MISSING LOCAL
-    "$wd_engine" load <"$wd_rd/image-linux-$wd_a.oci.tar" >/dev/null 2>&1 ||
-      wd_die IMAGE_LOAD "the container engine could not load the image: it needs a Docker or Podman that loads OCI archives." # @refusal IMAGE_LOAD LOCAL
+    [ -f "$wd_image_dir/image-linux-$wd_a.oci.tar" ] || wd_die IMAGE_MISSING "Release $wd_image_of is stored here without the image for this machine." "" "$(wd_release_command 'bundle fetch' "$wd_image_of")" # @refusal IMAGE_MISSING LOCAL
+    "$wd_engine" load <"$wd_image_dir/image-linux-$wd_a.oci.tar" >/dev/null 2>&1 ||
+      wd_die IMAGE_LOAD "The container engine could not load the image for release $wd_image_of." "" "Use a Docker or Podman version that loads OCI archives, then repeat this command." # @refusal IMAGE_LOAD LOCAL
     [ "$("$wd_engine" image inspect --format '{{.Id}}' "$wd_image" 2>/dev/null)" = "$wd_image" ] ||
-      wd_die IMAGE_DIGEST "the loaded image is not the one release $wd_rel names ($wd_store store)." # @refusal IMAGE_DIGEST LOCAL
+      wd_die IMAGE_DIGEST "The loaded image is not the one release $wd_image_of names ($wd_store store)." "" "Repeat this command. If it stops again, send the code above to $WD_SECURITY_CONTACT." # @refusal IMAGE_DIGEST LOCAL
   fi
 }
 
@@ -1017,10 +1130,10 @@ wd_mfa_session() {
     fi
     wd_go_at=$(date -u +%s)
     if wd_aws sts get-session-token --serial-number "$wd_serial" "$@" --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken,Expiration]' --output text >"$wd_run/mfa" 2>"$wd_run/why"; then
-      wd_creds_file text "$wd_run/mfa" >"$wd_run/c" && mv -f "$wd_run/c" "$wd_creds" || wd_die CREDENTIALS_FORMAT "the MFA session's credentials are not in the expected form." # @refusal CREDENTIALS_FORMAT PREFLIGHT,APPROVED
+      wd_creds_file text "$wd_run/mfa" >"$wd_run/c" && mv -f "$wd_run/c" "$wd_creds" || wd_die CREDENTIALS_FORMAT "AWS returned the MFA session's credentials in an unexpected form." "" "$(wd_mfa_retry)" # @refusal CREDENTIALS_FORMAT PREFLIGHT,APPROVED
       unset wd_code; rm -f "$wd_run/mfa" "$wd_run/bridge/sts.json" "$wd_run/why"
       wd_bootstrap_proof=$(LC_ALL=C awk '$1 == "aws_access_key_id" { printf "%s", $3 }' "$wd_creds" | wd_sha /dev/stdin)
-      wd_hex "$wd_bootstrap_proof" || wd_die CREDENTIALS_FORMAT "the bootstrap session could not be bound." # @refusal CREDENTIALS_FORMAT PREFLIGHT,APPROVED
+      wd_hex "$wd_bootstrap_proof" || wd_die CREDENTIALS_FORMAT "The MFA session could not be tied to this plan." "" "$(wd_mfa_retry)" # @refusal CREDENTIALS_FORMAT PREFLIGHT,APPROVED
       wd_handover_recheck && return 0
     fi
     wd_mfa_refused=1 wd_mfa_tries=$((wd_mfa_tries + 1)); rm -f "$wd_run/bridge/sts.json"
@@ -1055,8 +1168,8 @@ wd_export_profile() { aws configure export-credentials ${AWS_PROFILE:+--profile 
 # only for ledger reads. The container never sees ~/.aws.
 wd_session() {
   rm -rf "$wd_run" && mkdir -p "$wd_run"
-  command -v aws >/dev/null 2>&1 || wd_die AWS_CLI_MISSING "The AWS CLI (v2) is not installed on PATH. Install AWS CLI v2, then run this again." # @refusal AWS_CLI_MISSING LOCAL
-  wd_awsv=$(aws --version 2>&1 || :) && case $wd_awsv in aws-cli/2.*) ;; *) wd_die AWS_CLI_TOO_OLD "Warden needs AWS CLI v2 (found ${wd_awsv:-unknown}). Install AWS CLI v2, then run this again." ;; esac # @refusal AWS_CLI_TOO_OLD LOCAL
+  command -v aws >/dev/null 2>&1 || wd_die AWS_CLI_MISSING "The AWS CLI (v2) is not installed on PATH." "" "Install AWS CLI v2, then run this again." # @refusal AWS_CLI_MISSING LOCAL
+  wd_awsv=$(aws --version 2>&1 || :) && case $wd_awsv in aws-cli/2.*) ;; *) wd_die AWS_CLI_TOO_OLD "Warden needs AWS CLI v2 (found ${wd_awsv:-unknown})." "" "Install AWS CLI v2, then run this again." ;; esac # @refusal AWS_CLI_TOO_OLD LOCAL
   [ -z "${AWS_DEFAULT_PROFILE-}" ] || export AWS_PROFILE="${AWS_PROFILE:-$AWS_DEFAULT_PROFILE}"
   case ${AWS_PROFILE-} in '') wd_pn="the default profile" wd_sso="aws sso login" ;; *[!A-Za-z0-9_.@+=,-]*) wd_pn="the profile AWS_PROFILE names" wd_sso="aws sso login with the selected profile" ;; *) wd_pn="profile $AWS_PROFILE" wd_sso="aws sso login --profile=$AWS_PROFILE" ;; esac
   wd_reg=${wd_region:-${AWS_REGION:-${AWS_DEFAULT_REGION-}}}
@@ -1064,32 +1177,34 @@ wd_session() {
     case $(cat "$wd_run/why") in *"profile"*"could not be found"* | *"profile"*"not found"*) wd_session_refusal CREDENTIALS "The AWS CLI could not find $wd_pn." ;; esac # @refusal CREDENTIALS PREFLIGHT
     wd_reg=''
   fi
-  [ "$1" != installer ] || [ -n "$wd_reg" ] || wd_die CREDENTIALS_REGION "Set a Region with --region (for example --region us-east-1), AWS_REGION, or your AWS profile." # @refusal CREDENTIALS_REGION PREFLIGHT
+  [ "$1" != installer ] || [ -n "$wd_reg" ] || wd_die CREDENTIALS_REGION "This session has no AWS Region." "" "Set a Region with --region (for example --region us-east-1), AWS_REGION, or your AWS profile." # @refusal CREDENTIALS_REGION PREFLIGHT
   if [ -n "$wd_reg" ]; then
-    wd_region_ok "$wd_reg" || wd_die USAGE "set a valid AWS Region before setup." # @refusal USAGE LOCAL
+    wd_region_ok "$wd_reg" || wd_die USAGE "The selected AWS Region is not valid. Set one such as us-east-1." # @refusal USAGE LOCAL
     export AWS_REGION="$wd_reg" AWS_DEFAULT_REGION="$wd_reg"
   fi
   wd_export_profile || wd_session_refusal CREDENTIALS "The AWS CLI could not load credentials for $wd_pn." # @refusal CREDENTIALS PREFLIGHT
   wd_creds_file env "$wd_run/env" >"$wd_creds" ||
-    wd_die CREDENTIALS_FORMAT "the AWS CLI's exported credentials for $wd_pn are not in the expected form." # @refusal CREDENTIALS_FORMAT PREFLIGHT
+    wd_die CREDENTIALS_FORMAT "The AWS CLI exported credentials for $wd_pn in an unexpected form." "" "Update AWS CLI v2, then repeat this command." # @refusal CREDENTIALS_FORMAT PREFLIGHT
   rm -f "$wd_run/env"
   case $1 in installer | sealed-installer | uninstall | mfa) ;; *) return 0 ;; esac
-  wd_who=$(wd_aws sts get-caller-identity --query '[Account,Arn]' --output text 2>"$wd_run/why") ||
+  wd_who=$(wd_aws sts get-caller-identity --query '[Account,Arn]' --output text 2>"$wd_run/why") || {
+    wd_region_refusal
     wd_session_refusal CALLER "AWS could not identify the caller for $wd_pn." # @refusal CALLER PREFLIGHT
+  }
   # One line, `<account><TAB><arn>`; the ARN's name part may hold anything a name may, spaces included.
   wd_tab=$(printf '\t')
   wd_acct=${wd_who%%"$wd_tab"*} wd_arn=${wd_who#*"$wd_tab"}
   [ "$(printf '%s\n' "$wd_who" | wc -l | tr -d ' ')" = 1 ] && [ "$wd_acct" != "$wd_who" ] &&
-    printf '%s\n' "$wd_acct" | LC_ALL=C grep -Eqx '[0-9]{12}' || wd_die CALLER "sts get-caller-identity gave no account and ARN." # @refusal CALLER PREFLIGHT
+    printf '%s\n' "$wd_acct" | LC_ALL=C grep -Eqx '[0-9]{12}' || wd_die CALLER "AWS did not return an account and ARN for $wd_pn." "" "Check the selected AWS profile with aws sts get-caller-identity, then repeat this command." # @refusal CALLER PREFLIGHT
   wd_handover_identity && wd_handover_hint; [ "$wd_verb" != whoami ] || wd_caller_line="Caller: $(printf '%s' "$wd_arn" | LC_ALL=C tr -cd '[:print:]'). Account: $wd_acct. Region: ${wd_reg:-unknown}. Expires: $(wd_when=$(cat "$wd_run/expires" 2>/dev/null) || wd_when=''; case $wd_when in (profile-file:* | unknown) printf 'unknown' ;; ('') printf 'no expiry' ;; (*) printf '%s' "$wd_when" ;; esac). Profile: ${AWS_PROFILE:-default}."
   # Uninstall and the MFA-gated operator verbs (session-renew.ts MFA_GATED_VERBS) keep the caller's session, with an
   # IAM user's MFA sign-in no longer than the installer trust honours it.
   case $1 in uninstall | mfa) wd_mfa_session 3000; return ;; esac
   wd_part=$(printf '%s\n' "$wd_arn" | awk -F: '{ print $2 }')
-  case $wd_part in aws | aws-cn | aws-us-gov) ;; *) wd_die CALLER "sts get-caller-identity gave no account and ARN." ;; esac # @refusal CALLER PREFLIGHT
+  case $wd_part in aws | aws-cn | aws-us-gov) ;; *) wd_die CALLER "AWS did not return an account and ARN for $wd_pn." "" "Check the selected AWS profile with aws sts get-caller-identity, then repeat this command." ;; esac # @refusal CALLER PREFLIGHT
   case $wd_arn in */*) wd_name=${wd_arn##*/} ;; *) wd_name=${wd_arn##*:} ;; esac
   wd_name=$(printf '%s' "$wd_name" | LC_ALL=C tr -cd 'A-Za-z0-9_+=,.@-' | cut -c1-64)
-  [ "${#wd_name}" -ge 2 ] || wd_die SOURCE_IDENTITY "the caller's name has too few characters a source identity allows." # @refusal SOURCE_IDENTITY PREFLIGHT
+  [ "${#wd_name}" -ge 2 ] || wd_die SOURCE_IDENTITY "The AWS caller's name has fewer than two characters that a source identity allows." "" "Use an IAM user or role session with a longer name, then repeat this command." # @refusal SOURCE_IDENTITY PREFLIGHT
   case "${wd_go_run##*:}:$wd_arn" in plan:arn:*:iam::*:user/*)
     grep -q '^aws_session_token = ' "$wd_creds" || cp "$wd_creds" "$wd_run/source-key" || return 1 ;;
   esac
@@ -1104,8 +1219,8 @@ wd_session() {
     grep -q '^aws_session_token = ' "$wd_creds" || return 0 ;;
   esac
   if ! wd_ir=$(wd_aws iam get-role --role-name Wardensec-Installer --query Role.RoleName --output text 2>&1); then
-    case $wd_ir in *'(NoSuchEntity)'*) ;; *) wd_die INSTALLER_ROLE "the installer role could not be read with $wd_pn." ;; esac # @refusal INSTALLER_ROLE PREFLIGHT
-    [ "$1" != sealed-installer ] || wd_die INSTALLER_ROLE "Finish ECS A02 before loading the release." # @refusal INSTALLER_ROLE CONTINGENT
+    case $wd_ir in *'(NoSuchEntity)'*) ;; *) wd_die INSTALLER_ROLE "The Wardensec-Installer role could not be read with $wd_pn." "" "Check that this session is allowed iam:GetRole on Wardensec-Installer, then repeat this command." ;; esac # @refusal INSTALLER_ROLE PREFLIGHT
+    [ "$1" != sealed-installer ] || wd_die INSTALLER_ROLE "Finish setup step A02 before loading the release." "" "$(wd_release_command setup "$wd_rel")" # @refusal INSTALLER_ROLE CONTINGENT
     { [ "$wd_verb" = go ] || wd_say "There is no installer role yet, so this session acts as you ($wd_name)."; } && return 0
   fi
   if [ "$1" != sealed-installer ]; then
@@ -1116,9 +1231,20 @@ wd_session() {
         { [ "$wd_verb" = go ] || wd_say "The release store is not sealed yet (A02 is unfinished), so this session acts as you ($wd_name)."; } && return 0 ;;
     esac
   fi
-  [ "$wd_verb" != whoami ] || case $wd_arn in arn:*:iam::*:user/*) grep -q '^aws_session_token = ' "$wd_creds" || wd_die INSTALLER_MFA "This IAM user has no MFA session. You can run $(wd_release_command "setup go" "$wd_rel") from the user's key profile and enter a fresh code when prompted. $WD_ADMIN_MFA_PATH" ;; esac # @refusal INSTALLER_MFA PREFLIGHT
+  [ "$wd_verb" != whoami ] || case $wd_arn in arn:*:iam::*:user/*) grep -q '^aws_session_token = ' "$wd_creds" || wd_die INSTALLER_MFA "This IAM user has no MFA session. You can run $(wd_release_command "setup go" "$wd_rel") from the user's key profile and enter a fresh code when prompted. $WD_ADMIN_MFA_PATH" "" "$(wd_release_command "setup go" "$wd_rel")" ;; esac # @refusal INSTALLER_MFA PREFLIGHT
   wd_mfa_session || return 1; case "$wd_cmd:$wd_verb:${wd_plan-}" in upgrade:: | upgrade::1 | defend:on:) cp "$wd_creds" "$wd_run/source" && wd_approved_source=$wd_run/source && wd_approved_expiry=$(cat "$wd_run/expires") || return 1 ;; esac
   wd_assume_installer 3600
+}
+
+# STS fails like a bad session in a Region that does not exist or is not enabled. us-east-1 is in every account, so it
+# says which this is; an expired session or an unread list says nothing here, and the caller refusal follows.
+wd_region_refusal() {
+  ! grep -Eq 'ExpiredToken|RequestExpired|TokenRefreshRequired|expired' "$wd_run/why" && [ -n "$wd_reg" ] || return 0
+  wd_opt=$(AWS_REGION=us-east-1; wd_aws ec2 describe-regions --all-regions --query 'Regions[].[RegionName,OptInStatus]' --output text 2>/dev/null) || return 0
+  case $(printf '%s\n' "$wd_opt" | awk -v r="$wd_reg" '$1 == "us-east-1" { u = 1 } $1 == r { s = $2 } END { print (u ? "read:" s : "unread") }') in
+    read:) wd_die CREDENTIALS_REGION "AWS lists no Region named $wd_reg. Check the spelling, then repeat this command with the right --region or AWS_REGION." ;; # @refusal CREDENTIALS_REGION PREFLIGHT
+    read:not-opted-in) wd_die CREDENTIALS_REGION "$wd_reg is an AWS Region, but this account has not enabled it. Enable it with aws account enable-region --region-name $wd_reg, wait until AWS shows it as enabled, then repeat this command." ;; # @refusal CREDENTIALS_REGION PREFLIGHT
+  esac
 }
 
 wd_session_refusal() {
@@ -1126,11 +1252,11 @@ wd_session_refusal() {
       if [ "$wd_cmd" = setup ] && [ -n "${wd_approved_source-}" ] && wd_hex "$wd_psha"; then
         wd_die GO_SESSION_ENDED "The approved AWS session has ended. Sign in to AWS again, then resume." "" "$(wd_mfa_retry)" # @refusal GO_SESSION_ENDED APPROVED
       fi
-      wd_die SESSION_EXPIRED "The AWS session for $wd_pn expired. For Identity Center, run $wd_sso; for a temporary profile, renew it with its issuer. Then repeat this command." ;; esac # @refusal SESSION_EXPIRED PREFLIGHT,APPROVED
-  [ "$1" != INSTALLER_ASSUME ] || wd_die INSTALLER_ASSUME "$2" "$wd_run/why" # @refusal INSTALLER_ASSUME CONTINGENT,APPROVED
+      wd_die SESSION_EXPIRED "The AWS session for $wd_pn expired." "" "For Identity Center, run $wd_sso; for a temporary profile, renew it with its issuer. Then repeat this command." ;; esac # @refusal SESSION_EXPIRED PREFLIGHT,APPROVED
+  [ "$1" != INSTALLER_ASSUME ] || wd_die INSTALLER_ASSUME "$2" "$wd_run/why" "Repeat this command once the administrator has allowed the principal that aws sts get-caller-identity shows." # @refusal INSTALLER_ASSUME CONTINGENT,APPROVED
   wd_check="aws sts get-caller-identity"
   [ -z "${AWS_PROFILE-}" ] || wd_check="$wd_check --profile $(wd_quote_argument "$AWS_PROFILE")"
-  wd_die "$1" "$2 Check the selected AWS profile with $wd_check, then repeat this command." # @refusal CALLER PREFLIGHT @refusal CREDENTIALS PREFLIGHT @refusal INSTALLER_ASSUME CONTINGENT,APPROVED
+  wd_die "$1" "$2" "" "Check the selected AWS profile with $wd_check, then repeat this command." # @refusal CALLER PREFLIGHT @refusal CREDENTIALS PREFLIGHT @refusal INSTALLER_ASSUME CONTINGENT,APPROVED
 }
 
 wd_assume_installer() {
@@ -1143,7 +1269,7 @@ wd_assume_installer() {
       wd_mfa_trust=$(wd_aws cloudformation describe-stacks --stack-name wardensec-base --query "Stacks[0].Parameters | [ [?ParameterKey=='InstallerPrincipals'].ParameterValue | [0], [?ParameterKey=='InstallerTrust'].ParameterValue | [0], [?ParameterKey=='InstallerMfaWindow'].ParameterValue | [0] ]" --output text 2>/dev/null | LC_ALL=C awk -v arn="$wd_arn" '$2 == "iam-user-mfa" && index("," $1 ",", "," arn ",") { print ($3 ~ /^[0-9]+$/ && $3 >= 900 && $3 <= 3600 ? "an MFA sign-in less than " $3 " seconds old" : "a fresh MFA sign-in within the installed trust window"); exit }') && [ -n "$wd_mfa_trust" ] && wd_die INSTALLER_MFA_TRUST "AWS refused Wardensec-Installer for $wd_pn. The installed trust requires $wd_mfa_trust; AWS did not report the age. Switch to the IAM user's key profile and $([ "$wd_verb" = whoami ] && printf 'run %s' "$(wd_release_command 'setup go' "$wd_rel")" || printf 'rerun this command') with a fresh code, or renew the temporary profile with a fresh MFA sign-in." "" "$(wd_mfa_retry)" # @refusal INSTALLER_MFA_TRUST CONTINGENT,APPROVED
     wd_session_refusal INSTALLER_ASSUME "AWS refused Wardensec-Installer for $wd_pn. Ask the account administrator to confirm this principal is allowed by the installer role."; done # @refusal INSTALLER_ASSUME CONTINGENT,APPROVED
   wd_creds_file text "$wd_run/assumed" >"$wd_run/c" && mv -f "$wd_run/c" "$wd_creds" ||
-    wd_die CREDENTIALS_FORMAT "the installer role's credentials are not in the expected form." # @refusal CREDENTIALS_FORMAT PREFLIGHT,APPROVED
+    wd_die CREDENTIALS_FORMAT "AWS returned the installer role's credentials in an unexpected form." "" "Repeat this command. If it stops again, send the code above to $WD_SUPPORT_CONTACT." # @refusal CREDENTIALS_FORMAT PREFLIGHT,APPROVED
   rm -f "$wd_run/assumed" "$wd_run/why" "$wd_run/assume-first"
   [ "$wd_verb" = go ] || { if [ "$#" = 0 ]; then wd_say "This session is Wardensec-Installer, with the inherited source identity."; else wd_say "This session is Wardensec-Installer, with your name ($wd_name) as its source identity."; fi; }
 }
@@ -1160,11 +1286,11 @@ wd_exec() {
     [ "$wd_entry" = deployed ] || [ "$wd_arg" != --region ] || wd_region_next=1
   done
   wd_a=$(wd_arch)
-  wd_mount_ok "$wd_data" || wd_die DATA_PATH "the data directory's path holds a character a container mount cannot." # @refusal DATA_PATH LOCAL
+  wd_mount_ok "$wd_data" || wd_die DATA_PATH "The path of the data directory contains a character that a container mount cannot use." "" "Set XDG_DATA_HOME to a path with no colon, comma or line break, then repeat this command." # @refusal DATA_PATH LOCAL
   [ -z "$wd_license" ] || { wd_mount_ok "$wd_license" && [ -f "$wd_license" ]; } ||
-    wd_die LICENSE_PATH "the license must be an existing file whose path holds no ':' or ','." # @refusal LICENSE_PATH LOCAL
+    wd_die LICENSE_PATH "The license must be an existing file whose path holds no ':' or ','." "" "Check the path, or move the file, then repeat this command." # @refusal LICENSE_PATH LOCAL
   wd_engine_pick
-  wd_image_pick
+  wd_image_pick "$wd_image_rel"; wd_image_rel=''
   wd_user_pick && wd_ca_pick && wd_proxy_pick
   # shellcheck disable=SC2034
   wd_bundle=$wd_rd wd_estate=$wd_data/estate
@@ -1189,7 +1315,7 @@ wd_exec() {
         # eks-access-remove runs after a finished uninstall deleted the install records, on the stored release.
         # recover and window-status read and recover the deploy window an A02 that stopped on this release left.
         [ "${1-}:${2-}" = setup:receipt ] || [ -z "$wd_plan_ref" ] || case $wd_verb in answers | plan | whoami | eks-access | eks-access-remove | recover | window-status) true ;; *) false ;; esac || case "$wd_cmd:$wd_tree:$*" in alerts:mfa:* | *:own:"setup reader") true ;; *) false ;; esac ||
-          wd_die NO_RELEASE_RUN "No install has started from this machine. Use the signed setup instructions for the release you intend to install." ;; # @refusal NO_RELEASE_RUN LOCAL
+          wd_die NO_RELEASE_RUN "No install has started from this machine." "" "Follow the signed setup instructions at https://wardensec.ai/install." ;; # @refusal NO_RELEASE_RUN LOCAL
       *) return "$wd_rc" ;;
     esac
   fi
@@ -1206,7 +1332,7 @@ wd_exec() {
   if [ "$wd_entry" = deployed ] && [ -n "$wd_input" ]; then
     wd_work=$wd_run/$wd_cmd-stage
     mkdir -m 700 "$wd_work" && wd_stage_input "$wd_input" "$wd_work/wd-$wd_cmd" ||
-      wd_die WORK_DIR "Could not stage the input file. Check its size, type and permissions." # @refusal WORK_DIR LOCAL
+      wd_die WORK_DIR "Could not copy the input file for this command." "" "Check its size, type and permissions, then repeat this command." # @refusal WORK_DIR LOCAL
   fi
   if [ -n "${wd_deployment:+1}" ]; then
     # Older signed images need to finish their placement pass before they can exchange the code.
@@ -1305,7 +1431,7 @@ wd_current() {
       [ -z "$wd_age" ] || wd_to=''
       # With age checking on, use the install's own release if no eligible newer release can remove it.
       if [ -n "$wd_bundle_release" ]; then
-        [ -n "$wd_fresh" ] || wd_die BUNDLE_INDEX_EXPIRED "Use a removal bundle with a fresh index." # @refusal BUNDLE_INDEX_EXPIRED LOCAL
+        [ -n "$wd_fresh" ] || wd_die BUNDLE_INDEX_EXPIRED "The release index in the removal bundle has expired." "" "$(wd_again BUNDLE)" # @refusal BUNDLE_INDEX_EXPIRED LOCAL
         wd_to=$wd_bundle_release
         [ -n "$wd_age" ] || wd_choice=now
         wd_fetched
@@ -1328,21 +1454,21 @@ wd_current() {
         done)
         wd_cached=${wd_cached:-$wd_cr}
         [ -z "$wd_to" ] || [ "$wd_to" = "$wd_cached" ] ||
-          wd_die RELEASE_PINNED "the stored removal would run $wd_cached, but --to names $wd_to." # @refusal RELEASE_PINNED LOCAL
+          wd_die RELEASE_PINNED "The stored removal would run $wd_cached, but --to names $wd_to." "" "Repeat this command with --to $wd_cached." # @refusal RELEASE_PINNED LOCAL
         wd_local "$wd_cached" && wd_admit
       fi
       awk -v floor="$wd_cr" -v selected="$wd_rel" '$1 == "release" && NF == 6 { s[$2] = $3 + 0 } END { exit !(floor in s && selected in s && s[selected] >= s[floor]) }' "$wd_i" ||
-        wd_die RELEASE_PINNED "No verified release at or above the stopped install's release is available." # @refusal RELEASE_PINNED LOCAL
+        wd_die RELEASE_PINNED "No verified release at or above the stopped install's release is available." "" "warden releases" # @refusal RELEASE_PINNED LOCAL
       return
     fi
   else
-    wd_relname "$wd_cr" || wd_die NO_RELEASE_RUN "No Warden install is recorded on this machine. Run this command on the machine used for setup. For a new install, use the signed setup instructions for your release." # @refusal NO_RELEASE_RUN LOCAL
+    wd_relname "$wd_cr" || wd_die NO_RELEASE_RUN "No Warden install is recorded on this machine." "" "Run this command on the machine used for setup. For a new install, follow the signed setup instructions at https://wardensec.ai/install." # @refusal NO_RELEASE_RUN LOCAL
   fi
   # Only an adopted install can change releases.
   if [ -n "$wd_to" ] && [ "$wd_to" != "$wd_cr" ]; then
     set -- "$wd_data"/estate/*/adopted
     [ -f "$1" ] || wd_die RELEASE_PINNED "$wd_cr is installed. Resume it first. Only if you intend to start over, run warden uninstall before installing $wd_to." "" "$(wd_with_profile "$(wd_release_command setup "$wd_cr")")" # @refusal RELEASE_PINNED LOCAL
-    wd_die RELEASE_PINNED "$wd_cr is installed. Run $(wd_release_command "$(awk -v a="$wd_cr" -v b="$wd_to" '$1 == "release" && NF == 6 { s[$2] = $3 + 0 } END { print (s[b] > s[a] ? "upgrade" : "rollback") }' "$wd_w/index.old")" "$wd_to")." # @refusal RELEASE_PINNED LOCAL
+    wd_die RELEASE_PINNED "$wd_cr is installed. Move it to $wd_to with the command below." "" "$(wd_release_command "$(awk -v a="$wd_cr" -v b="$wd_to" '$1 == "release" && NF == 6 { s[$2] = $3 + 0 } END { print (s[b] > s[a] ? "upgrade" : "rollback") }' "$wd_w/index.old")" "$wd_to")" # @refusal RELEASE_PINNED LOCAL
   fi
   wd_quiet=1
   wd_online && wd_local "$wd_cr" && wd_admit
@@ -1352,7 +1478,7 @@ wd_current() {
 # installed it. Its stored record must hash to what setup recorded, and it is verified offline and admitted by the index.
 wd_own_release() {
   # "none <release> <from>": the newest such release was read young; "missing": no publication record could be read.
-  case "$1:$#" in none:3) wd_release_refusal=RELEASE_TOO_YOUNG wd_why="$2 is installable from $3, and" ;; *) wd_release_refusal=RELEASE_PUBLICATION_UNPROVEN wd_why="could not confirm when the newest release was published, and" ;; esac
+  case "$1:$#" in none:3) wd_release_refusal=RELEASE_TOO_YOUNG wd_why="$2 is installable from $3, and" ;; *) wd_release_refusal=RELEASE_PUBLICATION_UNPROVEN wd_why="Could not confirm when the newest release was published, and" ;; esac
   wd_rh=$(LC_ALL=C awk -v r="\"release\":\"$wd_cr\"" 'index($0, r) && /"event":"verified"/ && match($0, /"release_sha256":"[0-9a-f]+"/) { h = substr($0, RSTART + 18, 64) } END { print h }' "$wd_data/estate/journal.ndjson" 2>/dev/null)
   if [ -z "$wd_rh" ] || [ "$(wd_sha "$wd_data/releases/$wd_cr/release.txt" 2>/dev/null)" != "$wd_rh" ]; then
     wd_next="Check the setup machine and its original data directory, then retry warden footprint --after-uninstall."
@@ -1369,7 +1495,8 @@ wd_own_release() {
 wd_online() {
   [ -n "$wd_offline" ] || { wd_soft=1 && wd_use_index 1 && wd_soft='' && wd_load_trust; } || return
   # An expired index stops commands that request deployment changes.
-  [ -n "$wd_offline$wd_fresh" ] || case "$wd_cmd:$wd_verb:$wd_mail" in setup::* | setup:go:* | setup:do:* | refresh:* | door::?* | edge:* | recover:* | embers:*) wd_die INDEX_EXPIRED "The release index has expired and no newer one could be fetched. Run the same command once wardensec.ai answers." ;; esac # @refusal INDEX_EXPIRED LOCAL
+  if [ "$wd_cmd:$wd_closing:$wd_offline$wd_fresh" = edge:1: ]; then wd_say "Warning: The release index has expired and no newer one could be fetched. Closing the console still works." >&2; return; fi
+  [ -n "$wd_offline$wd_fresh" ] || case "$wd_cmd:$wd_verb:$wd_mail" in setup::* | setup:go:* | setup:do:* | refresh:* | door::?* | edge:* | recover:* | embers:*) wd_die INDEX_EXPIRED "The release index has expired and no newer one could be fetched." "" "Run the same command once wardensec.ai answers." ;; esac # @refusal INDEX_EXPIRED LOCAL
 }
 
 wd_publication_ready() {
@@ -1430,7 +1557,7 @@ wd_opts() {
       --plan) wd_plan=1 ;; --plan-sha) [ "$#" -ge 2 ] && wd_hex "$2" || wd_die USAGE "--plan-sha needs the 64 hex characters base-update --plan printed."; wd_psha=$2; shift ;; # @refusal USAGE LOCAL
       --deployment)
         [ "$#" -ge 2 ] && [ "${#2}" -eq 30 ] && case $2 in [Ww][Dd][Dd]-*) case ${2#????} in *[!0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz]*) false ;; esac ;; *) false ;; esac ||
-          wd_die USAGE "copy the deployment code from the deployment's page." # @refusal USAGE LOCAL
+          wd_die USAGE "Copy the deployment code from the deployment's page." # @refusal USAGE LOCAL
         wd_deployment=$2 && shift ;;
       --bundle | --license)
         [ "$#" -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] && [ "$2" != -h ] || wd_die USAGE "$1 needs a value." # @refusal USAGE LOCAL
@@ -1441,7 +1568,7 @@ wd_opts() {
         fi
         shift
         ;;
-      --json | --uninstall-plan | --after-uninstall | --plain) [ "$wd_cmd" = footprint ] && [ -z "$wd_view" ] && wd_view=$1 || wd_die USAGE "footprint takes one of --json, --uninstall-plan, --after-uninstall and --plain." ;; # @refusal USAGE LOCAL
+      --json | --uninstall-plan | --after-uninstall | --plain) [ "$wd_cmd" = footprint ] && [ -z "$wd_view" ] && wd_view=$1 || wd_die USAGE "Footprint takes one of --json, --uninstall-plan, --after-uninstall and --plain." ;; # @refusal USAGE LOCAL
     esac
     shift
   done
@@ -1451,11 +1578,11 @@ wd_opts() {
   wd_handover_inputs && wd_need_now_target "$wd_cmd"
   # shellcheck disable=SC2034
   wd_requested_to=$wd_to wd_requested_age=$wd_age
-  if [ "$wd_cmd" != try ] && [ -n "${wd_bundle_file-}" ]; then
+  if [ "$wd_cmd" != try ] && [ -n "${wd_bundle_file-}" ] && [ -z "${wd_no_trust-}" ]; then
     wd_unbundle "$wd_bundle_file"
     wd_verify_bundle
   fi
-  [ -z "${wd_deployment:+1}" ] || [ -z "$wd_license" ] || wd_die USAGE "use either --deployment or --license." # @refusal USAGE LOCAL
+  [ -z "${wd_deployment:+1}" ] || [ -z "$wd_license" ] || wd_die USAGE "Use either --deployment or --license, not both." # @refusal USAGE LOCAL
 }
 
 wd_setup_verb() {
@@ -1498,24 +1625,28 @@ wd_admin_release() {
     wd_to=''
     set -- "$wd_data"/estate/*/adopted
   fi
-  [ "$#" = 1 ] && [ -f "$1" ] && [ ! -L "$1" ] || wd_die LAUNCHER_RELEASE_NOT_ADOPTED "$wd_cmd runs only the environment's adopted release, and this machine does not hold exactly one environment's record of it; run warden refresh first." # @refusal LAUNCHER_RELEASE_NOT_ADOPTED LOCAL
+  [ "$#" = 1 ] && [ -f "$1" ] && [ ! -L "$1" ] || wd_die LAUNCHER_RELEASE_NOT_ADOPTED "The $wd_cmd command runs only the environment's adopted release, and this machine does not hold exactly one record of it." "" "warden refresh" # @refusal LAUNCHER_RELEASE_NOT_ADOPTED LOCAL
   wd_record "$1" && [ "$(head -n 1 "$1")" = "wardensec-adopted 1" ] && wd_ar=$(wd_val "$1" release) && wd_as=$(wd_val "$1" sha256) && wd_at=$(wd_val "$1" recorded) && wd_relname "$wd_ar" && wd_hex "$wd_as" && wd_iso "$wd_at" || wd_bad ADOPTED_RECORD "adoption record" # @refusal ADOPTED_RECORD LOCAL
   [ "$wd_cmd" != uninstall ] || [ -z "$wd_to" ] || [ "$wd_to" = "$wd_ar" ] ||
-    wd_die RELEASE_PINNED "the adopted release is $wd_ar, but --to names $wd_to." # @refusal RELEASE_PINNED LOCAL
+    wd_die RELEASE_PINNED "The adopted release is $wd_ar, but --to names $wd_to." "" "Repeat this command with --to $wd_ar." # @refusal RELEASE_PINNED LOCAL
   wd_aage=$(LC_ALL=C awk -v a="$wd_at" -v now="$(date -u +%s)" "$WD_TIME_AWK"'BEGIN { h = int((now - ep(a)) / 3600); print (h < 0 ? 0 : h) }')
   wd_adopted_record=$wd_data/releases/$wd_ar/release.txt && wd_cur=$(cat "$wd_data/estate/installer-release" 2>/dev/null) && wd_relname "$wd_cur" || wd_cur='no release'
   # Only uninstall fetches what it needs: the hash below is still the one the install service recorded.
   if [ "$wd_cmd" = uninstall ] && { [ -n "$wd_bundle_release" ] || [ ! -f "$wd_adopted_record" ]; }; then
     [ -z "$wd_bundle_release" ] || { [ "$wd_bundle_release" = "$wd_ar" ] && [ "$(wd_sha "$wd_src/$wd_ar/release.txt")" = "$wd_as" ]; } ||
-      wd_die RELEASE_PINNED "Signed removal needs the exact adopted release $wd_ar. Supply its bundle." # @refusal RELEASE_PINNED LOCAL
+      wd_die RELEASE_PINNED "Signed removal needs the bundle of the adopted release $wd_ar." "" "$(wd_release_command 'bundle fetch' "$wd_ar")" # @refusal RELEASE_PINNED LOCAL
     wd_was=$wd_age; wd_to=$wd_ar wd_age='' wd_choice=own-release
     wd_allow_min=1 wd_fetched
     wd_age=$wd_was
     if [ -n "$wd_bundle_release" ]; then wd_load_trust; wd_offline=1; fi
   fi
-  [ -f "$wd_adopted_record" ] && [ "$(wd_sha "$wd_adopted_record")" = "$wd_as" ] || wd_die LAUNCHER_RELEASE_NOT_ADOPTED "$wd_cmd runs only the environment's adopted release $wd_ar ($(printf %.12s "$wd_as"), recorded $wd_aage hours ago), and this machine holds $wd_cur, not it. Use $(wd_release_command "$(awk -v want="$wd_ar" -v have="$wd_cur" '$1 == "release" { seq[$2] = $3 + 0 } END { print (seq[want] > seq[have] ? "upgrade" : "rollback") }' "$wd_w/index.old")" "$wd_ar") to store it; then run $wd_cmd again." # @refusal LAUNCHER_RELEASE_NOT_ADOPTED LOCAL
+  [ -f "$wd_adopted_record" ] && [ "$(wd_sha "$wd_adopted_record")" = "$wd_as" ] || wd_die LAUNCHER_RELEASE_NOT_ADOPTED "The $wd_cmd command runs only the environment's adopted release $wd_ar ($(printf %.12s "$wd_as"), recorded $wd_aage hours ago), and this machine holds $wd_cur, not it. Store it with the command below, then run $wd_cmd again." "" "$(wd_release_command "$(awk -v want="$wd_ar" -v have="$wd_cur" '$1 == "release" { seq[$2] = $3 + 0 } END { print (seq[want] > seq[have] ? "upgrade" : "rollback") }' "$wd_w/index.old")" "$wd_ar")" # @refusal LAUNCHER_RELEASE_NOT_ADOPTED LOCAL
   wd_cr=$wd_ar && wd_online && wd_local "$wd_ar" && wd_admit && wd_say "The environment's adopted release is $wd_ar ($(printf %.12s "$wd_as")), as the last command that reached the install service recorded it $wd_aage hours ago; this relies on this machine's record of it. As the install's own release it needs no 72-hour wait$([ -n "$wd_age" ] || printf '; --now changes nothing here, because the signed removal runs only this release')."
 }
+
+# During an unfinished upgrade the installed release is still the earlier one, and it may not know how to close the console
+# then. The approved release does it, where a command recorded one. Without a record the installed release answers.
+wd_approved_closes() { [ "$*" = "stop --during-upgrade" ] || return 1; set -- "$wd_data"/estate/*/adopted; [ -e "$1" ] || [ -L "$1" ]; }
 
 # Whether the verified index admits release NAME (with record hash SHA when given) as an installable stable release.
 # shellcheck disable=SC2086
@@ -1525,7 +1656,7 @@ wd_stable() { wd_sp=$(wd_pick '' "$1") && set -f && set -- "$1" "${2-}" $wd_sp &
 wd_move_target() {
   if [ -n "$wd_bundle_file" ] || [ ! -f "$wd_data/releases/$wd_to/release.txt" ]; then wd_fetched; return; fi
   wd_online
-  [ -n "$wd_fresh" ] || wd_die INDEX_EXPIRED "The release index has expired. Supply a fresh verified bundle with --bundle <file>." # @refusal INDEX_EXPIRED LOCAL
+  [ -n "$wd_fresh" ] || wd_die INDEX_EXPIRED "The release index has expired." "" "Repeat this command with a current bundle: --bundle <file>." # @refusal INDEX_EXPIRED LOCAL
   if [ -z "$wd_unchecked" ]; then wd_fetched online; return; fi
   wd_local "$wd_to" && wd_admit move || return 1
   if [ -z "$wd_age" ]; then
@@ -1551,9 +1682,34 @@ wd_cmd_eks_access() {
   wd_exec own setup "$@"
 }
 
+# Whether the newer release installed here can run a return to $wd_rel: it verifies offline against the stored roots and
+# index, and the engine has its image or loads it from the store. The subshell keeps the target's selection as it is.
+wd_return_runner() (
+  # The private work directory ends with the subshell.
+  # shellcheck disable=SC2030
+  wd_target_seq=$wd_seq wd_loadable=1 wd_w=$wd_w/runner
+  mkdir "$wd_w" && wd_load_trust && wd_i=$wd_w/index.old && wd_pk=$(wd_pick '' "$wd_installed") || exit 1
+  # shellcheck disable=SC2086
+  set -f && set -- $wd_pk && set +f
+  # A release the index lists and still allows prints its name, sequence, hash and channel. Any other is one word or two.
+  [ "$#" -eq 4 ] && [ "$1" = "$wd_installed" ] && [ "$2" -gt "$wd_target_seq" ] || exit 1
+  # The caller's `if` turns set -e off in here, so each step is chained and wd_local guards its own.
+  wd_local "$1" && [ "$wd_ml" -ge 3 ] && wd_a=$(wd_arch) &&
+    wd_engine_pick && wd_image_pick
+) </dev/null >/dev/null 2>&1
+
+# A return to an older release runs the newer installed setup, whose fixes the older image lacks. /release stays the
+# target. With no such setup here, the target's own image runs.
+wd_cmd_upgrade() {
+  wd_installed_release
+  if [ "$wd_ml" -ge 3 ] && [ -n "$wd_installed" ] && [ "$wd_installed" != "$wd_rel" ] &&
+    [ -f "$wd_data/releases/$wd_installed/release.txt" ] && wd_return_runner; then wd_image_rel=$wd_installed; fi
+  wd_exec installer setup upgrade ${wd_plan:+--plan} --to "$wd_rel"
+}
+
 # rollback --to vY [--plan]: the target and its installer must both be admitted.
 wd_cmd_rollback() {
-  [ -n "$wd_to" ] || wd_die USAGE "rollback needs --to and a release name as warden releases lists it." # @refusal USAGE LOCAL
+  [ -n "$wd_to" ] || wd_die USAGE "Rollback needs --to and a release name as warden releases lists it." # @refusal USAGE LOCAL
   wd_move_target
   wd_target=$wd_rel wd_target_sha=$(wd_sha "$wd_rd/release.txt")
   # A released legacy chart can be restored by a newer gate. Select the installer independently of its target.
@@ -1563,15 +1719,15 @@ wd_cmd_rollback() {
       wd_load_trust
       wd_local "$wd_runner" && wd_admit
     elif [ "$wd_target" = v0.1.0-alpha.2 ]; then
-      [ -z "$wd_bundle_release" ] || wd_die ROLLBACK_INSTALLER "Store a compatible verified installer before using this legacy rollback bundle." # @refusal ROLLBACK_INSTALLER LOCAL
+      [ -z "$wd_bundle_release" ] || wd_die ROLLBACK_INSTALLER "This rollback bundle needs a newer installer than the ones stored here." "" "Repeat the rollback online without --bundle, so Warden can fetch an installer." # @refusal ROLLBACK_INSTALLER LOCAL
       wd_to='' wd_age=1
       wd_fetched
-      [ "$wd_ml" -ge 3 ] || wd_die ROLLBACK_INSTALLER "No compatible verified installer is available for this rollback." # @refusal ROLLBACK_INSTALLER LOCAL
+      [ "$wd_ml" -ge 3 ] || wd_die ROLLBACK_INSTALLER "No compatible verified installer is available for this rollback." "" "warden releases" # @refusal ROLLBACK_INSTALLER LOCAL
     fi
   fi
   if [ "$wd_ml" -ge 3 ]; then
-    wd_stable "$wd_rel" || wd_die ROLLBACK_INSTALLER "Rollback requires a released installer." # @refusal ROLLBACK_INSTALLER LOCAL
-    wd_stable "$wd_target" "$wd_target_sha" || wd_die ROLLBACK_TARGET "The verified index does not admit the exact rollback target." # @refusal ROLLBACK_TARGET LOCAL
+    wd_stable "$wd_rel" || wd_die ROLLBACK_INSTALLER "The installer for this rollback, $wd_rel, is not an installable stable release." "" "warden releases" # @refusal ROLLBACK_INSTALLER LOCAL
+    wd_stable "$wd_target" "$wd_target_sha" || wd_die ROLLBACK_TARGET "The signed index does not allow a rollback to $wd_target." "" "warden releases" # @refusal ROLLBACK_TARGET LOCAL
     wd_exec installer setup rollback ${wd_plan:+--plan} --to "$wd_target" --target-sha "$wd_target_sha"
   else
     wd_exec installer setup rollback ${wd_plan:+--plan} --to "$wd_rel"
@@ -1591,7 +1747,8 @@ wd_cmd_rollback() {
 wd_cmd_reader() {
   wd_reader='' wd_work=''
   if [ -n "$wd_input" ]; then
-    [ -f "$wd_input" ] && [ -r "$wd_input" ] || wd_die WORK_DIR "Choose a readable regular file for $wd_cmd $1." # @refusal WORK_DIR LOCAL
+    [ -f "$wd_input" ] && [ -r "$wd_input" ] || wd_die WORK_DIR "The input for $wd_cmd $1 is not a readable regular file." "" "Check the path and permissions, then repeat this command." # @refusal WORK_DIR LOCAL
+    [ -z "$wd_closing" ] || wd_closes_console "$wd_input" || wd_die USAGE "The authority submit --closing command takes only a signed file that closes the console." "" "Get the signing link from warden edge stop, sign it, then submit that file." # @refusal USAGE LOCAL
     wd_action_word=$1; shift 2; set -- "$wd_action_word" "wd-$wd_cmd" "$@"
   fi
   case "$wd_cmd: $* " in selfplay:* | "license: check "* | authority:*" --from "* | authority:*" --from="*) wd_access=offline wd_offline=1 ;; *) wd_access=own ;; esac
@@ -1599,24 +1756,24 @@ wd_cmd_reader() {
   if [ "$wd_access" = own ] && [ "$wd_cmd" != post-quantum ]; then
     wd_exec own setup reader ${wd_defend_reader:+--defend} || exit $?
     wd_reader=$wd_data/estate/reader-config.json
-    [ -f "$wd_reader" ] && [ ! -L "$wd_reader" ] || wd_die READER_CONFIG "setup reader wrote no config for $wd_cmd." # @refusal READER_CONFIG LOCAL
+    [ -f "$wd_reader" ] && [ ! -L "$wd_reader" ] || wd_die READER_CONFIG "Setup did not write the settings that $wd_cmd needs." "" "Repeat this command. If it stops again, send the code above to $WD_SUPPORT_CONTACT." # @refusal READER_CONFIG LOCAL
   fi
   case "$wd_cmd: $* " in
     "authority: export "* | "authority: sign-offline "* | "authority: submit --"* | "license: check --"* | authority:*" --from "* | authority:*" --from="* | selfplay:*" --map "* | selfplay:*" --map="* | post-quantum:*" --out "* | post-quantum:*" --out="*)
-      wd_work=$(pwd -P) || wd_die WORK_DIR "The current directory cannot be read. Run the same command from a readable directory of its own." # @refusal WORK_DIR LOCAL
-      wd_mount_ok "$wd_work" || wd_die WORK_DIR "The current directory path contains a character the container cannot mount. Run the same command from a directory whose path contains neither ':' nor ','." # @refusal WORK_DIR LOCAL
-      case $wd_work/ in "${HOME-}"/ | / | "$wd_data"/*) wd_die WORK_DIR "Warden cannot mount $(wd_quote_argument "$wd_work") for command files. Run the same command from a directory of its own." ;; esac # @refusal WORK_DIR LOCAL
-      case ${HOME-}/ in "$wd_work"/*) wd_die WORK_DIR "The current directory holds your home directory, which Warden cannot mount. Run the same command from a directory of its own." ;; esac # @refusal WORK_DIR LOCAL
-      [ ! -e "$wd_work/.aws" ] || wd_die WORK_DIR "The current directory holds an .aws directory, which Warden cannot mount. Run the same command from a directory of its own." ;; # @refusal WORK_DIR LOCAL
+      wd_work=$(pwd -P) || wd_die WORK_DIR "The current directory cannot be read." "" "Run the same command from a readable directory of its own." # @refusal WORK_DIR LOCAL
+      wd_mount_ok "$wd_work" || wd_die WORK_DIR "The current directory path contains a character the container cannot mount." "" "Run the same command from a directory whose path contains neither ':' nor ','." # @refusal WORK_DIR LOCAL
+      case $wd_work/ in "${HOME-}"/ | / | "$wd_data"/*) wd_die WORK_DIR "Warden cannot mount $(wd_quote_argument "$wd_work") for command files." "" "Run the same command from a directory of its own." ;; esac # @refusal WORK_DIR LOCAL
+      case ${HOME-}/ in "$wd_work"/*) wd_die WORK_DIR "The current directory holds your home directory, which Warden cannot mount." "" "Run the same command from a directory of its own." ;; esac # @refusal WORK_DIR LOCAL
+      [ ! -e "$wd_work/.aws" ] || wd_die WORK_DIR "The current directory holds an .aws directory, which Warden cannot mount." "" "Run the same command from a directory of its own." ;; # @refusal WORK_DIR LOCAL
   esac
   wd_entry=deployed
   wd_exec "$wd_access" "$wd_cmd" "$@"
 }
 
 wd_report_file() {
-  case $1 in '' | . | .. | */* | *\\*) wd_die USAGE "post-quantum needs a file name in the current directory." ;; esac # @refusal USAGE LOCAL
-  [ "${#1}" -le 255 ] || wd_die USAGE "post-quantum needs a file name of at most 255 bytes." # @refusal USAGE LOCAL
-  [ ! -e "$1" ] && [ ! -L "$1" ] || wd_die USAGE "post-quantum needs an unused file name in the current directory." # @refusal USAGE LOCAL
+  case $1 in '' | . | .. | */* | *\\*) wd_die USAGE "The report needs a file name in the current directory." ;; esac # @refusal USAGE LOCAL
+  [ "${#1}" -le 255 ] || wd_die USAGE "The report needs a file name of at most 255 bytes." # @refusal USAGE LOCAL
+  [ ! -e "$1" ] && [ ! -L "$1" ] || wd_die USAGE "The report needs an unused file name in the current directory." # @refusal USAGE LOCAL
 }
 
 # Only a single positional input may name a host file. Never pass the host path to the image.
@@ -1625,7 +1782,7 @@ wd_reader_args() {
   case "$wd_cmd:${1-}:${2-}" in
     authority:submit:--* | license:check:--*) ;;
     authority:submit:* | license:check:*)
-      [ "$#" -ge 2 ] && [ "${#2}" -le 512 ] || wd_die USAGE "$wd_cmd $1 needs a file path of at most 512 characters." # @refusal USAGE LOCAL
+      [ "$#" -ge 2 ] && [ "${#2}" -le 512 ] || wd_die USAGE "The $wd_cmd $1 command needs a file path of at most 512 characters." # @refusal USAGE LOCAL
       wd_input=$2
       case $wd_input in \~/*)
         [ -n "${HOME-}" ] || wd_die USAGE "Set HOME or give the full path to the file." # @refusal USAGE LOCAL
@@ -1649,11 +1806,11 @@ wd_reader_args() {
 '*) wd_die USAGE "Each argument must fit on one line." ;; esac # @refusal USAGE LOCAL
     if [ "$wd_prev" = --expect-seal ]; then
       printf '%s\n' "$wd_arg" | LC_ALL=C grep -Eqx '[1-9][0-9]{0,9}:"?[A-Za-z]+( [A-Za-z]+){5}"?' ||
-        wd_die USAGE "--expect-seal takes <count>:\"<six words>\", as a daily letter's chain line gives them." # @refusal USAGE LOCAL
+        wd_die USAGE "--expect-seal takes <count>:\"<six words>\", copied from the chain line of a daily Warden email." # @refusal USAGE LOCAL
     else
       [ "${#wd_arg}" -le 512 ] && printf '%s\n' "$wd_arg" | LC_ALL=C grep -Eqx '[A-Za-z0-9._:/@+=,#-]+' ||
-        wd_die USAGE "$wd_cmd takes letters, digits and . _ : / @ + = , # - in each argument, at most 512 of them." # @refusal USAGE LOCAL
-      case ${wd_arg#--*=} in /* | '~'* | .. | ../* | */../* | */..) wd_die USAGE "$wd_cmd names files inside the current directory, by a path relative to it." ;; esac # @refusal USAGE LOCAL
+        wd_die USAGE "The $wd_cmd command takes letters, digits and . _ : / @ + = , # - in each argument, at most 512 of them." # @refusal USAGE LOCAL
+      case ${wd_arg#--*=} in /* | '~'* | .. | ../* | */../* | */..) wd_die USAGE "The $wd_cmd command names files inside the current directory, by a path relative to it." ;; esac # @refusal USAGE LOCAL
     fi
     wd_prev=$wd_arg
   done
@@ -1666,11 +1823,12 @@ wd_lock() {
     wd_lp=$(wd_lock_owner "$wd_lock_path") || continue
     wd_lock_state=''; if wd_int "$wd_lp"; then if kill -0 "$wd_lp" 2>/dev/null; then wd_lock_state=live; elif [ -d "/proc/$$" ]; then [ -e "/proc/$wd_lp" ] || wd_lock_state=stale; elif { wd_seen=$(LC_ALL=C ps -p "$wd_lp" -o pid= 2>&1); [ "$?" -eq 1 ] && [ -z "$wd_seen" ]; }; then wd_lock_state=stale; fi; fi
     wd_current_lp=$(wd_lock_owner "$wd_lock_path") && [ "$wd_current_lp" = "$wd_lp" ] || continue
-    case $wd_lock_state in live) wd_die LAUNCHER_BUSY "another warden command is running." ;; stale) wd_die LAUNCHER_LOCK_STALE "A previous Warden command (process $wd_lp) ended without releasing its lock. If no Warden command is running, remove $(wd_quote_argument "$wd_lock_path") and run this again." ;; esac; break; done # @refusal LAUNCHER_BUSY LOCAL @refusal LAUNCHER_LOCK_STALE LOCAL
-  wd_die LAUNCHER_BUSY "Could not establish that the launcher lock at $(wd_quote_argument "$wd_lock_path") is free." # @refusal LAUNCHER_BUSY LOCAL
+    case $wd_lock_state in live) wd_die LAUNCHER_BUSY "Another Warden command is running (process $wd_lp)." "" "Wait for it to finish, then repeat this command." ;; stale) wd_die LAUNCHER_LOCK_STALE "A previous Warden command (process $wd_lp) ended without releasing its lock." "" "If no Warden command is running, remove $(wd_quote_argument "$wd_lock_path") and run this again." ;; esac; break; done # @refusal LAUNCHER_BUSY LOCAL @refusal LAUNCHER_LOCK_STALE LOCAL
+  wd_die LAUNCHER_BUSY "Could not tell whether another Warden command holds the lock at $(wd_quote_argument "$wd_lock_path")." "" "Wait for other Warden commands to finish, then repeat this command." # @refusal LAUNCHER_BUSY LOCAL
 }
 wd_cleanup() {
   trap '' HUP INT TERM PIPE; wd_helper_remove || wd_say "Docker could not confirm removal of $wd_helper." >&2
+  # shellcheck disable=SC2031
   rm -rf "$wd_w" ${wd_run:+"$wd_run"} ${wd_gf:+"$wd_gf" "$wd_gf.pair" "$wd_gf.consume"}
   if [ -n "${wd_locked-}" ]; then
     if [ "${wd_finishing-}" = 1 ]; then [ "$(readlink "$wd_data/lock")" != "$$" ] || rm -f "$wd_data/lock"
@@ -1681,10 +1839,13 @@ wd_cleanup() {
 # The command table (3.8). Each command reaches the container only through wd_exec, with arguments built here.
 wd_usage() {
   [ "$#" -le 2 ] || wd_die USAGE "Help takes a command and optional subcommand." # @refusal USAGE LOCAL
+  # --all after a command prints every form in place of its short guide.
+  wd_full=''; case "$#:${2-}" in 2:--all) wd_full=1; set -- "$1" ;; esac
   case "$#:${1-}" in 0: | 1:) wd_say "Usage: warden [--profile=<name>] [--root-sha256=<root-sha256>] <command>" "See warden help <command>, warden help operators or warden help --all." "$WD_TASK_HELP"; return ;; 1:--all) wd_say "$WD_ALL_HELP"; return ;; 1:operators) wd_say "$WD_OPERATOR_HELP"; return ;; esac
-  printf '%s\n' "$WD_COMMAND_HELP" | awk -F '\t' -v cmd="$*" '$2 == "guide" { if ($1 == cmd) guide = guide $3 "\n"; next } $2 == "legend" { if ($1 == cmd) legend = legend $3 "\n"; next } $2 == "subcommand" { if ($1 == cmd) { print $3; f = 1 } next } NF < 4 { next }
-    $1 == cmd && $2 != "form" { if (!f) intro = ($5 != "" ? $5 : $4) ".\n"; forms[++nf] = $6; f = 1 } $1 == cmd && $2 == "form" { forms[++nf] = $3 }
-    END { if (guide != "") { printf "%s", guide; exit } printf "%s", intro; for (i = 1; i <= nf; i++) { skip = 0; for (j = 1; j <= nf; j++) if (index(forms[j], forms[i] " ") == 1 || (i > j && forms[i] == forms[j])) skip = 1; if (!skip) print "  warden " forms[i] } printf "%s", legend; if (cmd != "" && !f) exit 1 }' || wd_die USAGE "Unknown command." # @refusal USAGE LOCAL
+  printf '%s\n' "$WD_COMMAND_HELP" | awk -F '\t' -v cmd="$*" -v full="$wd_full" 'function wrap(s,  n, i, w, line, out) { n = split(s, w, " "); for (i = 1; i <= n; i++) { if (line != "" && length(line) + length(w[i]) > 79) { out = out line "\n"; line = "" } line = line (line == "" ? "" : " ") w[i] } return out line "\n" }
+    $2 == "guide" { if ($1 == cmd && !full) guide = guide $3 "\n"; next } $2 == "legend" { if ($1 == cmd) legend = legend $3 "\n"; next } $2 == "subcommand" { if ($1 == cmd) { print $3; f = 1 } next } NF < 4 { next }
+    $1 == cmd && $2 != "form" { if (!f) { intro = $5 != "" ? $5 : $4; sub(/\.$/, "", intro); intro = wrap(intro ".") } forms[++nf] = $6; f = 1 } $1 == cmd && $2 == "form" { forms[++nf] = $3 }
+    END { if (guide != "") { printf "%s", guide; exit } printf "%s", intro; for (i = 1; i <= nf; i++) { skip = 0; for (j = 1; j <= nf; j++) if (index(forms[j], forms[i] " ") == 1 || (i > j && forms[i] == forms[j])) skip = 1; if (!skip) print "  warden " forms[i] } printf "%s", legend; if (cmd != "" && !f) exit 1 }' || wd_unknown "$*"
 }
 
 main() { wd_arguments "$@"; }
@@ -1692,27 +1853,27 @@ main() { wd_arguments "$@"; }
 wd_dispatch() {
   case ${1-} in --profile=*) export AWS_PROFILE="${1#*=}"; shift ;; esac; wd_root_pin=''; case ${1-} in --root-sha256=*) wd_root_pin=${1#*=}; [ "${#wd_root_pin}" -eq 64 ] && wd_hex "$wd_root_pin" || wd_die USAGE "--root-sha256= needs 64 lowercase hex characters."; shift ;; esac; wd_cmd=${1-help}; [ "$#" -eq 0 ] || shift; wd_caller_line='' # @refusal USAGE LOCAL
   [ -z "${wd_trace-}" ] || [ "$wd_cmd" != setup ] || set -x
-  [ "$(id -u)" != 0 ] || wd_die ROOT_USER "run warden as yourself, not as root." # @refusal ROOT_USER LOCAL
+  [ "$(id -u)" != 0 ] || wd_die ROOT_USER "Warden does not run as root." "" "Repeat this command as yourself, without sudo." # @refusal ROOT_USER LOCAL
   wd_data=${XDG_DATA_HOME:-${HOME:+$HOME/.local/share}}
-  [ -n "$wd_data" ] || wd_die DATA_HOME "Set XDG_DATA_HOME or HOME so Warden can find its data directory." # @refusal DATA_HOME LOCAL
+  [ -n "$wd_data" ] || wd_die DATA_HOME "Set XDG_DATA_HOME or HOME so Warden can find its data directory." "" "Set HOME to your home directory, then repeat this command." # @refusal DATA_HOME LOCAL
   wd_data=$wd_data/warden
-  [ ! -L "$wd_data" ] || wd_die DATA_SYMLINK "the data directory $(wd_quote_argument "$wd_data") is a symlink." # @refusal DATA_SYMLINK LOCAL
+  [ ! -L "$wd_data" ] || wd_die DATA_SYMLINK "The data directory $(wd_quote_argument "$wd_data") is a symbolic link, which Warden does not follow." "" "Replace the link with a real directory, or set XDG_DATA_HOME to another path, then repeat this command." # @refusal DATA_SYMLINK LOCAL
   umask 077
   # shellcheck disable=SC2034
-  wd_src='' wd_bundle_file='' wd_bundle_release='' wd_keep='' wd_to='' wd_age=1 wd_persist_trust=1 wd_locked='' wd_run='' wd_approved_source='' wd_approved_expiry='' wd_stopped_floor='' wd_choice=''
+  wd_src='' wd_bundle_file='' wd_bundle_release='' wd_keep='' wd_to='' wd_age=1 wd_persist_trust=1 wd_locked='' wd_run='' wd_approved_source='' wd_approved_expiry='' wd_stopped_floor='' wd_choice='' wd_image_rel='' wd_loadable=''
   # shellcheck disable=SC2034
-  wd_plan_ref='' wd_hosting='' wd_plan='' wd_license='' wd_quiet='' wd_view='' wd_mail='' wd_links='' wd_code='' wd_verb='' wd_ca='' wd_userns='' wd_expires='' wd_psha='' wd_wait='' wd_confirm_install='' wd_preview='' wd_skip_restoration=''
+  wd_plan_ref='' wd_hosting='' wd_plan='' wd_license='' wd_quiet='' wd_view='' wd_mail='' wd_links='' wd_code='' wd_verb='' wd_ca='' wd_userns='' wd_expires='' wd_psha='' wd_wait='' wd_confirm_install='' wd_preview='' wd_skip_restoration='' wd_closing=''
   # shellcheck disable=SC2034
   wd_trial_keep='' wd_trial_pq='' wd_step='' wd_action='' wd_terminal_hint='' wd_go_run='' wd_entry='' wd_reader='' wd_defend_reader='' wd_work='' wd_bootstrap_proof='' wd_region='' wd_soft='' wd_offline='' wd_unchecked='' wd_fresh='' wd_expected_account='' wd_expected_partition='' wd_cluster_hint=''
   if [ "$wd_cmd" != help ]; then wd_help_sub=${1-}; for wd_arg do case $wd_arg in --help | -h) if wd_help_topic "$wd_cmd $wd_help_sub"; then set -- "$wd_cmd" "$wd_help_sub"; else set -- "$wd_cmd"; fi; wd_cmd=help; break ;; esac; done; fi
   case $wd_cmd in
     help | --help | -h) wd_usage "$@" && return 0 ;;
-    --version) wd_say "warden launcher $WD_LAUNCHER"; return ;;
+    --version) wd_installed_release; if [ -n "$wd_installed" ]; then wd_say "Warden $wd_installed (launcher $WD_LAUNCHER)"; else wd_say "Warden (no release installed, launcher $WD_LAUNCHER)"; fi; return ;;
     setup | upgrade | rollback | try | refresh | door | embers | uninstall | base-update | recover | footprint | defend | alerts | handoff | org | edge | releases | bundle | verify | version | status | authority | show | license | assurance | cluster | selfplay | post-quantum) ;;
     # Use the console for these commands.
-    doctor | values | params)
-      wd_die COMMAND_ON_CONSOLE "$wd_cmd is on the console's $(wd_page "$wd_cmd") page now; the terminal keeps only what AWS forces." ;; # @refusal COMMAND_ON_CONSOLE LOCAL
-    *) wd_die USAGE "Unknown command." ;; # @refusal USAGE LOCAL
+    doctor | values | params | findings | cases)
+      case $wd_cmd in findings) wd_moved="Findings are in the Warden console. To read one here, run warden show <id>." ;; cases) wd_moved="Cases are in the Warden console. To read one finding here, run warden show <id>." ;; *) wd_moved="The $wd_cmd command moved to the console: $(wd_page "$wd_cmd")." ;; esac; wd_die COMMAND_ON_CONSOLE "$wd_moved" "" "$(wd_open_page "$(wd_page "$wd_cmd")")" ;; # @refusal COMMAND_ON_CONSOLE LOCAL
+    *) wd_unknown "$wd_cmd" ;;
   esac
   case "$wd_cmd:$*" in try:--clear | uninstall:* | footprint:--after-uninstall | setup:eks-access-remove | setup:eks-access-remove\ * | releases:* | bundle:* | help:* | verify:[!-]* | verify:--to\ * | verify:--to=* | verify:) ;; *) if [ -f "$wd_data/estate/removal-started" ]; then wd_removal_recovery "$@" || { wd_at=$([ ! -L "$wd_data/estate/removal-started" ] && LC_ALL=C grep -m 1 -Ex '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z' "$wd_data/estate/removal-started" 2>/dev/null) || wd_at=""; wd_die REMOVAL_IN_PROGRESS "Removal in progress since ${wd_at:-an unrecorded date}, so finish the recorded removal first."; }; fi ;; esac # @refusal REMOVAL_IN_PROGRESS LOCAL
   case "$wd_cmd:${1-}:${2-}" in
@@ -1725,17 +1886,20 @@ wd_dispatch() {
     wd_verb_opts "$@"
     [ -z "${wd_trace-}" ] || set -x
   fi
-  [ -d "$wd_data/trust" ] || wd_die TRUST_MISSING "there is no stored trust; install with the one-line installer first." # @refusal TRUST_MISSING LOCAL
+  # A mistyped option is reported first. Without stored trust nothing after the options runs.
+  wd_no_trust=''; [ -d "$wd_data/trust" ] || wd_no_trust=1
   # @refusal TMP LOCAL
-  wd_w=$(mktemp -d) && [ -d "$wd_w" ] || wd_die TMP "no private temporary directory."
+  wd_w=$(mktemp -d) && [ -d "$wd_w" ] || wd_die TMP "Could not create a private temporary directory." "" "Check that TMPDIR is writable and has free space, then repeat this command."
   wd_helper=''; trap 'wd_cleanup' EXIT
   trap 'exit 1' HUP INT TERM PIPE
   wd_finishing=''
   if [ "$wd_cmd" = uninstall ] && [ "$#" = 1 ] && [ "$1" = --cleanup ]; then wd_finishing=1; fi
-  wd_lock
-  wd_load_trust; wd_root1=$(wd_sha "$wd_w/root-1.txt"); wd_root_record "$wd_root_pin" # @refusal ROOT_PIN LOCAL
-  sshsig_require_selftest || exit 1
-  if [ "$wd_finishing" = 1 ]; then wd_finish_local; return; fi
+  if [ -z "$wd_no_trust" ]; then
+    wd_lock
+    wd_load_trust; wd_root1=$(wd_sha "$wd_w/root-1.txt"); wd_root_record "$wd_root_pin" # @refusal ROOT_PIN LOCAL
+    sshsig_require_selftest || exit 1
+    if [ "$wd_finishing" = 1 ]; then wd_finish_local; return; fi
+  fi
   case $wd_cmd in
     # setup code: the setup words, drawn by the release setup last ran; it takes nothing else.
     # setup whoami|plan|show|do|go|answers|skip|unskip|eks-access: the walk without a terminal, each option from WD_VERB_OPTS (generated).
@@ -1753,35 +1917,46 @@ wd_dispatch() {
     # door: the door's state, read only; or reissue <e-mail>.
     door)
       if [ "$#" -gt 0 ]; then
-        { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --reset-used ]; }; } && [ "$1" = reissue ] && [ "${#2}" -le 254 ] && wd_mail=$2 || wd_die USAGE "door takes nothing, or: reissue <e-mail>." # @refusal USAGE LOCAL
-        case $wd_mail in -* | *[!A-Za-z0-9._%+@-]* | *@*@* | *@) wd_die USAGE "door reissue needs one e-mail address." ;; ?*@?*.?*) ;; *) wd_die USAGE "door reissue needs one e-mail address." ;; esac # @refusal USAGE LOCAL @refusal USAGE LOCAL
+        { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --reset-used ]; }; } && [ "$1" = reissue ] && [ "${#2}" -le 254 ] && wd_mail=$2 || wd_die USAGE "The door command takes nothing, or: reissue <email>." # @refusal USAGE LOCAL
+        case $wd_mail in -* | *[!A-Za-z0-9._%+@-]* | *@*@* | *@) wd_die USAGE "The door reissue command needs one email address." ;; ?*@?*.?*) ;; *) wd_die USAGE "The door reissue command needs one email address." ;; esac # @refusal USAGE LOCAL @refusal USAGE LOCAL
       fi ;;
-    defend | alerts) case "$wd_cmd:$#:${1-}:${2-}" in defend:1:off:) wd_die USAGE "In the console, sign defend.disable in Settings › Defend to turn Defend off." ;; # @refusal USAGE LOCAL
-        defend:1:on: | defend:1:readback: | defend:2:on:--full | alerts:1:confirm:) ;; alerts:3:confirm:--url-file) wd_links=$3 && [ -f "$wd_links" ] && [ ! -L "$wd_links" ] && [ -n "$(find "$wd_links" -prune \( -perm 600 -o -perm 400 \) -print)" ] || wd_die ALERT_LINKS_FILE "alerts confirm --url-file needs an existing file only you can read (chmod 600)."; set -- confirm ;; alerts:*:confirm:*) wd_die USAGE "alerts confirm takes no link as an argument. Use --url-file <file>, or pipe the links in." ;; # @refusal ALERT_LINKS_FILE LOCAL @refusal USAGE LOCAL
-        defend:3:undo:--print) case ${3-} in *[!0-9a-f]* | '') wd_die USAGE "defend undo --print needs one act id, 12 lower-case hex characters." ;; esac; [ "${#3}" -eq 12 ] || wd_die USAGE "defend undo --print needs one act id, 12 lower-case hex characters." ;; # @refusal USAGE LOCAL @refusal USAGE LOCAL
-        defend:2:confirm:*) case $2 in *[!0-9a-f]* | '') wd_die USAGE "defend confirm needs the token from the confirmation mail." ;; esac; [ "${#2}" -ge 64 ] && [ "${#2}" -le 2048 ] || wd_die USAGE "defend confirm needs the token from the confirmation mail." ;; # @refusal USAGE LOCAL @refusal USAGE LOCAL
-        *) wd_die USAGE "Defend or alerts needs a supported subcommand." ;; # @refusal USAGE LOCAL
+    defend | alerts) case "$wd_cmd:$#:${1-}:${2-}" in defend:1:off:) wd_die USAGE "Turn Defend off in the console under Settings › Defend. An approver signs the change." "" "$(wd_open_page 'Settings › Defend')" ;; # @refusal USAGE LOCAL
+        defend:1:on: | defend:1:readback: | defend:2:on:--full | alerts:1:confirm:) ;; alerts:3:confirm:--url-file) wd_links=$3 && [ -f "$wd_links" ] && [ ! -L "$wd_links" ] && [ -n "$(find "$wd_links" -prune \( -perm 600 -o -perm 400 \) -print)" ] || wd_die ALERT_LINKS_FILE "The --url-file option needs an existing file only you can read." "" "Check the path, run chmod 600 on the file, then repeat this command."; set -- confirm ;; alerts:*:confirm:*) wd_die USAGE "The alerts confirm command takes no link as an argument. Use --url-file <file>, or pipe the links in." ;; # @refusal ALERT_LINKS_FILE LOCAL @refusal USAGE LOCAL
+        defend:3:undo:--print) case ${3-} in *[!0-9a-f]* | '') wd_die USAGE "The defend undo --print command needs one act ID, 12 lower-case hex characters." ;; esac; [ "${#3}" -eq 12 ] || wd_die USAGE "The defend undo --print command needs one act ID, 12 lower-case hex characters." ;; # @refusal USAGE LOCAL @refusal USAGE LOCAL
+        defend:2:confirm:*) case $2 in *[!0-9a-f]* | '') wd_die USAGE "The defend confirm command needs the token from the confirmation mail." ;; esac; [ "${#2}" -ge 64 ] && [ "${#2}" -le 2048 ] || wd_die USAGE "The defend confirm command needs the token from the confirmation mail." ;; # @refusal USAGE LOCAL @refusal USAGE LOCAL
+        alerts:*) wd_die USAGE "The alerts command takes: confirm." ;; # @refusal USAGE LOCAL
+        *) wd_die USAGE "The defend command takes: on, off, readback, undo, confirm." ;; # @refusal USAGE LOCAL
       esac ;;
     embers) [ "$#" -eq 1 ] && [ "$1" = create ] || wd_die USAGE "Use the embers create subcommand." ;; # @refusal USAGE LOCAL
     recover) [ "$#" -eq 0 ] || wd_die USAGE "For deployment window recovery, use setup recover." "" "warden help setup recover" # @refusal USAGE LOCAL
-      wd_die SETUP_APPLIER_APPROVAL_REQUIRED "If every approver passkey is lost, ask the account administrator to remove Warden and reinstall it." ;; # @refusal SETUP_APPLIER_APPROVAL_REQUIRED CONTINGENT
+      wd_die SETUP_APPLIER_APPROVAL_REQUIRED "Lost approver passkeys cannot be recovered. If every one is lost, ask the account administrator to remove Warden and reinstall it." "" "warden help uninstall" ;; # @refusal SETUP_APPLIER_APPROVAL_REQUIRED CONTINGENT
     handoff) [ "$*" = org ] || wd_die USAGE "Handoff needs the org subcommand." ;; # @refusal USAGE LOCAL
     # org <hub> [<ou> ...]: one 12-digit account id, then at most 20 OU ids, each from a closed set.
     # or org --admin-door alone, the organisation's door.
     org) wd_org_opts "$@" ;;
     # edge: the front door's switch and removal, one verb from a closed set.
-    edge) case "$*" in stop | start | remove | "remove --address") ;; *) wd_die USAGE "edge takes: stop, start, remove, or remove --address." ;; esac ;; # @refusal USAGE LOCAL
-    authority | show | license | assurance | cluster | selfplay)
-      case "$wd_cmd:$#:${1-}" in authority:*:verify | authority:*:show | authority:*:export | authority:*:sign-offline | authority:*:submit | show:1:* | license:0: | license:*:check | assurance:0: | cluster:*:preflight | selfplay:*:--verify) ;;
-        *) wd_die USAGE "warden $wd_cmd takes: $(printf '%s\n' "$WD_COMMAND_HELP" | awk -F '\t' -v c="$wd_cmd" '$1 == c && $2 != "form" && !m { m = $3 } $1 == c && $2 == "form" { f = f s "warden " $3; s = "; " } END { print (f == "" ? "warden " m : f) }')." ;; # @refusal USAGE LOCAL
+    edge) case "$*" in stop | "stop --during-upgrade") wd_closing=1 ;; start | remove | "remove --address") ;; *) wd_die USAGE "The edge command takes stop, stop --during-upgrade, start, remove or remove --address." ;; esac ;; # @refusal USAGE LOCAL
+    # show takes --json before or after its id. Each word is compared alone, since either may hold a colon.
+    authority | show | license | assurance | cluster | selfplay) wd_form="$wd_cmd:$#:${1-}"; case $wd_form in show:2:--json) wd_form="show:1:$2" ;; show:2:*) [ "$2" != --json ] || wd_form="show:1:$1" ;; esac
+      # The one other command that closes the console, and only when the person says so. The image never sees the word.
+      # wd_cmd_reader takes only a file that closes the console. The ledger and the applier judge its signature.
+      if [ "$wd_cmd:${1-}:${2-}" = authority:submit:--closing ]; then
+        case "$#:${3-}" in 3:-* | 3:) false ;; 3:*) ;; *) false ;; esac || wd_die USAGE "The authority submit --closing command needs one signed file." # @refusal USAGE LOCAL
+        wd_closing=1; set -- submit "$3"
+      fi
+      case $wd_form in authority:*:verify | authority:*:show | authority:*:export | authority:*:sign-offline | authority:*:submit | show:1:[!-]* | license:0: | license:*:check | assurance:0: | cluster:*:preflight | selfplay:*:--verify) ;;
+        *) wd_forms=$(printf '%s\n' "$WD_COMMAND_HELP" | awk -F '\t' -v c="$wd_cmd" '$1 == c && $2 != "form" && !m { m = $3 } $1 == c && $2 == "form" { f = f "\n  warden " $3 } END { print (f == "" ? "\n  warden " m : f) }')
+          wd_die USAGE "The $wd_cmd command takes one of these forms:$wd_forms" ;; # @refusal USAGE LOCAL
       esac; wd_reader_args "$@" ;;
     # verify --chain | --ledger | --defend | --expect-seal: the deployed entry's walks; anything else checks a bundle.
     verify) case ${1-} in --to=*) wd_target=${1#*=}; shift; set -- --to "$wd_target" "$@" ;; esac; case ${1-} in --chain | --ledger | --defend | --expect-seal) wd_reader_args "$@" ;; --to) [ "$#" -eq 3 ] && wd_relname "$2" || wd_die USAGE "Verify with --to needs a release name and a bundle path."; wd_to=$2; shift 2 ;; --*) wd_option_error "$1" ;; esac ;; # @refusal USAGE LOCAL
     bundle) ;;
     version) [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "${1-}" = --trust ]; } || wd_die USAGE "Version accepts only --trust." ;; # @refusal USAGE LOCAL
-    *) [ "$#" -eq 0 ] || wd_die USAGE "$wd_cmd takes no arguments." ;; # @refusal USAGE LOCAL
+    *) [ "$#" -eq 0 ] || wd_die USAGE "The $wd_cmd command takes no arguments." ;; # @refusal USAGE LOCAL
   esac
   case "$wd_cmd:$wd_verb" in setup:?* | edge: | defend:) wd_retry_context "$@" ;; esac
+  # The bundle command checks its options in its own handler, which stops at the same place.
+  [ -z "${wd_no_trust-}" ] || [ "$wd_cmd" = bundle ] || wd_untrusted
   if [ -n "$wd_preview" ]; then wd_admin_release && wd_exec uninstall setup uninstall; return; fi
   case "$wd_cmd:$wd_verb" in
     org: | setup:answers | setup:plan | setup:go | setup:show | setup:do | setup:whoami | setup:eks-access)
@@ -1802,15 +1977,15 @@ wd_dispatch() {
     # upgrade [--to vX] [--plan] [--bundle <file>]: the target release, fetched or from a bundle and verified as setup
     # verifies it, and its setup image asks the gate for every plan (3.17).
     try) wd_trial ;;
-    upgrade) wd_fetched && wd_posture && wd_exec installer setup upgrade ${wd_plan:+--plan} --to "$wd_rel" ;;
+    upgrade) wd_fetched && wd_posture && wd_cmd_upgrade ;;
     rollback) wd_cmd_rollback ;;
     refresh)
-      [ -f "$wd_data/estate/installer-release" ] || wd_die NO_CONSOLE "There is no console to refresh from this machine: no install is recorded here. Run warden refresh on the machine used for setup. For a new install, use the signed setup instructions for your release." # @refusal NO_CONSOLE LOCAL
+      [ -f "$wd_data/estate/installer-release" ] || wd_die NO_CONSOLE "There is no console to refresh from this machine: no install is recorded here." "" "Run warden refresh on the machine used for setup. For a new install, follow the signed setup instructions at https://wardensec.ai/install." # @refusal NO_CONSOLE LOCAL
       wd_current
       if [ "$wd_ml" -ge 3 ] && [ -f "$wd_w/index.txt" ]; then wd_to=$wd_rel; wd_age=''; wd_allow_min=1 wd_fetched; fi
       wd_exec installer setup refresh ;;
     # Switching reads the keeper ledger as the installer. Resending and removal use the administrator's own session.
-    door | edge) wd_current && { case "$wd_cmd:${1-}" in edge:stop | edge:start) wd_exec installer setup "$wd_cmd" "$@" ;; *) wd_exec own setup "$wd_cmd" "$@" ;; esac; } ;;
+    door | edge) if [ "$wd_cmd" = edge ] && wd_approved_closes "$@"; then wd_admin_release; else wd_current; fi && { case "$wd_cmd:${1-}" in edge:stop | edge:start) wd_exec installer setup "$wd_cmd" "$@" ;; *) wd_exec own setup "$wd_cmd" "$@" ;; esac; } ;;
     # Both run only the environment's adopted release (wd_admin_release). A finished uninstall leaves no installed
     # release here, whichever release ran it: a reinstall starts afresh.
     embers) wd_admin_release && wd_exec own setup embers "$@" ;;
@@ -1837,9 +2012,8 @@ wd_dispatch() {
     version) wd_cmd_version "$@" ;;
     status)
       wd_offline=1 && wd_current
-      wd_answers=$wd_data/estate/answers.json wd_console=''
-      [ ! -f "$wd_answers" ] || [ -L "$wd_answers" ] || wd_console=$(LC_ALL=C awk '/^ *"zone": "[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z]+",?$/ { n++; split($0, f, /"/); zone=f[4] } END { if (n == 1 && length(zone) <= 245) print "https://console." zone }' "$wd_answers" 2>/dev/null) || wd_console=''
-      wd_say "Installed release: $wd_rel" "Console: ${wd_console:-address not saved}" "See the console for status." ;;
+      wd_console=$(wd_console_url)
+      wd_say "Installed release: $wd_rel" "Console: ${wd_console:-address not saved}" "Open the console for findings, cases and install health." "To read one record here, run warden show <id>." ;;
   esac
 }
 

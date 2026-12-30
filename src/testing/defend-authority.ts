@@ -126,6 +126,36 @@ export function estate(
   return { L, a, b };
 }
 
+/** What approvers sign after the first signature in `offAfterSettings`. */
+export const SIGNED_LATER = Object.freeze({
+  protected_add: ["AROAEXAMPLESIGNLATER"],
+  breakglass: [{ arn: `arn:aws:iam::${ACCOUNT}:role/break-glass`, unique_id: "AROAEXAMPLEBREAKGL01" }],
+  deploy_assumers: [{ arn: `arn:aws:iam::${ACCOUNT}:role/release-operator`, unique_id: "AROAEXAMPLEDEPLOYR02" }],
+  limits: { ...SIGNED_LIMITS, live_acts: 9 },
+}) satisfies Readonly<Record<string, Json>>;
+
+/**
+ * One keeper: Defend on from the first signature, settings signed after it, then a signed `defend.disable` in force.
+ * `standing` is the fold just before the disable; `body` reads a signed body by hash, as the console does.
+ */
+export function offAfterSettings(settings: Readonly<Record<string, Json>> = SIGNED_LATER) {
+  const { L, a } = estate(true);
+  const notices: Json[] = [];
+  const bodies = new Map<string, string>();
+  const put = (kind: string, fields: Readonly<Record<string, Json>>) => {
+    const p = L.put(kind, K1, { ...fields }, { key: a });
+    notices.push({ record_hash: p.hash, sent_at: iso(p.lm + MIN) });
+    L.signCheckpoint({ account_id: ACCOUNT, notices: [...notices] });
+    bodies.set(p.body_sha256, p.body_c14n);
+    L.wait(4 * DAY);
+    return p;
+  };
+  const changed = put("defend.settings", settings);
+  const standing = foldNow(L);
+  const disabled = put("defend.disable", {});
+  return { L, a, b: null, put, changed, disabled, standing, bodies, body: async (s: string) => bodies.get(s) ?? null };
+}
+
 export function foldNow(L: Ledger, offsetMs = 0): FoldState {
   return fold(L.input(), L.now(offsetMs));
 }

@@ -19,6 +19,7 @@ import { stockKey } from "../release/stock.js";
 import { cloudFormationUpdates } from "../setup/__fixtures__/observe-update.js";
 import { reviewEdgeCutover, reviewUpgradeDeployments } from "../setup/deployment-review.js";
 import { eksAccessManifest } from "../setup/eks-access.js";
+import { s3Error } from "../testing/__fixtures__/awslite-bucket.js";
 import { keeperId } from "../testing/authority-ledger.js";
 import { TEST_LICENSE_KEY_FILE, TEST_LICENSE_KEYS } from "../testing/license-keys.js";
 import { adoptionImage, adoptionRegistry } from "./__fixtures__/adoption-image.js";
@@ -163,6 +164,24 @@ async function world(
     cluster,
     (name, image) => failCandidate && name === "wardensec-console" && image.endsWith(candidate.image.index),
   );
+  // The administrator's review of `release` over the running `prior`, as setup applies it before the adoption.
+  const review = (release: HeadWorld["rel"], chart: Uint8Array, prior: HeadWorld["rel"]) => {
+    const arn = JSON.parse(EDGE_LINE).tg_console_arn as string;
+    const manifest = eksAccessManifest(
+      chart,
+      release.m.chart.tgz_sha256,
+      INSTALL,
+      CLUSTER_VERSION,
+      `${repository}@${release.m.image.index}`,
+      release.sha,
+      { sha256: prior.sha, image: `${repository}@${prior.m.image.index}` },
+      arn.slice(0, arn.lastIndexOf("/") + 1),
+    );
+    for (const doc of parseAllDocuments(manifest)) {
+      const obj = doc.toJS();
+      if (obj.kind !== "Namespace") cluster.put(obj);
+    }
+  };
   if (!legacy) {
     const chart = chartFilesOf(previous.opts.chart, w.rel.m.chart.tgz_sha256);
     const values = { ...(chartValues(chart) as O), image: { ref: `${repository}@${previous.image.index}` } };
@@ -185,20 +204,7 @@ async function world(
     w.addRelease = (options) => {
       const release = stock(options);
       if (!options.chart) return release;
-      const manifest = eksAccessManifest(
-        options.chart,
-        release.m.chart.tgz_sha256,
-        INSTALL,
-        CLUSTER_VERSION,
-        `${repository}@${release.m.image.index}`,
-        release.sha,
-        { sha256: w.rel.sha, image: `${repository}@${w.rel.m.image.index}` },
-        arn.slice(0, arn.lastIndexOf("/") + 1),
-      );
-      for (const doc of parseAllDocuments(manifest)) {
-        const obj = doc.toJS();
-        if (obj.kind !== "Namespace") cluster.put(obj);
-      }
+      review(release, options.chart, w.rel);
       return release;
     };
     enforceScannerProbe(cluster);
@@ -249,6 +255,7 @@ async function world(
     headRequests,
     cluster,
     snapshots,
+    review,
     at: () => at,
     restorePods: () => {
       podsReadable = true;
@@ -922,6 +929,46 @@ describe("release.adopt through the gate's handler", () => {
     expect(cluster.calls.filter((operation) => operation.startsWith("APPLY "))).toEqual(previousWrites);
   });
 
+  it.each([
+    ["a failed read", 503],
+    ["a revocation", null],
+  ] as const)("gives %s as the reason the release before is not put back", async (_, status) => {
+    let fault = "";
+    const { w, call, failNext } = await world({}, (req) =>
+      fault !== "" && req.method === "GET" && req.path.endsWith(fault) ? s3Error(status ?? 500, "SlowDown") : undefined,
+    );
+    failNext();
+    await call({ op: "reconcile" });
+    // Its own params.json, so that only the earlier release's read can fail.
+    const params = Buffer.concat([Buffer.from(w.rel.contents.get("params.json") as Uint8Array), Buffer.from("\n")]);
+    const next = w.addRelease({ ...candidate.opts, files: { ...candidate.opts.files, "params.json": params } });
+    sign(w, next);
+    await call({ op: "reconcile" }, w.L.t + MIN);
+    expect(journalOf(w)?.adoption).toMatchObject({ release_sha256: next.sha, phase: "watching" });
+    if (status === null) w.offerIndex([w.rel, next], { revokes: [w.rel.m.release] });
+    else fault = w.rel.m.params_sha256;
+    await call({ op: "reconcile" }, w.L.t + 6 * MIN);
+    if (status === null) {
+      expect(journalOf(w)?.adoption).toMatchObject({ phase: "held", code: "GATE_ADOPT_UNHEALTHY" });
+      expect(journalOf(w)?.adoption_progress).toBeUndefined();
+      return;
+    }
+    expect(journalOf(w)).toMatchObject({
+      adoption_progress: {
+        phase: "watching",
+        release_sha256: next.sha,
+        code: "GATE_ADOPT_HEALTH_UNPROVEN",
+        missing_read: "release history",
+      },
+      refusals: expect.arrayContaining([
+        expect.objectContaining({ detail: expect.stringContaining("Could not confirm the release history") }),
+      ]),
+    });
+    fault = "";
+    await call({ op: "reconcile" }, w.L.t + 7 * MIN);
+    expect(journalOf(w)?.adoption).toMatchObject({ phase: "rolled_back", release_sha256: w.rel.sha });
+  });
+
   // the authority form Install › Version drafts for a stocked newer release (its version, release, kernel and
   // guards, and the adopted trust files). Once effective, the gate plans that release's stacks and no other, and the
   // bell delivers its chart.
@@ -958,6 +1005,103 @@ describe("release.adopt through the gate's handler", () => {
     expect(journalOf(w)?.adoption).toMatchObject({ release_sha256: next.sha, previous_sha256: w.rel.sha });
     const console = JSON.stringify(cluster.live.get("Deployment/wardensec/wardensec-console"));
     expect(console).toContain(next.m.image.index.slice("sha256:".length));
+  });
+});
+
+// The index can stop allowing a release after it was adopted. The adoptions before the one being delivered are history:
+// they are read by their signatures, so the way off such a release, up or back, is always open. The release being
+// delivered is still held to the newest index.
+describe("adoption history the index no longer allows", () => {
+  const third = legacyGate(adoptionImage(17, "v1.4.4", false));
+  const planOf = (call: Awaited<ReturnType<typeof world>>["call"], release_sha256: string, t: number) =>
+    call({ op: "plan", release_sha256, index_chain: [], stack: "wardensec-hub", keeper_params: {} }, t);
+
+  /** The candidate adopted over the base release, delivered and settled, with a third release stocked. */
+  async function settledCandidate() {
+    const a = await world({}, (req) => adoptionRegistry(req, ACCOUNT, [third, candidate, previous]));
+    await a.call({ op: "reconcile" });
+    const bad = a.w.addRelease(candidate.opts);
+    sign(a.w, bad);
+    await a.call({ op: "reconcile" }, a.w.L.t + MIN);
+    await a.call({ op: "reconcile" }, a.at() + 31 * MIN);
+    expect(journalOf(a.w)?.adoption).toMatchObject({ release_sha256: bad.sha, phase: "settled" });
+    const next = a.w.addRelease({ ...third.opts, predecessor: bad });
+    a.review(next, third.opts.chart, bad);
+    return { ...a, bad, next, all: [a.w.rel, bad, next] };
+  }
+
+  it.each([
+    ["revoked", { revokes: ["v1.4.3"] }, "GATE_RELEASE_REVOKED"],
+    ["withdrawn", { withdraws: [16] }, "GATE_RELEASE_REVOKED"],
+    ["below the minimum", { minimum: 17 }, "GATE_INDEX_ROLLBACK"],
+  ] as const)("plans and delivers the upgrade off an adopted release now %s", async (_, over, code) => {
+    const { w, call, cluster, bad, next, all } = await settledCandidate();
+    w.offerIndex(all, over as never);
+    // It is still named as adopted, so setup can prepare the move, and nothing more is planned for it.
+    expect(await call({ op: "status" }, w.L.t + 40 * MIN)).toMatchObject({ adopted: { release_sha256: bad.sha } });
+    expect(await planOf(call, bad.sha, w.L.t + 41 * MIN)).toMatchObject({ ok: false, refusals: [{ code }] });
+
+    sign(w, next, bad);
+    const plan = await planOf(call, next.sha, w.L.t + MIN);
+    expect(plan, JSON.stringify(plan)).toMatchObject({ ok: true, op: "plan" });
+    await call({ op: "reconcile" }, w.L.t + 2 * MIN);
+    expect(journalOf(w)?.adoption, JSON.stringify(journalOf(w)?.refusals)).toMatchObject({
+      release_sha256: next.sha,
+      previous_sha256: bad.sha,
+      phase: "watching",
+      code: null,
+    });
+    expect(JSON.stringify(cluster.live.get("Deployment/wardensec/wardensec-console"))).toContain(third.image.index);
+  });
+
+  it.each([
+    ["revoked", { revokes: ["v1.4.3"] }],
+    ["withdrawn", { withdraws: [16] }],
+  ] as const)("plans and delivers the return from an adopted release now %s", async (_, over) => {
+    const { w, call, cluster, bad, all, review } = await settledCandidate();
+    review(w.rel, previous.opts.chart, bad);
+    w.offerIndex(all, over as never);
+    sign(w, w.rel, bad);
+    const plan = await planOf(call, w.rel.sha, w.L.t + MIN);
+    expect(plan, JSON.stringify(plan)).toMatchObject({ ok: true, op: "plan" });
+    await call({ op: "reconcile" }, w.L.t + 2 * MIN);
+    expect(journalOf(w)?.adoption, JSON.stringify(journalOf(w)?.refusals)).toMatchObject({
+      release_sha256: w.rel.sha,
+      previous_sha256: bad.sha,
+      phase: "watching",
+    });
+    expect(JSON.stringify(cluster.live.get("Deployment/wardensec/wardensec-console"))).toContain(previous.image.index);
+  });
+
+  it("plans a return whose history holds a release now below the minimum", async () => {
+    const { w, call, bad, next, all } = await settledCandidate();
+    sign(w, next, bad);
+    sign(w, bad, next);
+    w.offerIndex(all, { minimum: 16 });
+    const plan = await planOf(call, bad.sha, w.L.t + MIN);
+    expect(plan, JSON.stringify(plan)).toMatchObject({ ok: true, op: "plan" });
+    // The base release is that history, and cannot itself be gone back to.
+    sign(w, w.rel, bad);
+    expect(await planOf(call, w.rel.sha, w.L.t + MIN)).toMatchObject({
+      ok: false,
+      refusals: [{ code: "GATE_INDEX_ROLLBACK" }],
+    });
+  });
+
+  it.each([
+    ["revoked", { revokes: ["v1.4.4"] }, "GATE_RELEASE_REVOKED"],
+    ["withdrawn", { withdraws: [17] }, "GATE_RELEASE_REVOKED"],
+    ["below the minimum", { minimum: 18 }, "GATE_INDEX_ROLLBACK"],
+  ] as const)("never plans or delivers a signed target that is %s", async (_, over, code) => {
+    const { w, call, cluster, bad, next, all } = await settledCandidate();
+    w.offerIndex(all, over as never);
+    sign(w, next, bad);
+    const applies = () => cluster.calls.filter((c) => c.startsWith("APPLY ")).length;
+    const before = applies();
+    expect(await planOf(call, next.sha, w.L.t + MIN)).toMatchObject({ ok: false, refusals: [{ code }] });
+    await call({ op: "reconcile" }, w.L.t + 2 * MIN);
+    expect(applies()).toBe(before);
+    expect(JSON.stringify(cluster.live.get("Deployment/wardensec/wardensec-console"))).toContain(candidate.image.index);
   });
 });
 

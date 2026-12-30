@@ -1,19 +1,27 @@
+import { carryForward } from "../../authority/defend-standing.js";
 import { canon } from "../../authority/kernel/canon.js";
-import { formatUtcSeconds, type Now } from "../../authority/kernel/clock.js";
+import { formatUtcSeconds } from "../../authority/kernel/clock.js";
 import { defendConfig } from "../../authority/kernel/defend-on.js";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import {
   type BreakGlass,
+  type CarriedDefend,
   type DefendClass,
   type HoldMode,
   readDefendChoice,
   readDefendSettingsChange,
   readDeployAssumers,
 } from "../../authority/kernel/genesiscarry.js";
-import { signedDeployAssumers } from "../../authority/kernel/kinds/defend.js";
+import {
+  type DefendConfig,
+  initialDefendProtected,
+  signedDeployAssumers,
+} from "../../authority/kernel/kinds/defend.js";
 import { NIGHT_WATCH, NIGHT_WATCH_BOUNDS, readNightWatchOrder } from "../../authority/kernel/kinds/order.js";
 import { entitlementsOf } from "../../authority/kernel/licstate.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
+import { wholeSecondNow } from "../../authority/time.js";
+import { protectedWithoutRoom } from "../../gate/fence-writer-environment.js";
 import { BUILT_IN_ROOT_SHA256 } from "../../release/root-pin.js";
 import { ordersInForce } from "../../verifier/authority.js";
 import { CAP_IDS, type CapId, DEFEND_HARD_LIMITS, effectiveLimits } from "../../verifier/judge/limits.js";
@@ -63,6 +71,10 @@ export const DEFEND_FORM_REFUSALS = Object.freeze([
   "bad_report",
   // turning Defend on needs a Defend licence; the kernel refuses the record without one too.
   "no_licence",
+  // the settings in force before Defend was turned off could not be read, so a draft would drop them.
+  "prior_unread",
+  // more protected identities than the stack holds; the outcome names the ones without room.
+  "protected_full",
   // a managed standing order: a template this release does not carry, a limit past its ceiling, no release named.
   "bad_template",
   "over_ceiling",
@@ -77,7 +89,12 @@ export type DefendFormOutcome =
       readonly cls: "defend" | "standdown" | "loud";
       readonly fields: string;
     }
-  | { readonly ok: false; readonly refusal: DefendFormRefusal };
+  | {
+      readonly ok: false;
+      readonly refusal: DefendFormRefusal;
+      /** The identities a `protected_full` refusal is about. */
+      readonly names?: readonly string[];
+    };
 
 /** The field every Settings › Defend form carries, so the draft route knows the form is one of these. */
 export const DEFEND_FORM_FIELD = "defend_form";
@@ -86,6 +103,8 @@ export const DEFEND_CLASSES: readonly DefendClass[] = Object.freeze(["identity",
 
 const UNIQUE_ID = /^A(ROA|IDA)[A-Z0-9]{16,124}$/;
 const MAX_LINES = 64;
+/** Pasted identities to protect are read past the 64 the stack holds, so the refusal names those without room. */
+const MAX_PASTED = 1_000;
 
 /** Whether this posted form is a Settings › Defend form for one of its kinds. */
 export function isDefendForm(kind: string, form: URLSearchParams | null): form is URLSearchParams {
@@ -94,62 +113,99 @@ export function isDefendForm(kind: string, form: URLSearchParams | null): form i
 
 const no = (refusal: DefendFormRefusal): DefendFormOutcome => ({ ok: false, refusal });
 
-function lines(form: URLSearchParams, name: string): string[] | null {
+function lines(form: URLSearchParams, name: string, max = MAX_LINES): string[] | null {
   const all = form.getAll(name);
   if (all.length > 1) return null;
   const out = (all[0] ?? "")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l !== "");
-  return out.length > MAX_LINES ? null : out;
+  return out.length > max ? null : out;
 }
 
-/** What Defend was last signed for, to carry into a new `defend.enable`: the config in effect, else genesis's. */
-function signedBefore(state: FoldState): {
-  readonly accounts: readonly string[];
-  readonly clusters: readonly string[];
-  readonly hold: readonly HoldMode[];
-  readonly settings: Readonly<Record<string, Json>>;
-} | null {
-  const cfg = defendConfig(state);
-  if (cfg !== null) {
-    const settings: Record<string, Json> = { ...cfg.settings };
-    if (cfg.protected.length > 0) settings.protected_add = [...cfg.protected];
-    if (cfg.breakglass.length > 0) settings.breakglass = cfg.breakglass.map((b) => ({ ...b }));
-    return { accounts: cfg.signed_scope.accounts, clusters: cfg.signed_scope.clusters, hold: cfg.hold, settings };
-  }
-  const carried = state.genesis?.defend ?? null;
-  if (carried === null) return null;
-  const settings: Record<string, Json> = { ...carried.settings.other };
-  if (carried.settings.breakglass.length > 0) settings.breakglass = carried.settings.breakglass.map((b) => ({ ...b }));
-  return { accounts: carried.scope.accounts, clusters: carried.scope.clusters, hold: carried.hold, settings };
+/**
+ * What a protected list would not hold, or null when it holds everything. The install service cannot deploy a longer
+ * list, so it is refused here, before anyone signs it.
+ */
+function protectedFull(
+  hub: string | null,
+  accounts: readonly string[],
+  breakglass: readonly BreakGlass[],
+  assumers: readonly BreakGlass[],
+  ids: readonly string[],
+  principals?: ReadonlyMap<string, string>,
+): DefendFormOutcome | null {
+  const names = protectedWithoutRoom(
+    { named: [...breakglass, ...assumers], ids },
+    accounts.some((a) => a !== hub),
+    principals,
+  );
+  return names.length === 0 ? null : { ok: false, refusal: "protected_full", names };
+}
+
+/**
+ * What Defend was last signed for, to carry into a new `defend.enable`: the config in effect, else the one its last
+ * `defend.disable` ended, else genesis's.
+ */
+function signedBefore(state: FoldState, standing: DefendConfig | null): CarriedDefend | null {
+  const cfg = defendConfig(state) ?? standing;
+  return cfg === null ? (state.genesis?.defend ?? null) : carryForward(cfg);
 }
 
 /**
  * Turn on: the kinds of action the person ticked, over the accounts Defend was last signed for (the hub's alone when
  * it never was), each held in mode `account` unless the ledger already signed another mode for it (WIRING-AUDIT 3.1:
- * the console offers `account` only). The keyset is the root this build holds, the one A17 verifies against.
+ * the console offers `account` only). The keyset is the root this build holds, the one A17 verifies against. Every
+ * identity protected before stays protected, but for those the person ticked to stop protecting. An activation signs its
+ * preparation's list, so this one, which may be the longer first one, is not judged for room.
  */
-function enableFields(state: FoldState, form: URLSearchParams): DefendFormOutcome {
+function enableFields(
+  state: FoldState,
+  form: URLSearchParams,
+  standing: DefendConfig | null,
+  activating: boolean,
+  principals?: ReadonlyMap<string, string>,
+): DefendFormOutcome {
   const ticked = new Set(form.getAll("defend_class"));
   const classes = DEFEND_CLASSES.filter((c) => ticked.has(c));
   if (classes.length === 0 || ticked.size !== classes.length) return no("no_class");
   const hub = state.install?.hub_account_id ?? null;
-  const before = signedBefore(state);
-  const accounts = before !== null && before.accounts.length > 0 ? [...before.accounts] : hub === null ? [] : [hub];
+  const before = signedBefore(state, standing);
+  const signed = before?.scope.accounts ?? [];
+  const accounts = signed.length > 0 ? [...signed] : hub === null ? [] : [hub];
   if (accounts.length === 0) return no("no_install");
   const hold = accounts.map(
     (a): HoldMode => before?.hold.find((h) => h.account_id === a) ?? { account_id: a, mode: "account" },
   );
-  const settings: Record<string, Json> = { ...(before?.settings ?? {}) };
+  const settings: Record<string, Json> = { ...(before?.settings.other ?? {}) };
+  const breakglass = before?.settings.breakglass ?? [];
+  if (breakglass.length > 0) settings.breakglass = breakglass.map((b) => ({ ...b }));
+  const remove = new Set(form.getAll("protect_remove"));
+  if (remove.size > 0) {
+    const kept = initialDefendProtected(settings);
+    if (![...remove].every((x) => kept.includes(x))) return no("bad_identity");
+    delete settings.protected_add;
+    delete settings.protected_remove;
+    const left = kept.filter((x) => !remove.has(x));
+    if (left.length > 0) settings.protected_add = left;
+  }
   const assumers = deployAssumersOf(form);
   if (assumers === null) return no("bad_identity");
   if (assumers !== undefined && (assumers.length > 0 || settings.deploy_assumers !== undefined)) {
     settings.deploy_assumers = assumers.map((a) => ({ ...a }));
   }
+  const full = protectedFull(
+    hub,
+    accounts,
+    breakglass,
+    signedDeployAssumers({ settings }) ?? [],
+    initialDefendProtected(settings),
+    principals,
+  );
+  if (full !== null && !activating) return full;
   const fields = {
     classes: [...classes],
-    scope: { accounts, clusters: [...(before?.clusters ?? [])] },
+    scope: { accounts, clusters: [...(before?.scope.clusters ?? [])] },
     hold: hold as unknown as Json,
     release_keyset_sha256: BUILT_IN_ROOT_SHA256,
     settings,
@@ -211,7 +267,9 @@ function breakglassOf(form: URLSearchParams): BreakGlass[] | null {
 /**
  * Limits: the caps the person changed (the `limits` field replaces the whole set, so every cap signed before stays as
  * it was unless changed), identities to protect and to stop protecting, and the break-glass identities when the form
- * names them. A change the kernel would not read, or a form that changes nothing, is refused here first.
+ * names them. A change the kernel would not read, a form that changes nothing, or one that adds an identity to a
+ * protected list with no room for it, is refused here first; a change that adds none is always taken, so a list that is
+ * already too long can be shortened.
  */
 function settingsFields(state: FoldState, form: URLSearchParams): DefendFormOutcome {
   const cfg = defendConfig(state);
@@ -234,20 +292,24 @@ function settingsFields(state: FoldState, form: URLSearchParams): DefendFormOutc
     const on = choices[0] === "on";
     if (on !== (cfg.settings.block_sets === true)) fields.block_sets = on;
   }
-  const add = lines(form, "protect_add");
+  const add = lines(form, "protect_add", MAX_PASTED);
   if (add === null || !add.every((x) => UNIQUE_ID.test(x))) return no("bad_identity");
   const fresh = [...new Set(add)].filter((x) => !cfg.protected.includes(x));
   if (fresh.length > 0) fields.protected_add = fresh;
   const remove = [...new Set(form.getAll("protect_remove"))];
   if (!remove.every((x) => cfg.protected.includes(x))) return no("bad_identity");
   if (remove.length > 0) fields.protected_remove = remove;
+  let breakglass = cfg.breakglass;
   if (form.has("breakglass")) {
     const bg = breakglassOf(form);
     if (bg === null) return no("bad_identity");
     const same =
       bg.length === cfg.breakglass.length &&
       bg.every((b, i) => b.arn === cfg.breakglass[i]?.arn && b.unique_id === cfg.breakglass[i]?.unique_id);
-    if (!same) fields.breakglass = bg as unknown as Json;
+    if (!same) {
+      fields.breakglass = bg as unknown as Json;
+      breakglass = bg;
+    }
   }
   const assumers = deployAssumersOf(form);
   if (assumers === null) return no("bad_identity");
@@ -257,6 +319,14 @@ function settingsFields(state: FoldState, form: URLSearchParams): DefendFormOutc
   }
   if (Object.keys(fields).length === 0) return no("no_change");
   if (readDefendSettingsChange(fields) === null) return no("bad_settings");
+  const nextAssumers = (fields.deploy_assumers === undefined ? signed : assumers) ?? [];
+  const had = new Set([...cfg.breakglass, ...(signed ?? [])].map((x) => x.arn));
+  if (fresh.length > 0 || [...breakglass, ...nextAssumers].some((x) => !had.has(x.arn))) {
+    const ids = [...cfg.protected, ...fresh].filter((x) => !remove.includes(x));
+    const hub = state.install?.hub_account_id ?? null;
+    const full = protectedFull(hub, cfg.scope.accounts, breakglass, nextAssumers, ids);
+    if (full !== null) return full;
+  }
   return { ok: true, kind: "defend.settings", cls: "defend", fields: canon(fields) };
 }
 
@@ -345,8 +415,7 @@ function nightWatchFields(state: FoldState, form: URLSearchParams, nowMs: number
 /** End: the order in force the person chose, by its position and hash. A stand-down, so it takes effect at once. */
 function orderEndFields(state: FoldState, form: URLSearchParams, nowMs: number): DefendFormOutcome {
   const hash = one(form, "order");
-  const now: Now = { early: nowMs, late: nowMs };
-  const o = ordersInForce(state, now).find((x) => x.body_sha256 === hash);
+  const o = ordersInForce(state, wholeSecondNow(nowMs)).find((x) => x.body_sha256 === hash);
   if (o === undefined || o.seq === null) return no("no_order");
   return {
     ok: true,
@@ -365,7 +434,7 @@ const COUNT = /^(0|[1-9][0-9]{0,5})$/;
  */
 function orderReviewFields(state: FoldState, form: URLSearchParams, nowMs: number): DefendFormOutcome {
   const hash = one(form, "order");
-  const o = ordersInForce(state, { early: nowMs, late: nowMs }).find((x) => x.body_sha256 === hash);
+  const o = ordersInForce(state, wholeSecondNow(nowMs)).find((x) => x.body_sha256 === hash);
   if (o === undefined || o.seq === null) return no("no_order");
   if (nowMs < rehearsalEnd(o.order, o.effective_at)) return no("rehearsing");
   const count = one(form, "would_fire") ?? "";
@@ -402,14 +471,31 @@ export function defendForm(
   nowMs?: number,
   /** The release this console runs, which a managed order names beside its template. */
   release: string | null = null,
-  retainedReview = false,
+  /** The stage of the published review this form signs, when there is one. */
+  retainedReview: "prepare" | "activate" | false = false,
   homeRegion?: string,
+  /**
+   * For Turn on after a Turn off: the configuration that stood before it (defend-standing.ts), or null to start from
+   * the first signature's. Absent or "unread", the draft is refused: it would drop what was protected since.
+   */
+  standing?: DefendConfig | null | "unread",
+  /** The published review's IAM reading, by unique id: a Turn on list is judged for room at its real ARNs. */
+  principals?: ReadonlyMap<string, string>,
 ): DefendFormOutcome {
   const on = defendConfig(state) !== null;
   switch (kind) {
     case "defend.enable":
       if (on && !retainedReview) return no("is_on");
-      return entitlementsOf(state.license).defend ? enableFields(state, form) : no("no_licence");
+      if (!entitlementsOf(state.license).defend) return no("no_licence");
+      if (!on && state.defend.off_by !== null && (standing === undefined || standing === "unread"))
+        return no("prior_unread");
+      return enableFields(
+        state,
+        form,
+        standing === "unread" ? null : (standing ?? null),
+        retainedReview === "activate",
+        principals,
+      );
     case "defend.disable":
       return on ? { ok: true, kind, cls: "defend", fields: "{}" } : no("is_off");
     case "defend.pause":

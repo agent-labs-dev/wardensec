@@ -35,6 +35,11 @@ class Fault extends Error {
 
 type Middleware = (next: (args: unknown) => Promise<unknown>) => (args: unknown) => Promise<unknown>;
 type Handler = (input: Record<string, unknown>) => unknown;
+/** What stands between a caller and AWS: the time a call takes, or the process dying on either side of it. */
+export type Wire = (
+  call: { service: string; action: string; input: Record<string, unknown> },
+  answer: () => Promise<unknown>,
+) => Promise<unknown>;
 type Stored = { body: Buffer; version: string; modified: number };
 
 export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "V2" | "legacy" = "V2") {
@@ -49,6 +54,7 @@ export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "
     lambdaQuota: 10,
     eksAudit: true,
     journalClock: () => nowMs,
+    reviewShells: true,
     afterExecute(stack) {
       const made = estate.stacks.get(stack);
       if (made === undefined) return;
@@ -131,7 +137,9 @@ export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "
   const passthrough = (service: string, action: string, input: Record<string, unknown>) =>
     fixture.call(service as never, action, input, z.unknown()).catch((e: unknown) => {
       if (!(e instanceof AwsCallError)) throw e;
-      const absent = action === "DescribeStacks" && e.detail === "Stack does not exist";
+      const absent =
+        (action === "DescribeStacks" && e.detail === "Stack does not exist") ||
+        (action === "DescribeStackEvents" && e.code === "ValidationError");
       throw new Fault(
         e.code,
         e.httpStatus ?? 400,
@@ -139,6 +147,7 @@ export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "
       );
     });
 
+  const proposed = new Map<string, number>();
   const deletions: { stack: string; phase: unknown; policies: string[] }[] = [];
   const currentJournal = () => {
     const head = journal.get("deploy-window.json")?.at(-1);
@@ -206,7 +215,7 @@ export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "
     },
     "iam:GetPolicy": (input) => {
       fuseOnly(input.PolicyArn);
-      return { Policy: { DefaultVersionId: fuse.versions.at(-1)?.id } };
+      return { Policy: { DefaultVersionId: fuse.versions.at(-1)?.id, PolicyId: "ANPAEXAMPLEEXAMPLE02" } };
     },
     "iam:GetPolicyVersion": (input) => {
       fuseOnly(input.PolicyArn);
@@ -311,9 +320,55 @@ export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "
       journal.set(key, history);
       return { VersionId: version, ETag: `"${version}"` };
     },
+    "cloudformation:CreateChangeSet": async (input) => {
+      const made = (await passthrough("cloudformation", "CreateChangeSet", input)) as { Id: string };
+      const stack = estate.changeSets.get(made.Id)?.stack ?? "";
+      // A CREATE makes the stack in review. That is its first event, and it carries no token.
+      if (!proposed.has(made.Id) && input.ChangeSetType === "CREATE")
+        estate.events.set(stack, [
+          {
+            LogicalResourceId: stack,
+            ResourceType: "AWS::CloudFormation::Stack",
+            ResourceStatus: "REVIEW_IN_PROGRESS",
+          },
+          ...(estate.events.get(stack) ?? []),
+        ]);
+      proposed.set(made.Id, proposed.get(made.Id) ?? nowMs);
+      return made;
+    },
+    // CloudFormation's own record of who asked for a change set, and when.
+    "cloudformation:DescribeEvents": (input) => {
+      const made = estate.changeSets.get(String(input.ChangeSetName));
+      const at = proposed.get(String(input.ChangeSetName));
+      if (made === undefined || made.stackId !== input.StackName || at === undefined)
+        throw new Fault("ChangeSetNotFound", 404);
+      return {
+        OperationEvents: [
+          {
+            StackId: made.stackId,
+            OperationId: String(input.ChangeSetName),
+            OperationType: "CREATE_CHANGESET",
+            ClientRequestToken: made.clientToken,
+            StartTime: new Date(at),
+          },
+        ],
+      };
+    },
     // CloudFormation's plan for a custody stage: the foundation's bucket policy, the one resource the stage changes.
     "cloudformation:DescribeChangeSet": async (input) => {
-      const answer = (await passthrough("cloudformation", "DescribeChangeSet", input)) as Record<string, unknown>;
+      const read = (await passthrough("cloudformation", "DescribeChangeSet", input)) as Record<string, unknown>;
+      // CloudFormation always names the change set, its stack and its status, however it was asked for.
+      const held = estate.changeSets.get(String(read.ChangeSetId ?? input.ChangeSetName));
+      const answer = {
+        ...(held && {
+          ChangeSetName: held.name,
+          StackId: held.stackId,
+          StackName: held.stack,
+          Status: "CREATE_COMPLETE",
+          ExecutionStatus: "AVAILABLE",
+        }),
+        ...read,
+      };
       const made = estate.changeSets.get(String(input.ChangeSetName));
       if (made?.stack !== RELEASE_FOUNDATION_STACK || made.update !== true) return answer;
       return {
@@ -339,61 +394,66 @@ export function serialAccount(hosting: "ecs" | "eks", cap: number, generation: "
     Object.entries(AWS_SDK_CLIENTS).map(([service, spec]) => [spec.pkg, { service, spec }]),
   );
   const amzDate = () => new Date(nowMs).toISOString().replace(/[:-]|\.\d{3}/g, "");
-  const loader: SdkLoader = (pkg: string): Promise<unknown> => {
-    const hit = byPkg.get(pkg);
-    if (hit === undefined) return Promise.reject(new Error(`unexpected SDK package ${pkg}`));
-    const { service, spec } = hit;
-    class Client {
-      send(cmd: { action: string; input: Record<string, unknown>; middlewares: Middleware[] }): Promise<unknown> {
-        calls.push(`${service}:${cmd.action}`);
-        if (service === "cloudformation" && (cmd.action === "CreateChangeSet" || cmd.action === "ExecuteChangeSet")) {
-          const named = estate.changeSets.get(String(cmd.input.ChangeSetName))?.stack;
-          const stack = named ?? String(cmd.input.StackName).split("/").at(1) ?? String(cmd.input.StackName);
-          const role = cmd.input.RoleARN === undefined ? {} : { role: String(cmd.input.RoleARN) };
-          writes.push({ at: calls.length - 1, ms: nowMs, action: cmd.action, stack, ...role });
-        }
-        if (calls.length > cap) return Promise.reject(new Error(`more than ${cap} AWS calls`));
-        const own = handlers[`${service}:${cmd.action}`];
-        const terminal = async () => ({
-          output: await (own === undefined ? passthrough(service, cmd.action, cmd.input) : own(cmd.input)),
-          response: { headers: { date: new Date(nowMs).toUTCString() } },
-        });
-        const chain = cmd.middlewares.reduceRight<(args: unknown) => Promise<unknown>>(
-          (next, mw) => mw(next),
-          terminal,
-        );
-        const request = {
-          method: "POST",
-          hostname: `${service}.amazonaws.com`,
-          path: "/",
-          // IAM is a query-protocol service: the body the SDK signs is the form-encoded request.
-          body: service === "iam" ? serializeQuery("query", cmd.action, "2010-05-08", cmd.input as QueryInput) : "",
-          headers: { "x-amz-date": amzDate() },
-        };
-        return chain({ request }).then((r) => (r as { output: unknown }).output);
-      }
-    }
-    return Promise.resolve(
-      new Proxy({} as Record<string, unknown>, {
-        get(_t, name) {
-          if (name === spec.client) return Client;
-          if (typeof name === "string" && name.endsWith("Command")) {
-            const action = name.slice(0, -"Command".length);
-            return class {
-              readonly action = action;
-              readonly middlewares: Middleware[] = [];
-              readonly middlewareStack = { add: (mw: Middleware) => void this.middlewares.push(mw) };
-              constructor(readonly input: Record<string, unknown>) {}
-            };
+  /** The account's SDK over one wire. Each simulated process takes its own. */
+  const sdk =
+    (wire: Wire): SdkLoader =>
+    (pkg: string): Promise<unknown> => {
+      const hit = byPkg.get(pkg);
+      if (hit === undefined) return Promise.reject(new Error(`unexpected SDK package ${pkg}`));
+      const { service, spec } = hit;
+      class Client {
+        send(cmd: { action: string; input: Record<string, unknown>; middlewares: Middleware[] }): Promise<unknown> {
+          calls.push(`${service}:${cmd.action}`);
+          if (service === "cloudformation" && (cmd.action === "CreateChangeSet" || cmd.action === "ExecuteChangeSet")) {
+            const named = estate.changeSets.get(String(cmd.input.ChangeSetName))?.stack;
+            const stack = named ?? String(cmd.input.StackName).split("/").at(1) ?? String(cmd.input.StackName);
+            const role = cmd.input.RoleARN === undefined ? {} : { role: String(cmd.input.RoleARN) };
+            writes.push({ at: calls.length - 1, ms: nowMs, action: cmd.action, stack, ...role });
           }
-          return undefined;
-        },
-      }),
-    );
-  };
+          if (calls.length > cap) return Promise.reject(new Error(`more than ${cap} AWS calls`));
+          const own = handlers[`${service}:${cmd.action}`];
+          const terminal = () =>
+            wire({ service, action: cmd.action, input: cmd.input }, async () => ({
+              output: await (own === undefined ? passthrough(service, cmd.action, cmd.input) : own(cmd.input)),
+              response: { headers: { date: new Date(nowMs).toUTCString() } },
+            }));
+          const chain = cmd.middlewares.reduceRight<(args: unknown) => Promise<unknown>>(
+            (next, mw) => mw(next),
+            terminal,
+          );
+          const request = {
+            method: "POST",
+            hostname: `${service}.amazonaws.com`,
+            path: "/",
+            // IAM is a query-protocol service: the body the SDK signs is the form-encoded request.
+            body: service === "iam" ? serializeQuery("query", cmd.action, "2010-05-08", cmd.input as QueryInput) : "",
+            headers: { "x-amz-date": amzDate() },
+          };
+          return chain({ request }).then((r) => (r as { output: unknown }).output);
+        }
+      }
+      return Promise.resolve(
+        new Proxy({} as Record<string, unknown>, {
+          get(_t, name) {
+            if (name === spec.client) return Client;
+            if (typeof name === "string" && name.endsWith("Command")) {
+              const action = name.slice(0, -"Command".length);
+              return class {
+                readonly action = action;
+                readonly middlewares: Middleware[] = [];
+                readonly middlewareStack = { add: (mw: Middleware) => void this.middlewares.push(mw) };
+                constructor(readonly input: Record<string, unknown>) {}
+              };
+            }
+            return undefined;
+          },
+        }),
+      );
+    };
   return {
     estate,
-    loader,
+    loader: sdk((_call, answer) => answer()),
+    sdk,
     calls,
     attachmentReads,
     writes,

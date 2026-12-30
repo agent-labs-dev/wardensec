@@ -94,7 +94,10 @@ export interface WriterRequest {
   readonly op: WriterVerb;
   readonly principal_arn: string;
   readonly principal_id: string;
-  /** Forward-send deadline for standalone acts. Inverses and separately gated plans use null. */
+  /**
+   * Nothing is attached at or after this. A standalone act sends its forward deadline, a plan step or follow item its
+   * box end, a standing firing its own expiry. An inverse sends null.
+   */
   readonly write_until_ms: number | null;
   readonly act12: string;
   readonly policy_arn: string;

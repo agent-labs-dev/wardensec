@@ -13,10 +13,10 @@ import type {
   WhereRow,
 } from "../console/model/vuln-detail.js";
 import type { AcceptedRow } from "../console/model/vulns.js";
+import { osReleasesCovered } from "./match/distro-release.js";
 import type { OpenState } from "./open.js";
 import { inventoryAccounts, kindOf, kindOfResource, rankedUnits, regionOf, unitCardId } from "./page-model.js";
 import { HOURS_PER_MONTH, VULN_PRICES } from "./prices.js";
-import { isOsEcosystem } from "./purl.js";
 import { BANDS, type Band } from "./rank.js";
 import type { VulnInventoryDoc, VulnViewDoc } from "./read.js";
 import type { VulnItem, VulnUpdate } from "./view.js";
@@ -159,11 +159,10 @@ function knowledgeOf(name: string, handle: string, i: DetailInput): ResourceKnow
 function canAnswerOf(name: string, i: DetailInput): ResourcePageModel["can_answer"] {
   const row = i.inventory?.inventory.find((r) => r.resource === name);
   if (row === undefined) return [];
+  const packages = row.packages.filter((p) => p.kind === "package");
   const out = new Map<string, boolean>();
-  for (const p of row.packages) {
-    if (p.kind !== "package") continue;
-    const eco = p.purl.ecosystem;
-    out.set(eco, (out.get(eco) ?? false) || (p.source === "ssm" && isOsEcosystem(eco)));
+  for (const eco of new Set(packages.map((p) => p.purl.ecosystem))) {
+    out.set(eco, osReleasesCovered(packages.filter((p) => p.source === "ssm" && p.purl.ecosystem === eco)));
   }
   if (row.platforms.some((p) => p.reported_by === "aws")) out.set("platform", true);
   return [...out]

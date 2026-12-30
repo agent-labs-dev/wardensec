@@ -37,7 +37,7 @@ let dir: string;
 let chartName: string;
 beforeEach(() => {
   dir = writeTree(makeTempDir("wd-ecs-release-"), { release: facts.release });
-  chartName = "warden-0.1.0.tgz";
+  chartName = "warden-0.1.1.tgz";
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const build = () => {

@@ -116,8 +116,8 @@ export function fixtureObjects(
 
 const K1 = keeperId(1);
 
-/** Genesis naming the fixture release with AlertEmail signed, then a widening `install.params` on AlertEmail. */
-export function fixtureLedger(account?: string, instance?: string): { L: Ledger; key: Key; params: Placed } {
+/** Genesis alone, naming the fixture release with AlertEmail signed. */
+export function foundedLedger(account?: string, instance?: string): { L: Ledger; key: Key } {
   const r = fixtureRelease();
   const L = new Ledger(account, instance);
   const key = newKey(K1);
@@ -132,11 +132,17 @@ export function fixtureLedger(account?: string, instance?: string): { L: Ledger;
       accepted_gaps: [],
     },
   });
+  return { L, key };
+}
+
+/** The founded ledger, then a widening `install.params` on AlertEmail signed on the fixture release. */
+export function fixtureLedger(account?: string, instance?: string): { L: Ledger; key: Key; params: Placed } {
+  const { L, key } = foundedLedger(account, instance);
   const params = L.put(
     "install.params",
     K1,
     {
-      release_sha256: r.release_sha256,
+      release_sha256: fixtureRelease().release_sha256,
       changes: [
         {
           stack: "hub",

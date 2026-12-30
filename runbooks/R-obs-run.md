@@ -101,8 +101,17 @@ runs. Low; medium at 95 %. A scanner killed for memory is a run that stopped, ra
 
 **Is it real.** The run's telemetry records the peaks and the limit read from the container's cgroup.
 
-**Decide and fix.** Raise the container's memory limit through the approved configuration for this install, by the amount the peaks need plus a
-margin. The limit is a value in the chart, not a policy key.
+**Decide and fix.** The adopted release sets the limit. It is not a policy key or an install setting.
+
+<!-- hosting:eks -->
+On EKS the limit is in the scan CronJob that the release's chart renders. Do not raise it by hand.
+<!-- /hosting:eks -->
+<!-- hosting:ecs -->
+On ECS the limit is in the `wardensec-scanner` task definition, which the `wardensec-ecs` stack creates. Do not raise it by hand.
+<!-- /hosting:ecs -->
+
+Check [Install, Version](/install#version) for a newer release. If the peaks stay high on the newest one, send support the recorded peaks and
+the limit.
 
 **It is over when** the peaks stay under 85 % for two of three runs.
 

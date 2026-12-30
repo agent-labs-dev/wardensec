@@ -9,6 +9,7 @@ import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { defendReport, stateReports } from "../defend-first-due.js";
 import { liveSourceOf } from "../live-source.js";
 import { consoleReaders } from "../readers.js";
+import { footWords } from "../words/verdict.js";
 
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
   (await import("../../testing/license-keys.js")).testLicenseKeyModule(),
@@ -32,8 +33,15 @@ const text = (html: string) =>
     .replace(/<[^>]+>/g, " ")
     .replace(/&#39;/g, "'")
     .replace(/\s+/g, " ");
-const pill = (html: string) =>
-  text(/<a class="pill health[^"]*" href="\/install#(?:health|check-[^"]+)">[\s\S]*?<\/a>/.exec(html)?.[0] ?? "");
+/** What Health lists for the paging alarms: the status word of each row. */
+const pagerRows = (html: string) =>
+  [
+    ...html.matchAll(
+      /<li class="need [^"]*" data-check="alarms\.pager"[^>]*><span class="need-status">([^<]*)<\/span>/g,
+    ),
+  ].map((m) => m[1]);
+/** Warden's one state in the menu, the same words on every page. */
+const foot = (html: string) => /data-rail-checks[^>]*>([^<]*)/.exec(html)?.[1];
 const tile = (html: string, name: string) =>
   text(
     new RegExp(`<a class="tile[^"]*"[^>]*><span class="tile-name">${name}</span>[\\s\\S]*?</a>`).exec(html)?.[0] ?? "",
@@ -87,14 +95,14 @@ async function world(sinceMs: number, probeMs: number) {
   return { h, readers };
 }
 
-const SAID = "from before Defend's first self-check reported at";
+const SAID = "from before Defend's first check at";
 
 async function settling(w: Awaited<ReturnType<typeof world>>) {
   const v = await w.readers.health();
   expect(v?.full.verdict).not.toBe("failing");
   expect(v?.full.checks.find((c) => c.id === "alarms.pager")?.status).not.toBe("fail");
   const html = (await w.h.get(ALICE, "/install")).body;
-  expect(pill(html)).not.toContain("Failing");
+  expect(pagerRows(html)).toEqual(["Look", "Not due yet"]);
   expect(tile(html, "Delivery")).toBe(" Delivery Look ");
   expect(html).toContain(`<time datetime="${v?.full.as_of}">Health evaluation · just now</time></span>`);
   expect(html.indexOf(`<time datetime="${v?.full.as_of}">Health evaluation · just now</time>`)).toBeLessThan(
@@ -104,13 +112,20 @@ async function settling(w: Awaited<ReturnType<typeof world>>) {
   expect(text(html).match(/Pager test needed/g)).toHaveLength(1);
   expect(text(html)).not.toContain("Defend's verifier has gone quiet");
   expect(text(html)).toContain(SAID);
-  expect(text((await w.h.get(ALICE, "/")).body)).toContain(SAID);
+  // A Defend that is still being set up is no fault: Home names no alarm, and its state is not red. Its one gap is a
+  // check of access keys.
+  const home = (await w.h.get(ALICE, "/")).body;
+  expect(home).toContain('data-warden-state="gaps"');
+  expect(text(home)).not.toContain("wardensec-defend-deadman");
+  for (const page of [home, html]) expect(foot(page)).toBe(footWords("gaps", 2));
 }
 
 async function failing(w: Awaited<ReturnType<typeof world>>) {
   expect((await w.readers.health())?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("fail");
   const html = (await w.h.get(ALICE, "/install")).body;
-  expect(pill(html)).toContain("Failing");
+  expect(pagerRows(html)).toEqual(["Failing", "Look"]);
+  expect(tile(html, "Delivery")).toBe(" Delivery Failing ");
+  expect(text(html)).toContain("wardensec-defend-deadman was firing");
   expect(text(html)).not.toContain(SAID);
 }
 

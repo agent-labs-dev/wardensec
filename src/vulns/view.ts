@@ -267,6 +267,7 @@ export const CHECK_SOURCES = {
   PATCHES_MISSING: ["ssm"],
 
   INSPECTOR_NOT_ENABLED: ["inspector"],
+  INSPECTOR_OFF: ["inspector"],
   INSPECTOR_NOT_SCANNING: ["inspector"],
   ECR_SCANNING_OFF: ["ecr", "images"],
   IMAGE_UNSCANNED_REGISTRY: ["images"],
@@ -275,6 +276,18 @@ export const CHECK_SOURCES = {
   VISIBILITY_LOST: ["eks", "data", "cache", "search", "inspector", "ssm"],
   SCANNER_SUPPRESSED: ["inspector"],
 } as const satisfies Readonly<Record<string, readonly ReceiptSource[]>>;
+
+/**
+ * The lifecycle and pending-update checks that no step of the run builds rows for yet. Their inventory source can read in
+ * full and the check still judges nothing, so each is unobserved until its rows are built; remove one with its producer.
+ */
+export const CHECKS_WITHOUT_ROWS: ReadonlySet<string> = new Set<LifeCheck | VulnUpdate["check"]>([
+  "RUNTIME_DEPRECATED",
+  "OS_END_OF_LIFE",
+  "AMI_OLD",
+  "IMAGE_STALE",
+  "PATCHES_MISSING",
+]);
 
 function sourcesFor(f: Finding): readonly ReceiptSource[] {
   const check = String(f.facts.check);
@@ -312,10 +325,13 @@ function sourcesFor(f: Finding): readonly ReceiptSource[] {
 }
 
 const INVENTORY_RULES = new Set<string>(["V-046", "V-047", "V-048", "V-049", "V-050"]);
+// One check of V-024 rests on the Inspector status read; the rest of the rule on ordinary collectors.
+const judgedByInventory = (f: Finding): boolean =>
+  INVENTORY_RULES.has(f.rule_id) || (f.rule_id === "V-024" && f.facts.check === "INSPECTOR_OFF");
 
 // Undefined denotes an ordinary collector. A missing, ambiguous or incomplete inventory proof is null.
 export function inventoryScopes(f: Finding, cells: readonly VulnCellView[] | undefined): string[] | null | undefined {
-  if (!INVENTORY_RULES.has(f.rule_id)) return undefined;
+  if (!judgedByInventory(f)) return undefined;
   const sources = sourcesFor(f);
   if (!cells || !sources.length) return null;
   const scopes: string[] = [];

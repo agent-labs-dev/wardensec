@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { eventWindow } from "../../collectors/aws/cloudtrail-events.js";
-import { familyOf, hourOfWeek, isLearned, tierOf } from "../../diff/aggregates.js";
+import { baselinePrincipal, familyOf, hourOfWeek, isLearned, roleHistory, tierOf } from "../../diff/aggregates.js";
 import type {
   AccountId,
   BehavioralAggregates,
@@ -439,10 +439,8 @@ function rowsFor(
 }
 
 function compositeRows(rows: Row[], events: EventRecord[], local: (event: EventRecord) => Baseline): Row[] {
-  const {
-    account,
-    principal: { arn_h: principal },
-  } = events[0] as EventRecord;
+  const { account } = events[0] as EventRecord;
+  const principal = baselinePrincipal(events[0] as EventRecord);
   const out: Row[] = [];
   // Composite: distinct checks inside one 2-hour bucket, folded rows included.
   const buckets = new Map<number, { checks: Set<Check>; events: Set<EventRecord> }>();
@@ -741,7 +739,12 @@ export const V043: Rule = {
           ? regionNoveltyHistory(ctx, e.account)
           : regionalHistory(ctx, RULE_ID, e.account, e.region);
         const regions = wider ? (ctx.coverage.regions_by_account[e.account] ?? []) : [e.region];
-        base = baselineOf(aggregates, ctx.clock.now.slice(0, 10), { [e.account]: regions }, wider);
+        base = baselineOf(
+          roleHistory(aggregates, ctx.events),
+          ctx.clock.now.slice(0, 10),
+          { [e.account]: regions },
+          wider,
+        );
         baselines.set(key, base);
       }
       return base;
@@ -767,7 +770,7 @@ export const V043: Rule = {
     const own = new Set<string>([...proven, ...signedDefendCalls(events, ctx.run)]);
     for (const e of events) {
       if (ownFuseRotation(e, ctx.run.hub_account) || !judged(e, own)) continue;
-      const k = `${e.account}|${e.principal.arn_h}`;
+      const k = `${e.account}|${baselinePrincipal(e)}`;
       if (unused.has(e.tid)) push(clean, `${k}|${e.region}`, e);
       else push(byPrincipal, k, e);
     }
@@ -779,12 +782,12 @@ export const V043: Rule = {
           check: "FIRST_PRIVILEGED_USE",
           title: CLOSED_TITLE,
           account: first.account,
-          principal: first.principal.arn_h,
+          principal: baselinePrincipal(first),
           value: "closed",
           events: calls,
           floor: "info",
           facts: {
-            principal_h: first.principal.arn_h,
+            principal_h: baselinePrincipal(first),
             principal_type: first.principal.type,
             value: "closed",
             unused_window: true,
@@ -794,7 +797,7 @@ export const V043: Rule = {
       );
     }
     for (const evs of byPrincipal.values()) {
-      const p = (evs[0] as EventRecord).principal.arn_h;
+      const p = baselinePrincipal(evs[0] as EventRecord);
       const first = evs[0] as EventRecord;
       const across = baseFor(first, true);
       const rows = rowsFor(p, evs, across, nowMs, created, workload, deploymentWriter, (e) => {

@@ -12,6 +12,7 @@ import {
   type VerifiedPublicationRecord,
   verifyPublicationRecord,
 } from "../proof/wdp2/wdproof-verify.mjs";
+import { PublicationRefusal } from "./stop-format.js";
 import { PUBLICATION_APPROVAL_WORDS } from "./words.js";
 
 export type Operation = "publish" | "withdraw";
@@ -146,7 +147,7 @@ export async function makeSigningLink(
   const target = state.decisions.find(
     (d) => d.kind === targetKind && d.body_sha256 === targetHash && d.seq !== null && d.status === "applied",
   );
-  if (!target || target.seq === null) throw new Error(PUBLICATION_APPROVAL_WORDS.missingRecord);
+  if (!target || target.seq === null) throw new PublicationRefusal(PUBLICATION_APPROVAL_WORDS.missingRecord);
   const form = new URLSearchParams({ [PROOF_FORM_FIELD]: "1" });
   if (operation === "publish") {
     form.set("statement_record", String(target.seq));
@@ -160,32 +161,32 @@ export async function makeSigningLink(
     const decision = state.decisions.find((d) => d.body_sha256 === hash && d.seq !== null);
     return Promise.resolve(decision?.seq == null ? null : (recordAt(ledger, decision.seq)?.body_c14n ?? null));
   });
-  if (!shape.ok) throw new Error(PROOF_FORM_WORDS[shape.refusal]);
+  if (!shape.ok) throw new PublicationRefusal(PROOF_FORM_WORDS[shape.refusal]);
   const result = draftAuthority(
     state,
     { kind: shape.kind, cls: shape.cls, fields: shape.fields, note: PROOF_RECORD_NOTE, actor: choice.actor },
     new Date(now.early),
   );
   if (!result.ok) {
-    throw new Error(
+    throw new PublicationRefusal(
       result.tooLarge === undefined ? PUBLICATION_APPROVAL_WORDS.draftRefused : tooLargeSentence(result.tooLarge),
     );
   }
   const origin = state.install?.signing_origin;
   if (!origin || !/^https:\/\/[a-z0-9.-]+$/.test(origin))
-    throw new Error(PUBLICATION_APPROVAL_WORDS.missingSigningAddress);
+    throw new PublicationRefusal(PUBLICATION_APPROVAL_WORDS.missingSigningAddress);
   const draft = {
     ...result.draft,
     credentials: result.draft.credentials.filter((key) => choice.allowed.includes(key.id)),
   };
-  if (!draft.credentials.length) throw new Error(PUBLICATION_APPROVAL_WORDS.noSigningPasskey);
+  if (!draft.credentials.length) throw new PublicationRefusal(PUBLICATION_APPROVAL_WORDS.noSigningPasskey);
   const url = signLink(new URL(origin).hostname, draft, null, undefined, undefined, shape);
   const finished = JSON.parse(Buffer.from(url.slice(url.indexOf("#") + 1), "base64url").toString("utf8")) as Record<
     string,
     unknown
   >;
   const finishedTooLarge = tooLargeForLink(draft.text, finished);
-  if (finishedTooLarge !== null) throw new Error(tooLargeSentence(finishedTooLarge));
+  if (finishedTooLarge !== null) throw new PublicationRefusal(tooLargeSentence(finishedTooLarge));
   return { url, body: draft.text };
 }
 

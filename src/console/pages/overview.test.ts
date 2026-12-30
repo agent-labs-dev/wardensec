@@ -35,7 +35,7 @@ describe("the overview", () => {
       now: NOW,
     }).body;
     expect(body).toContain(
-      "27 findings are open: 7 critical and 7 high. Full scan 10 Sep 2026, 06:00 to 06:04 UTC. It is partly read. What was missing: the agents could not reach Bedrock; rules ran.",
+      "27 findings are open: 7 critical and 7 high. Full scan 10 Sep 2026, 06:00 to 06:04 UTC. It did not read everything. What was missing: the agents could not reach Bedrock; rules ran.",
     );
     // The not-re-checked line is a linked line to the tile's own count, never a bordered box or second count.
     expect(body).toContain(
@@ -188,7 +188,7 @@ describe("the overview", () => {
       nextAt: "13 Sep 2026, 06:00 UTC",
       schedule: { kind: "ok", schedule: TICK, suspended: false, interval: EVERY_DAY },
     }).body;
-    expect(first).toContain("Warden has not finished a scan that writes a board yet.");
+    expect(first).toContain("No full scan results yet.");
     expect(first).toContain('continue on <a href="/install">Install</a>');
     expect(first).toContain("The next scheduled scan starts at 13 Sep 2026, 06:00 UTC.");
     expect(first).not.toContain("decision ledger");
@@ -234,7 +234,7 @@ describe("the overview", () => {
 
 // Every decision expires, and a lapsed one puts the finding back at full severity on the next run. The static board has
 // warned about that since it was written; the console, which is the front door, did not.
-describe("expiring within 30 days (K12)", () => {
+describe("expiring within 30 days", () => {
   // the git half is retired; the board's other entries are signed kernel exceptions, renewed in Settings.
   it("lists the signed suppressions that lapse, with how to renew each", () => {
     const body = renderOverview({
@@ -287,7 +287,7 @@ describe("expiring within 30 days (K12)", () => {
 });
 
 // Cost was on /runs, one figure per run, and the caps were on Config with nothing spent against them.
-describe("the spend card (K13)", () => {
+describe("the spend card", () => {
   const caps = { run_usd: 1, day_usd: 2, model_enabled: true };
 
   it("sums the last 7 and 30 days and shows the worst run and day beside their caps", () => {

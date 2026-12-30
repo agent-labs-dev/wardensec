@@ -204,7 +204,7 @@ function stepOf(spec: StepSpec, n: number, createdMs: number): Step {
     time_box_s: box,
     class: "standard",
     dry_run: {
-      method: spec.act === "aws.ec2.instance.isolate" ? "aws_dryrun" : "live_reread",
+      method: "live_reread",
       outcome: "would_succeed",
       at: iso(createdMs - 20_000),
     },

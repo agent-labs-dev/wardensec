@@ -112,6 +112,7 @@ function recordedMinute(
   return [...mints, ...reads];
 }
 
+const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 const day = (at: number, serial: number): TrailEvent[] =>
   Array.from({ length: 4 }, (_, i) => recordedMinute(at + i * MIN, serial + 10 * i)).flat();
 const t1 = T0 - 35 * MIN;
@@ -292,7 +293,8 @@ describe("recorded EKS workload secret sync through the scan and console", () =>
     for (const [i, label] of labels.entries()) {
       const ref = row.evidence[i];
       expect(ref).toBeDefined();
-      const from = detail.body.indexOf(label.name ?? "");
+      // The ticket on the page names the sessions too. The evidence card is where each has its record.
+      const from = detail.body.indexOf(label.name ?? "", detail.body.indexOf('id="evidence"'));
       expect(from).toBeGreaterThanOrEqual(0);
       const citation = `evidence-${ref}`;
       expect(detail.body.slice(from).split("</li>")[0]).toContain(
@@ -342,6 +344,67 @@ describe("recorded EKS workload secret sync through the scan and console", () =>
         facts: expect.objectContaining({ principal_h: hit.facts.principal_h, sync_context: "unknown" }),
       }),
     );
+  }, 120_000);
+
+  it("learns a sync whose reads name the secret only in the request, and still judges the same role reading others", async () => {
+    // The trail writes a secret read with the secret in the request and no list of resources.
+    const asked = (events: readonly TrailEvent[]): TrailEvent[] =>
+      events.map((e) => {
+        const { resources: _listed, ...rest } = e as TrailEvent & { resources?: unknown };
+        return rest as TrailEvent;
+      });
+    const others = recordedMinute(t3 + 10 * MIN, 500, { offset: 100, region: SYNC_REGION });
+    const estate = makeOfflineEstate();
+    estate.scenario.syncRole = { name: ROLE, id: ROLE_ID, created: new Date(t1 - DAY_MS) };
+    estate.scenario.regionalHistory = true;
+    estate.scenario.history = asked([...steady, ...others]);
+    estate.scenario.historyPageSize = 50;
+    for (let i = 1; i <= 2; i++) {
+      if (i === 2) estate.clock.advance(DAY_MS);
+      const run = await liveRun(estate, i, { again: i > 1 });
+      expect(observations(run, timestamp(i === 1 ? t1 : t2).slice(0, 10))).toHaveLength(1);
+    }
+    estate.clock.advance(DAY_MS);
+    const third = await liveRun(estate, 3, { again: true, profile: "log" });
+    const today = third.artifacts.findings.filter(
+      (f) =>
+        f.rule_id === "V-018" &&
+        ["SECRET_BURST", "SECRET_SWEEP_NEW"].includes(String(f.facts.code)) &&
+        Date.parse(String(f.facts.last_call_at)) >= t3,
+    );
+    const theirs = new Set<string>(others.map((e) => tidFor(e.eventID)));
+    expect(today.map((f) => [f.facts.code, f.facts.sync_context])).toContainEqual(["SECRET_BURST", "differs"]);
+    for (const f of today) expect(f.evidence.every((c) => theirs.has(c.ref))).toBe(true);
+  }, 120_000);
+
+  it("learns a sync first seen after the watch began, though both of its checks file it until then", async () => {
+    // Every read of a day is after the watch began, so no earlier refresh vouches for the first of them.
+    const at = (n: number) => T0 - 90 * MIN + n * DAY_MS;
+    const estate = makeOfflineEstate();
+    estate.genesisAt = T0 - 10 * DAY_MS;
+    estate.scenario.syncRole = { name: ROLE, id: ROLE_ID, created: new Date(T0 - 40 * DAY_MS) };
+    estate.scenario.regionalHistory = true;
+    estate.scenario.history = range(4)
+      .flatMap((n) => measured(at(n), 100 * (n + 1)))
+      .map((e) => {
+        const { resources: _listed, ...rest } = e as TrailEvent & { resources?: unknown };
+        return rest as TrailEvent;
+      });
+    estate.scenario.historyPageSize = 50;
+    const filed: string[][] = [];
+    for (const n of range(4)) {
+      if (n > 0) estate.clock.advance(DAY_MS);
+      const run = await liveRun(estate, n + 1, { again: n > 0 });
+      expect(observations(run, timestamp(at(n)).slice(0, 10)), `day ${n + 1}`).toHaveLength(1);
+      filed.push(
+        run.artifacts.findings
+          .filter((f) => f.rule_id === "V-018" && Date.parse(String(f.facts.last_call_at)) >= at(n))
+          .map((f) => `${f.facts.code} ${f.facts.sync_context}`)
+          .sort(),
+      );
+    }
+    const both = ["SECRET_BURST unknown", "SECRET_SWEEP_NEW unknown"];
+    expect(filed).toEqual([both, both, [], []]);
   }, 120_000);
 
   it("keeps routine sync unknown when the session-issuance read is partial", async () => {

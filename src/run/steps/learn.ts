@@ -77,13 +77,15 @@ function learnStage(): Stage {
         const events = new Map(a.events.map((e) => [e.tid as string, e]));
         for (const f of a.findings) {
           if (f.severity.assigned !== "critical" && f.severity.assigned !== "high") continue;
-          // Unknown sync volume alone cannot establish misuse or prevent recording an observation.
+          // Unknown sync volume alone cannot establish misuse or prevent recording an observation: a sync that both
+          // checks file every day would otherwise never be measured.
           if (
             f.rule_id === "V-018" &&
-            f.facts.code === "SECRET_BURST" &&
+            (f.facts.code === "SECRET_BURST" || f.facts.code === "SECRET_SWEEP_NEW") &&
             f.facts.sync_context === "unknown" &&
             f.facts.hostile_source !== true &&
-            f.facts.outside_org !== true
+            f.facts.outside_org !== true &&
+            f.facts.by_root !== true
           )
             continue;
           for (const cite of f.evidence) {

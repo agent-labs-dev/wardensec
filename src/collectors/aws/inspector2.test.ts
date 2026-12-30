@@ -707,6 +707,90 @@ describe("what leaves the collector", () => {
   });
 });
 
+describe("where a language package is installed", () => {
+  const DIST = "/usr/lib/python3/dist-packages/urllib3";
+  const VENV = "/srv/app/.venv/lib/python3.12/site-packages/urllib3";
+  type Installed = {
+    name?: string;
+    version?: string;
+    packageManager?: string;
+    filePath?: string;
+    fixedInVersion?: string;
+  };
+  const found = (id: string, ...packages: Installed[]) =>
+    finding({
+      id,
+      packageVulnerabilityDetails: {
+        vulnerabilityId: "CVE-2023-43804",
+        source: "NVD",
+        vulnerablePackages: packages.map((p) => ({
+          name: "urllib3",
+          version: "1.26.5",
+          packageManager: "PYTHONPKG" as const,
+          ...p,
+        })) as never,
+      },
+    });
+  const paths = async (
+    findings: ReturnType<typeof finding>[],
+    opts: Parameters<typeof run>[1] = {},
+    env: Parameters<typeof run>[2] = {},
+  ) => (await run(world({ findings, coverage: [covered()] }), opts, env)).result.packages.map((p) => p.path);
+
+  it("is kept when a distro installs that directory, for Python, Ruby, npm and Maven", async () => {
+    expect(await paths([found("a", { filePath: `${DIST}/../urllib3//__init__.py` })])).toEqual([`${DIST}/__init__.py`]);
+    const others: [string, string][] = [
+      ["GEMSPEC", "/usr/share/rubygems-integration/all/specifications/rack.gemspec"],
+      ["NODEPKG", "/usr/share/nodejs/semver/package.json"],
+      ["JAR", "/usr/share/java/commons-io.jar"],
+    ];
+    for (const [packageManager, filePath] of others) {
+      const name = packageManager === "JAR" ? "commons-io:commons-io" : "semver";
+      expect(await paths([found("a", { packageManager, filePath, name })]), packageManager).toEqual([filePath]);
+    }
+  });
+
+  it("is left out for a Go program in /usr/bin, a virtualenv and a finding with no path", async () => {
+    const go = found("a", { packageManager: "GOBINARY", name: "golang.org/x/net", filePath: "/usr/bin/app" });
+    expect(await paths([go])).toEqual([undefined]);
+    expect(await paths([found("a", { filePath: VENV })])).toEqual([undefined]);
+    expect(await paths([found("a", {})])).toEqual([undefined]);
+  });
+
+  it("is left out when the same version is also installed anywhere else, whichever finding says so", async () => {
+    const distro = found("a", { filePath: DIST });
+    expect(await paths([found("a", { filePath: DIST }, { filePath: VENV })])).toEqual([undefined]);
+    for (const elsewhere of [{ filePath: VENV }, {}]) {
+      const two = [distro, found("b", { ...elsewhere, fixedInVersion: "1.26.17" })];
+      expect(await paths(two)).toEqual([undefined, undefined]);
+      expect(await paths([...two].reverse())).toEqual([undefined, undefined]);
+    }
+    // Another version elsewhere is another package.
+    const other = await paths([distro, found("b", { filePath: VENV, version: "2.0.0" })]);
+    expect(other.filter((p) => p !== undefined)).toEqual([DIST]);
+  });
+
+  it("is left out of a read that did not see every finding", async () => {
+    const distro = found("a", { filePath: DIST });
+    expect(await paths([distro], { sweep: true })).toEqual([DIST]);
+    expect(await paths([distro], { cursor: "2026-09-01T00:00:00Z" })).toEqual([undefined]);
+    const crowd = Array.from({ length: 6 }, (_, i) =>
+      finding({
+        id: `c${i}`,
+        updatedAt: at("2026-09-07T12:00:00Z"),
+        packageVulnerabilityDetails: distro.packageVulnerabilityDetails,
+      }),
+    );
+    const { result } = await run(
+      world({ findings: crowd, coverage: [covered()] }),
+      { window_pages: 1, min_window_pages: 1 },
+      { pageSize: 2 },
+    );
+    expect(result.read_complete).toBe(false);
+    expect(result.packages.filter((p) => p.path !== undefined)).toEqual([]);
+  });
+});
+
 describe("pure helpers", () => {
   it("accepts vulnerability ids by a code-unit grammar and nothing else", () => {
     for (const ok of ["CVE-2024-6387", "GHSA-7rjr-3q55-vv33", "ALAS2-2024-2551", "RHSA-2024-1234", "GO-2023-1234"])

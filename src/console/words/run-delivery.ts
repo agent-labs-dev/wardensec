@@ -30,6 +30,23 @@ export const RUN_DELIVERY_WORDS = Object.freeze({
 
 export type DeliveryRead = RunDeliveryRecord | null | "unreadable" | { reason: DetailFailure };
 
+// A channel is skipped only when the time for notices ran out, so nothing reached it: that is a problem too.
+const channelMissed = (c: RunDeliveryChannel): boolean =>
+  c.outcome !== "sent" || (c.counts !== undefined && c.counts.failed + c.counts.refused + c.counts.skipped > 0);
+
+// An export with nothing to send did its job.
+const exportMissed = (row: NonNullable<RunDeliveryRecord["exports"]>[number]): boolean =>
+  row.refused + row.unconfirmed > 0 || (row.outcome !== "sent" && row.reason !== "empty" && row.reason !== "content");
+
+/** A list's rows say only what did not arrive or is unknown: silence means that every delivery due arrived. */
+export function failedDeliveryWords(delivery: DeliveryRead | undefined): string[] {
+  if (delivery === undefined) return [];
+  if (delivery === null || delivery === "unreadable" || "reason" in delivery) return deliveryReceiptWords(delivery);
+  const channels = delivery.channels.filter(channelMissed);
+  const exports = (delivery.exports ?? []).filter(exportMissed);
+  return channels.length + exports.length === 0 ? [] : deliveryReceiptWords({ ...delivery, channels, exports });
+}
+
 /** Human-readable lines for a run's Slack and signed webhook delivery receipt. */
 export function deliveryReceiptWords(delivery: DeliveryRead | undefined): string[] {
   if (delivery === undefined) return [];

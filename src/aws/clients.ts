@@ -262,7 +262,7 @@ const FACTORIES: { [S in ServiceName]: (c: CommonClientConfig) => ServiceClient<
 };
 
 type Handler<A, R> = (args: A) => Promise<R>;
-type Middleware = <A, R>(next: Handler<A, R>) => Handler<A, R>;
+type Middleware = <A, R>(next: Handler<A, R>, context?: { commandName?: string }) => Handler<A, R>;
 
 interface Pluggable {
   middlewareStack: {
@@ -287,10 +287,14 @@ export function userAgentPrefixMiddleware(prefix: string): Middleware {
   };
 }
 
+// The calls that end a query AWS is still billing: a spent budget counts them and never holds them back.
+const ENDS_BILLED_QUERY: ReadonlySet<string> = new Set(["StopQueryCommand", "StopQueryExecutionCommand"]);
+
 // Counts logical calls and spends the account budget before the SDK's retry loop; a throttled retry costs nothing.
 export function callBudgetMiddleware(counter: CallCounter, account: string, take: () => boolean): Middleware {
-  return (next) => (args) => {
-    if (!take()) return Promise.reject(new BudgetExhaustedError(account, counter.calls));
+  return (next, context) => (args) => {
+    if (!take() && !ENDS_BILLED_QUERY.has(context?.commandName ?? ""))
+      return Promise.reject(new BudgetExhaustedError(account, counter.calls));
     counter.calls += 1;
     return next(args);
   };

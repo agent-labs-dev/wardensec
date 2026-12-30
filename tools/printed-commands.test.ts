@@ -1,8 +1,11 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { USAGE } from "../src/cli/args.js";
 import { LAUNCHER_HELP } from "../src/cli/catalogue.js";
 import { SETUP_USAGE } from "../src/setup/dispatch-surface.js";
+import { makeTempDir } from "../src/testing/__fixtures__/temp.js";
 import { commandArgv, launcherParser, wardenError } from "./printed-command-grammar.js";
 import {
   allSourceSites,
@@ -29,15 +32,23 @@ const dispositions: Readonly<Record<string, string>> = {
   "src/setup/card.ts:${command}": "The code formatter wraps commands from RECOVERY_COMMANDS.",
   "src/setup/edge-door.ts:${again}": "refusedCall forwards the edge command checked in edgeDoor.",
   "src/setup/edge-switch.ts:${command}": "The approval prompt forwards the checked start or stop command.",
+  "src/setup/edge-switch.ts:${moveCommand(state, approved.release_sha256, name)}":
+    "moveCommand returns the shared upgrade or rollback form of releaseCommand.",
+  "src/setup/edge-switch.ts:${moveCommand(state, release_sha256, release.text.release)}":
+    "moveCommand returns the shared upgrade or rollback form of releaseCommand.",
   "src/setup/eks-reader-plan.ts:${readerAccessCommand(row.arn, row.administrator.accessPlan)}":
     "readerAccessCommand supplies both reader command forms at its definition.",
   "src/setup/go-output.ts:${ssoLoginCommand(profile)}":
+    "The session helper supplies the checked default and named-profile login forms.",
+  "src/setup/session-renew.ts:${ssoLoginCommand(profile)}":
     "The session helper supplies the checked default and named-profile login forms.",
   "src/setup/session.ts:${ssoLoginCommand(profile)}": "The same file defines and checks both SSO login forms.",
   "src/setup/window.ts:${again}": "Window refusals forward the commands supplied by the setup and upgrade callers.",
   "src/cli/catalogue.ts:warden setup ${verb}":
     "Topic header; the flag rows and complete forms are verified from the catalogue.",
   "src/cli/catalogue.ts:warden ${launcherHelpForm(form)}": "This formats the catalogue forms that are parsed below.",
+  "src/cli/help.ts:warden ${form}":
+    "Lists catalogue forms parsed below, and preflight, which only the deployed entry runs.",
   "src/console/terminal-command.ts:${command}":
     "commandStep matches the backticked text to remove it from prose. Install and Uninstall supply the command.",
   "src/console/words/run-gaps.ts:${command}": "Now supplies REGION_REPAIR_COMMAND from regional-audit.ts.",
@@ -64,11 +75,11 @@ const dispositions: Readonly<Record<string, string>> = {
     "Removal report formats a supplied continuation or uses the parsed removal default.",
   "src/setup/upgrade-observe.ts:${failure.continuationCommand}":
     "The readback carries the continuation from the current upgrade or rollback request.",
+  "launcher/warden:warden help${wd_near:+ $wd_near}":
+    "Names only a command from the launcher catalogue, checked below.",
   "tools/site-facts.ts:warden ${launcherHelpForm(form)}": "Renders the checked launcher catalogue into the site.",
   "tools/site-facts.ts:warden ${u}": "The rendered licensing commands are parsed from SITE_FACTS below.",
   "tools/site-facts.ts:warden ${form}": "The rendered authority commands are parsed from SITE_FACTS below.",
-  "launcher/warden:warden $wd_cmd takes: $(printf '%s\\n' ":
-    "Shell usage renders the generated catalogue forms checked below.",
 };
 
 function reviewedDisposition(site: Site): boolean {
@@ -207,7 +218,7 @@ it.each([
 });
 
 it("rejects a relocated health command and a portal handover without its full scope", () => {
-  expect(wardenError("launcher", ["doctor"], parseLauncher)).toContain("console's Health page");
+  expect(wardenError("launcher", ["doctor"], parseLauncher)).toContain("moved to the console: Health");
   expect(wardenError("launcher", ["setup", "--expect-account", "000000000000"], parseLauncher)).toContain("together");
 });
 
@@ -221,8 +232,14 @@ it("expands the pinned organization syntax with or without its optional targets"
 it.each([
   ["aws eks describe-nodegroup --cluster-name c", "missing --nodegroup-name"],
   ["aws iam made-up-op", "AWS operation has no pinned syntax rule"],
+  ["aws iam", "AWS operation has no pinned syntax rule"],
+  ["aws login extra", "AWS operation has no pinned syntax rule"],
+  ["aws login --made-up", "unsupported option --made-up"],
+  ["aws login --profile", "--profile needs a value"],
+  ["aws configure list-profiles extra", "unexpected AWS argument"],
   ["aws s3 rb https://example.com/bucket", "s3 rb needs a bucket URL"],
-  ["kubectl get", "wrong number of kubectl arguments"],
+  ["kubectl get", "get takes either --raw or a resource"],
+  ["kubectl get --raw /apis/apps/v1 pods", "get takes either --raw or a resource"],
   ["kubectl create job demo extra --image=demo", "wrong number of kubectl arguments"],
   ["kubectl -A logs demo", "unsupported option -A"],
   ["kubectl create job demo --image=demo -A", "unsupported option -A"],
@@ -238,6 +255,7 @@ it.each([
 
 it.each([
   "kubectl -A get pods",
+  "kubectl get --raw /apis/apps/v1",
   "kubectl delete pod demo",
   "kubectl delete pod/demo",
   "kubectl delete pod --selector=app=demo",
@@ -245,6 +263,9 @@ it.each([
   "kubectl delete --raw /api/v1/namespaces/demo -f -",
   "kubectl delete -f demo.yaml",
   "aws s3 rb s3://demo",
+  "aws configure list-profiles",
+  "aws login",
+  "aws login --profile demo",
 ])("accepts valid external command %s", (command) => {
   const [tool, ...args] = commandArgv(command);
   expect(externalError(tool ?? "", args)).toBeUndefined();
@@ -299,6 +320,47 @@ it("checks an imported command constant and its suffix, including through re-exp
       sites.map(check).every((error) => error !== undefined),
       specifier,
     ).toBe(true);
+  }
+});
+
+it.each([
+  ["a named export", 'export { CONFIRM_COMMAND as again } from "../checks/words.js";'],
+  ["a star export", 'export * from "./middle.js";'],
+  [
+    "an export with a comment before its list",
+    'export /* one form */ { CONFIRM_COMMAND as again } from "../checks/words.js";',
+  ],
+  ["an export over two lines", 'export\n{ CONFIRM_COMMAND as again } from "../checks/words.js";'],
+  ["an export list with no space", 'export{CONFIRM_COMMAND as again}from "../checks/words.js";'],
+  [
+    "an import that is then exported",
+    'import { CONFIRM_COMMAND } from "../checks/words.js";\nexport { CONFIRM_COMMAND as again };',
+  ],
+  [
+    "a type export beside a list",
+    'export type Id = string;\nexport { CONFIRM_COMMAND as again } from "../checks/words.js";',
+  ],
+])("follows %s to the command it forwards", (_form, text) => {
+  const dir = makeTempDir("printed-commands-");
+  const write = (file: string, contents: string): void => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), contents);
+  };
+  write("src/lib/middle.ts", 'export { CONFIRM_COMMAND as again } from "../checks/words.js";\n');
+  write("src/lib/forward.ts", `${text}\n`);
+  write("src/lib/other.ts", "export const again = 1;\nexport type Other = string;\nexport default again;\n");
+  const source = (module: string) =>
+    `import { again } from "../lib/${module}.js";\nout(\`Run \\\`\${again} --made-up\\\`.\`);`;
+  const commandsOf = (module: string) =>
+    sourceSites("src/console/example.ts", source(module), dir).map(({ command }) => command);
+  expect(commandsOf("forward")).toContain("warden alerts confirm --made-up");
+  expect(commandsOf("other")).not.toContain("warden alerts confirm --made-up");
+});
+
+it("reads the source it is given, not an earlier one of the same name", () => {
+  const forward = (verb: string) => `export { a } from "./a.js";\nout("Run \`warden ${verb}\` next.");`;
+  for (const verb of ["refresh", "help"]) {
+    expect(sourceSites("src/example.ts", forward(verb)).map(({ command }) => command)).toEqual([`warden ${verb}`]);
   }
 });
 

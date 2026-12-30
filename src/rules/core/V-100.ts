@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { EvidenceRecord, Facts, FieldPath, Finding } from "../../model/index.js";
 import { fingerprintFor, ruleMajor } from "../../model/index.js";
 import { cite, makeFinding, resourceOf } from "../build.js";
+import { listOf } from "../iam/privilege.js";
 import type { CheckDecl, Rule, RuleCtx } from "../types.js";
 import { STALE_DAYS as SECRET_STALE_DAYS } from "./V-040.js";
 
@@ -87,7 +88,7 @@ const BucketMaterial = z.looseObject({
 });
 const ContactMaterial = z.looseObject({ state: z.string().optional() });
 const PrincipalMaterial = z.looseObject({
-  AttachedManagedPolicies: z.array(z.looseObject({ PolicyArn: z.string().optional() })).default([]),
+  AttachedManagedPolicies: listOf(z.looseObject({ PolicyArn: z.string().optional() }).catch({})),
 });
 
 const byEid = (a: EvidenceRecord, b: EvidenceRecord): number => (a.eid < b.eid ? -1 : a.eid > b.eid ? 1 : 0);
@@ -173,7 +174,7 @@ function cloudShell(rule: Rule, ctx: RuleCtx): Finding[] {
     for (const r of sorted(ctx, kind)) {
       const m = PrincipalMaterial.safeParse(r.material);
       if (!m.success) continue;
-      if (m.data.AttachedManagedPolicies.some((a) => a.PolicyArn !== undefined && CLOUDSHELL_ARN.test(a.PolicyArn)))
+      if (m.data.AttachedManagedPolicies?.some((a) => a.PolicyArn !== undefined && CLOUDSHELL_ARN.test(a.PolicyArn)))
         out.push(finding(rule, ctx, "CLOUDSHELL_ACCESS", r, ["material.AttachedManagedPolicies"], { kind }));
     }
   }

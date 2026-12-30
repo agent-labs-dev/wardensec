@@ -420,8 +420,8 @@ async function seedState(bucket: MemoryBucket, cited?: CitedFixture, advisory = 
 
 // ---- Defend: the undo ledger ----
 
-const ROLE = `arn:aws:iam::${ACCT}:role/wardensec-proof/foothold-${RUN}-f2`;
-const USER = `arn:aws:iam::${ACCT}:user/wardensec-proof/user-${RUN}-s07`;
+export const ROLE = `arn:aws:iam::${ACCT}:role/wardensec-proof/foothold-${RUN}-f2`;
+export const USER = `arn:aws:iam::${ACCT}:user/wardensec-proof/user-${RUN}-s07`;
 const BUILD = "b".repeat(64);
 const ANCHOR: AuthorityAnchor = { head: "c".repeat(64), hash: "d".repeat(64), count: 7, seq: 6 };
 
@@ -515,7 +515,7 @@ const SIGS = [
   },
 ];
 
-const call = (n: number, op: string, arn: string, id: string) => ({
+export const call = (n: number, op: string, arn: string, id: string) => ({
   item: n,
   step: 0,
   op,
@@ -536,9 +536,12 @@ const call = (n: number, op: string, arn: string, id: string) => ({
 });
 const timing = { judge_ms: 120, hands_ms: 300, read_back_ms: null };
 
+/** An entry the chain gains after the signed act, and when it was written. */
+export type LaterEntry = readonly [at: string, draft: EntryDraft];
+
 /** The chain: an entry from the day before (not the run's), then the plan, the signed act and its two items. */
-export function ledgerEntries(): DefendEntry[] {
-  const drafts: [string, EntryDraft][] = [
+export function ledgerEntries(later: readonly LaterEntry[] = []): DefendEntry[] {
+  const drafts: LaterEntry[] = [
     ["2026-10-29T09:00:00Z", { kind: "resumed" } as EntryDraft],
     [
       "2026-10-30T12:24:00Z",
@@ -584,6 +587,7 @@ export function ledgerEntries(): DefendEntry[] {
         t: timing,
       } as unknown as EntryDraft,
     ],
+    ...later,
   ];
   let state: LedgerState = EMPTY_STATE;
   const out: DefendEntry[] = [];
@@ -595,12 +599,12 @@ export function ledgerEntries(): DefendEntry[] {
   return out;
 }
 
-const defendKey = (rel: string): string => `wardensec/${INSTANCE}/${rel}`;
+export const defendKey = (rel: string): string => `wardensec/${INSTANCE}/${rel}`;
 export const LEDGER_KEY = (seq: number): string => defendKey(ledgerKey(seq));
 
-function seedLedger(bucket: MemoryBucket): void {
+function seedLedger(bucket: MemoryBucket, later: readonly LaterEntry[]): void {
   let state: LedgerState = EMPTY_STATE;
-  for (const e of ledgerEntries()) {
+  for (const e of ledgerEntries(later)) {
     bucket.put(LEDGER_KEY(e.seq), canon(e));
     state = fold(state, e);
   }
@@ -750,12 +754,18 @@ export interface Stores {
 /** Both buckets, seeded and sealed: from here on every write throws. */
 /** `chains: false` leaves out the executors' chain records, for a test that writes its own. */
 export async function seededStores(
-  o: { ledger?: boolean; chains?: boolean; cited?: CitedFixture; advisory?: boolean } = {},
+  o: {
+    ledger?: boolean;
+    later?: readonly LaterEntry[];
+    chains?: boolean;
+    cited?: CitedFixture;
+    advisory?: boolean;
+  } = {},
 ): Promise<Stores> {
   const state = new MemoryBucket(STATE_BUCKET);
   const records = new MemoryBucket(RECORDS_BUCKET);
   await seedState(state, o.cited, o.advisory);
-  if (o.ledger !== false) seedLedger(state);
+  if (o.ledger !== false) seedLedger(state, o.later ?? []);
   seedRecords(records);
   if (o.chains !== false) seedChains(records);
   state.seal();

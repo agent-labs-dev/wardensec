@@ -44,6 +44,17 @@ export const MAX_VIEW_BYTES = 384 * MiB;
 /** What one shard may inflate to; a shard past it is a decompression bomb, rejected whole. */
 export const MAX_INFLATED_SHARD = 512 * MiB;
 
+const DAY = 24 * 60 * 60 * 1000;
+/** How long the advisories bucket keeps a snapshot (wardensec-hub.yaml AdvisoriesBucket, lifecycle rule `snapshots`). */
+export const SNAPSHOT_KEPT_DAYS = 35;
+/**
+ * From this age of the held chain on, an earlier snapshot that is gone from the bucket has expired there. The feed
+ * never names a snapshot more than two days old, so a chain is past this before the lifecycle takes its snapshot.
+ */
+export const SNAPSHOT_EXPIRED_MS = (SNAPSHOT_KEPT_DAYS - 5) * DAY;
+/** How long a fetch may need from replacing the catch-up to replacing the head that names it. */
+const PUBLISH_SETTLE_MS = 1_000;
+
 /** The advisories bucket's object names (written by the fetch function). */
 export const OBJECTS = {
   head: "head",
@@ -119,6 +130,12 @@ export type Watermark = {
   age_ms: number;
 };
 
+/**
+ * What the guard held. `expired_snapshots` names, in order, every earlier snapshot that expired from the bucket: the
+ * verified new one stands with no comparison against them.
+ */
+export type KnowledgeNotice = NonNullable<GuardResult["notice"]> & { expired_snapshots?: readonly number[] };
+
 export type StoreStats = { keptBytes: number; keptRecords: number; peakPendingBytes: number; linesRead: number };
 
 export type Knowledge = {
@@ -128,7 +145,7 @@ export type Knowledge = {
   delegation: VerifiedDelegation | null;
   /** The chain state after this run's head, to persist and pass back as `chain`; null when none was built. */
   chain: ChainState | null;
-  notices: NonNullable<GuardResult["notice"]>[];
+  notices: KnowledgeNotice[];
   /** Why the feed path was not used, when it was not: the file kind and the check. */
   fallback: { kind: FileKind; check: RejectCheck } | null;
   stats: StoreStats;
@@ -321,6 +338,17 @@ class Refused extends Error {
     super(`${r.kind}:${r.check}`);
   }
 }
+/** An earlier snapshot, or a part of it, that the bucket does not hold. */
+class Missing extends Refused {}
+/** A catch-up that is not the one the verified head of this seq names. */
+class CatchupMismatch extends Refused {
+  constructor(
+    r: Rejected,
+    readonly seq: number,
+  ) {
+    super(r);
+  }
+}
 const must = <T>(r: ({ ok: true } & T) | Rejected): T => {
   if (!r.ok) throw new Refused(r);
   return r;
@@ -402,14 +430,33 @@ export async function loadKnowledge(input: {
   try {
     return await fromFeed();
   } catch (e) {
-    if (e instanceof Refused) return fromBaseline({ kind: e.r.kind, check: e.r.check });
-    throw e;
+    let refusal: unknown = e;
+    if (e instanceof CatchupMismatch) {
+      // A fetch replaces the catch-up first and the head last, so a read between the two meets the new catch-up under
+      // the old head. One read of the head decides: it verifies at a later seq and is the head used, or the mismatch
+      // stands, whatever went wrong with that read or that head.
+      await new Promise((done) => setTimeout(done, PUBLISH_SETTLE_MS));
+      Object.assign(stats, { keptBytes: 0, keptRecords: 0, peakPendingBytes: 0, linesRead: 0 } satisfies StoreStats);
+      const retry = { mismatch: e, later: false };
+      try {
+        const head = await input.objects.bytes(OBJECTS.head, BOUNDS.head);
+        if (head !== null) return await fromFeed(Object.assign(retry, { head }));
+      } catch (again) {
+        if (retry.later) refusal = again;
+      }
+    }
+    if (refusal instanceof Refused) return fromBaseline({ kind: refusal.r.kind, check: refusal.r.check });
+    throw refusal;
   }
 
-  async function fromFeed(): Promise<Knowledge> {
+  /**
+   * One pass over the bucket. A second pass brings the head it read, which must verify past the first pass's seq:
+   * `later` says it did, and only from there on does the second pass's own outcome count.
+   */
+  async function fromFeed(retry?: { head: Uint8Array; mismatch: CatchupMismatch; later: boolean }): Promise<Knowledge> {
     const o = input.objects;
     const dBytes = await o.bytes(OBJECTS.delegation, BOUNDS.delegation);
-    const hBytes = await o.bytes(OBJECTS.head, BOUNDS.head);
+    const hBytes = retry === undefined ? await o.bytes(OBJECTS.head, BOUNDS.head) : retry.head;
     if (dBytes === null || hBytes === null) throw new Refused(reject(dBytes === null ? "delegation" : "head", "empty"));
     const fetched = must(verifyDelegation(dBytes, input.root, input.now)).delegation;
     // The newest of the baseline's, the last run's and the fetched delegation: an older one never comes back.
@@ -458,9 +505,24 @@ export async function loadKnowledge(input: {
     const ctx = { root: input.root, delegation, now: input.now, accepted };
     const head: VerifiedHead = must(verifyHead(hBytes, ctx)).verified;
     const h = head.head;
+    if (retry !== undefined) {
+      if (h.seq <= retry.mismatch.seq) throw retry.mismatch;
+      retry.later = true;
+    }
+    // Only a head inside its lifetime spends a reset on an existing chain, whether the reset moves the chain or finds it
+    // already there or past. An expired one is refused, and the chain, the held changes and the unspent reset all stay
+    // for a current head. The head already held stays in use past its expiry, with the reset unspent: it brings no
+    // snapshot to compare, so it releases nothing.
+    const before = input.chain;
+    if (head.stale && before !== null && chain !== null && chain.resetSerial > before.resetSerial) {
+      if (revoked || resetApplied || head.sha256 !== before.last.sha256)
+        throw new Refused(reject("head", "chain_broken"));
+      chain = before;
+    }
     // The baseline wins when the bucket holds nothing newer than it.
     if (b !== null && h.seq <= b.manifest.anchor_seq) throw new Refused(reject("head", "seq_not_increasing"));
-    // Only the discarded chain's own floors can move. An independent sealed watermark still binds the run.
+    // Only the discarded chain's own floors can move, and only for a head inside its lifetime: under an expired one the
+    // floors and the held changes stay. An independent sealed watermark still binds the run.
     const held = input.held;
     const sealed = held?.sealed;
     const sealedOnChain =
@@ -470,6 +532,7 @@ export async function loadKnowledge(input: {
       sealed.head_sha256 === input.chain.last.sha256;
     const replacing =
       (revoked || resetApplied) &&
+      !head.stale &&
       input.chain !== null &&
       held?.feedSeq === input.chain.last.seq &&
       (!sealed || sealedOnChain || h.seq >= sealed.feed_seq);
@@ -522,8 +585,22 @@ export async function loadKnowledge(input: {
     let state = discard ? emptyGuard() : input.guard;
     const notices: Knowledge["notices"] = [];
     const priorSerial = discard ? 0 : (held?.snapshotSerial ?? 0);
-    const previous = priorSerial > 0 && priorSerial < m.serial ? await previousView(priorSerial, ctx) : null;
-    state = await restoreHolds(previous?.view ?? view, state, ctx);
+    const compared = priorSerial > 0 && priorSerial < m.serial;
+    const previous = compared ? await unexpiredView(priorSerial, head, ctx) : null;
+    const expired = new Set<number>();
+    if (compared && previous === null) {
+      // The snapshot to compare with has expired. The new one, verified above, is the base; what the deltas since then
+      // held is settled by it, and only a hold whose own source still reads goes on.
+      expired.add(priorSerial);
+      state = { held: new Map([...state.held].filter(([, h]) => h.since.startsWith("snapshot "))) };
+    }
+    const restored = await restoreHolds(previous?.view ?? view, state, head, ctx);
+    state = restored.state;
+    for (const serial of restored.expired) expired.add(serial);
+    if (expired.size > 0) {
+      const expired_snapshots = [...expired].sort((a, b) => a - b);
+      notices.push({ code: "ADVISORIES_DIFF_HELD", held: 0, volume: false, exploited: 0, expired_snapshots });
+    }
     if (previous) {
       // The bounded label pins the snapshot that still supplies the record, including its original citation.
       const label = `snapshot ${m.serial} from ${priorSerial} ${previous.digest}`;
@@ -533,6 +610,9 @@ export async function loadKnowledge(input: {
         estateIdentities: keep.size,
         inEstate: (id) => keep.has(id),
       });
+      // Only a head inside its lifetime releases a held change, whether or not a reset came with it. Under an expired one
+      // the chain, the held changes and an unspent reset all stay for a current head.
+      if (head.stale && r.released.length > 0) throw new Refused(reject("head", "chain_broken"));
       state = r.state;
       if (r.notice !== null) notices.push(r.notice);
       for (const change of r.held) {
@@ -576,8 +656,10 @@ export async function loadKnowledge(input: {
   async function restoreHolds(
     view: View,
     state: GuardState,
+    head: VerifiedHead,
     ctx: Parameters<typeof verifyManifest>[1],
-  ): Promise<GuardState> {
+  ): Promise<{ state: GuardState; expired: ReadonlySet<number> }> {
+    const expired = new Set<number>();
     const sources = new Map<string, Set<string>>();
     for (const change of state.held.values()) {
       if (!keep.has(change.identity) || !change.since.startsWith("snapshot ")) continue;
@@ -585,7 +667,7 @@ export async function loadKnowledge(input: {
       keys.add(change.key);
       sources.set(change.since, keys);
     }
-    if (!sources.size) return state;
+    if (!sources.size) return { state, expired };
     const held = new Map(state.held);
     for (const [label, keys] of sources) {
       const match = SNAPSHOT_HOLD.exec(label);
@@ -594,7 +676,13 @@ export async function loadKnowledge(input: {
       const legacy = /^snapshot (\d{1,16})$/.exec(label);
       const serial = match ? Number(match[1]) : Number(legacy?.[1]) - 1;
       if (!Number.isSafeInteger(serial) || serial < 1) throw new Refused(reject("manifest", "manifest_mismatch"));
-      const source = await previousView(serial, ctx, match?.[2]);
+      const source = await unexpiredView(serial, head, ctx, match?.[2]);
+      if (source === null) {
+        // The record the hold kept in use has expired with its snapshot: the snapshot in use decides it.
+        for (const key of keys) held.delete(key);
+        expired.add(serial);
+        continue;
+      }
       for (const key of keys) {
         const record = source.view.get(key);
         const change = held.get(key);
@@ -603,7 +691,28 @@ export async function loadKnowledge(input: {
         view.set(key, record);
       }
     }
-    return { held };
+    return { state: { held }, expired };
+  }
+
+  /**
+   * An earlier snapshot's view, or null once the bucket's lifecycle has expired it. Missing any sooner is a refusal, and
+   * so is missing it under a head past its own expiry: going on without the comparison takes a current head.
+   */
+  async function unexpiredView(
+    serial: number,
+    head: VerifiedHead,
+    ctx: Parameters<typeof verifyManifest>[1],
+    pin?: string,
+  ) {
+    try {
+      return await previousView(serial, ctx, pin);
+    } catch (e) {
+      const chain = input.chain;
+      if (!(e instanceof Missing) || head.stale || chain === null) throw e;
+      const heldFrom = chain.lastIssued === null ? chain.last.at : Date.parse(chain.lastIssued);
+      if (input.now.getTime() - heldFrom < SNAPSHOT_EXPIRED_MS) throw e;
+      return null;
+    }
   }
 
   async function previousView(serial: number, ctx: Parameters<typeof verifyManifest>[1], pin?: string) {
@@ -627,7 +736,7 @@ export async function loadKnowledge(input: {
       return { view, digest: "baseline" };
     }
     const bytes = await input.objects.bytes(OBJECTS.manifest(serial), BOUNDS.manifest);
-    if (bytes === null) throw new Refused(reject("manifest", "empty"));
+    if (bytes === null) throw new Missing(reject("manifest", "empty"));
     // A pinned comparison must still meet the root's quorum, retirement bounds and distrust checks.
     let result = verifyManifest(
       bytes,
@@ -651,17 +760,17 @@ export async function loadKnowledge(input: {
     const pm = verified.manifest;
     if (pm.serial !== serial || (held && pm.anchor_seq > held.feedSeq) || (pin && verified.sha256 !== pin))
       throw new Refused(reject("manifest", "manifest_mismatch"));
-    const { view } = must(
-      await streamSnapshot(
-        (s) => input.objects.stream(OBJECTS.shard(serial, s)),
-        pm,
-        (s) => pm.shards.find((x) => x.name === s) as { sha256: string; bytes: number },
-        keep,
-        input.root,
-        priorBudget,
-      ),
+    const streamed = await streamSnapshot(
+      (s) => input.objects.stream(OBJECTS.shard(serial, s)),
+      pm,
+      (s) => pm.shards.find((x) => x.name === s) as { sha256: string; bytes: number },
+      keep,
+      input.root,
+      priorBudget,
     );
-    return { view, digest: verified.sha256 };
+    // The lifecycle removes a snapshot's objects one by one, so a shard can be gone before the manifest.
+    if (!streamed.ok && streamed.check === "empty") throw new Missing(streamed);
+    return { view: must(streamed).view, digest: verified.sha256 };
   }
 
   async function changeFiles(
@@ -688,7 +797,8 @@ export async function loadKnowledge(input: {
     const c = h.catchup;
     const bytes = await input.objects.bytes(OBJECTS.catchup, BOUNDS.catchup);
     if (bytes === null) throw new Refused(reject("catchup", "empty"));
-    must(fileMatches("catchup", bytes, c));
+    const matches = fileMatches("catchup", bytes, c);
+    if (!matches.ok) throw new CatchupMismatch(matches, h.seq);
     const p = must(parseCatchup(bytes));
     if (!CatchupHeader.safeParse(p.header).success || p.header.snapshot_serial !== serial) {
       throw new Refused(reject("catchup", "header"));

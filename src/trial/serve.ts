@@ -25,8 +25,8 @@ function refused(reason: keyof typeof refusals) {
   return { kind: "refused" as const, reason, message: refusals[reason] };
 }
 
-/** How a viewer ended: closed after use or on request, closed because its link was never opened, or left a snapshot. */
-export type ViewerClose = "closed" | "unopened" | "cleanup-failed";
+/** Report the timer that closed the viewer separately from an explicit finish. */
+export type ViewerClose = "closed" | "unopened" | "idle" | "expired" | "cleanup-failed";
 
 export interface TrialViewer {
   readonly kind: "open";
@@ -152,8 +152,7 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
   let idleUntil = 0;
   let closing: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // The link's own time ran out before anyone opened it: the same close, said as what it was.
-  let unopened = false;
+  let end: ViewerClose = "closed";
   let finish: ((result: ViewerClose) => void) | undefined;
   const done = new Promise<ViewerClose>((resolve) => {
     finish = resolve;
@@ -176,7 +175,7 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
       }
     })();
     void closing.then(
-      () => finish?.(unopened ? "unopened" : "closed"),
+      () => finish?.(end),
       () => finish?.("cleanup-failed"),
     );
     return closing;
@@ -190,7 +189,7 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(
       () => {
-        if (closing === undefined) unopened = !used;
+        if (closing === undefined) end = !used ? "unopened" : idleUntil < expires ? "idle" : "expired";
         void close().catch(() => undefined);
       },
       Math.max(0, deadline() - now()),
@@ -206,9 +205,9 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
     const exchange = method === "POST" && target === `${path}exchange`;
     const coverage = method === "GET" && target === `${path}coverage`;
     const finishing = method === "POST" && target === `${path}finish` && from === origin && site === "same-origin";
-    const reject = () => reply(response, nonce, 403, viewerRefusalPage(nonce));
+    const reject = () => reply(response, nonce, 403, viewerRefusalPage(nonce, snapshot.retained));
     if (single(request, "host") !== host || (from !== undefined && from !== origin)) {
-      reply(response, nonce, 403, viewerRefusalPage(nonce, true));
+      reply(response, nonce, 403, viewerRefusalPage(nonce, snapshot.retained, true));
       return;
     }
     if (
@@ -221,7 +220,7 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
       return;
     }
     if (shell) {
-      reply(response, nonce, 200, launchPage(nonce));
+      reply(response, nonce, 200, launchPage(nonce, snapshot.retained));
       return;
     }
     if (exchange) {
@@ -247,7 +246,8 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
     }
     idleUntil = now() + idleMs;
     scheduleClose();
-    reply(response, nonce, 200, coveragePage(nonce, snapshot));
+    // The time this page ends if it is never loaded again. Each load moves it, up to the session's own limit.
+    reply(response, nonce, 200, coveragePage(nonce, snapshot, deadline()));
   }
 
   const server = createServer(
@@ -256,7 +256,7 @@ export async function openTrialViewer(options: TrialViewerOptions): Promise<Tria
       const nonce = randomToken();
       void handle(request, response, nonce).catch(() => {
         if (response.headersSent) response.destroy();
-        else reply(response, nonce, 403, viewerRefusalPage(nonce));
+        else reply(response, nonce, 403, viewerRefusalPage(nonce, snapshot.retained));
       });
     },
   );

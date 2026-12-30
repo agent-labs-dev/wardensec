@@ -142,6 +142,7 @@ describe("the status read before the gate stack moves", () => {
     assertReadback?: () => void,
     stocking?: Parameters<typeof moveInstallImageGate>[9],
     zipVersion = "v-2",
+    signed = migration !== undefined,
   ) {
     const bytes = Buffer.from("signed fixture bytes");
     const hub = Buffer.from("Resources: {}\n");
@@ -193,7 +194,7 @@ describe("the status read before the gate stack moves", () => {
       { bucket, installId: INSTALL, release: VERSION, region: "eu-central-1", owner: "123456789012" },
       {
         port: {
-          status: async () => (migration ? { ...status, adopted: target } : status),
+          status: async () => (signed ? { ...status, adopted: target } : status),
           readback: () => {
             assertReadback?.();
             return Promise.resolve(false);
@@ -225,7 +226,12 @@ describe("the status read before the gate stack moves", () => {
       () => undefined,
       stocking ??
         (migration
-          ? { present: async () => true, publish: async () => ({ ok: true }), migrateApplier: migration }
+          ? {
+              present: async () => true,
+              publish: async () => ({ ok: true }),
+              offerIndex: async () => ({ ok: true }),
+              migrateApplier: migration,
+            }
           : undefined),
     );
     return { exit, text: out.join("\n") };
@@ -250,6 +256,27 @@ describe("the status read before the gate stack moves", () => {
     );
     expect(configured).toBe("ecs");
     expect(result.text).toContain("Could not verify deployment now");
+  });
+
+  it("stops for an address AWS has dropped before it stages the release", async () => {
+    const line = "ALERTS_UNCONFIRMED: AWS does not hold this notice address as confirmed: ops@example.com.";
+    const held = {
+      present: async () => false,
+      publish: () => expect.unreachable(),
+      offerIndex: () => expect.unreachable(),
+      addressStop: async () => line,
+    };
+    const r = await reach(said({}), undefined, undefined, held);
+    expect(r.exit).toBe(1);
+    expect(r.text.trim().endsWith(line)).toBe(true);
+  });
+
+  it("does not ask about the addresses again once approvers have signed", async () => {
+    const addressStop = vi.fn(async () => "never shown");
+    const offerIndex = async () => ({ ok: true as const });
+    const held = { present: async () => true, publish: () => expect.unreachable(), offerIndex, addressStop };
+    await reach(said({}), undefined, undefined, held, "v-2", true);
+    expect(addressStop).not.toHaveBeenCalled();
   });
 
   it("still waits for approvers' adoption past the first signature", async () => {
@@ -286,6 +313,7 @@ describe("the status read before the gate stack moves", () => {
         asked.push(repair === undefined ? "stock" : "repair");
         return Promise.resolve({ ok: false, cause });
       },
+      offerIndex: () => expect.unreachable(),
     });
     expect(asked).toEqual(["stock"]);
     expect(r.exit).toBe(1);

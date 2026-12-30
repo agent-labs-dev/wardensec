@@ -11,7 +11,9 @@
 //      the console also resolves its InstallParams reference by exact version and digest, before genesis reads it;
 //   4. writes them, and the secret as one 0400 file per entry, under /tmp/wardensec-boot, which must not exist yet;
 //   5. points WARDEN_CONFIG, WARDEN_LOG_CONFIG and WARDEN_SECRETS_DIR at them, and for the scanner arms the one-hour
-//      limit the Job deadline gives on EKS and hands dispatch its run lease (lane/s3-lease.ts).
+//      limit the Job deadline gives on EKS and hands dispatch its run lease (lane/s3-lease.ts). At that limit, or when
+//      ECS stops the task, the run is cancelled, and once it has ended the lease is given up, so the next scan starts
+//      on its tick. The lease of a run that does not end is left to lapse. A run that lost its lease is cancelled too.
 // Anywhere else it returns null before reading or writing anything, so an EKS start is the path it always was.
 
 import { randomBytes } from "node:crypto";
@@ -19,6 +21,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { detectIdentityMode } from "../aws/identity-mode.js";
 import { readEcsCredentials } from "../awslite/ecs-credentials.js";
+import { AwsError, TransportError } from "../awslite/http.js";
 import { type S3Client, s3Client } from "../awslite/s3.js";
 import type { SessionCredentials } from "../awslite/svc/sts.js";
 import { ECS_START_WORDS } from "../cli/words.js";
@@ -36,7 +39,7 @@ import type { LoadedConfig } from "../model/config.js";
 import type { EcsTask } from "../model/ecs-task.js";
 import { ExitCode } from "../model/exit.js";
 import { sha256Hex } from "../model/primitives.js";
-import { flushAndExit } from "../obs/process.js";
+import { FLUSH_MS, flushAndExit } from "../obs/process.js";
 import { ownStderr } from "../obs/stdio-guard.js";
 import {
   ECS_BOOT_ENV,
@@ -89,6 +92,14 @@ const METADATA_URI = /^http:\/\/169\.254\.170\.2\/v4\/[A-Za-z0-9-]{1,128}$/;
 const TASK_ARN = /^arn:aws:ecs:([a-z]{2}(?:-[a-z]+)+-\d):(\d{12}):task\/([A-Za-z0-9_-]{1,255})\/([0-9a-f]{32})$/;
 const METADATA_TIMEOUT_MS = 5_000;
 const MAX_SECRET_BYTES = 64 * 1024;
+// How long a cancelled run has to end, and its lease to be given up after that. ECS kills a task 30 seconds after
+// SIGTERM, and the run command needs up to 20 of them to stop cleanly. After a lost lease the run must be gone before
+// another can start: these 5 seconds and the exit's own fit in RUN_LEASE_MARGIN_MS, and a loss seen late gets less.
+const STOPS = {
+  term: { drainMs: 25_000, releaseMs: 2_000, say: null },
+  limit: { drainMs: 25_000, releaseMs: 5_000, say: ECS_START_WORDS.deadline },
+  lost: { drainMs: 5_000, releaseMs: 0, say: ECS_START_WORDS.leaseLost },
+} as const;
 
 export interface EcsObjectRead {
   readonly bucket: string;
@@ -104,6 +115,12 @@ export interface EcsStarted {
   readonly task: EcsTask;
   /** The scanner's one-run-at-a-time lease, taken once the config names the state bucket; null for other tasks. */
   readonly runLease: ((config: LoadedConfig) => Promise<RunLeaseTake>) | null;
+  /** Aborted when the scan must stop. Its run has ended once dispatch gives the lease up. */
+  readonly signal: AbortSignal;
+  /** Says that the run returned with work still under way: its lease is then left to lapse. */
+  readonly undrained: () => void;
+  /** Drops the start's timers and its SIGTERM listener. For the end of the command, however it ended. */
+  readonly close: () => void;
 }
 
 export type EcsStart =
@@ -120,9 +137,16 @@ export interface EcsBootPorts {
   ) => Pick<S3Client, "getObject"> & Partial<Pick<S3Client, "listObjects">> & LeaseObjectStore;
   readonly clock: () => number;
   readonly suffix: () => string;
-  /** Calls `expire` once `ms` have passed, without keeping the process alive. */
-  readonly deadline: (ms: number, expire: () => void) => void;
-  readonly exit: (code: number) => void;
+  /** Milliseconds on a clock that is never set back or forward. */
+  readonly monotonic: () => number;
+  /** Calls `expire` once `ms` have passed, without keeping the process alive, unless the returned function is called. */
+  readonly deadline: (ms: number, expire: () => void) => () => void;
+  /** Calls `beat` every `ms`, without keeping the process alive, until the function it returns is called. */
+  readonly every: (ms: number, beat: () => void) => () => void;
+  /** Calls `stop` on each SIGTERM until the returned function is called. The process then ends only when it exits itself. */
+  readonly onTerm: (stop: () => void) => () => void;
+  /** Ends the process: within `withinMs`, when given, instead of the exit's usual time to write the log out. */
+  readonly exit: (code: number, withinMs?: number) => void;
   readonly stderr: (text: string) => void;
 }
 
@@ -241,6 +265,129 @@ function writeAll(
   }
 }
 
+type HeldLease = Extract<RunLeaseTake, { status: "held" }>;
+
+/**
+ * How a scan that may not go on ends: its run is cancelled first and given a bounded time to end, then the lease is
+ * given up, then the process exits. The lease is never given up under a run that has not ended, nor once it was lost.
+ */
+function scanEnd(ports: EcsBootPorts) {
+  const run = new AbortController();
+  const timers = new Set<() => void>();
+  // The bounds on a run that was stopped and has not ended yet.
+  const draining = new Set<() => void>();
+  let offTerm: () => void = () => undefined;
+  let lease: HeldLease | null = null;
+  let stopping: keyof typeof STOPS | null = null;
+  // The lease is being asked for: S3 may already hold it for this task.
+  let taking = false;
+  // When a lost lease lapses, on the monotonic clock.
+  let lapsesAt = Number.POSITIVE_INFINITY;
+  // The run has ended and its lease is being given up.
+  let ended = false;
+  let leftover = false;
+  let closed = false;
+  const track = (cancel: () => void) => {
+    // A reply that comes after the scan's end starts nothing.
+    if (closed) cancel();
+    else timers.add(cancel);
+    return cancel;
+  };
+  const arm = (ms: number, fire: () => void): (() => void) =>
+    closed ? () => undefined : track(ports.deadline(ms, fire));
+  const close = () => {
+    closed = true;
+    offTerm();
+    for (const cancel of timers) cancel();
+    timers.clear();
+  };
+  const exit = () => {
+    if (closed) return;
+    close();
+    const left = Math.max(0, lapsesAt - ports.monotonic());
+    if (left < FLUSH_MS) ports.exit(ExitCode.FAILED, left);
+    else ports.exit(ExitCode.FAILED);
+  };
+  /** Exit with the lease still held, for a run that did not end: the next one waits until it lapses. */
+  const abandon = () => {
+    const why = taking ? "it was still being taken" : ended ? "no answer in time" : "the run did not end in time";
+    if (!closed && stopping !== "lost") ports.stderr(ECS_START_WORDS.leaseUnreleased(why));
+    exit();
+  };
+  const stop = (why: keyof typeof STOPS): void => {
+    // A later cause adds nothing to a stop under way, but a lost lease shortens it.
+    if (closed || stopping === why || stopping === "lost" || (stopping !== null && why !== "lost")) return;
+    stopping = why;
+    const { releaseMs, say } = STOPS[why];
+    const drainMs = Math.min(STOPS[why].drainMs, lapsesAt - ports.monotonic() - FLUSH_MS);
+    run.abort();
+    if (say !== null) ports.stderr(say);
+    // Before a lease is asked for there is nothing to give up. One being taken is given back once S3 has answered.
+    if ((lease === null && !taking) || drainMs <= 0) exit();
+    else if (ended) arm(releaseMs, abandon);
+    else draining.add(arm(drainMs, abandon));
+  };
+  /** No run is under way: give the lease up. For a stopped scan this replaces the bound on the run with its own. */
+  const giveUp = async (held: HeldLease): Promise<void> => {
+    ended = true;
+    for (const cancel of draining) cancel();
+    if (stopping !== null) arm(STOPS[stopping].releaseMs, abandon);
+    await held.release();
+  };
+  const finish = async (): Promise<void> => {
+    if (closed || ended || lease === null) return;
+    if (stopping === "lost") return exit();
+    if (leftover) {
+      if (stopping !== null) return abandon();
+      // A step cut off at its own limit may still be writing. The run keeps its answer, and the lease lapses.
+      ports.stderr(ECS_START_WORDS.leaseUnreleased("a step did not end in time"));
+      return close();
+    }
+    await giveUp(lease);
+    // After SIGTERM the run's own answer is the process's.
+    if (stopping === "limit") exit();
+    else close();
+  };
+  return {
+    signal: run.signal,
+    undrained: () => {
+      leftover = true;
+    },
+    close,
+    /** Another timer that ends with the scan: a lease is not renewed for a process that is exiting. */
+    track,
+    listen: () => {
+      offTerm = ports.onTerm(() => stop("term"));
+      if (closed) offTerm();
+    },
+    limit: () => void arm(RUN_DEADLINE_MS, () => stop("limit")),
+    lost: (lapsesInMs: number) => {
+      lapsesAt = ports.monotonic() + lapsesInMs;
+      stop("lost");
+    },
+    /** Ask for the lease. As dispatch holds it, giving it up says that the run has ended. */
+    take: async (ask: () => Promise<RunLeaseTake>): Promise<RunLeaseTake> => {
+      if (run.signal.aborted) return { status: "unread" };
+      taking = true;
+      const take = await ask().finally(() => {
+        taking = false;
+      });
+      if (!run.signal.aborted) {
+        if (take.status !== "held") return take;
+        lease = take;
+        return { ...take, release: finish };
+      }
+      // Stopped while the lease was being taken: no run starts, and the process exits once the lease is given back.
+      if (take.status === "held") await giveUp(take);
+      exit();
+      return { status: "unread" };
+    },
+  };
+}
+
+const releaseWhy = (e: unknown): string =>
+  e instanceof AwsError || e instanceof TransportError ? e.message : "no answer";
+
 /**
  * The ECS start. Not ECS (WARDEN_RUNTIME other than "ecs"): `{ ok: true, started: null }`, having read and written
  * nothing. A refusal prints one line and gives the exit code; nothing it wrote is used.
@@ -261,8 +408,12 @@ export async function startOnEcs(
   delete env.WARDEN_PUSH_STAGED_DIR;
   delete env[ECS_EMBERS_SECRET_ENV];
   delete env.WARDEN_EMBERS_DIR;
+  const end = scanEnd(ports);
+  const { signal, undrained, close } = end;
   try {
     const workload = workloadOf(argv);
+    // Before the first wait: Node is the container's first process, and a SIGTERM nobody listens for is dropped.
+    if (workload === "scanner") end.listen();
     if (rawEmbers !== undefined && workload !== "scanner") refuse("secret");
     const embers = rawEmbers !== undefined && Buffer.byteLength(rawEmbers) <= MAX_SECRET_BYTES ? rawEmbers : undefined;
     if (detectIdentityMode(env) !== "ecs-task-role") refuse("identity");
@@ -312,21 +463,35 @@ export async function startOnEcs(
         bucket,
         task.region,
       );
-      return { ok: true, started: { workload, task, runLease: null, webhookAllowed } };
+      return { ok: true, started: { workload, task, runLease: null, signal, undrained, close, webhookAllowed } };
     }
-    if (workload !== "scanner") return { ok: true, started: { workload, task, runLease: null } };
-    ports.deadline(RUN_DEADLINE_MS, () => {
-      ports.stderr(ECS_START_WORDS.deadline);
-      ports.exit(ExitCode.FAILED);
-    });
+    if (workload !== "scanner")
+      return { ok: true, started: { workload, task, runLease: null, signal, undrained, close } };
+    end.limit();
     const runLease = (config: LoadedConfig): Promise<RunLeaseTake> =>
-      takeRunLease(
-        s3LeaseApi({ s3, bucket: config.config.state.bucket, instanceId: config.config.instance_id, name: "scanner" }),
-        holderIdentity(task.taskId, ports.suffix()),
-        ports.clock,
+      end.take(async () =>
+        takeRunLease(
+          s3LeaseApi({
+            s3,
+            bucket: config.config.state.bucket,
+            instanceId: config.config.instance_id,
+            name: "scanner",
+          }),
+          holderIdentity(task.taskId, ports.suffix()),
+          ports.clock,
+          undefined,
+          {
+            every: (ms, beat) => end.track(ports.every(ms, beat)),
+            after: (ms, expire) => end.track(ports.deadline(ms, expire)),
+            monotonic: ports.monotonic,
+            onLost: end.lost,
+            onUnreleased: (error) => ports.stderr(ECS_START_WORDS.leaseUnreleased(releaseWhy(error))),
+          },
+        ),
       );
-    return { ok: true, started: { workload, task, runLease } };
+    return { ok: true, started: { workload, task, runLease, signal, undrained, close } };
   } catch (e) {
+    close();
     if (!(e instanceof Refused)) throw e;
     ports.stderr(ECS_START_WORDS.refused(ECS_START_WORDS.why[e.why]));
     return { ok: false, code: ExitCode.CONFIG_INVALID };
@@ -463,11 +628,23 @@ function productionPorts(env: NodeJS.ProcessEnv): EcsBootPorts {
     metadata: getJson,
     s3: (task) => taskS3(env, task),
     clock: () => Date.now(),
+    monotonic: () => performance.now(),
     suffix: () => randomBytes(4).toString("hex"),
     deadline: (ms, expire) => {
-      setTimeout(expire, ms).unref();
+      const timer = setTimeout(expire, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
     },
-    exit: (code) => flushAndExit(code),
+    every: (ms, beat) => {
+      const timer = setInterval(beat, ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
+    onTerm: (stop) => {
+      process.on("SIGTERM", stop);
+      return () => process.off("SIGTERM", stop);
+    },
+    exit: (code, withinMs) => flushAndExit(code, withinMs),
     stderr: ownStderr,
   };
 }

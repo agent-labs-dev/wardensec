@@ -18,6 +18,7 @@ import {
   MAX_FUSE_SPAN_SECONDS,
   notAttached,
 } from "../install/deploy-window-fuse.js";
+import { logApplierFailure } from "./log.js";
 
 export type FuseClockResponse =
   | { readonly ok: true; readonly deadline_s: number; readonly version_id: string; readonly drift: boolean }
@@ -221,6 +222,7 @@ export async function runFuseClock(request: unknown, deps: FuseClockDeps): Promi
     if (e instanceof FuseVersionCapError) return { ok: false, code: "FUSE_VERSION_CAP", detail: e.message };
     if (e instanceof FuseReadbackError) return { ok: false, code: "FUSE_CLOCK_FAILED", detail: e.message };
     if (notAttached(e)) return { ok: false, code: "FUSE_MISSING", detail: "The deploy-window fuse policy is absent." };
+    logApplierFailure("fuse", e);
     return { ok: false, code: "FUSE_CLOCK_FAILED", detail: "The fuse clock could not verify the fuse deadline." };
   }
 }

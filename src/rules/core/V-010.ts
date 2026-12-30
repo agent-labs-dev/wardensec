@@ -9,13 +9,18 @@ import {
   COMBO_KEYS,
   type Doc,
   defaultDocument,
+  ESCALATION_REACH,
   escalationGrants,
   type IamIndex,
+  KMS_REACH,
   type Principal,
   type Profile,
   profileOf,
+  READ_REACH,
+  type Reach,
   sameAccountRootTrust,
   unscopedServiceGrants,
+  widestReach,
 } from "../iam/privilege.js";
 import type { Rule, RuleCtx } from "../types.js";
 import { deployServiceTrust } from "./V-010.context.js";
@@ -56,6 +61,17 @@ export const TITLES: Readonly<Record<Code, string>> = {
   KMS_STAR: "kms:* allowed on Resource *",
   WORKLOAD_READ: "Workload principal reads secrets, objects or roles on Resource *",
   GROUP_GRANTS_UNOBSERVED: "Group-inherited grants not evaluated: a group record was not read this run",
+};
+
+// The same clauses where the grant names its resources, or a Deny or a boundary leaves some: every one of a kind, or the
+// principal's own record.
+export const NARROWER_TITLES: Readonly<Partial<Record<Code, Partial<Record<Reach, string>>>>> = {
+  PRIVESC: {
+    kind: "IAM privilege-escalation actions allowed on every resource of a kind",
+    self: "IAM privilege-escalation actions allowed on the principal itself",
+  },
+  KMS_STAR: { kind: "kms:* allowed on every key" },
+  WORKLOAD_READ: { kind: "Workload principal reads or assumes every secret or role" },
 };
 
 // Deterministic reach score for ordering and the model's within-band ranking; never a severity input.
@@ -135,12 +151,12 @@ function citations(p: Principal, docs: readonly Doc[]): { evidence: EvidenceCita
 // principal or one without recent use".
 export const ADMIN_MANAGED_IDLE = "Administrator-equivalent AWS-managed policy on a principal without recent use";
 const ADMIN_MANAGED_KEY = "Active access key inherits an administrator-equivalent group grant";
-function titleOf(code: Code, p: Principal): string {
+function titleOf(code: Code, p: Principal, reach: unknown): string {
   if (code === "ADMIN_MANAGED" && p.shape !== "service") {
     if (p.lastUse === "recent" && Number(p.facts.active_keys) > 0) return ADMIN_MANAGED_KEY;
     return ADMIN_MANAGED_IDLE;
   }
-  return TITLES[code];
+  return NARROWER_TITLES[code]?.[reach as Reach] ?? TITLES[code];
 }
 
 function build(rule: Rule, ctx: RuleCtx, p: Principal, code: Code, docs: readonly Doc[], extra: Facts): Finding {
@@ -193,7 +209,7 @@ function build(rule: Rule, ctx: RuleCtx, p: Principal, code: Code, docs: readonl
   return makeFinding(rule, ctx.clock, {
     conditionKeys: [p.record.eid, `clause:${code}`],
     mode: "state",
-    title: titleOf(code, p),
+    title: titleOf(code, p, facts.grant_reach),
     account: p.record.source.account,
     region: "global",
     resources: records.map(resourceOf),
@@ -206,6 +222,9 @@ function build(rule: Rule, ctx: RuleCtx, p: Principal, code: Code, docs: readonl
     ...(note !== undefined ? { coverage_note: note } : {}),
   });
 }
+
+// Stated only where what is left of the grant is not on every resource.
+const reachFact = (reach: Reach): Facts => (reach === "all" ? {} : { grant_reach: reach });
 
 function principalFindings(rule: Rule, ctx: RuleCtx, p: Principal): Finding[] {
   const pr = profileOf(p);
@@ -227,7 +246,7 @@ function principalFindings(rule: Rule, ctx: RuleCtx, p: Principal): Finding[] {
       pass_role_create_function: passRole && pr.create_function.length > 0,
       pass_role_run_instances: passRole && pr.run_instances.length > 0,
       combo_actions: COMBO_KEYS.filter((k) => pr.combos[k].length > 0).length,
-      ...(pr.guard_removal.length > 0 ? { guard_removal: true } : {}),
+      ...(pr.guard_removal.length > 0 ? { guard_removal: true } : reachFact(widestReach(pr, ESCALATION_REACH))),
     };
     for (const k of COMBO_KEYS) facts[k] = pr.combos[k].length > 0;
     if (facts.pass_role_create_function === true) docs.push(...pr.create_function);
@@ -236,11 +255,13 @@ function principalFindings(rule: Rule, ctx: RuleCtx, p: Principal): Finding[] {
   } else if (pr.conditioned_privesc.length > 0) {
     out.push(build(rule, ctx, p, "PRIVESC", pr.conditioned_privesc, { ...radius, conditioned_privesc: true }));
   }
-  if (pr.kms_star.length > 0) out.push(build(rule, ctx, p, "KMS_STAR", pr.kms_star, radius));
+  if (pr.kms_star.length > 0)
+    out.push(build(rule, ctx, p, "KMS_STAR", pr.kms_star, { ...radius, ...reachFact(widestReach(pr, KMS_REACH)) }));
   if (p.shape === "service" && pr.secret_read.length + pr.s3_get.length + pr.sts_assume.length > 0) {
     out.push(
       build(rule, ctx, p, "WORKLOAD_READ", [...pr.secret_read, ...pr.s3_get, ...pr.sts_assume], {
         ...radius,
+        ...reachFact(widestReach(pr, READ_REACH)),
         secret_read: pr.secret_read.length > 0,
         s3_get_object: pr.s3_get.length > 0,
         sts_assume_role: pr.sts_assume.length > 0,
@@ -352,7 +373,13 @@ export const V010: Rule = {
   id: RULE_ID,
   version: VERSION,
   title: "Standing admin and privilege escalation",
-  titles: [...Object.values(TITLES), ADMIN_MANAGED_IDLE, ADMIN_MANAGED_KEY, ADMIN_KEY_MFA_TITLE],
+  titles: [
+    ...Object.values(TITLES),
+    ...Object.values(NARROWER_TITLES).flatMap((t) => Object.values(t)),
+    ADMIN_MANAGED_IDLE,
+    ADMIN_MANAGED_KEY,
+    ADMIN_KEY_MFA_TITLE,
+  ],
   pack: "core",
   mode: ["state"],
   band: ["info", "high"],

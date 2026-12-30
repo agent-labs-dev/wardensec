@@ -42,12 +42,42 @@ describe("the shared endpoint path", () => {
     );
     expect(report).toHaveProperty("problem");
     if ("problem" in report) {
-      expect(report.problem).toContain("sts: interface endpoint not found");
-      expect(report.problem).toContain("logs: state=pending");
-      expect(report.problem).toContain("kms: private DNS disabled");
-      expect(report.problem).toContain("ec2: endpoint policy is not confirmed full-access");
-      expect(report.problem).toContain("eks: needs a security group admitting HTTPS");
+      expect(report.problem).toContain("com.amazonaws.eu-central-1.sts");
+      expect(report.problem).toContain("state=pending");
+      expect(report.problem).toContain("enable private DNS");
+      expect(report.problem).toContain("Full access endpoint policy");
+      expect(report.problem).toContain("allow inbound TCP 443");
     }
+  });
+
+  it("names every missing interface service and how to create the endpoints", () => {
+    const report = sharedEndpointProof("us-east-1", [], REACH);
+    expect(report).toHaveProperty("problem");
+    if (!("problem" in report)) throw new Error("expected a refusal");
+    for (const endpoint of qualifiedVpcEndpoints("us-east-1")) {
+      const name = endpoint.ServiceName === "com.amazonaws.us-east-1.iam" ? "com.amazonaws.iam" : endpoint.ServiceName;
+      expect(report.problem).toContain(name);
+    }
+    expect(report.problem).toContain("create-vpc-endpoint --region us-east-1");
+    expect(report.problem).toContain("--private-dns-enabled");
+    expect(report.problem).toContain("inbound TCP 443");
+    expect(report.problem).toContain("/month");
+  });
+
+  it("accepts an unconditional AWS wildcard principal", () => {
+    const [sts, ...rest] = qualifiedVpcEndpoints(REGION);
+    const policy = { Statement: [{ Effect: "Allow", Principal: { AWS: "*" }, Action: "*", Resource: "*" }] };
+    expect(
+      sharedEndpointProof(REGION, [{ ...sts, PolicyDocument: JSON.stringify(policy) }, ...rest], REACH),
+    ).toHaveProperty("ids");
+    const conditional = { ...policy.Statement[0], Condition: { StringEquals: { "aws:PrincipalOrgID": "o-example" } } };
+    expect(
+      sharedEndpointProof(
+        REGION,
+        [{ ...sts, PolicyDocument: JSON.stringify({ Statement: [conditional] }) }, ...rest],
+        REACH,
+      ),
+    ).toHaveProperty("problem", expect.stringContaining("Full access endpoint policy"));
   });
 
   it.each([

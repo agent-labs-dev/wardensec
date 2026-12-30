@@ -16,6 +16,7 @@ export class RecoveryStepFailed extends Error {
 }
 
 export function whyOf(e: unknown): string {
+  if (e instanceof RecoveryStepFailed) return e.why;
   if (e instanceof Error && e.name === "AwsError") return e.message;
   return e instanceof Error ? e.name : "an unreadable error";
 }

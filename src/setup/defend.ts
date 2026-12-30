@@ -81,7 +81,7 @@ export async function setupDefendUndo(d: {
     d.stderr(`${DEFEND_UNDO_UNREAD}\n`);
     return ExitCode.FAILED;
   }
-  d.stdout(out.text);
+  (out.code === ExitCode.OK ? d.stdout : d.stderr)(out.text);
   return out.code;
 }
 

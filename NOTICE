@@ -52,6 +52,20 @@ Replacing one. Copy the new file in, run `shasum -a 256 *.woff2 > SHA256SUMS` in
 src/console/fonts.ts and in the table above. The tests fail until all four agree. The file's URL changes with its
 hash, so a browser that cached the old file never sees a stale one.
 
+README image typefaces
+----------------------
+
+The README images in assets/ are rendered from the HTML sources in assets/src/, which set their text in
+Geist and Geist Mono. Those fonts are used only to render the checked-in images; they are not served by the
+console and do not ship in the product image.
+
+  File                                                    Face                    sha256
+  assets/src/fonts/geist-latin-wght-normal.woff2          Geist (variable)        19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1
+  assets/src/fonts/geist-mono-latin-wght-normal.woff2     Geist Mono (variable)   684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc
+
+Licence. SIL Open Font License 1.1, for both Geist and Geist Mono. Copyright 2024 The Geist Project Authors.
+The licence text, with the project's copyright notice, is assets/src/fonts/LICENSE-geist.txt, copied verbatim.
+
 Checked-in data
 ---------------
 
@@ -78,6 +92,10 @@ listed here is fetched at run time.
   data/asn-prefixes.bin   Prefix-to-ASN table built with tools/build-asn.ts from the iptoasn.com combined
                           dataset (public domain dedication); source digest and build date are in the file header and
                           in data/README.md. AS names and countries are dropped at build time.
+  data/os-source-names.txt.gz
+                          Package names and the source package each is built from, built with
+                          tools/os-source-names.ts from the package indexes Debian, Ubuntu and Alpine Linux publish;
+                          the file's header names each index and its digest. No package is included.
 
 Emerging Threats Open (BSD) — data/threat-feeds/et-compromised.txt
 -----------------------------------------------------------------

@@ -31,23 +31,19 @@ const isModule = /\.[cm]?[jt]sx?$/;
 
 function imports(path: string, source: string) {
   const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false);
-  const names = specifiers(sf).filter((name) => name !== "<dynamic>");
+  const required: string[] = [];
   const computed: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const loader = node.expression;
-      const dynamicImport = loader.kind === ts.SyntaxKind.ImportKeyword;
-      const commonJs = ts.isIdentifier(loader) && loader.text === "require";
-      if (dynamicImport || commonJs) {
-        const [argument] = node.arguments;
-        if (!argument || !ts.isStringLiteralLike(argument)) computed.push(node.getText(sf));
-        else if (commonJs) names.push(argument.text);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return { names, computed: computed.sort() };
+  const names = specifiers(sf, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    const loader = node.expression;
+    const dynamicImport = loader.kind === ts.SyntaxKind.ImportKeyword;
+    const commonJs = ts.isIdentifier(loader) && loader.text === "require";
+    if (!dynamicImport && !commonJs) return;
+    const [argument] = node.arguments;
+    if (!argument || !ts.isStringLiteralLike(argument)) computed.push(node.getText(sf));
+    else if (commonJs) required.push(argument.text);
+  }).filter((name) => name !== "<dynamic>");
+  return { names: [...names, ...required], computed: computed.sort() };
 }
 
 const localPath = (root: string, path: string): string => relative(root, path).split(sep).join("/");

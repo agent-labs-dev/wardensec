@@ -29,6 +29,8 @@ import { INSPECTOR_SCAN_REASONS } from "../vulns/knowledge.js";
 import { ECOSYSTEMS } from "../vulns/purl.js";
 import {
   AGENT_CLASSES,
+  CREDENTIAL_TYPES,
+  fillsTokenSecret,
   IDENTITY_CLASSES,
   identityClass,
   impersonatesSelf,
@@ -36,13 +38,16 @@ import {
   SELF_NAMESPACE,
 } from "./eks-audit.js";
 import {
+  DEVICE_SERIAL,
   IAM_TS,
+  INSTANCE_PROFILE_ARN,
   iamCredentialReportCoreFields,
   iamGroupName,
   iamGroupPostureFields,
   iamUserGroupFields,
   iamUserPostureFields,
   orgRootPostureFields,
+  POLICY_ARN,
 } from "./iam-posture-fields.js";
 import { parseIp } from "./ipclass.js";
 import {
@@ -152,15 +157,20 @@ const agentClass =
 export const DELETE_AFTER_TAG = "delete-after";
 
 // A tag is free text, and the timestamp normaliser rolls an impossible day forward (`2026-02-30` becomes 2 March)
-// rather than refusing it: a removal date nobody wrote would then set the hold and the day it ends.
-const TAG_DAY = /^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:$|T)/;
+// rather than refusing it: a removal date nobody wrote would then set the hold and the day it ends. Hour 24 rolls the
+// same way, and a time with no zone means whatever zone the reader runs in.
+const TAG_DAY =
+  /^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/;
 function realCalendarDay(value: unknown): unknown {
   if (typeof value !== "string") return undefined;
   const m = TAG_DAY.exec(value);
   if (m === null) return undefined;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const t = new Date(Date.UTC(y, mo - 1, d));
-  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? value : undefined;
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return undefined;
+  // An offset can carry the instant out of the four-digit years, and the text of such a year is not a stored date.
+  const at = new Date(value);
+  return !Number.isNaN(at.getTime()) && /^[0-9]{4}-/.test(at.toISOString()) ? value : undefined;
 }
 
 // An address as the one-host range an allowlist would write it ("a.b.c.d/32"), so V-021 can join a security group's or
@@ -271,7 +281,7 @@ function reportUseState(value: unknown, states: readonly string[]): string | und
 }
 
 const attached = (): FieldSpec[] => [
-  m("AttachedManagedPolicies[].PolicyArn", ARN),
+  m("AttachedManagedPolicies[].PolicyArn", POLICY_ARN),
   u("AttachedManagedPolicies[].PolicyName"),
 ];
 
@@ -401,6 +411,9 @@ const rbacRuleFields: FieldSpec[] = [
 // One classified audit request tuple (who, verb, what, where, answer), shared by the request kinds; the class is the
 // kind.
 const AUDIT_REQUEST_KEY = ["username", "verb", "apiGroup", "resource", "subresource", "namespace", "decision", "code"];
+// Who the request was, past its name: a request under a component's name with another credential or agent is its own
+// record, never dropped as a repeat of the component's (run/collect.ts keeps one record per id).
+const AUDIT_CALLER_KEY = ["iam_arn", "agent_class", "credential_type", "bound", "pod_bound", "impersonated"];
 const auditRequestFields = (): FieldSpec[] => [
   m("username", NAMED),
   m("verb", TOK),
@@ -415,6 +428,7 @@ const auditRequestFields = (): FieldSpec[] => [
   m("impersonated", B),
   m("aws_auth", B),
   m("agent_class", E(...AGENT_CLASSES)),
+  m("credential_type", E(...CREDENTIAL_TYPES)),
   m("iam_mapped", B),
   m("pod_bound", B),
   m("iam_arn", ARN),
@@ -435,10 +449,10 @@ function auditRequestSpec(type: string): KindSpec {
     raw.apiGroup === "rbac.authorization.k8s.io" && typeof raw.workload_name === "string"
       ? raw.workload_name
       : undefined;
+  const keys = [...AUDIT_REQUEST_KEY, ...AUDIT_CALLER_KEY];
   return {
     type,
-    stableId: (raw) =>
-      auditRequestKey(raw, rbacObject(raw) === undefined ? AUDIT_REQUEST_KEY : [...AUDIT_REQUEST_KEY, "workload_name"]),
+    stableId: (raw) => auditRequestKey(raw, rbacObject(raw) === undefined ? keys : [...keys, "workload_name"]),
     fields: [...auditRequestFields(), m("name", NAMED, rbacObject)],
   };
 }
@@ -448,14 +462,14 @@ function auditRequestSpec(type: string): KindSpec {
 // same way).
 const SELF_ADMISSION_SPEC: KindSpec = {
   type: "K8s::AuditSelfAdmission",
-  stableId: (raw) =>
-    auditRequestKey(raw, [...AUDIT_REQUEST_KEY, "name", "impersonated_user", "iam_arn", "agent_class", "pod_bound"]),
+  stableId: (raw) => auditRequestKey(raw, [...AUDIT_REQUEST_KEY, "name", "impersonated_user", ...AUDIT_CALLER_KEY]),
   fields: [
     ...auditRequestFields(),
     m("name", NAMED),
     m("impersonated_user", NAMED),
     m("token_subject", NAMED),
     m("impersonates_wardensec", B, (raw) => impersonatesSelf(raw.impersonated_user)),
+    m("fills_token_secret", B, (raw) => (fillsTokenSecret(raw) ? true : undefined)),
   ],
 };
 
@@ -492,7 +506,7 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       m("IamJoinAmbiguous", B),
       m("Arn", ARN),
       m("CreateDate", IAM_TS),
-      m("PermissionsBoundary.PermissionsBoundaryArn", ARN),
+      m("PermissionsBoundary.PermissionsBoundaryArn", POLICY_ARN),
       ...iamUserPostureFields(),
       ...attached(),
       u("UserName"),
@@ -500,7 +514,7 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       ...iamUserGroupFields(),
       m("UserPolicyList[].PolicyDocument", POLICY),
       u("UserPolicyList[].PolicyName"),
-      m("MFADevices[].SerialNumber", ID),
+      m("MFADevices[].SerialNumber", DEVICE_SERIAL),
       m("MFADevices[].EnableDate", TS),
       m("LoginProfile.CreateDate", TS),
       m("LoginProfile.PasswordResetRequired", B),
@@ -524,11 +538,11 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       m("CreateDate", TS),
       m("MaxSessionDuration", I),
       m("AssumeRolePolicyDocument", POLICY),
-      m("PermissionsBoundary.PermissionsBoundaryArn", ARN),
+      m("PermissionsBoundary.PermissionsBoundaryArn", POLICY_ARN),
       ...attached(),
       m("RolePolicyList[].PolicyDocument", POLICY),
       u("RolePolicyList[].PolicyName"),
-      m("InstanceProfileList[].Arn", ARN),
+      m("InstanceProfileList[].Arn", INSTANCE_PROFILE_ARN),
       u("RoleName"),
       u("Path"),
       u("Description"),
@@ -780,6 +794,8 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       m("Status.TimeLoggingStopped", TS),
       m("EventSelectors[].ReadWriteType", E("ReadOnly", "WriteOnly", "All")),
       m("EventSelectors[].IncludeManagementEvents", B),
+      // KMS or RDS Data events left out of the management events; an empty list keeps nothing.
+      m("EventSelectors[].ExcludeManagementEventSources[]", TOK),
       m("EventSelectors[].DataResources[].Type", TOK),
       m("EventSelectors[].DataResources[].Values[]", ARN),
       m("AdvancedEventSelectors[].FieldSelectors[].Field", TOK),
@@ -953,6 +969,9 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       m("IpPermissions[].UserIdGroupPairs[].GroupId", ID),
       m("IpPermissions[].UserIdGroupPairs[].UserId", ID),
       m("IpPermissions[].PrefixListIds[].PrefixListId", ID),
+      // Those of the lists above that are AWS's own of CloudFront's addresses (collectors/aws/ec2.ts).
+      v("CloudFrontPrefixLists[].PrefixListId", ID),
+      v("CloudFrontPrefixLists[].AddressFamily", E("IPv4", "IPv6")),
       m("IpPermissionsEgress[].IpProtocol", TOK),
       // AWS refuses "default" for a group anyone creates, so the name marks the VPC's own group.
       m("DefaultGroup", B, (raw) => (typeof raw.GroupName === "string" ? raw.GroupName === "default" : undefined)),
@@ -2210,6 +2229,10 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       m("ipTargetPaths[].listener", ARN),
       m("lambdaTargets[]", ARN),
       m("balancerTargets[]", ARN),
+      // The load balancer behind a network load balancer: the listener that leads to it, and the port it is reached on.
+      v("balancerTargetPaths[].balancer", ARN),
+      v("balancerTargetPaths[].port", I),
+      v("balancerTargetPaths[].listener", ARN),
       v("dnsName", ID),
       v("vpc", ID),
       v("nodePortTargets[].group", ARN),
@@ -2222,7 +2245,8 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       v("nodePortTargets[].attributeReason", TOK),
     ],
   },
-  // API deployment, default entry point and unauthenticated routes to functions, listeners and unresolved REST VPC links.
+  // API deployment, default entry point and unauthenticated routes to functions, listeners, load balancers, Cloud Map
+  // services (whose members are not read) and unresolved REST VPC links.
   "apigw.api": {
     type: "AWS::ApiGateway::RestApi",
     stableId: get("key"),
@@ -2236,7 +2260,13 @@ export const KIND_SPECS: Readonly<Record<EvidenceKind, KindSpec>> = {
       m("targetsRead", B),
       m("openLambdaTargets[]", ARN),
       m("openListenerTargets[]", ARN),
+      m("openBalancerTargets[]", ARN),
       m("openRestVpcLink", B),
+      m("openDiscoveryTarget", B),
+      // The version or alias each open method or route names, beside the function in openLambdaTargets.
+      v("openLambdaRoutes[].function", ARN),
+      v("openLambdaRoutes[].qualifier", E("latest", "version", "alias")),
+      v("openLambdaRoutes[].target", ARN),
       // Custom domains mapped to this API, read by the apigateway collector; the domain name is a joined name only.
       m("customDomains[].domain", NAMED),
       m("customDomains[].securityPolicy", TOK),

@@ -82,21 +82,28 @@ export function scoped(t: Obj, accounts: ReadonlySet<string>, clusters: readonly
 }
 
 // Read immediately before a write and verify the result using the same target and receipt on every retry.
+// `done` says the write is in place, which is all an undo needs to know, so it is what `observe` answers. `holds`
+// throws while something else defeats that write. Then nothing here confirms it, and `call` leaves the intent open:
+// an answered refusal would say the write never happened.
 export function verifiedWrites(
   clock: Clock,
   name: string,
-  state: (hash: string, c: Obj) => Promise<{ done: boolean; send: () => Promise<void> }>,
+  state: (h: string, c: Obj) => Promise<{ done: boolean; holds?: () => Promise<void>; send: () => Promise<void> }>,
 ): Pick<Hand, "call" | "observe" | "readBack"> {
-  const readBack: Hand["readBack"] = (h, cs) => readBackLoop(clock, cs, async (c) => (await state(h, c)).done);
+  const readBack: Hand["readBack"] = (h, cs) =>
+    readBackLoop(clock, cs, async (c) => {
+      const { done, holds } = await state(h, c);
+      if (done) await holds?.();
+      return done;
+    });
   return {
     readBack,
     async call(h, c) {
       try {
         const change = await state(h, c);
-        if (change.done) return { outcome: "already" };
-        await change.send();
+        if (!change.done) await change.send();
         if (!(await readBack(h, [c]))) throw new Error(`${name} readback pending`);
-        return { outcome: "ok" };
+        return { outcome: change.done ? "already" : "ok" };
       } catch (e) {
         return answerOf(e, false, () => false);
       }

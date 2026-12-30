@@ -63,7 +63,7 @@ export interface ArnIndex {
   readonly byHash: ReadonlyMap<string, VerifiedArn>;
   /** By the side-table handle the record or event carries. */
   readonly byHandle: ReadonlyMap<string, VerifiedArn>;
-  /** The keyed hashes of principals a deploy path used (event `is_deployer`). */
+  /** The keyed hashes of principals a deploy path used (event `is_deployer`): a session and its role. */
   readonly deployers: ReadonlySet<string>;
 }
 
@@ -125,7 +125,11 @@ export function arnIndexOf(input: IndexInput): ArnIndex {
   }
   for (const e of input.events) {
     const p = e.principal;
-    if (p.is_deployer) deployers.add(p.arn_h);
+    if (p.is_deployer) {
+      deployers.add(p.arn_h);
+      // A session's target is its role, which the index holds by the issuer's hash.
+      if (p.session_issuer_h !== undefined) deployers.add(p.session_issuer_h);
+    }
     const text = expanded(input, p.handle, p.arn_h, "principal");
     if (text !== undefined && input.keyed(text) === p.arn_h) {
       if (p.type === "IAMUser") add(p.arn_h, p.handle, text, false, "iam.user");
@@ -662,6 +666,99 @@ export function runCaseTargets(ctx: StepContext, a: RunArtifacts): Promise<CaseT
 export interface CarriedContain {
   readonly made: ReadonlySet<string>;
   readonly contain: ReadonlyMap<string, FindingContainEntry>;
+  /** By finding id, the text the baseline's board gave each resource (`shownKey`). */
+  readonly names?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+}
+
+const NONE: ReadonlyMap<string, string> = new Map();
+
+// The target types that carry a name of their own, so that Warden's can be told by it.
+const NAMED_TARGETS: ReadonlySet<string> = new Set([
+  "iam.role",
+  "iam.user",
+  "iam.access_key",
+  "eks.access_entry",
+  "s3.bucket",
+  "ecs.task",
+]);
+
+// The Contain panel's own filter: Warden's roles and the deploy path's are never offered. It only decides what is shown.
+// The Verifier refuses a protected target by itself, whatever a plan names. The empty principal id says that the
+// entry's principal was not resolved here, so the entry is judged by the principal's name.
+function offerable(t: DefendTarget | ContainTarget, protectedArns: ReadonlySet<string>): boolean {
+  if (t.cloud === "aws") {
+    if (protectedArns.has(String("principal_arn" in t ? t.principal_arn : t.arn))) return false;
+    if (!NAMED_TARGETS.has(String(t.type))) return true;
+  }
+  return judgeProtection(t as DefendTarget, NOTHING_PROTECTED, { principal_unique_id: "" }) === null;
+}
+
+// Findings about what a call made: the caller is context there when it is the administrator at work.
+const madeByCall = (f: Finding): boolean =>
+  f.rule_id === "V-003" || (f.rule_id === "V-004" && (f.facts.code === "mint" || f.facts.code === "burst"));
+
+// Whether a finding's resource is the principal that made the call. V-003 gives it a principal type (AssumedRole).
+// V-004 gives it a resource type, like the key's owner, but names it by a principal's handle, never a record's.
+const namesCaller = (f: Finding, handle: string, type: string): boolean =>
+  !type.startsWith("AWS::") || (f.rule_id === "V-004" && handle.startsWith("user-"));
+
+// Whether the caller may own a key the finding is about: a user who minted a key on itself, or one whose owner was not
+// read. The rule's own facts say so on every run, where an owner's handle may be another run's.
+const mayOwnKey = ({ rule_id, facts }: Finding): boolean =>
+  rule_id === "V-004" &&
+  facts.principal_type === "IAMUser" &&
+  (facts.code === "mint" ? facts.cross_user !== true : Number(facts.cross_user_mints) !== Number(facts.keys_created));
+
+const SESSION_ARN = /^arn:([^:]+):sts::([0-9]{12}):assumed-role\/([^/]+)\//;
+
+// Every cited call is in this run's read and came from the estate's own network. From anywhere else, or unread, the
+// caller may be a stolen session, so it stays a target.
+function fromOwnNetwork(f: Finding, events: { get(t: string): EventRecord | undefined }): boolean {
+  const calls = f.evidence.filter(({ ref }) => ref.startsWith("t/")).map(({ ref }) => events.get(ref));
+  return calls.length > 0 && calls.every((e) => e?.src.ip_class === "org_egress");
+}
+
+/**
+ * Whether a principal is only the finding's caller: the identity that signed a cited call from the estate's own
+ * network, and not itself what the call made or changed. A carried row's caller is told by the name its baseline's
+ * board gave it.
+ */
+function callerTest(
+  f: Finding,
+  index: ArnIndex,
+  events: { get(t: string): EventRecord | undefined },
+  names: ReadonlyMap<string, string> | undefined,
+): (t: DefendTarget | ContainTarget) => boolean {
+  if (!madeByCall(f) || mayOwnKey(f) || !fromOwnNetwork(f, events)) return () => false;
+  const callers = new Set<string>();
+  const subjects = new Set<string>();
+  const principals = f.evidence.flatMap(({ ref }) => events.get(ref)?.principal ?? []);
+  for (const { handle, type } of f.resources) {
+    const own = !namesCaller(f, handle, type);
+    const named = names?.get(`${handle}|${type}`);
+    if (names !== undefined) {
+      if (named !== undefined) (own ? subjects : callers).add(named);
+      continue;
+    }
+    const by = own ? undefined : principals.find((p) => p.handle === handle);
+    const arns = [index.byHandle.get(handle)?.arn, index.byHash.get(by?.session_issuer_h ?? "")?.arn];
+    for (const arn of arns) if (arn !== undefined) (own ? subjects : callers).add(arn);
+  }
+  // A session's text carries its role's name without the role's path.
+  const sessions = [...callers].flatMap((arn) => {
+    const m = SESSION_ARN.exec(arn);
+    return m === null ? [] : [{ account: m[2], role: m[3] }];
+  });
+  return (t) => {
+    if (t.cloud !== "aws" || (t.type !== "iam.role" && t.type !== "iam.user")) return false;
+    const arn = String(t.arn);
+    if (subjects.has(arn)) return false;
+    return (
+      callers.has(arn) ||
+      (t.type === "iam.role" &&
+        sessions.some((s) => s.account === t.account && s.role === arn.slice(arn.lastIndexOf("/") + 1)))
+    );
+  };
 }
 
 /** The run's RunContain: every finding the contain table offers rows for and whose records name a target or event. */
@@ -679,6 +776,7 @@ export function runContainOf(
   } = {},
 ): RunContain {
   const out: FindingContainEntry[] = [];
+  const protectedArns = new Set(protectedArnsOf(index));
   // The file's frame and keys, then each entry and its separator: never more than its readers read.
   let bytes = 256;
   for (const f of findings) {
@@ -696,6 +794,17 @@ export function runContainOf(
     const current = more.carried === undefined || more.carried.made.has(f.fingerprint);
     let kept = current ? findingContainOf(f, index, events, held, run_id) : more.carried?.contain.get(f.finding_id);
     if (kept === undefined || kept === null) continue;
+    const isCaller = callerTest(
+      f,
+      index,
+      events,
+      current ? undefined : (more.carried?.names?.get(f.finding_id) ?? NONE),
+    );
+    const offered = kept.targets.filter((t) => offerable(t, protectedArns) && !isCaller(t));
+    if (offered.length < kept.targets.length) {
+      if (offered.length === 0 && kept.trail_events.length === 0) continue;
+      kept = { ...kept, targets: offered } as typeof kept;
+    }
     // An access-entry change can name only the IAM caller. That does not pin the entry to suspend.
     if (f.rule_id === "V-012" && !kept.targets.some((t) => t.type === "eks.access_entry")) continue;
     if ((f.rule_id === "V-015" || f.rule_id === "V-015a") && !kept.targets.some((t) => t.type === "s3.bucket"))
@@ -734,7 +843,8 @@ export function runContainOf(
         if (cloud !== "aws" || role.type !== "iam.role") continue;
         for (const t of index.scan.forRole(run_id, String(role.arn))) {
           if (targets.length >= CONTAIN_TARGETS_MAX) break;
-          if (!targets.some((x) => x.cloud === "aws" && x.arn === t.arn)) targets.push(t);
+          if (offerable(t, protectedArns) && !targets.some((x) => x.cloud === "aws" && x.arn === t.arn))
+            targets.push(t);
         }
       }
     }

@@ -12,7 +12,7 @@ import {
 } from "../model/rule-summary.js";
 import { errorInfo } from "../obs/errors.js";
 import { RulesUpgradeRecord } from "../rules/custom/upgrade.js";
-import type { EngineResult } from "../rules/engine.js";
+import { type EngineResult, lineScopes, scopeKeyOf } from "../rules/engine.js";
 import { rulesForPacks } from "../rules/index.js";
 import type { Rule } from "../rules/types.js";
 import type { RunObjectEntry } from "../state/rc.js";
@@ -27,7 +27,7 @@ export interface RuleSummaryInput {
   readonly vulnKnowledgeMissing?: boolean;
   // The rules this run ran (its packs), in the order the Rules page lists them.
   readonly rules: readonly Rule[];
-  readonly engine: Pick<EngineResult, "needs" | "skipped" | "evaluated" | "errors">;
+  readonly engine: Pick<EngineResult, "needs" | "skipped" | "unobserved" | "evaluated" | "errors">;
   readonly findings: readonly Finding[];
   readonly ms: ReadonlyMap<string, number>;
 }
@@ -62,11 +62,31 @@ export function ruleSummary(input: RuleSummaryInput): RuleSummary {
         (s) => s.rule_id === rule.id && (s.check === undefined || s.check === id),
       );
       const skipped = skippedLine !== undefined;
-      const unread = (line?.scopes_unmet ?? 0) > 0 || line?.held !== undefined;
+      // A need is judged on the best source that vouches for it, so its line can be met while a limit cut another source
+      // the check reads. The rule reports that place itself, and the check is not observed there.
+      const gaps = lineScopes(input.engine.unobserved).flatMap((u) =>
+        u.rule_id === rule.id && u.check === (whole ? undefined : id) && u.scope !== undefined
+          ? [{ place: scopeKeyOf(u.scope), cut: u.reason === "BudgetExhausted" }]
+          : [],
+      );
+      // The engine lists the places a check's needs miss before those its rule reports, so the line's are the first.
+      const missed = line?.scopes_unmet ?? 0;
+      const counted = new Set([...new Set(gaps.map((g) => g.place))].slice(0, missed));
+      const more = new Set(gaps.filter((g) => g.cut && !counted.has(g.place)).map((g) => g.place));
+      const unmet = missed + more.size;
+      const unread = unmet > 0 || line?.held !== undefined;
+      // The rule's own report that the check read nothing in any place (no scope named).
+      const nowhere = input.engine.unobserved.some(
+        (u) => u.rule_id === rule.id && u.check === id && u.status === "ABSENT" && u.scope === undefined,
+      );
       // Not evaluated is skipped. Evaluated with a place unread, or with a fault after evaluation (its own unobserved
       // hook threw, so it cannot say what it read), is unobserved: a quiet check is not a clean one.
       const outcome: CheckOutcome =
-        !evaluated.has(rule.id) || skipped ? "skipped" : errored.has(rule.id) || unread ? "unobserved" : "ran";
+        !evaluated.has(rule.id) || skipped
+          ? "skipped"
+          : errored.has(rule.id) || unread || nowhere
+            ? "unobserved"
+            : "ran";
       const mine = findings.filter((f) => checkOf(rule, f) === id);
       // A skipped check records the inputs it was missing, so a reader names the input that blocked this check.
       const missing =
@@ -79,7 +99,7 @@ export function ruleSummary(input: RuleSummaryInput): RuleSummary {
         id,
         ...(missing.length === 0 ? {} : { missing_inputs: missing }),
         outcome,
-        unobserved_scopes: line?.scopes_unmet ?? 0,
+        unobserved_scopes: unmet,
         findings_new: mine.filter((f) => NEW_STATES.has(f.state)).length,
         findings_open: mine.filter(isOpen).length,
       };

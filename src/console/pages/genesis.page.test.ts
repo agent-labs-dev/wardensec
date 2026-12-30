@@ -24,7 +24,7 @@ import { ROUTES } from "../routes/index.js";
 import type { AuthorityConsoleDeps } from "../types.js";
 import { claimViolations } from "../words/plain.js";
 import { K1, Ledger, newKey, restraint, run, twoKeepers } from "./__fixtures__/authority.js";
-import { afterGenesisBody, BENCH_LINE, differsFromDefaults, FOUNDER_ONLY } from "./genesis.js";
+import { afterGenesisBody, BENCH_LINE, differsFromDefaults } from "./genesis.js";
 import { ONBOARDING_REVIEW_FORM } from "./onboarding.js";
 import { doorFacts, recoverBody } from "./recover.js";
 
@@ -32,6 +32,9 @@ import { doorFacts, recoverBody } from "./recover.js";
 // recover page shows the doors open now, in the kernel's order, and never the regenesis door the launch release does not have.
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/"/g, "&quot;");
+/** The title of every address before the first signature. */
+const FIRST_PAGE = "One step is left: make yourself the approver";
+const mainOf = (html: string): string => /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? "";
 
 describe("the genesis page", () => {
   it("says plainly where a fresh install is, and keeps the license banner for after the first signature", async () => {
@@ -47,19 +50,21 @@ describe("the genesis page", () => {
     };
     for (const path of ["/needs", "/settings", "/ledger", "/coverage", "/pending", "/assurance", "/cases/parts"]) {
       const before = (await h.get(VIEWER, path)).body;
-      // One sentence, inside the console's frame: the rail, the attack strip's slot and sign-out stay.
+      // The one step, inside the console's frame: the rail, the attack strip's slot and sign-out stay.
       expect(before, path).toContain(
-        '<main id="main" tabindex="-1" class="body"><header class="page-head"><h1><a href="/genesis">Finish setup: make your first signature</a></h1></header></main>',
+        `<main id="main" tabindex="-1" class="body"><header class="page-head"><h1>${FIRST_PAGE}</h1></header><p>`,
       );
       expect(before, path).toContain('id="main-nav"');
       expect(before, path).toContain('<form class="signout" method="post" action="/signout">');
       expect(before, path).not.toContain("No license is installed");
     }
-    // Pages other lanes own stay reachable before the first signature.
-    expect((await h.get(VIEWER, "/install")).body).not.toContain("Finish setup: make your first signature");
+    // Install stays itself before the first signature: a strip above it names the step, and is not the page.
+    const install = (await h.get(VIEWER, "/install")).body;
+    expect(install).not.toContain(`<h1>${FIRST_PAGE}</h1>`);
+    expect(install).toContain("<h1>Install</h1>");
     const chat = await h.post(ALICE, "/api/chat", { q: "What can you see?" }, "chat");
     expect(chat.status).toBe(409);
-    expect(chat.body).toContain("Finish setup: make your first signature");
+    expect(chat.body).toContain(FIRST_PAGE);
     L.genesis([newKey(K1)]);
     const after = (await h.get(VIEWER, "/needs")).body;
     expect(after).not.toContain("health-setup");
@@ -68,7 +73,22 @@ describe("the genesis page", () => {
     expect((await h.get(VIEWER, "/genesis")).body).toContain('class="banner warn"');
   });
 
-  it("before the first signature, under attack: the strip shows and the case and the cases list read", async () => {
+  it("before the first signature every page names the next step and carries a button to it", async () => {
+    const h = await consoleHarness();
+    const L = new Ledger();
+    h.deps.authority = {
+      fold: () => Promise.resolve(fold(L.input(), L.now())),
+      invoke: () => Promise.reject(new Error("unused")),
+      keeperOf: () => null,
+      outcomes: new SignOutcomes(),
+    };
+    const main = mainOf((await h.get(ALICE, "/")).body);
+    expect(main).toMatch(/<a class="button primary" href="\/genesis">/);
+    // A link inside a title is drawn without colour or underline (css.ts), so it cannot be the only way on.
+    expect(main).not.toMatch(/<h1><a /);
+  });
+
+  it("before the first signature, under attack: the strip shows a count, and no address names the case", async () => {
     let wall = Date.parse("2026-10-19T14:00:00Z");
     const sc = new DemoScenario("attack", { wall: () => wall });
     wall = sc.clock.start + 200_000;
@@ -83,21 +103,21 @@ describe("the genesis page", () => {
       outcomes: new SignOutcomes(),
     };
     h.deps.live = sc;
-    for (const path of ["/", "/settings", "/genesis"]) {
+    for (const path of ["/", "/settings", "/genesis", "/cases", `/c/${c.case_id}`, "/install"]) {
       const body = (await h.get(ALICE, path)).body;
-      expect(body, path).toContain(`<p class="attack-strip" data-attack-strip`);
-      expect(body, path).toContain(`<a data-attack-link href="/c/${c.case_id}">`);
+      expect(body, path).toMatch(
+        /<p class="attack-strip"[^>]* role="alert"><b>Active attack[^<]*<\/b><a href="\/genesis">/,
+      );
+      // The live script would fill the strip with the case's headline, or hide it.
+      expect(body.slice(0, body.indexOf("<script nonce")), path).not.toMatch(/data-attack-(?:strip|text|link)/);
+      expect(body.replace(/<script[\s\S]*?<\/script>/g, ""), path).not.toContain(c.case_id);
     }
-    const page = (await h.get(ALICE, `/c/${c.case_id}`)).body;
-    expect(page).not.toContain("Finish setup: make your first signature");
-    expect(page).toContain('<div class="cc-headline">');
-    expect(page).toContain('<p class="cc-status">');
-    const list = (await h.get(ALICE, "/cases")).body;
-    expect(list).not.toContain("Finish setup: make your first signature");
-    expect(list).toContain(`href="/c/${c.case_id}`);
-    // With no case open the gate holds both again.
-    h.deps.live = undefined;
-    expect((await h.get(ALICE, "/cases")).body).toContain("Finish setup: make your first signature");
+    for (const path of ["/cases", `/c/${c.case_id}`]) {
+      const main = mainOf((await h.get(ALICE, path)).body);
+      expect(main, path).toContain(FIRST_PAGE);
+      expect(main, path).toContain("Warden holds 1 open case. You see it after this step.");
+      expect(main, path).not.toMatch(/href="\/c(?:ases)?[/"]/);
+    }
   });
 
   it("after genesis: the install seal, each passkey and every carried choice", () => {
@@ -115,6 +135,34 @@ describe("the genesis page", () => {
     expect(body).not.toContain("mailed you");
     expect(body).toContain(s.roster.keepers[0]?.credentials[0]?.spki_sha256);
     expect(body).toContain("Nowhere: every policy value is its default.");
+  });
+
+  it("opens with what worked and the way on, and keeps every line one fold below", () => {
+    const L = new Ledger();
+    L.genesis([newKey(K1)]);
+    const s = run(L);
+    const none = { defendOff: false, bootstrapOpen: false, regionsMissing: null };
+    const body = afterGenesisBody(s, none, { scanRunning: true });
+    const at = (words: string) => {
+      const i = body.indexOf(words);
+      expect(i, words).toBeGreaterThan(-1);
+      return i;
+    };
+    expect(at("<h1>Warden is set up.</h1>")).toBeLessThan(at("Signed by AB. The first scan is running."));
+    expect(at("The first scan is running.")).toBeLessThan(at('<a class="button primary" href="/">Go to Home</a>'));
+    expect(at("Go to Home")).toBeLessThan(at("Install check words"));
+    expect(at("Compare them with the words your terminal printed.")).toBeLessThan(at('<details class="fold">'));
+    expect(at('<details class="fold">')).toBeLessThan(at("Read back from the first signature"));
+    // Nothing left to do is not a section, and a scan the run list does not show is not claimed.
+    expect(body).not.toContain("Still to do");
+    expect(afterGenesisBody(s, none)).not.toContain("scan is running");
+    const left = afterGenesisBody(s, { ...none, bootstrapOpen: true, defendUnread: true });
+    expect(left.indexOf("Still to do")).toBeLessThan(left.indexOf("Install check words"));
+    expect(left).toContain("Check whether Defend is active before relying on it.");
+    // Defend nobody asked for is an offer beside the list, never on it.
+    const offer = afterGenesisBody(s, { ...none, defendOffer: true });
+    expect(offer).not.toContain("Still to do");
+    expect(offer).toContain("Defend is off. Warden alerts but cannot act.");
   });
 
   it("names every policy value that differs from the default, with why", () => {
@@ -235,15 +283,15 @@ describe("the browser genesis write path", () => {
       { stack: "hub", name: "OrgId", value_sha256: createHash("sha256").update(orgId).digest("hex"), shown: orgId },
     ];
     const t = await setup(ALICE, params);
-    const initial = await t.h.get(ALICE, "/genesis");
-    // The install's own scope is the closed fold's default, so the default path signs it unchanged.
+    // The optional part starts at the install's own scope. The default form leaves the part out and signs the same.
+    const initial = await t.h.get(ALICE, "/genesis?options=1");
     expect(initial.body).toContain(`<option value="${mode}" selected>`);
     const draft = await t.h.post(ALICE, "/genesis/draft", { display: "AB", words: WORDS }, GENESIS_DRAFT_FORM);
     const body = JSON.parse(enrolLinkOf(draft.body).body);
     expect(body.policy?.find((change: { key: string }) => change.key === "scope.accounts")?.value).toEqual(
       mode === "only" ? { mode, accounts: [ACCOUNT] } : undefined,
     );
-    const review = await t.h.post(ALICE, "/genesis/review", { display: "AB" }, ONBOARDING_REVIEW_FORM);
+    const review = await t.h.post(ALICE, "/genesis/review", { display: "AB", options: "1" }, ONBOARDING_REVIEW_FORM);
     expect(review.status).toBe(200);
     expect(review.body).toContain(`name="accounts_mode" value="${mode}"`);
   });
@@ -293,12 +341,83 @@ describe("the browser genesis write path", () => {
     expect(res.body).not.toContain("setup genesis");
   });
 
+  const namesOf = (html: string) => [...html.matchAll(/ name="([^"]+)"/g)].map((m) => m[1]);
+  /** What a person reads without opening a fold. */
+  const wordsShown = (html: string): number =>
+    html
+      .replace(/<script[\s\S]*?<\/script>/g, " ")
+      .replace(/<details class="[^"]*"><summary>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/g, " $1 ")
+      .replace(/<[^>]+>/g, " ")
+      .trim()
+      .split(/\s+/).length;
+
+  it("asks for a name and the setup words, and nothing optional is on the page", async () => {
+    const t = await setup();
+    const main = mainOf((await t.h.get(ALICE, "/genesis")).body);
+    expect(main).toContain("<h1>Make yourself the approver</h1>");
+    const form = /<form[\s\S]*?<\/form>/.exec(main)?.[0] ?? "";
+    // A browser fills in a field that nobody sees, so the optional fields are not even hidden here.
+    expect(namesOf(main)).toEqual(["intent", "first_signature", "display", "words"]);
+    expect(form.match(/<button\b[^>]*>[^<]*<\/button>/g)).toEqual([
+      '<button type="submit" class="primary">Next: create your passkey</button>',
+    ]);
+    expect(wordsShown(main)).toBeLessThan(150);
+    // It says which file holds the words, and which line of it.
+    expect(form).toContain(`<code class="mono">setup-words-${t.L.genesisCommitment?.slice(0, 16)}.txt</code>`);
+    expect(form).toContain("Copy line 2 and paste it here.");
+    expect([...main.matchAll(/<details class="[^"]*"( open)?><summary>([^<]*)/g)].map((m) => [m[1], m[2]])).toEqual([
+      [undefined, "What changes after I sign?"],
+      [undefined, "I cannot find the setup words"],
+    ]);
+    expect(main).toContain('<a href="/genesis?options=1">Invite a second approver or limit what Warden watches</a>');
+  });
+
+  it("draws the optional part in the open when it was asked for", async () => {
+    const t = await setup();
+    const main = mainOf((await t.h.get(ALICE, "/genesis?options=1")).body);
+    expect(namesOf(main)).toEqual([
+      "intent",
+      "first_signature",
+      "display",
+      "words",
+      "options",
+      "invite_name",
+      "invite_email",
+      "accounts_mode",
+      "accounts",
+      "regions_mode",
+      "regions",
+    ]);
+    const form = /<form[\s\S]*?<\/form>/.exec(main)?.[0] ?? "";
+    expect(form).not.toContain("ob-optional");
+    expect(form).toContain("<h3>Invite a second approver</h3>");
+    expect(form.match(/<button\b/g)).toHaveLength(1);
+    expect(main).toContain('<a href="/genesis">Leave this part out</a>');
+  });
+
+  it("counts to 27 words where setup can pair, and to 13 on an older install", async () => {
+    const t = await setup();
+    expect(mainOf((await t.h.get(ALICE, "/genesis")).body)).toContain(">0 of 13 words</p>");
+    const install = t.authority.genesis;
+    if (install === undefined) throw new Error("no install facts");
+    const pairing = {
+      offer: () => Promise.resolve(null),
+      prepare: () => Promise.resolve(null),
+      stage: () => Promise.resolve(false),
+    };
+    t.h.deps.authority = { ...t.authority, genesis: { ...install, pairing } };
+    expect(mainOf((await t.h.get(ALICE, "/genesis")).body)).toContain(">0 of 27 words</p>");
+    // Without scripts nothing counts: the line stays hidden and the form still posts.
+    expect(mainOf((await t.h.get(ALICE, "/genesis")).body)).toContain('id="words-count" role="status" hidden>');
+  });
+
   it("shows anyone else no form, and refuses their draft", async () => {
     const t = await setup(BOB);
     const res = await t.h.get(ALICE, "/genesis");
     const main = res.body.slice(res.body.indexOf("<main"), res.body.indexOf("</main>"));
     expect(main).not.toContain("<form");
-    expect(res.body).toContain(esc(FOUNDER_ONLY));
+    expect(main).toContain(`<h1>Waiting for ${BOB}</h1>`);
+    expect(main).toContain(`<p>Only ${BOB} can do the last step of the setup. Ask them to sign in.</p>`);
     const out = await t.h.post(ALICE, "/genesis/draft", { words: WORDS, display: "AB" }, GENESIS_DRAFT_FORM);
     expect(out.status).toBe(403);
   });
@@ -375,14 +494,19 @@ describe("the browser genesis write path", () => {
       { channel_id: own?.channel_id, nonce: own?.nonce, address: ALICE },
     ]);
 
-    // After genesis the form is gone and a second draft is refused.
+    // After genesis the form is gone. The form in a second tab signs nothing twice and leads on.
     expect((await t.h.get(ALICE, "/genesis")).body).toContain("Read back from the first signature");
-    const again = await t.h.post(ALICE, "/genesis/draft", { words: WORDS, display: "AB" }, GENESIS_DRAFT_FORM);
+    const second = { first_signature: "1", words: WORDS, display: "AB" };
+    const again = await t.h.post(ALICE, "/genesis/draft", second, "first-signature");
     expect(again.status).toBe(409);
+    expect(mainOf(again.body)).toContain("<h1>This step is already done.</h1>");
+    expect(mainOf(again.body)).toContain('<a class="button primary" href="/">See what Warden found</a>');
+    expect(mainOf(again.body)).not.toContain("/enrol#");
+    expect(t.L.hub).toHaveLength(1);
   });
 
   // An install shaped like the live one (six stacks, 138 settings, 23 of them left empty) posts the review and
-  // the draft forms and reaches "Check your first signature", not "Not drafted".
+  // the draft forms and reaches step 2, "Create your passkey".
   function liveParams(): { stack: string; name: string; value_sha256: string; shown: string }[] {
     const stacks = ["address", "cluster", "edge", "gate", "hub", "hubGlobal"];
     const sha = (t: string): string => createHash("sha256").update(t).digest("hex");
@@ -411,8 +535,8 @@ describe("the browser genesis write path", () => {
     expect(review.body).toContain('action="/genesis/draft"');
     const res = await t.h.post(ALICE, "/genesis/draft", { words: WORDS, display: "AB" }, GENESIS_DRAFT_FORM);
     expect(res.status, res.body).toBe(200);
-    expect(res.body).toContain("Check your first signature");
-    expect(res.body).not.toContain("Not signed yet");
+    expect(res.body).toContain("<h1>Create your passkey</h1>");
+    expect(res.body).not.toContain('role="alert"');
     const link = enrolLinkOf(res.body);
     const w = describeWarrant(link.body, link.facts as WarrantFacts, { enrolling: true });
     if (!w.ok) throw new Error(`${w.reason} ${w.path}`);
@@ -468,7 +592,7 @@ describe("the browser genesis write path", () => {
 
   // The warrant accepts a setting of up to 4,096 characters, but the signer opens a link of at most MAX_LINK, and the
   // console takes back a genesis record up to its per-kind record and form bounds. A draft that would
-  // fail either after "Check your first signature" is refused as "Not drafted", with the log line.
+  // fail either after step 2 is refused before it, with the log line.
   const sha = (t: string): string => createHash("sha256").update(t).digest("hex");
   const filler = (n: number, ch: string): { stack: string; name: string; value_sha256: string; shown: string }[] =>
     Array.from({ length: n }, (_, i) => {

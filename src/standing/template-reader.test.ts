@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
   REGISTRY_FILE,
@@ -50,6 +51,50 @@ function edit(base: Obj, path: readonly string[], value: unknown): Obj {
   const last = path[path.length - 1] as string;
   if (value === undefined) delete o[last];
   else o[last] = value;
+  return out;
+}
+
+/** What a standing-order file imports without its digest: nothing here decides if, on whom or how an order acts. */
+const UNPINNED_IMPORTS: Readonly<Record<string, string>> = {
+  "src/authority/kernel/canon.ts": "the kernel's canonical JSON",
+  "src/authority/kernel/clock.ts": "the kernel's time format",
+  "src/authority/kernel/intrinsics.ts": "the kernel's UTF-8 decoder",
+  "src/authority/kernel/kinds/read.ts": "the kernel's shape checks",
+  "src/authority/kernel/strictjson.ts": "the kernel's strict parser",
+  "src/json/parse.ts": "the shared JSON parser",
+  "src/defend/words.ts": "the page's words",
+  "src/standing/registry.gen.json": "holds the digest itself",
+};
+
+/** The repository files a source file loads at run time: its value imports and re-exports, and dynamic imports. */
+function runtimeImports(file: string, text: string): string[] {
+  const out: string[] = [];
+  const add = (spec: ts.Expression | undefined) => {
+    if (spec === undefined || !ts.isStringLiteralLike(spec)) throw new Error(`${file}: an import is not a literal`);
+    if (spec.text.startsWith(".")) {
+      out.push(posix.join(posix.dirname(file), spec.text).replace(/\.js$/, ".ts"));
+    }
+  };
+  const visit = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n)) {
+      const c = n.importClause;
+      const named = c?.namedBindings;
+      const typesOnly =
+        c?.isTypeOnly === true ||
+        (c !== undefined &&
+          c.name === undefined &&
+          named !== undefined &&
+          ts.isNamedImports(named) &&
+          named.elements.every((e) => e.isTypeOnly));
+      if (!typesOnly) add(n.moduleSpecifier);
+    } else if (ts.isExportDeclaration(n) && n.moduleSpecifier !== undefined && !n.isTypeOnly) {
+      add(n.moduleSpecifier);
+    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      add(n.arguments[0]);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
   return out;
 }
 
@@ -113,6 +158,76 @@ describe("the bundled templates", () => {
     }
   });
 
+  it("keep the references signed on v0.1.0, and give any other code its own", () => {
+    const signed = {
+      "T1-fresh-key": "50b4b02f5eced7063045eb87d72f76f0419a02f5d8c470728ea0c3d74771e6bf",
+      "T2-fresh-identity": "d6de8684bd7f21f50f2b227d9c9a881dc5b60d0552b5cea25f5cc302ca9fdeda",
+      "T3-escalation": "1b9d1bad2998bd8be3ffaee9b2a1ea95c387617772fae164e06f7151f123b91d",
+      "T4-console-door": "e6d345b572e2dafbeaa9cb362d9a8b307de166d84f226cfabe980407d3e7e787",
+      "T6-trail-tamper": "bce98fb3172abfdf6d1ef91ba27e50849a576e24263f3fbf7fd0d8fae8326b60",
+    };
+    const digests = (code?: string) =>
+      Object.fromEntries(BUNDLED_TEMPLATES.map((b) => [b.file.replace(".json", ""), templateDigest(b.json, code)]));
+    expect(digests()).toEqual(signed);
+    expect(
+      Object.fromEntries(TEMPLATE_REGISTRY.map((e) => (e.ok ? [e.template.id, e.sha256] : [e.file, null]))),
+    ).toEqual(signed);
+    expect(digests("22d40de793d361b9e27f1bd40d35d28e135261e7b5e77a1a774a6b91defc21fc")).toEqual(signed);
+    const other = digests("0".repeat(64));
+    for (const [id, digest] of Object.entries(signed)) expect(other[id], id).not.toBe(digest);
+  });
+
+  it("pin every runtime file under src/verifier/standing, so a new helper cannot change a signed order unseen", () => {
+    const dir = "src/verifier/standing/";
+    const runtime = readdirSync(join(ROOT, dir), { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.split("/").includes("__fixtures__"))
+      .map((f) => `${dir}${f}`);
+    expect(runtime).toContain(`${dir}firing.ts`);
+    expect(TEMPLATE_CODE_FILES.filter((f) => f.startsWith(dir)).sort()).toEqual(runtime.sort());
+  });
+
+  it("pin every file those import at run time, but the few that decide nothing about an order", () => {
+    const imported = new Set(
+      TEMPLATE_CODE_FILES.filter((f) => f.startsWith("src/verifier/standing/")).flatMap((f) =>
+        runtimeImports(f, readFileSync(join(ROOT, f), "utf8")),
+      ),
+    );
+    expect([...imported]).toContain("src/verifier/judge/protect.ts");
+    expect([...imported].filter((f) => !TEMPLATE_CODE_FILES.includes(f)).sort()).toEqual(
+      Object.keys(UNPINNED_IMPORTS).sort(),
+    );
+    expect(new Set(TEMPLATE_CODE_FILES).size).toBe(TEMPLATE_CODE_FILES.length);
+  });
+
+  it("pin the ids the protected set matches on, which its own file reads from a helper", () => {
+    expect(
+      runtimeImports(
+        "src/verifier/judge/protect.ts",
+        readFileSync(join(ROOT, "src/verifier/judge/protect.ts"), "utf8"),
+      ),
+    ).toContain("src/verifier/judge/evidence.ts");
+    expect(TEMPLATE_CODE_FILES).toContain("src/verifier/judge/evidence.ts");
+  });
+
+  it("tell a value import from a type import", () => {
+    const text = [
+      'import type { A } from "./a.js";',
+      'import { type B } from "./b.js";',
+      'export type { C } from "./c.js";',
+      'import { type D, d } from "./d.js";',
+      'export { e } from "../e.js";',
+      'const f = import("./f.js");',
+    ].join("\n");
+    expect(runtimeImports("x/y/z.ts", text)).toEqual(["x/y/d.ts", "x/e.ts", "x/y/f.ts"]);
+  });
+
+  it.each(["src/authority/kernel/caps.ts", "src/verifier/store/slots.ts", "src/verifier/store/template-slots.ts"])(
+    "pin %s, which decides a once-per-event or budget claim outside that directory",
+    (file) => {
+      expect(TEMPLATE_CODE_FILES).toContain(file);
+    },
+  );
+
   it("change their digest when the code their meaning rests on changes, though the template file does not", () => {
     const json = BUNDLED_TEMPLATES[0]?.json;
     const other = templateDigest(json, "0".repeat(64));
@@ -137,6 +252,7 @@ describe("the bundled templates", () => {
       "if (g.disagrees)",
       "if (!g.disagrees)",
     ],
+    ["protected set", "src/verifier/judge/protect.ts", "ids.has(pin)", "!ids.has(pin)"],
     ["intake body limit", "src/verifier/intake/store.ts", "16 * 1024 * 1024", "8 * 1024 * 1024"],
   ] as const)("refuses the old signed template reference when the %s changes", (_, input, before, after) => {
     const root = makeTempDir("warden-standing-template-");

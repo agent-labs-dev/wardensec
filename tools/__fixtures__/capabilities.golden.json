@@ -933,7 +933,7 @@
     },
     {
       "template": "edge",
-      "template_sha256": "b8a066ec3b0742151ec828ab7ece10727825e626ed51c2ebf25cd461d5ef19c3",
+      "template_sha256": "8783ae717cff72004213b8364c0f49299df7df1f1b06585b79a0c3d20cf78844",
       "creates": [
         {
           "type": "AWS::CertificateManager::Certificate",
@@ -1301,7 +1301,7 @@
     },
     {
       "template": "hub",
-      "template_sha256": "7d3bc8d608a7cb62ed378fb37d6d6405d451223ba9b616853db53a6f077fafef",
+      "template_sha256": "f08a7661dc069f770bda96036fe226619008f3cd09f08ec1ed33f454d5c1dc98",
       "creates": [
         {
           "type": "AWS::AccessAnalyzer::Analyzer",
@@ -1337,8 +1337,8 @@
         },
         {
           "type": "AWS::Events::Rule",
-          "count": 34,
-          "note": "this account's forwarders to the trail bus (ten management reads only when selected); the trail-bus rules that fill the lane queues; watchers on what this stack created (on EKS the Pod Identity associations, on ECS its tasks and roles, the secrets' policies, the endpoints, the authority bucket's configuration, the notary function, code signing); and on the install itself: the Warden stacks, the release store, the cluster's access entries, its audit log's filters and the gate's functions. If somebody other than the deploy role changes one, the pager rings, and every installer session is announced. Three more watch the trail bus and page at the call: every StackSet call in this account, anyone but CloudFormation assuming its StackSets administration role, and anyone but the install gate or retire operating a Warden stack. One more is a schedule, not a watcher: every five minutes it asks the notary to copy any record a keeper dropped in the Witness's mailbox into the authority ledger."
+          "count": 35,
+          "note": "this account's forwarders to the trail bus (ten management reads only when selected); the trail-bus rules that fill the lane queues; watchers on what this stack created (on EKS the Pod Identity associations, on ECS its tasks and roles, the secrets' policies, the endpoints, the authority bucket's configuration, the notary function, code signing); and on the install itself: the Warden stacks, the release store, the cluster's access entries, its audit log's filters and the gate's functions. If somebody other than the deploy role changes one, the pager rings, and every installer session is announced. Three more watch the trail bus and page at the call: every StackSet call AWS accepts in this account, anyone but CloudFormation assuming its StackSets administration role, and anyone but the install gate or retire operating a Warden stack. One more is a schedule: every five minutes it asks the notary to copy any record a keeper dropped in the Witness's mailbox into the authority ledger."
         },
         {
           "type": "AWS::IAM::ManagedPolicy",
@@ -1658,10 +1658,10 @@
         {
           "when": "it reports CREATE_FAILED and rolls back",
           "leaves": [
-            "the secrets wardensec/<InstallId>/scanner, people-key, embers and push-staged, each in its recovery window",
-            "two customer-managed keys scheduled for deletion, which bill nothing while they wait"
+            "the empty ledger log group /wardensec/ledger/<InstallId>, which is kept and protected from deletion",
+            "any of the secrets scanner, people-key, embers and push-staged that AWS holds in a recovery window"
           ],
-          "recovery": "Read the first failure in the stack's events, not the last - the last is usually a consequence. The rollback deletes the buckets, the log group and the key aliases this create made, since they are kept only once a create has finished. The InstallId never changes, so a relaunch takes the same secret names: delete each one left in its recovery window first, with aws secretsmanager delete-secret --secret-id wardensec/<InstallId>/<name> --force-delete-without-recovery, then delete this stack and relaunch."
+          "recovery": "Read the first failure in the stack's events, fix its cause, then run `warden uninstall` and `warden setup go`."
         },
         {
           "when": "a second relaunch fails with \"already exists\" on a private endpoint",
@@ -1722,12 +1722,12 @@
     },
     {
       "template": "hub-global",
-      "template_sha256": "5e8e4ee06101f4fec464a26db041307892f8e78f7700f1e1cf43fc1e64aa48e9",
+      "template_sha256": "f3a706e3c48e484f27cfcd563ded1a09b0d6e6e36a4df2e964df1f168d926d56",
       "creates": [
         {
           "type": "AWS::Events::Rule",
-          "count": 10,
-          "note": "the watchers: on the hub, spoke, notary and console roles, the StackSets administration role, the four Warden policies and this account's trail forwarders, and, once you give it zone ids, on changes to the console's DNS records, the zone's deletion and a transfer of the domain. IAM writes and console sign-ins go to the hub trail bus when it is in another Region. A same-account forwarding rule can also deliver the selected CloudTrail management reads to a hub in another Region after signed opt-in."
+          "count": 12,
+          "note": "the watchers: on every role Warden's stacks name, the StackSets administration role, their permission boundaries and policies and this account's trail forwarders, and, once you give it zone ids, on changes to the console's DNS records, the zone's deletion and a transfer of the domain. IAM writes and console sign-ins go to the hub trail bus when it is in another Region. A same-account forwarding rule can also deliver the selected CloudTrail management reads to a hub in another Region after signed opt-in."
         },
         {
           "type": "AWS::SNS::Subscription",
@@ -1768,7 +1768,7 @@
           "line": "change alerts",
           "unit": "EventBridge rule",
           "charge": "usage",
-          "count": 10,
+          "count": 12,
           "derived": true,
           "note": "The alerts fire on identity or DNS changes. The e-mail they send is free below 1,000 a month. Setup stages the selected management-read route off. Review event delivery, queue and retention costs before opting in."
         }
@@ -1888,7 +1888,7 @@
     },
     {
       "template": "ecs",
-      "template_sha256": "e534dfeb2a4c5fdfcf527006b7f7616590c196055ba53fd65be3827400f873f4",
+      "template_sha256": "f20afce3bfd8feb94719dde3a378c5ba81fbbf4635e21282f198acc5d06b8ca3",
       "creates": [
         {
           "type": "AWS::EC2::EIP",
@@ -2154,7 +2154,7 @@
         },
         {
           "line": "the rule preview worker",
-          "unit": "Fargate task with 0.5 vCPU and 1 GB",
+          "unit": "Fargate task with 0.5 vCPU and 2 GB",
           "charge": "fixed",
           "count": 1,
           "derived": false,
@@ -2238,5 +2238,5 @@
       ]
     }
   ],
-  "sha256": "f9ab72b873403662bdb9f9db7bf3778f1eebee0a4efbd445dd0bc0fe7de267e0"
+  "sha256": "460caccc675e18955fe395103edd31e74c95c8f1acb940e305e2412b1bdd5f07"
 }

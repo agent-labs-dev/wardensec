@@ -14,6 +14,7 @@ import {
   WITNESS_ACCOUNT,
 } from "../testing/authority-ledger.js";
 import { type FoldInput, fold } from "./kernel/fold.js";
+import { GENESIS_CLAIM_KEY } from "./kernel/genesis-claim.js";
 import type { HubVersion } from "./kernel/walk.js";
 import { decodeLkg, encodeLkg, foldLkg, type Lkg, lkgInput, lkgOf, replacesLkg, stateSha256 } from "./lkg.js";
 
@@ -57,6 +58,19 @@ function twoKeepers() {
   return { L, a, b };
 }
 
+/** The write-once choice the notary stores before genesis, as every reader lists it: never fetched. */
+function genesisClaim(L: Ledger, over: Partial<HubVersion> = {}): HubVersion {
+  return {
+    ...(L.hub[0] as HubVersion),
+    key: GENESIS_CLAIM_KEY,
+    version_id: "claim",
+    size: 9,
+    etag: '"bb3d9523b34ec2247a4dbeecf5f72d04"',
+    bytes: null,
+    ...over,
+  };
+}
+
 function clean(L: Ledger): { lkg: Lkg; input: FoldInput } {
   const input = L.input();
   const now = L.now();
@@ -76,6 +90,33 @@ describe("lkgOf: only a clean fold is kept, and it reproduces that fold exactly"
     const { hold_at, ...plain } = lkgInput(lkg, { ...L.input(), hub: null });
     expect(hold_at).toEqual(lkg.folded_at);
     expect(stateSha256(fold(plain, lkg.folded_at))).toBe(lkg.state_sha256);
+  });
+
+  it("keeps a clean fold whose listing holds the genesis claim, and refolds it to the same state", () => {
+    const { L } = twoKeepers();
+    const input = { ...L.input(), hub: [...L.hub, genesisClaim(L)] };
+    const now = L.now();
+    const state = fold(input, now);
+    expect(state.strays).toEqual([]);
+    const lkg = lkgOf(input, state, now);
+    if (lkg === null) throw new Error("expected a last known good");
+    expect(lkg.hub.map((o) => o.key)).toEqual(L.hub.map((v) => v.key));
+    expect(lkg.state_sha256).toBe(stateSha256(state));
+    expect(decodeLkg(encodeLkg(lkg), EXPECT)).toEqual(lkg);
+    const held = foldLkg(lkg, { ...input, hub: null }, now);
+    expect(held.degraded).toBeNull();
+    expect(held.head).toEqual(state.head);
+  });
+
+  it.each([
+    ["other bytes", { etag: '"00000000000000000000000000000000"' }],
+    ["another size", { size: 10 }],
+    ["a delete marker", { delete_marker: true }],
+  ] as const)("keeps nothing when the genesis claim has %s", (_name, over) => {
+    const { L } = twoKeepers();
+    const input = { ...L.input(), hub: [...L.hub, genesisClaim(L, over)] };
+    const now = L.now();
+    expect(lkgOf(input, fold(input, now), now)).toBeNull();
   });
 
   it("keeps nothing from a degraded fold, a fold with strays or tampering, or one awaiting genesis", () => {

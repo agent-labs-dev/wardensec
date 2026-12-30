@@ -28,6 +28,7 @@ import {
   grantsFullAdmin,
   isNotActionAdmin,
   isWildcardAdmin,
+  listOf,
   principalOf,
   privilegeOf,
   profileOf,
@@ -147,7 +148,7 @@ const POLICY_DOC_FIELDS = ["material.DefaultVersionId", "material.PolicyVersionL
 
 const UserMaterial = z.looseObject({
   CreateDate: z.string().optional(),
-  UserPolicyList: z.array(z.looseObject({ PolicyDocument: z.unknown().optional() })).default([]),
+  UserPolicyList: listOf(z.looseObject({ PolicyDocument: z.unknown().optional() }).catch({})),
 });
 const PolicyMaterial = z.looseObject({
   Arn: z.string().optional(),
@@ -323,11 +324,11 @@ function chainOf(ctx: RuleCtx, create: EventRecord, events: readonly EventRecord
         } else {
           // A resolved non-admin attachment is a decided-false step and stays out of the chain; an attachment the
           // snapshot does not carry (any other AWS-owned ARN included) is undecided.
-          const policy = joinPolicy(ctx, s, (p) => grantsAdmin(statementsOf(defaultDocument(p))));
+          const policy = joinPolicy(ctx, s, (p) => grantsAdmin(statementsOf(defaultDocument(p)), p.source.account));
           if (policy === undefined) {
             c.attach_unobserved = true;
             outcome = "undecided";
-          } else if (grantsAdmin(statementsOf(defaultDocument(policy)))) {
+          } else if (grantsAdmin(statementsOf(defaultDocument(policy)), policy.source.account)) {
             c.attach_admin = true;
             c.policies.push(policy);
             outcome = "decided";
@@ -337,12 +338,14 @@ function chainOf(ctx: RuleCtx, create: EventRecord, events: readonly EventRecord
       }
       case "PutUserPolicy": {
         const m = user === undefined ? undefined : UserMaterial.safeParse(user.material);
-        if (m === undefined || !m.success) {
-          c.inline_unobserved = true;
-          outcome = "undecided";
-        } else if (grantsAdmin(m.data.UserPolicyList.flatMap((p) => statementsOf(p.PolicyDocument)))) {
+        const inline = m?.success === true ? m.data.UserPolicyList : null;
+        const written = inline?.flatMap((p) => statementsOf(p.PolicyDocument)) ?? [];
+        if (user !== undefined && grantsAdmin(written, user.source.account)) {
           c.inline_star = true;
           outcome = "decided";
+        } else if (inline === null || inline.some((p) => p.PolicyDocument === undefined)) {
+          c.inline_unobserved = true;
+          outcome = "undecided";
         }
         break;
       }
@@ -839,10 +842,10 @@ function principalFinding(
 
 function policyVersionFinding(rule: Rule, ctx: RuleCtx, e: EventRecord): Finding | null {
   const target = requestString(e, "policyArn_h");
-  const expected = target && ctx.run.self_policy_documents_h?.[target];
+  const released = target && ctx.run.self_policy_documents_h?.[target];
   // Candidate status only tightens the check. Neither a deployer nor a detached
   // policy is an exception for a change to an installation boundary or grant.
-  const candidate = e.request["policyVersion.installTarget"] === true || !!expected;
+  const candidate = e.request["policyVersion.installTarget"] === true || !!released;
   if ((!candidate && e.principal.is_deployer) || ownFuseRotation(e, ctx.run.hub_account)) return null;
   if (e.event_name === "CreatePolicyVersion" && e.request.setAsDefault !== true) return null;
   const policy = joinPolicy(ctx, e, (p) => {
@@ -866,28 +869,33 @@ function policyVersionFinding(rule: Rule, ctx: RuleCtx, e: EventRecord): Finding
     facts.policy_h = policy.resource.stable_id_h;
     facts.attachment_count = counts.attachments;
     facts.boundary_usage_count = counts.boundaries;
-    facts.default_grants_all = grantsFullAdmin(statementsOf(defaultDocument(policy)));
+    facts.default_grants_all = grantsFullAdmin(statementsOf(defaultDocument(policy)), policy.source.account);
     rest.push(
       cite(policy, candidate ? [...POLICY_DOC_FIELDS, "volatile.default_document_h", "material.Arn_h"] : POLICY_FIELDS),
     );
   }
   const version = requestString(e, "policyVersion.id");
-  const own =
+  // CloudTrail holds the whole document that was written. The install's own change is CloudFormation writing exactly the
+  // signed one as the default. A change check reads no IAM, so that is its proof; whatever changes the default later is
+  // its own event, and is judged. A full scan reads IAM too and must also find that version and that very document live.
+  const expected = released ? released.find((h) => h === e.request["policyVersion.document_h"]) : undefined;
+  const wroteSigned =
     !!expected &&
     !!version &&
     e.event_name === "CreatePolicyVersion" &&
     e.account === ctx.run.hub_account &&
     e.principal.account === ctx.run.hub_account &&
-    e.invoked_by === CLOUDFORMATION &&
-    e.request["policyVersion.document_h"] === expected &&
-    policy !== undefined &&
-    ctx.run.profile !== "log" &&
-    policy.collector_run_id === ctx.run.run_id &&
-    Date.parse(policy.observed_at) >= Date.parse(e.time) &&
-    policy.material.Arn_h === target &&
-    policy.material.IamJoinAmbiguous !== true &&
-    policy.material.DefaultVersionId === version &&
-    policy.volatile.default_document_h === expected;
+    e.invoked_by === CLOUDFORMATION;
+  const own =
+    wroteSigned &&
+    (ctx.run.profile === "log" ||
+      (policy !== undefined &&
+        policy.collector_run_id === ctx.run.run_id &&
+        Date.parse(policy.observed_at) >= Date.parse(e.time) &&
+        policy.material.Arn_h === target &&
+        policy.material.IamJoinAmbiguous !== true &&
+        policy.material.DefaultVersionId === version &&
+        policy.volatile.default_document_h === expected));
   if (own) facts.install_own = true;
   return emit(rule, ctx, {
     ...(own ? { floor: "info" } : {}),

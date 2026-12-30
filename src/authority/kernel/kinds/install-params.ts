@@ -7,7 +7,7 @@
 // widens is root (the widening row when it adds a principal who may change Warden), quiets is quiet, louder and neutral are
 // loud, narrows is restraint. A change to the owner address is root and waits the widening row whatever the release says: it is
 // the warning channel every other wait relies on. The owner address is never emptied, and the notice address is never
-// the owner address (the notice topic would then hold one subscription for both, carrying the notice filter).
+// the owner address (the notice topic would then hold one subscription, held by two resources).
 //
 // A change to a time-boxed parameter needs `expires`; whatever it names, the value is in force for at most
 // `install.params_timebox_max_s` (24 hours) after the record takes effect, and then reverts to its `before`.
@@ -340,7 +340,10 @@ export type ParamsJudgment =
   | {
       readonly ok: true;
       readonly cls: AuthorityClass;
-      /** Root of the 72-hour kind: it widens a principal who may change Warden, or moves the owner address. */
+      /**
+       * Root of the `root.long` kind (24 hours with one approver, 1 hour with two): it widens a principal who may
+       * change Warden, or moves the owner address.
+       */
       readonly long: boolean;
       /** Some change is time-boxed: the record is in force for at most the time-box after it takes effect. */
       readonly time_boxed: boolean;

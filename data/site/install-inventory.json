@@ -7,9 +7,9 @@
       "capacity": "standard",
       "scope": "single-account",
       "region": "us-east-1",
-      "watch_usd_month_fixed": 213.23,
-      "defend_usd_month_fixed": 260.73,
-      "defend_increment_usd_month_fixed": 47.5,
+      "watch_usd_month_fixed": 216.47,
+      "defend_usd_month_fixed": 264.97,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for one account with standard capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
     },
@@ -18,9 +18,9 @@
       "capacity": "standard",
       "scope": "organization",
       "region": "us-east-1",
-      "watch_usd_month_fixed": 213.23,
-      "defend_usd_month_fixed": 260.73,
-      "defend_increment_usd_month_fixed": 47.5,
+      "watch_usd_month_fixed": 216.47,
+      "defend_usd_month_fixed": 264.97,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for the organization hub with standard capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
       "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
@@ -30,9 +30,9 @@
       "capacity": "small",
       "scope": "single-account",
       "region": "us-east-1",
-      "watch_usd_month_fixed": 177.19,
-      "defend_usd_month_fixed": 224.69,
-      "defend_increment_usd_month_fixed": 47.5,
+      "watch_usd_month_fixed": 180.43,
+      "defend_usd_month_fixed": 228.93,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for one account with small capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
     },
@@ -41,9 +41,9 @@
       "capacity": "small",
       "scope": "organization",
       "region": "us-east-1",
-      "watch_usd_month_fixed": 177.19,
-      "defend_usd_month_fixed": 224.69,
-      "defend_increment_usd_month_fixed": 47.5,
+      "watch_usd_month_fixed": 180.43,
+      "defend_usd_month_fixed": 228.93,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for the organization hub with small capacity, local trail monitoring and agents off. ECS reuses its network endpoints. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
       "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
@@ -54,8 +54,8 @@
       "scope": "single-account",
       "region": "us-east-1",
       "watch_usd_month_fixed": 201.41,
-      "defend_usd_month_fixed": 248.91,
-      "defend_increment_usd_month_fixed": 47.5,
+      "defend_usd_month_fixed": 249.91,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for one account with standard capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 1024 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
     },
@@ -65,8 +65,8 @@
       "scope": "organization",
       "region": "us-east-1",
       "watch_usd_month_fixed": 201.41,
-      "defend_usd_month_fixed": 248.91,
-      "defend_increment_usd_month_fixed": 47.5,
+      "defend_usd_month_fixed": 249.91,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for the organization hub with standard capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 1024 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
       "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
@@ -77,8 +77,8 @@
       "scope": "single-account",
       "region": "us-east-1",
       "watch_usd_month_fixed": 201.41,
-      "defend_usd_month_fixed": 248.91,
-      "defend_increment_usd_month_fixed": 47.5,
+      "defend_usd_month_fixed": 249.91,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for one account with small capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 512 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month."
     },
@@ -88,8 +88,8 @@
       "scope": "organization",
       "region": "us-east-1",
       "watch_usd_month_fixed": 201.41,
-      "defend_usd_month_fixed": 248.91,
-      "defend_increment_usd_month_fixed": 47.5,
+      "defend_usd_month_fixed": 249.91,
+      "defend_increment_usd_month_fixed": 48.5,
       "incomplete": false,
       "basis": "Reference sizing for the organization hub with small capacity, local trail monitoring and agents off. EKS uses the VPC's existing endpoints with EKS audit logging on. The event lane uses 512 MiB on the existing node. AWS list prices, us-east-1, schedule generated 2026-11-27. 730 hours a month. Usage charges and discounts are separate. External DNS uses a new Route 53 public hosted zone. An existing Route 53 zone in this account reduces this subtotal by $0.50 a month.",
       "extra_usage": "Hub fixed subtotal. Event forwarding, queue, storage, and member workload usage vary with the number of accounts and Regions."
@@ -111,7 +111,7 @@
     "scope": "Costs from the ECS stack, including its network. Foundation, hub, edge, AWS requests and scheduled task runtime are extra.",
     "by_capacity": {
       "standard": {
-        "usd_month_fixed": 156.3,
+        "usd_month_fixed": 159.54,
         "lines": [
           {
             "logical_id": "NatAddress",
@@ -186,13 +186,13 @@
             "logical_id": "PreviewService",
             "type": "AWS::ECS::Service",
             "task_count": 1,
-            "usd_month": 18.02,
-            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+            "usd_month": 21.26,
+            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 2 GiB each, running all month"
           }
         ]
       },
       "small": {
-        "usd_month_fixed": 120.26,
+        "usd_month_fixed": 123.5,
         "lines": [
           {
             "logical_id": "NatAddress",
@@ -267,8 +267,8 @@
             "logical_id": "PreviewService",
             "type": "AWS::ECS::Service",
             "task_count": 1,
-            "usd_month": 18.02,
-            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 1 GiB each, running all month"
+            "usd_month": 21.26,
+            "usd_basis": "1 Fargate tasks at 0.5 vCPU and 2 GiB each, running all month"
           }
         ]
       }

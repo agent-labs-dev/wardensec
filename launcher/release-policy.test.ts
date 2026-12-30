@@ -257,7 +257,7 @@ for (const shell of SHELLS)
       const path = join(base, "warden");
       symlinkSync(w.data, path);
       const out = run(w, shell, ["version"], { env: { XDG_DATA_HOME: base } });
-      const shown = out.stderr.match(/data directory (.*) is a symlink/)?.[1];
+      const shown = out.stderr.match(/data directory (.*) is a symbolic link/)?.[1];
       expect(shown).toBeDefined();
       const replay = spawnSync(shell.argv[0] as string, [...shell.argv.slice(1), "-c", `printf '%s' ${shown}`], {
         encoding: "utf8",
@@ -389,6 +389,8 @@ esac
           "abcdefgh/uninstall-01JF3Q8Z5T7W9XKMV2B4C6D8EH-step-1",
           "abcdefgh/uninstall-01JF3Q8Z5T7W9XKMV2B4C6D8EH-attempt",
           "abcdefgh/uninstall-01JF3Q8Z5T7W9XKMV2B4C6D8EH-state-version",
+          "abcdefgh/uninstall-01JF3Q8Z5T7W9XKMV2B4C6D8EH-organization",
+          `abcdefgh/uninstall-01JF3Q8Z5T7W9XKMV2B4C6D8EH-organization.${uuid}.tmp`,
           "abcdefgh/uninstall-01JF3Q8Z5T7W9XKMV2B4C6D8EH-namespace",
           "abcdefgh/uninstall-window-freeze-01JF3Q8Z5T7W9XKMV2B4C6D8EH",
           "abcdefgh/uninstall-release-versions-01JF3Q8Z5T7W9XKMV2B4C6D8EH",

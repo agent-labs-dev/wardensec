@@ -487,10 +487,12 @@ describe("the console's state-bucket readers", () => {
     h.deps.healthDetail = w.readers.healthDetail;
     h.deps.estateChange = w.readers.estateChange;
     const page = (await h.get(VIEWER, "/install")).body;
-    // Drawn from the computed verdict: the fixture reads nothing, so coverage is what the status line names first.
-    expect(page).toContain(
+    // Drawn from the computed verdict: the fixture reads nothing, so coverage is what the headline names first.
+    expect(healthChrome(validHealth(read)).healthHeadline).toBe(
       "Watching, with 4 checks Warden cannot judge. First: Warden cannot tell how much of the environment the newest full run read.",
     );
+    // The page keeps the rows behind it in the fold for support.
+    expect(page.split('id="support"')[1]).toContain('data-check="coverage.reads"');
     // What this reader never reads is said once as not checked, never listed as Warden cannot tell.
     expect(read?.unanswered).toEqual(
       expect.arrayContaining([
@@ -732,13 +734,13 @@ describe("the console's state-bucket readers", () => {
         const list = vi.spyOn(w.state, "listRuns").mockRejectedValue(new Error(hostile));
         now += 2;
         const deniedList = (await h.get(VIEWER, "/install")).body;
-        expect(deniedList).toContain(`Health verdict unavailable. The scan telemetry for run ${run}`);
+        expect(deniedList).toContain(`Health result unavailable. The scan telemetry for run ${run}`);
         expect(deniedList).not.toContain(hostile);
         list.mockRestore();
         now += 2;
       }
       const overview = (await h.get(VIEWER, "/overview")).body;
-      expect(overview).toContain("Health verdict unavailable");
+      expect(overview).toContain("Health result unavailable");
       w.bucket.failGet = () => null;
       w.bucket.objects.set(key, bytes);
       now += 2;
@@ -759,7 +761,7 @@ describe("the console's state-bucket readers", () => {
     const w = world();
     w.putTele(tele(1));
     w.bucket.failGet = (key) => (key === stateKeys.ledgerHead(w.state.scope) ? new Error("unread") : null);
-    await expect(w.readers.health()).rejects.toThrow("ledger head");
+    await expect(w.readers.health()).rejects.toThrow("The newest of the run records could not be read");
   });
 
   it("claims a window only when the runs read cover it", async () => {
@@ -1074,7 +1076,7 @@ describe("Health in production (wiring audit 2 A1)", () => {
   });
 
   // With Defend off, nothing reads who can change Defend's code or how a containment is kept: those rows can never be
-  // read, so they cannot keep a healthy install at Cannot tell. With Defend on they are judged like every other row.
+  // read, so they cannot keep a healthy install at Not checked. With Defend on they are judged like every other row.
   it("judges drift over the rows that apply: Defend's rows only while Defend is on", async () => {
     const drift = async (over: Partial<ReturnType<typeof baselineFacts>>, defendOn: boolean) => {
       const w = world({ awsTime: () => Promise.resolve(awsAt(NOW)), witnessBound: () => Promise.resolve(false) });
@@ -1110,7 +1112,7 @@ describe("Health in production (wiring audit 2 A1)", () => {
     expect(off.read?.unread_rows).toBeUndefined();
   });
 
-  it("exempts only a proven missing baseline from Cannot tell", async () => {
+  it("exempts only a proven missing baseline from Not checked", async () => {
     const read = async (over: Partial<ReturnType<typeof baselineFacts>>) => {
       const w = world({ awsTime: () => Promise.resolve(awsAt(NOW)), witnessBound: () => Promise.resolve(false) });
       w.setDefend(true);
@@ -1142,7 +1144,7 @@ describe("Health in production (wiring audit 2 A1)", () => {
     expect(only.tile).not.toContain("could not read");
     expect(only.needs).not.toContain('data-check="assurance.drift"');
     expect(only.notRun).toContain("who can change Defend's code");
-    // With another setting unread: Cannot tell, naming that one only.
+    // With another setting unread: Not checked, naming that one only.
     const both = await read({
       defend_code: null,
       defend_baseline_absent: true,
@@ -1150,7 +1152,7 @@ describe("Health in production (wiring audit 2 A1)", () => {
     });
     expect(both.status).toBe("unknown");
     expect(both.v.unread_rows).toEqual(["guard"]);
-    expect(both.tile).toContain("Cannot tell");
+    expect(both.tile).toContain("Not checked");
     expect(both.tile).toContain("Organization policy");
     expect(both.tile).not.toContain("Defend");
     // A setting that departed still fails, the unchecked one beside it.
@@ -1163,7 +1165,7 @@ describe("Health in production (wiring audit 2 A1)", () => {
     expect(departed.needs).toContain('data-check="assurance.drift"');
   });
 
-  it("leaves a bound Watchdog the console does not read at Cannot tell, with its tile shown", async () => {
+  it("leaves a bound Watchdog the console does not read at Not checked, with its tile shown", async () => {
     const w = world({ awsTime: () => Promise.resolve(awsAt(NOW)), witnessBound: () => Promise.resolve(true) });
     w.putTele(tele(0));
     const read = await w.readers.health();
@@ -1572,8 +1574,10 @@ it.each(["ALARM", "OK", "absent"] as const)(
       const block =
         /<span class="terminal-command"><span class="muted">Runs on the setup machine with an AWS administrator session\. · wardensec[^<]*<\/span> <code class="mono">warden defend on<\/code> <button type="button" data-copy>Copy<\/button><\/span>/g;
       const paging = body.match(/<(ul|p)[^>]*data-paging[^>]*>[\s\S]*?<\/\1>/)?.[0] ?? "";
-      if (path === "/" || state === "ALARM") expect(paging.match(block), path).toHaveLength(1);
-      if (path !== "/" && state === "ALARM") {
+      // Defend is a choice: Home says nothing about it.
+      if (path === "/") expect(body, path).not.toContain("warden defend on");
+      else if (state === "ALARM") {
+        expect(paging.match(block), path).toHaveLength(1);
         const row =
           body.match(/<li class="need need-not_due" data-check="alarms.pager"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
         expect(row.match(block), path).toHaveLength(1);
@@ -1633,6 +1637,11 @@ it("respects the hourly alarm deadline through the real page and live readers", 
   });
   const h = await consoleHarness();
   h.clock.now = new Date(now);
+  // The board is that same full scan's. No change check has run yet, and after an old scan that would be a fact: late.
+  const board = await h.deps.store.dashboard();
+  if (board === null) throw new Error("the harness has no board");
+  const run = { ...board.run, started: iso(started), finished: iso(started + 600_000) };
+  h.deps.store.dashboard = () => Promise.resolve({ ...board, run });
   h.deps.live = new DemoScenario("quiet", { wall: () => now });
   h.deps.health = w.readers.health;
   h.deps.installAlarms = () =>
@@ -1640,14 +1649,11 @@ it("respects the hourly alarm deadline through the real page and live readers", 
   for (const path of ["/", "/needs", "/install", "/install/reference/health"]) {
     const { body, status } = await h.get(VIEWER, path);
     expect(status, path).toBe(200);
-    expect(body.match(/data-verdict-label="([^"]+)"/)?.[1], path).toBe("Action needed");
-    expect(body, path).toContain("A Warden health alarm is active.");
-    expect(body, path).not.toContain("it clears once CloudWatch counts that scan");
+    // The facts are good, so the alarm changes no state. Health alone names it, and never as one that clears itself.
+    expect(body.match(/data-rail-checks[^>]*>([^<]*)/)?.[1], path).toBe("Warden: working");
+    expect(body.split("<main")[1]?.includes(name), path).toBe(path.startsWith("/install"));
+    expect(body, path).not.toMatch(/it clears once CloudWatch counts that scan|They should clear by/);
   }
   const live = JSON.parse((await h.get(VIEWER, "/live.json")).body);
-  expect(live.verdict).toMatchObject({
-    kind: "action_needed",
-    label: "Action needed",
-    summary: expect.stringContaining(name),
-  });
+  expect(live.verdict).toMatchObject({ kind: "working", summary: expect.not.stringContaining(name) });
 });

@@ -57,6 +57,10 @@ export interface UninstallCommandDeps {
   readonly stackTargets?: RemovalTargets;
   /** The hub stack's DefendEnabled is "yes" (UninstallPlanInput.state_notification); absent when not read. */
   readonly stateNotification?: boolean;
+  /** Whether the hub stack names an organization (UninstallPlanInput.organization); absent when not read. */
+  readonly organization?: boolean;
+  /** The removal this run continues was approved with v0.1.0's steps (UninstallPlanInput.earlier_steps). */
+  readonly earlierSteps?: boolean;
   /** Whether a signed `install.decommission` is in force; null when the fold could not be read. */
   readonly decommission: () => Promise<boolean | null>;
   readonly newId: () => string;
@@ -145,6 +149,8 @@ export async function uninstallCommand(deps: UninstallCommandDeps): Promise<Unin
     ...(deps.stackTargets === undefined ? {} : { stack_targets: deps.stackTargets }),
     ...(deps.trailChoice === undefined ? {} : { trail_choice: deps.trailChoice }),
     ...(deps.stateNotification === undefined ? {} : { state_notification: deps.stateNotification }),
+    ...(deps.organization === undefined ? {} : { organization: deps.organization }),
+    ...(deps.earlierSteps === true ? { earlier_steps: true } : {}),
   };
   const plan = uninstallPlan(planInput);
   if (deps.confirmInstall !== undefined && deps.confirmInstall !== plan.install_id) {
@@ -254,6 +260,8 @@ export async function uninstallCommand(deps: UninstallCommandDeps): Promise<Unin
       ...(deps.stackTargets === undefined ? {} : { stack_targets: deps.stackTargets }),
       ...(deps.trailChoice === undefined ? {} : { trail_choice: deps.trailChoice }),
       ...(deps.stateNotification === undefined ? {} : { state_notification: deps.stateNotification }),
+      ...(deps.organization === undefined ? {} : { organization: deps.organization }),
+      ...(deps.earlierSteps === true ? { earlier_steps: true } : {}),
     };
     thePlan = uninstallPlan(planInput);
     if (thePlan.install_id !== plan.install_id || thePlan.refusal !== null) {
@@ -321,6 +329,7 @@ export async function uninstallCommand(deps: UninstallCommandDeps): Promise<Unin
       "Uninstall finished.",
       ...staysText(thePlan, inventory, {
         ...(r.search === undefined ? {} : { search: r.search }),
+        ...(r.organization === undefined ? {} : { organization: r.organization }),
         namespace: r.progress?.namespace ?? null,
         validation: deps.survivorReport && validation ? [] : validation,
       }),

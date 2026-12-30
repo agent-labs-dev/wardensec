@@ -69,7 +69,7 @@ describe("the passkey genesis made counts everywhere a signature is asked for", 
     const page = (await h.get(ALICE, "/passkeys")).body;
     expect(page).toContain(`data-credential="${h.alice.credential.id}"`);
     expect(page).toContain("Laptop");
-    expect(page).toContain("the first signature, in the ledger");
+    expect(page).toContain("the first signed record");
     expect(page).not.toContain("You hold no passkey yet");
     expect(page).not.toContain("This is your first passkey");
     expect(page).toContain("a passkey you already hold authorizes it");

@@ -11,8 +11,9 @@ import { readFailures } from "../words/read-failures.js";
 import { canon } from "../../authority/kernel/canon.js";
 import type { DecommissionView } from "../../authority/kernel/fold.js";
 import type { InstallInventory } from "../../footprint/record.js";
+import { progressWords } from "../../footprint/uninstall-controllers.js";
 import { type DefendHolds, type KeptInCluster, stepText, uninstallPreview } from "../../footprint/uninstall-plan.js";
-import { type Progress, progressLines } from "../../footprint/uninstall-progress.js";
+import type { Progress } from "../../footprint/uninstall-progress.js";
 import {
   clusterGrantsWhy,
   NAMESPACE_KEPT_WHY,
@@ -213,7 +214,7 @@ function receiptLine(v: UninstallView, receipt: RetirePreview): string {
 function holdsHtml(v: UninstallView, defend: DefendLedgerState): string {
   const h = '<h3 id="uninstall-holds">What Defend holds</h3>';
   if (defend === "unread" || v.defend.kind === "unread") {
-    return `${h}<p class="warn">${e(UNINSTALL_READ_REFUSALS.holds)}${v.holdsFailure ? ` (${e(v.holdsFailure)})` : ""} <code>defend_holds_unread</code> ${e(UNINSTALL_WORDS.defend_unread_next)}</p>`;
+    return `${h}<p class="warn" data-code="defend_holds_unread">${e(UNINSTALL_READ_REFUSALS.holds)}${v.holdsFailure ? ` (${e(v.holdsFailure)})` : ""} ${e(UNINSTALL_WORDS.defend_unread_next)}</p>`;
   }
   const { live_items: n } = v.defend.value;
   if (n === 0)
@@ -277,10 +278,10 @@ function dryRunHtml(v: UninstallView, plan: ReturnType<typeof uninstallPreview> 
   const h = '<h3 id="uninstall-plan">What goes and what stays</h3>';
   if (plan === null && v.stackPreview?.singleAccount) return h;
   if (v.inventory.kind === "unread")
-    return `${h}<p class="warn">${e(UNINSTALL_READ_REFUSALS.inventory)} <code>inventory_unread</code></p>`;
+    return `${h}<p class="warn" data-code="inventory_unread">${e(UNINSTALL_READ_REFUSALS.inventory)}</p>`;
   const inv = v.inventory.value;
   if (inv === null || plan === null)
-    return `${h}<div>${commandStep(UNINSTALL_READ_REFUSALS.no_inventory, UNINSTALL_COMMAND, OPERATOR_SESSION)} <code>no_inventory</code></div>`;
+    return `${h}<div data-code="no_inventory">${commandStep(UNINSTALL_READ_REFUSALS.no_inventory, UNINSTALL_COMMAND, OPERATOR_SESSION)}</div>`;
   // Keep the inventory and terminal plan intact. The empty address stack has no user action.
   const lines = plan.lines.filter(
     (line) => !/^NothingToCreate \(AWS::CloudFormation::WaitConditionHandle\):/.test(line),
@@ -387,7 +388,7 @@ function decommissionHtml(
   const h = '<h3 id="uninstall-decommission">Sign the decommission</h3>';
   switch (state.kind) {
     case "decommissions_unread":
-      return `${h}<p class="warn">Warden could not read the ledger because the signed record check failed. Open Ledger and retry before removal.</p>`;
+      return `${h}<p class="warn">Warden could not read the signed record because its check failed. Open Ledger and retry before removal.</p>`;
     case "signed": {
       const d = state.signed;
       const reference = `${signedReferenceHtml(d)}${state.releaseMatches ? signedStatusHtml(v, d) : ""}`;
@@ -411,7 +412,7 @@ function decommissionHtml(
 }
 
 function formHtml(v: UninstallView, blocked: boolean, stacks: VerifiedStacks | null): string {
-  const intro = `An approver signs <code>install.decommission</code> with a passkey. ${e(approvalLine(v))} If you cannot wait or required approvers cannot sign (for example, every passkey is lost or one of two enrolled approvers loses access), remove the account stacks directly as the AWS account administrator using your setup record. Warden records any unsigned removal as tampering.`;
+  const intro = `An approver signs the removal with a passkey. ${e(approvalLine(v))} If you cannot wait or required approvers cannot sign (for example, every passkey is lost or one of two enrolled approvers loses access), remove the account stacks directly as the AWS account administrator using your setup record. Warden records any unsigned removal as tampering.`;
   if (blocked)
     return `<p>${intro}</p><p class="muted">Resolve the reads above first; this page names each one and what clears it.</p>`;
   // No button is shown only for a reason the page can name: it is the approvers' to sign, or the release is not known.
@@ -475,7 +476,7 @@ function progressHtml(v: UninstallView): string {
     p.report_mailed_at === null
       ? "The final report has not been mailed yet."
       : `The final report was mailed at ${e(p.report_mailed_at)}.`;
-  return `${h}<p>${UNINSTALL_PROGRESS_SOURCE}</p><p>${e(STATE_WORDS[p.state])} Last written ${e(p.updated_at)}. ${mailed}</p><ol class="uninstall-progress">${progressLines(
+  return `${h}<p>${UNINSTALL_PROGRESS_SOURCE}</p><p>${e(STATE_WORDS[p.state])} Last written ${e(p.updated_at)}. ${mailed}</p><ol class="uninstall-progress">${progressWords(
     p,
   )
     .map((l) => `<li>${commandStep(l.replace(/^[0-9]+\. /, ""), UNINSTALL_COMMAND, OPERATOR_SESSION)}</li>`)

@@ -17,7 +17,8 @@ async function checkEcsCluster(deps: RowDeps, ctx: InstallContext): Promise<Chec
   if (deps.ecs === undefined) return row("waiting", ECS_R9.notReadHere, ECS_R9.notReadHereFix);
   const stack = await readExecutedStack(ctx.aws, stackName);
   if (stack === null) return row("needs_you", ECS_R9.noStack(stackName), ECS_R9.noStackFix);
-  const phase = stackPhase(stack.status);
+  const standsAsBefore = stack.status === "UPDATE_ROLLBACK_COMPLETE" && deps.putBack?.(stack.id) === true;
+  const phase = standsAsBefore ? "ready" : stackPhase(stack.status);
   if (phase === "building") return row("waiting", ECS_R9.building(stackName, stack.status), ECS_R9.buildingFix);
   if (phase === "broken") return row("problem", ECS_R9.broken(stackName, stack.status), ECS_R9.brokenFix(stackName));
   const cluster = stack.outputs.ClusterName ?? "";

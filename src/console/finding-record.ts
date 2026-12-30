@@ -1,30 +1,63 @@
+import { aboutDecoy } from "../model/decoy-words.js";
 import { errorInfo } from "../obs/errors.js";
 import { sweepDashboardInput } from "../render/dashboard.js";
 import type { DashboardInput } from "../render/dashboard-types.js";
+import { decoyWasTarget, nameable, saysDecoyWasTarget } from "../rules/evidence-view.js";
+import { callersOn, readCallersOn, readCallersOnAll } from "./decoy-callers.js";
+import type { KnownCallers } from "./model/decoy-case.js";
 import { estateBoard, wholeBoard } from "./model/own-health.js";
 import { type BoardFinding, isOpen, newerHourly } from "./pages/findings.js";
 import type { ConsoleDeps } from "./types.js";
 
-type FindingReads = Pick<ConsoleDeps, "store" | "log">;
+type FindingReads = Pick<ConsoleDeps, "store" | "log"> & Partial<Pick<ConsoleDeps, "config">>;
 
-// One sweep per board object the store hands out: the store caches the input for seconds, and the swept copy lives
-// exactly as long as that object does. Every page reads the estate's view of it: Warden's own self codes are Install's
-// (src/console/model/own-health.ts), never the estate's findings or counts.
-const SWEPT = new WeakMap<DashboardInput, DashboardInput>();
+// One sweep per board object the store hands out, shared by the pages and the live poll: the swept copy lives exactly
+// as long as that object does, or until its callers were read.
+const SWEPT = new WeakMap<DashboardInput, { readonly known: KnownCallers; readonly board: DashboardInput }>();
 
+/** A brief for an agent without the names it lists: each stands in ‹›, cut short on a long line. */
+const unnamed = (brief: string): string => brief.replace(/ ‹[^›"\n]*›?/g, "");
+
+/** The board without the names of decoys that an older release stored: among a finding's things and in its words. */
+function withoutDecoys(board: DashboardInput, known: KnownCallers): DashboardInput {
+  const findings = board.findings.map((stored) => {
+    if (!aboutDecoy(stored)) return stored;
+    const said = saysDecoyWasTarget(stored);
+    const f = !said && known.get(stored.fid) === true ? decoyWasTarget(stored) : stored;
+    const resources = [...nameable(f, f.resources)];
+    const hidden = f.resources.length - resources.length;
+    return {
+      ...f,
+      // The title is the check's own sentence. A row that says whom the decoy was used by was written without its name.
+      ...(said ? {} : { observed: f.title, ...(f.agent && { agent: unnamed(f.agent) }) }),
+      resources,
+      ...(f.resources_total === undefined ? {} : { resources_total: f.resources_total - hidden }),
+    };
+  });
+  return { ...board, findings };
+}
+
+/** The board swept and whole, Warden's own findings included: the live facts decide which rows count. */
+export function sweptWholeBoard(raw: DashboardInput): DashboardInput {
+  const known = callersOn(raw);
+  const held = SWEPT.get(raw);
+  if (held?.known === known) return held.board;
+  const board = withoutDecoys(sweepDashboardInput(raw), known);
+  SWEPT.set(raw, { known, board });
+  return board;
+}
+
+/** The estate's view of that sweep, as every page reads it: Warden's own self codes are Install's, never counted here. */
 export function swept(raw: DashboardInput): DashboardInput {
-  let out = SWEPT.get(raw);
-  if (out === undefined) {
-    out = estateBoard(sweepDashboardInput(raw));
-    SWEPT.set(raw, out);
-  }
-  return out;
+  return estateBoard(sweptWholeBoard(raw));
 }
 
 async function hourlyBoard(deps: FindingReads): Promise<DashboardInput | null | "unread"> {
   try {
     const got = await deps.store.state.withProfile("log").getDashboardCurrent();
-    return got === null ? null : swept(got.input);
+    if (got === null) return null;
+    await readCallersOn(deps, got.input, true);
+    return swept(got.input);
   } catch (e) {
     deps.log.warn("console.read.failed", { read: "findings", error: errorInfo(e) });
     return "unread";
@@ -57,6 +90,7 @@ export async function findingRecord(
       if (last) newest = Math.max(newest, Date.parse(last.started));
       const prior = await deps.store.earlierChangeBoards(full.run.finished, current);
       incomplete ||= prior.incomplete;
+      await readCallersOnAll(deps, prior.boards);
       candidates.push(...prior.boards.map(swept));
     } catch (e) {
       deps.log.warn("console.read.failed", { read: "findings", error: errorInfo(e) });

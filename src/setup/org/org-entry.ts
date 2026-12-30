@@ -8,11 +8,12 @@ import { describeOneStack } from "../stack-reads.js";
 import { type AttachmentPlan, RCP_DIRECT_LIMIT, SCP_DIRECT_LIMIT } from "./count.js";
 import {
   type OrgReadiness,
+  orgResourcePolicyLines,
   orgSessionLines,
   orgSessionPower,
   planOrgTargets,
   readOrgReadiness,
-  STACKSET_RCP_SCOPE,
+  STACKSET_BREAKS,
 } from "./door.js";
 
 // `warden org <hub account id> [<ou id>...]`.
@@ -328,7 +329,10 @@ export async function orgEntry(d: OrgEntryDeps): Promise<OrgEntryResult> {
     ...countLines(plan),
     `COUNT  resource control policies attached directly to each target, with what wardensec-org would add:`,
     ...countLines(rcp, "resource control policies", RCP_DIRECT_LIMIT),
-    STACKSET_RCP_SCOPE,
+    "",
+    ...STACKSET_BREAKS,
+    "",
+    ...(await orgResourcePolicyLines(d.aws)),
     "",
   ];
   if (!plan.ok || !rcp.ok) {
@@ -336,7 +340,9 @@ export async function orgEntry(d: OrgEntryDeps): Promise<OrgEntryResult> {
       ok: false,
       lines: [
         ...lines,
-        "A target would pass Organizations' limit. Detach a policy there, or name a different OU, before applying wardensec-org.",
+        "A target would pass Organizations' limit, so wardensec-org cannot be applied to it as it is.",
+        "For an OU, put the accounts Warden watches in a new OU nested under it and name that OU: policies on the parent still apply there.",
+        "For an account, detach a policy you made. Do not detach a guardrail that AWS Control Tower attached: that puts the OU in drift.",
         "Nothing was changed.",
       ],
     };

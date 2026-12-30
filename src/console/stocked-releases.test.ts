@@ -1,26 +1,57 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type FoldState, fold } from "../authority/kernel/fold.js";
 import { valueSha256 } from "../authority/kernel/policykeys.js";
 import type { Json } from "../authority/kernel/strictjson.js";
 import type { ReleaseObjects } from "../authority/trust-facts.js";
-import { A, BUILT_IN, Bucket, enc, hex, indexText, type Rel, release, stock } from "../gate/__fixtures__/stocked.js";
+import {
+  A,
+  BUILT_IN,
+  Bucket,
+  enc,
+  hex,
+  indexText,
+  type Rel,
+  release,
+  stock,
+  T0,
+} from "../gate/__fixtures__/stocked.js";
+import { stackPhase } from "../install/ecs-ready.js";
 import { RELEASE_DRAFT_CASES } from "../signer/__fixtures__/draft-form-cases.js";
 import { checkDraft, fillDraftForm } from "../signer/__fixtures__/draft-roundtrip.js";
-import { RP_ID } from "../testing/authority-ledger.js";
+import { HOUR, iso, RP_ID, setAway } from "../testing/authority-ledger.js";
 import { ALICE, consoleHarness, VIEWER } from "./__fixtures__/signing.js";
 import { SignOutcomes } from "./authority/decide.js";
 import { DAY, K1, Ledger, MIN, newKey } from "./pages/__fixtures__/authority.js";
 import { versionHtml } from "./pages/release.js";
 import {
   adoptionDropsRules,
+  adoptionHold,
+  type ConsoleStack,
+  consoleStack,
+  consoleStackNow,
   foldRulesTurnOn,
+  goesBack,
   offeredAdoptFields,
+  type ReturnBlock,
   releaseOfScanner,
+  returnOffer,
+  returnWaits,
   runningSourceCommit,
   type StockedRead,
+  stockedFor,
   stockedOffer,
   stockedReader,
 } from "./stocked-releases.js";
+
+// Policy writes need a licence the test ledger cannot mint; the fold's licence gate is licstate.test.ts's subject.
+vi.mock("../authority/kernel/licstate.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../authority/kernel/licstate.js")>();
+  return {
+    ...real,
+    licenseAdmits: (need: Parameters<typeof real.licenseAdmits>[0], st: Parameters<typeof real.licenseAdmits>[1]) =>
+      need === "license" ? { ok: true } : real.licenseAdmits(need, st),
+  };
+});
 
 // a hub past genesis on release N, with N+1 loaded and stocked by setup at A03, is offered N+1 for adoption on
 // Install › Version, verified as the install service verifies it; nothing unverified or older is offered.
@@ -63,6 +94,7 @@ function world(
     declared?: boolean;
     listed?: Rel[];
     index?: { revokes?: string[]; minimum?: number };
+    params?: Json[];
   } = {},
 ) {
   const bucket = new Bucket();
@@ -77,7 +109,11 @@ function world(
   const base = new Ledger().genesis([newKey(K1)]).body.install as Record<string, Json>;
   const keeper = newKey(K1);
   L.genesis([keeper], undefined, {
-    install: { ...base, release: { version: "1.4.2", ...running, seq: 15 } },
+    install: {
+      ...base,
+      release: { version: "1.4.2", ...running, seq: 15 },
+      ...(o.params === undefined ? {} : { params: o.params }),
+    },
   });
   const state = (): FoldState => fold(L.input({ trust: { models: [], release: running } }), L.now());
   const read = stockedReader({
@@ -91,15 +127,19 @@ function world(
   return { bucket, L, keeper, state, read, bad };
 }
 
+/** The end date the fixture's signed index names. */
+const verifiedIndexEnd =
+  /^expires (\S+)$/m.exec(Buffer.from(indexText({ serial: 1, releases: [N] })).toString())?.[1] ?? "";
+
 describe("the stocked releases, as Install › Version reads them", () => {
   it("shows the verified running source instead of the latest available release", async () => {
     const w = world();
     const stock = (await w.read(N.sha)) as StockedRead;
     const commit = N.m.commit.slice(0, 12);
     expect(runningSourceCommit(stock)).toBe(commit);
-    expect(versionHtml({ state: w.state(), running: stock.running, signing: null, stocked: stock })).toContain(
-      `Release source <code>${commit}</code>`,
-    );
+    expect(
+      versionHtml({ state: w.state(), now_ms: T0, running: stock.running, signing: null, stocked: stock }),
+    ).toContain(`Release source <code>${commit}</code>`);
     expect(runningSourceCommit({ ...stock, running: null })).toBeNull();
   });
 
@@ -113,6 +153,7 @@ describe("the stocked releases, as Install › Version reads them", () => {
     expect(got.releases[0]).toMatchObject({ release_sha256: NEXT.sha, kernel_sha256: kernelOf(NEXT) });
     expect(got.releases[0]?.guards).toEqual(NEXT.m.guards);
     expect(got.refused).toEqual([{ release_sha256: w.bad.sha, code: "GATE_RELEASE_UNSIGNED" }]);
+    expect(got.index_expires).toBe(verifiedIndexEnd);
     expect(got.running).toMatchObject({ version: "1.4.2", release_sha256: N.sha, kernel_sha256: kernelOf(N) });
     expect(w.bucket.puts).toEqual([]);
   });
@@ -180,7 +221,13 @@ describe("the stocked releases, as Install › Version reads them", () => {
     const s = w.state();
     const read = (await w.read(N.sha)) as StockedRead;
     expect(stockedOffer(s, read).offer).toBeNull();
-    const html = versionHtml({ state: s, running: read.running, signing: { intent: "i" } as never, stocked: read });
+    const html = versionHtml({
+      state: s,
+      now_ms: T0,
+      running: read.running,
+      signing: { intent: "i" } as never,
+      stocked: read,
+    });
     expect(html).toContain("No release newer than the adopted one is loaded.");
     // No adoption is offered; the only form is the ledger-rules turn-on for the adopted release itself.
     expect(html).not.toContain("Adopt this release");
@@ -210,10 +257,16 @@ describe("what Install › Version never offers, and what it still offers", () =
     expect(o.offer).toBeNull();
     expect(o.candidates.map((r) => r.release_sha256)).toEqual([CAND.sha]);
     // The only fields on offer turn the ledger rules on for the adopted release; the candidate is in none of them.
-    const allowed = offeredAdoptFields(s, null, read);
+    const allowed = offeredAdoptFields(s, null, read, "usable");
     expect(allowed).toEqual([foldRulesTurnOn(s)?.fields]);
     expect(allowed.some((f) => f.includes(CAND.sha))).toBe(false);
-    const html = versionHtml({ state: s, running: read.running, signing: { intent: "i" } as never, stocked: read });
+    const html = versionHtml({
+      state: s,
+      now_ms: T0,
+      running: read.running,
+      signing: { intent: "i" } as never,
+      stocked: read,
+    });
     expect(html).toContain("A candidate release is never offered here");
     expect(html).not.toContain("Adopt this release");
   });
@@ -226,7 +279,7 @@ describe("what Install › Version never offers, and what it still offers", () =
     const o = stockedOffer(s, read);
     expect(o.offer?.release.release_sha256).toBe(STABLE2.sha);
     expect(o.candidates.map((r) => r.release_sha256)).toEqual([CAND.sha]);
-    const allowed = offeredAdoptFields(s, null, read);
+    const allowed = offeredAdoptFields(s, null, read, "usable");
     expect(allowed).toEqual([o.offer?.fields, foldRulesTurnOn(s)?.fields]);
     expect(allowed.some((f) => f.includes(CAND.sha))).toBe(false);
     expect(o.offer?.changes).toEqual(
@@ -235,7 +288,13 @@ describe("what Install › Version never offers, and what it still offers", () =
         { kind: "trust_path", file: "wardensec-notary.zip" },
       ]),
     );
-    const html = versionHtml({ state: s, running: read.running, signing: { intent: "i" } as never, stocked: read });
+    const html = versionHtml({
+      state: s,
+      now_ms: T0,
+      running: read.running,
+      signing: { intent: "i" } as never,
+      stocked: read,
+    });
     expect(html).toContain("What it detects changed (detection.json).");
     expect(html).toContain("A file the install service trusts changed: wardensec-notary.zip.");
   });
@@ -253,8 +312,14 @@ describe("what Install › Version never offers, and what it still offers", () =
       const o = stockedOffer(s, read);
       expect(o.blocked).toBeNull();
       expect(o.offer?.release.release_sha256).toBe(NEXT.sha);
-      expect(offeredAdoptFields(s, null, read)).toEqual([o.offer?.fields, foldRulesTurnOn(s)?.fields]);
-      const html = versionHtml({ state: s, running: read.running, signing: { intent: "i" } as never, stocked: read });
+      expect(offeredAdoptFields(s, null, read, "usable")).toEqual([o.offer?.fields, foldRulesTurnOn(s)?.fields]);
+      const html = versionHtml({
+        state: s,
+        now_ms: T0,
+        running: read.running,
+        signing: { intent: "i" } as never,
+        stocked: read,
+      });
       expect(html).toContain("Adopt the newer release below to move off it.");
       expect(html).toContain("release.adopt/draft");
     });
@@ -324,7 +389,7 @@ describe("Install › Version offers Adopt for a stocked newer release", () => {
     if (!offer) throw new Error("missing upgrade offer");
     expect(offer.release.fold_rules).toEqual(["cap_unattested", "future_rule", "last_credential"]);
     expect(JSON.parse(offer.fields).fold_rules).toEqual(["cap_unattested", "last_credential"]);
-    expect(offeredAdoptFields(w.state(), read.running, read)).toContain(offer.fields);
+    expect(offeredAdoptFields(w.state(), read.running, read, "usable")).toContain(offer.fields);
     const h = await harness(w, true);
     const page = await h.get(ALICE, "/install/reference/version");
     const form = [
@@ -499,7 +564,7 @@ describe("Install › Version offers Adopt for a stocked newer release", () => {
     const page2 = await h.get(ALICE, "/install/reference/version");
     expect(page2.body).toContain("Turn on 3 ledger rules that came with this release");
     expect(page2.body).toContain("last passkey that can still approve is refused");
-    const turnOnForm = formsOf(page2.body).find((f) => f.includes('value="root"'));
+    const turnOnForm = formsOf(page2.body).find((f) => f.includes('value="root"') && f.includes(NEXT.sha));
     if (turnOnForm === undefined) throw new Error("missing turn-on form");
     const body = await checkDraft(
       { L: w.L, a: w.keeper, h },
@@ -560,9 +625,15 @@ describe("Install › Version offers Adopt for a stocked newer release", () => {
     expect(s.trust.adopted?.fold_rules).toEqual(["cap_unattested", "last_credential"]);
     expect(read.running).not.toBeNull();
     expect(adoptionDropsRules(s, read.running as never)).toBe(true);
-    expect(offeredAdoptFields(s, read.running, read)).toEqual([]);
-    const html = versionHtml({ state: s, running: read.running, signing: { intent: "i" } as never, stocked: read });
-    expect(html).toContain("would turn off a ledger rule in force, so the ledger would refuse it");
+    expect(offeredAdoptFields(s, read.running, read, "usable")).toEqual([]);
+    const html = versionHtml({
+      state: s,
+      now_ms: T0,
+      running: read.running,
+      signing: { intent: "i" } as never,
+      stocked: read,
+    });
+    expect(html).toContain("would turn off a rule of the signed record that is in force, so it would be refused");
     expect(html).not.toContain('id="adopt-note"');
   });
 
@@ -651,17 +722,514 @@ describe("Install › Version offers Adopt for a stocked newer release", () => {
       ...form,
       fields: JSON.stringify({ ...JSON.parse(form.fields ?? "{}"), ...over }),
     });
-    for (const f of [
-      forged({ release_sha256: w.bad.sha, version: "1.4.4" }),
-      forged({ kernel_sha256: "f".repeat(64) }),
-    ]) {
+    for (const [f, status, words] of [
+      [forged({ release_sha256: w.bad.sha, version: "1.4.4" }), 409, "does not list this release"],
+      [forged({ kernel_sha256: "f".repeat(64) }), 422, "drafted from its own page"],
+    ] as const) {
       const r = await h.post(ALICE, "/authority/release.adopt/draft", f);
-      expect(r.status).toBe(422);
-      expect(r.body).toContain("drafted from its own page");
+      expect(r.status).toBe(status);
+      expect(r.body).toContain(words);
+      expect(r.body).not.toContain("/warrant#");
     }
     // A viewer sees the release and no form.
     const viewer = await h.get(VIEWER, "/install/reference/version");
     expect(viewer.body).toContain("Loaded and verified: v1.4.3");
     expect(viewer.body).not.toContain("release.adopt/draft");
+  });
+});
+
+describe("the return to the release this install adopted before", () => {
+  const SETTINGS = enc(
+    JSON.stringify({
+      v: 1,
+      widening: [],
+      time_boxed: [],
+      never_replace: {},
+      templates: {
+        "wardensec-hub.yaml": {
+          AlertEmail: { class: "keeper", effect: "widens", because: "a reason", public: true },
+        },
+      },
+    }),
+  );
+  const NAMED = [{ stack: "hub", name: "AlertEmail", value_sha256: hex("0"), shown: "" }];
+  /** The next two carry the floor their sequence sets: v1.4.5's is above v1.4.2, v1.4.3's below it. */
+  const FLOORED = release({ seq: 18, name: "v1.4.5" });
+
+  function installed(o: Parameters<typeof world>[0] = {}) {
+    const w = world({ params: NAMED, ...o });
+    const put = (kind: string, fields: Record<string, Json>, refused = false) =>
+      w.L.put(kind, K1, fields, { key: w.keeper, ...(refused ? { refused } : {}) });
+    const settle = () => w.L.wait(4 * DAY);
+    /** The ledger as a folder running `at` reads it, holding the settings files of the releases in `known`. */
+    const as = (at: Rel, known: readonly Rel[] = [N, at]): FoldState =>
+      fold(
+        w.L.input({
+          trust: {
+            models: [],
+            release: {
+              release_sha256: at.sha,
+              kernel_sha256: kernelOf(at),
+              guards: at.m.guards,
+              params_sha256: hex(SETTINGS),
+            },
+            release_params: new Map(known.map((r) => [r.sha, hex(SETTINGS)])),
+            manifests: new Map([[hex(SETTINGS), SETTINGS]]),
+          },
+        }),
+        w.L.now(),
+      );
+    const adopt = (r: Rel, rules?: string[]) => {
+      const trust = w.state().trust.own;
+      if (trust === null) throw new Error("no own trust");
+      put("release.adopt", {
+        version: r.m.release.slice(1),
+        release_sha256: r.sha,
+        kernel_sha256: kernelOf(r),
+        guards: { ...r.m.guards } as Json,
+        trust: { ...trust },
+        ...(rules === undefined ? {} : { fold_rules: rules }),
+      });
+      settle();
+    };
+    const set = (r: Rel, before: string, after: string, refused = false) =>
+      put(
+        "install.params",
+        {
+          release_sha256: r.sha,
+          changes: [
+            {
+              stack: "hub",
+              name: "AlertEmail",
+              before_sha256: hex(before),
+              after_sha256: hex(after),
+              shown: null,
+              effect: "widens",
+            },
+          ],
+          expires: null,
+        },
+        refused,
+      );
+    const read = async (at: Rel) => (await w.read(at.sha)) as StockedRead;
+    return { ...w, put, settle, as, adopt, set, read };
+  }
+
+  const blockedWith = (
+    s: FoldState,
+    read: StockedRead,
+    blocked: ReturnBlock,
+    stack: ConsoleStack = "usable",
+    target = N,
+  ) => {
+    const offer = returnOffer(s, read, stack);
+    expect(offer).toMatchObject({ release: { release_sha256: target.sha }, fields: null, blocked });
+    expect(offeredAdoptFields(s, null, read, stack).some((f) => f.includes(target.sha))).toBe(false);
+  };
+
+  it("offers the release adopted before, and its signed fields put that release back in force", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    const s = w.as(NEXT);
+    const read = await w.read(NEXT);
+    expect(read.index_minimum).toBe(1);
+    expect(read.releases.find((r) => r.release_sha256 === N.sha)).toMatchObject({
+      rollback_floor: N.m.rollback_floor,
+      reads_min: { state: N.m.schema.state.reads_min },
+    });
+    const back = returnOffer(s, read, "usable");
+    expect(back).toMatchObject({ release: { version: "1.4.2", release_sha256: N.sha }, blocked: null });
+    const fields = back?.fields ?? "{}";
+    expect(offeredAdoptFields(s, read.running, read, "usable")).toContain(fields);
+    w.put("release.adopt", JSON.parse(fields));
+    w.settle();
+    const returned = w.as(N);
+    expect(returned.trust.adopted?.release_sha256).toBe(N.sha);
+    expect(returned.trust.current).toBe(true);
+    // The oldest adopted release has nothing before it.
+    expect(returnOffer(returned, await w.read(N), "usable")).toBeNull();
+  });
+
+  it("names no return to an older release this install never adopted", async () => {
+    const OLD = release({ seq: 14, name: "v1.4.1" });
+    const w = installed({ listed: [OLD, N] });
+    const read = await w.read(N);
+    expect(read.releases).toHaveLength(2);
+    expect(returnOffer(w.as(N), read, "usable")).toBeNull();
+    expect(offeredAdoptFields(w.as(N), null, read, "usable").some((f) => f.includes(OLD.sha))).toBe(false);
+  });
+
+  it("blocks a return the older release's schemas, the floors or the index minimum refuse", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    const s = w.as(NEXT);
+    const read = await w.read(NEXT);
+    const wrote = read.releases.map((r) =>
+      r.release_sha256 === NEXT.sha ? { ...r, schema: { ...r.schema, state: r.schema.state + 1 } } : r,
+    );
+    blockedWith(s, { ...read, releases: wrote }, "schema");
+    blockedWith(s, { ...read, index_minimum: 16 }, "floor");
+    const floored = installed({ listed: [N, FLOORED] });
+    floored.adopt(FLOORED);
+    blockedWith(floored.as(FLOORED), await floored.read(FLOORED), "floor");
+  });
+
+  it("blocks a return that would drop a ledger rule, and one it holds too few facts to judge", async () => {
+    const w = installed({ declared: true });
+    w.adopt(DECLARED, ["cap_unattested", "last_credential"]);
+    blockedWith(w.as(DECLARED), await w.read(DECLARED), "rules");
+    const plain = installed();
+    plain.adopt(NEXT);
+    const read = await plain.read(NEXT);
+    const { index_minimum: _, ...noIndex } = read;
+    blockedWith(plain.as(NEXT), noIndex, "unread");
+    const noFacts = read.releases.map(({ rollback_floor: _floor, ...r }) => r);
+    blockedWith(plain.as(NEXT), { ...read, releases: noFacts }, "unread");
+  });
+
+  it("blocks a return after a setting the older release's own fold cannot read", async () => {
+    const w = installed();
+    w.set(N, "0", "1");
+    w.settle();
+    w.adopt(NEXT);
+    const read = await w.read(NEXT);
+    // A setting signed before the newer release was adopted is judged by a file the older one holds.
+    expect(returnOffer(w.as(NEXT), read, "usable")?.blocked).toBeNull();
+    const setting = w.set(NEXT, "1", "2");
+    // From its first signature, before its wait ends.
+    expect(w.as(NEXT).decisions.find((d) => d.body_sha256 === setting.body_sha256)?.status).toBe("locked");
+    blockedWith(w.as(NEXT), read, "settings");
+    w.settle();
+    blockedWith(w.as(NEXT), read, "settings");
+    // The older release knows only its own settings file, and refuses the record that names another.
+    const older = w.as(N, [N]);
+    expect(older.refused.find((r) => r.body_sha256 === setting.body_sha256)?.reason).toBe("params_unknown");
+  });
+
+  it("keeps the block when the adopted release is signed again after the setting", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    w.set(NEXT, "0", "1");
+    w.settle();
+    w.adopt(NEXT);
+    blockedWith(w.as(NEXT), await w.read(NEXT), "settings");
+  });
+
+  it("counts a setting this console could not read", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    const setting = w.set(NEXT, "0", "1", true);
+    // This console holds no settings file of the newer release either.
+    const s = w.as(N, [N]);
+    expect(s.refused).toMatchObject([{ body_sha256: setting.body_sha256, reason: "params_unknown" }]);
+    blockedWith(s, await w.read(NEXT), "settings");
+  });
+
+  it("blocks a second return after a setting that named the newer release while the older one was in force", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    w.adopt(N);
+    const setting = w.set(NEXT, "0", "1");
+    w.settle();
+    expect(w.as(N, [N, NEXT]).refused).toEqual([]);
+    // The older release reads its own settings file and no other.
+    expect(w.as(N, [N]).refused).toMatchObject([{ body_sha256: setting.body_sha256, reason: "params_unknown" }]);
+    w.adopt(NEXT);
+    blockedWith(w.as(NEXT), await w.read(NEXT), "settings");
+  });
+
+  it("blocks a second return after a setting signed while away mode held the first one", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    const until = iso(w.L.t + 20 * DAY);
+    setAway(w.L, w.keeper, until, null);
+    w.adopt(N);
+    expect(w.as(NEXT).trust.adopted?.release_sha256).toBe(NEXT.sha);
+    const setting = w.set(NEXT, "0", "1");
+    setAway(w.L, w.keeper, null, until);
+    w.settle();
+    const s = w.as(NEXT);
+    expect(s.refused).toEqual([]);
+    expect(s.trust.adopted?.release_sha256).toBe(N.sha);
+    // The return's recorded time is before the setting, which was signed on the newer release all the same.
+    expect(s.install_records.adoptions.at(-1)?.effective_at).toBeLessThan(setting.lm - HOUR);
+    w.adopt(NEXT);
+    blockedWith(w.as(NEXT), await w.read(NEXT), "settings");
+  });
+
+  it("offers a second return when every setting was signed on the older release", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    w.adopt(N);
+    w.set(N, "0", "1");
+    w.settle();
+    w.adopt(NEXT);
+    expect(returnOffer(w.as(NEXT), await w.read(NEXT), "usable")).toMatchObject({
+      release: { release_sha256: N.sha },
+      blocked: null,
+    });
+  });
+
+  it("blocks a return while the console stack is not settled, and once it rolled back or failed before any other reason", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    const read = await w.read(NEXT);
+    expect(returnOffer(w.as(NEXT), read, "usable")?.blocked).toBeNull();
+    blockedWith(w.as(NEXT), read, "console_rolled_back", "rolled_back");
+    // The way forward stays: a release newer than the adopted one is offered as before.
+    const behind = installed();
+    const next = stockedOffer(behind.as(N), read).offer?.fields;
+    expect(typeof next).toBe("string");
+    expect(offeredAdoptFields(behind.as(N), null, read, "rolled_back")).toContain(next);
+    w.set(NEXT, "0", "1");
+    blockedWith(w.as(NEXT), read, "console_rolled_back", "rolled_back");
+    blockedWith(w.as(NEXT), read, "console_failed", "failed");
+    // An unread or updating stack says so only when nothing else already refuses the return.
+    blockedWith(w.as(NEXT), read, "settings", "unread");
+    blockedWith(w.as(NEXT), read, "settings", "updating");
+    const clean = installed();
+    clean.adopt(NEXT);
+    blockedWith(clean.as(NEXT), read, "console_unread", "unread");
+    blockedWith(clean.as(NEXT), read, "console_updating", "updating");
+  });
+
+  it("cannot say which way a release goes that was adopted before, once the releases are unread", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    w.adopt(N);
+    const read = await w.read(N);
+    const s = w.as(N);
+    const named = (r: Rel) => ({ version: r.m.release.slice(1), release_sha256: r.sha });
+    expect(goesBack(s, read, named(NEXT))).toBe(false);
+    expect(goesBack(s, null, named(NEXT))).toBe("unread");
+    expect(goesBack(s, null, named(N))).toBe(false);
+    expect(goesBack(w.as(NEXT), read, named(N))).toBe(false);
+  });
+
+  it("takes a release never adopted as forward only by a newer version, once the releases are unread", async () => {
+    const w = installed();
+    const s = w.as(N);
+    const never = (version: string) => ({ version, release_sha256: hex("never adopted") });
+    const read = await w.read(N);
+    for (const seen of [null, read]) {
+      expect(goesBack(s, seen, never("1.4.9"))).toBe(false);
+      for (const version of ["1.4.1", "1.4.2-rc.1", "1.4.2", ""])
+        expect(goesBack(s, seen, never(version)), version).toBe("unread");
+    }
+    const { version, release_sha256 } = never("1.4.1");
+    const back = w.put("release.adopt", {
+      version,
+      release_sha256,
+      kernel_sha256: hex("older kernel"),
+      trust: { ...s.trust.own } as Json,
+    });
+    w.L.wait(MIN);
+    const waits = (stocked: StockedRead | null) =>
+      returnWaits({ stocked: async () => stocked, body: async () => back.body_c14n }, w.as(N));
+    expect(await waits(null)).toBe("unread");
+    expect(await waits(read)).toBe("unread");
+  });
+
+  it("offers the return off a release the vendor has revoked, and never to one", async () => {
+    const w = installed({ index: { revokes: [NEXT.m.release] } });
+    w.adopt(NEXT);
+    const s = w.as(NEXT);
+    const read = await w.read(NEXT);
+    expect(read.adoptedRefused).toMatchObject({ release: { release_sha256: NEXT.sha }, code: "GATE_RELEASE_REVOKED" });
+    expect(read.releases.map((r) => r.release_sha256)).not.toContain(NEXT.sha);
+    const back = returnOffer(s, read, "usable");
+    expect(back).toMatchObject({ release: { release_sha256: N.sha }, blocked: null });
+    expect(offeredAdoptFields(s, null, read, "usable")).toContain(back?.fields);
+    const html = versionHtml({
+      state: s,
+      now_ms: T0,
+      running: null,
+      signing: { intent: "i" } as never,
+      stocked: read,
+      consoleStack: "usable",
+    });
+    expect(html).toContain('id="adopt-return-note"');
+    // The other judgments stay: the index minimum, the settings, and a target the index still allows.
+    blockedWith(s, { ...read, index_minimum: 16 }, "floor");
+    expect(returnOffer(s, { ...read, releases: [] }, "usable")).toBeNull();
+    w.set(NEXT, "0", "1");
+    blockedWith(w.as(NEXT), read, "settings");
+  });
+
+  describe("judges the whole adoption history, and not only the releases it lists", () => {
+    const named = (seq: number) => (seq === 15 ? N : release({ seq, name: `v1.${seq}.0` }));
+    /** 15 is the founding release. The bucket got the releases in the order given. */
+    async function history(adopted: number[], loaded: number[], revoked: number[] = []) {
+      const rels = new Map([...adopted, ...loaded].map((seq) => [seq, named(seq)]));
+      const rel = (seq: number) => rels.get(seq) as Rel;
+      const revokes = revoked.map((seq) => rel(seq).m.release);
+      const w = installed({ listed: [...loaded].sort((a, b) => a - b).map(rel), index: { revokes } });
+      for (const seq of adopted) w.adopt(rel(seq));
+      const at = rel(adopted.at(-1) as number);
+      const s = w.as(at);
+      expect(s.degraded).toBeNull();
+      const order = loaded.map((seq) => `stock/${rel(seq).sha}.txt`);
+      const reader = stockedReader({
+        objects: () => ({
+          get: (key) => w.bucket.get(key),
+          list: async (prefix) => (await w.bucket.list(prefix)).map((key) => ({ key, lm: order.indexOf(key) })),
+        }),
+        builtInRoot: BUILT_IN,
+        allowTestRoots: true,
+        running: { release_sha256: at.sha, kernel_sha256: kernelOf(at) },
+        nowMs: () => T0,
+        ttlMs: MIN,
+      });
+      const read = await stockedFor(reader, s, "fresh");
+      if (read === null) throw new Error("the bucket was not read");
+      return { ...w, rel, s, read, reader };
+    }
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+    it.each([
+      ["16 releases loaded, the first adopted one with them", [30, 31], [15, ...range(18, 32)], [], 30],
+      ["17 loaded, the first adopted one the oldest", [30, 31], [15, ...range(17, 32)], [], 30],
+      ["17 loaded, and the return is to the oldest one", [30, 31], [30, 15, ...range(17, 29), 31, 32], [], 30],
+      ["every adopted release listed", [16, 17], [15, 16, 17], [], 16],
+      ["the first adopted release revoked", [16, 17], [15, 16, 17], [15], 16],
+      ["the adopted release revoked", [16, 17], [15, 16, 17], [17], 16],
+      ["both of them revoked", [16, 17], [15, 16, 17], [15, 17], 16],
+      ["the release before the adopted one revoked", [16, 17], [15, 16, 17], [16], 15],
+    ])("offers the return with %s", async (_what, adopted, loaded, revoked, target) => {
+      const { s, read, rel } = await history(adopted, loaded, revoked);
+      const back = returnOffer(s, read, "usable");
+      expect(back).toMatchObject({ release: { release_sha256: rel(target).sha }, blocked: null });
+      expect(offeredAdoptFields(s, null, read, "usable")).toContain(back?.fields);
+      expect(adoptionHold(read, rel(target).sha, T0)).toBeNull();
+      expect(goesBack(s, read, { version: "", release_sha256: rel(target).sha })).toBe(true);
+      const html = versionHtml({
+        state: s,
+        now_ms: T0,
+        running: null,
+        signing: { intent: "i" } as never,
+        stocked: read,
+        consoleStack: "usable",
+      });
+      expect(html).toContain('id="adopt-return-note"');
+      // The listing keeps its limit, and names no release only because it was adopted once.
+      expect(read.releases.length + read.refused.length).toBeLessThanOrEqual(16);
+      for (const seq of revoked) expect(adoptionHold(read, rel(seq).sha, T0)).toBe("not_listed");
+    });
+
+    it("holds the return while a release of that history cannot be verified, and offers the way forward", async () => {
+      const w = await history([30, 31], [15, ...range(17, 32)]);
+      const gone = async (key: string, how: () => Promise<Uint8Array | null>) => {
+        const get = w.bucket.get.bind(w.bucket);
+        w.bucket.get = (k) => (k === key ? how() : get(k));
+        const read = (await stockedFor(w.reader, w.s, "fresh")) as StockedRead;
+        blockedWith(w.s, read, "unread", "usable", w.rel(30));
+        expect(stockedOffer(w.s, read).offer?.release.release_sha256).toBe(w.rel(32).sha);
+        w.bucket.get = get;
+      };
+      const manifest = `stock/${N.sha}.txt`;
+      await gone(manifest, () => Promise.resolve(null));
+      await gone(`sha256/${N.sha}`, () => Promise.resolve(enc("another release")));
+      await gone(`sha256/${hex(N.json)}`, () => Promise.reject(new Error("SlowDown")));
+      // A reader that was not told the history holds it too.
+      const untold = (await w.reader(w.rel(31).sha, "fresh")) as StockedRead;
+      expect(untold.history).toBeUndefined();
+      blockedWith(w.s, untold, "unread", "usable", w.rel(30));
+    });
+
+    it("judges the settings by that history too, and keeps a read only for the history it was made for", async () => {
+      const w = await history([30, 31], [15, ...range(17, 32)]);
+      const kept = await stockedFor(w.reader, w.s);
+      expect(kept).toBe(w.read);
+      expect(await w.reader(w.rel(31).sha)).not.toBe(kept);
+      w.set(w.rel(31), "0", "1");
+      w.settle();
+      blockedWith(w.as(w.rel(31)), w.read, "settings", "usable", w.rel(30));
+    });
+  });
+
+  it("holds a console that still runs the older release to the same judgment", async () => {
+    const w = installed();
+    w.adopt(NEXT);
+    const read = await w.read(NEXT);
+    expect(read.running?.release_sha256).toBe(N.sha);
+    const page = (s: FoldState, stocked: StockedRead | null) =>
+      versionHtml({
+        state: s,
+        now_ms: T0,
+        running: read.running,
+        signing: { intent: "i" } as never,
+        stocked,
+        consoleStack: "usable",
+      });
+    const clean = w.as(N);
+    expect(clean.trust.current).toBe(false);
+    expect(offeredAdoptFields(clean, read.running, read, "usable")).toEqual([
+      returnOffer(clean, read, "usable")?.fields,
+    ]);
+    expect(page(clean, read)).toContain('id="adopt-return-note"');
+    // With the bucket unread nothing says a return is safe.
+    expect(offeredAdoptFields(clean, read.running, null, "usable")).toEqual([]);
+    expect(page(clean, null)).toContain("could not be read, so no release can be adopted now");
+    w.set(NEXT, "0", "1");
+    const after = w.as(N, [N, NEXT]);
+    expect(offeredAdoptFields(after, read.running, read, "usable")).toEqual([]);
+    for (const html of [page(clean, read), page(clean, null), page(after, read)])
+      expect(html).not.toContain('id="adopt-note"');
+  });
+});
+
+describe("how the console stack stands for a return", () => {
+  const NOW = Date.parse("2027-03-01T00:00:00Z");
+  const ECS = { config: { hosting: "ecs" } } as unknown as Parameters<typeof consoleStack>[0];
+  const EKS = { config: {} } as unknown as Parameters<typeof consoleStack>[0];
+  const report = (states: Record<string, string>, age_ms = 0) => ({ at_ms: NOW - age_ms, states });
+  const on = (runtime: string) => consoleStack(ECS, report({ runtime }), NOW);
+
+  it.each([
+    ["CREATE_COMPLETE", "usable"],
+    ["UPDATE_COMPLETE", "usable"],
+    ["CREATE_IN_PROGRESS", "updating"],
+    ["UPDATE_IN_PROGRESS", "updating"],
+    ["UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "updating"],
+    ["UPDATE_ROLLBACK_IN_PROGRESS", "rolled_back"],
+    ["UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS", "rolled_back"],
+    ["UPDATE_ROLLBACK_COMPLETE", "rolled_back"],
+    ["UPDATE_ROLLBACK_FAILED", "failed"],
+    ["UPDATE_FAILED", "failed"],
+    ["ROLLBACK_COMPLETE", "failed"],
+    ["IMPORT_ROLLBACK_COMPLETE", "failed"],
+    ["unread", "unread"],
+    ["absent", "unread"],
+    ["DELETE_COMPLETE", "unread"],
+    ["REVIEW_IN_PROGRESS", "unread"],
+  ])("holds a stack in %s as %s, and as usable only where an older install service goes on", (status, stands) => {
+    expect(on(status)).toBe(stands);
+    expect(stackPhase(status) === "ready").toBe(stands === "usable");
+  });
+
+  it("holds an unreported stack as unread, and a report older than one run of the install service", () => {
+    expect(consoleStack(ECS, report({ hub: "UPDATE_COMPLETE" }), NOW)).toBe("unread");
+    expect(consoleStack(ECS, null, NOW)).toBe("unread");
+    expect(consoleStack(ECS, undefined, NOW)).toBe("unread");
+    const settled = { runtime: "UPDATE_COMPLETE" };
+    expect(consoleStack(ECS, report(settled, 20 * MIN), NOW)).toBe("usable");
+    expect(consoleStack(ECS, report(settled, 20 * MIN + 1), NOW)).toBe("unread");
+    expect(consoleStack(ECS, report(settled, 4 * DAY), NOW)).toBe("unread");
+  });
+
+  it("has no console stack to judge on EKS, whatever another stack reports", async () => {
+    expect(consoleStack(EKS, null, NOW)).toBe("usable");
+    expect(consoleStack(EKS, report({ hub: "UPDATE_ROLLBACK_COMPLETE" }), NOW)).toBe("usable");
+    // A task on ECS whose config does not name its hosting has a stack nobody reports on.
+    expect(consoleStack({ ...EKS, ecsTask: true }, report({ runtime: "UPDATE_COMPLETE" }), NOW)).toBe("unread");
+    const { deps } = await consoleHarness();
+    deps.installStackObservation = () => Promise.reject(new Error("unread journal"));
+    expect(await consoleStackNow(deps, NOW)).toBe("usable");
+    deps.config = { ...deps.config, hosting: "ecs" };
+    expect(await consoleStackNow(deps, NOW)).toBe("unread");
+    deps.installStackObservation = async () => report({ runtime: "UPDATE_ROLLBACK_COMPLETE" });
+    expect(await consoleStackNow(deps, NOW)).toBe("rolled_back");
+    delete deps.installStackObservation;
+    expect(await consoleStackNow(deps, NOW)).toBe("unread");
   });
 });

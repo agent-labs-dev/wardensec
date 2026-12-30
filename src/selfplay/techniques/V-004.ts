@@ -28,7 +28,7 @@ export const technique: Technique = {
         const row = e.report_rows.find((r) => r.user === "svc-api");
         if (row !== undefined) row.access_key_2_active = "true";
       },
-      expect: [{ rule: "V-004", title: "Access key minted on another user" }],
+      expect: [{ rule: "V-004", title: "Access key minted on another user", min: "critical" }],
     },
   ],
 };

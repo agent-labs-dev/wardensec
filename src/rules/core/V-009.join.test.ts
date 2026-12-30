@@ -421,3 +421,85 @@ describe("V-009 on normaliser output", () => {
     expect(JSON.stringify(findings)).not.toContain(HOSTILE);
   });
 });
+
+describe("a GitHub trust whose subject ends in a wildcard", () => {
+  const HOST = "token.actions.githubusercontent.com";
+  const trust = (sub: string | string[]) => ({
+    Statement: [
+      {
+        Effect: "Allow",
+        Principal: { Federated: `arn:aws:iam::${ACCOUNT}:oidc-provider/${HOST}` },
+        Action: "sts:AssumeRoleWithWebIdentity",
+        Condition: { StringEquals: { [`${HOST}:aud`]: "sts.amazonaws.com" }, StringLike: { [`${HOST}:sub`]: sub } },
+      },
+    ],
+  });
+  const reads = { Statement: [{ Effect: "Allow", Action: "ecr:DescribeImages", Resource: "*" }] };
+  const inline = (document: unknown) => ({
+    RolePolicyList: [{ PolicyName: "inline", PolicyDocument: encodeURIComponent(JSON.stringify(document)) }],
+  });
+  const attached = (PolicyArn: string) => ({ AttachedManagedPolicies: [{ PolicyName: "attached", PolicyArn }] });
+  const judged = (sub: string | string[], over: Record<string, unknown> = inline(reads)): Finding => {
+    const findings = detect([...orgs(), normalise("iam.role", { ...role("ci", trust(sub)), ...over })]);
+    expect(findings).toHaveLength(1);
+    return findings[0] as Finding;
+  };
+
+  it("is MEDIUM for one repository and a role shown to do little", () => {
+    const f = judged("repo:acme/app:*");
+    expect(f).toMatchObject({
+      title: TITLES.web_identity_repo_scoped_sub,
+      severity: { floor: "medium" },
+      facts: { check: "web_identity_repo_scoped_sub" },
+    });
+    expect(f.exposure.external_principal).toBe(false);
+    expect(JSON.stringify(f)).not.toContain("acme");
+  });
+
+  it("is HIGH where the role is an administrator, reaches other roles, or was not read whole", () => {
+    for (const over of [
+      attached("arn:aws:iam::aws:policy/AdministratorAccess"),
+      attached(`arn:aws:iam::${ACCOUNT}:policy/unread`),
+      inline({
+        Statement: [{ Effect: "Allow", Action: "sts:AssumeRole", Resource: `arn:aws:iam::${ACCOUNT}:role/x` }],
+      }),
+    ]) {
+      const f = judged("repo:acme/app:*", over);
+      expect(f.facts.check).toBe("web_identity_repo_scoped_sub");
+      expect(f.severity.floor).toBe("high");
+    }
+  });
+
+  it.each(["*", "repo:*", "repo:acme/*", "repo:acme*/app:*", "repo:acme/app*"])("stays CRITICAL for %s", (open) => {
+    for (const sub of [open, ["repo:acme/app:*", open]]) {
+      const f = judged(sub);
+      expect(f.facts.check).toBe("web_identity_wildcard_sub");
+      expect(f.severity.floor).toBe("critical");
+    }
+  });
+
+  it("stays CRITICAL beside a workflow any repository may call", () => {
+    const [named] = trust("repo:acme/app:*").Statement;
+    const workflow = {
+      ...named,
+      Condition: {
+        StringEquals: {
+          [`${HOST}:aud`]: "sts.amazonaws.com",
+          [`${HOST}:job_workflow_ref`]: "acme/ci/.github/workflows/deploy.yml@refs/heads/main",
+        },
+      },
+    };
+    const document = { Statement: [named, workflow] };
+    const findings = detect([...orgs(), normalise("iam.role", { ...role("ci", document), ...inline(reads) })]);
+    expect(findings).toMatchObject([
+      { severity: { floor: "critical" }, facts: { check: "web_identity_wildcard_sub" } },
+    ]);
+  });
+
+  it("is not covered by an acceptance of the narrower class", () => {
+    const narrow = judged("repo:acme/app:*").facts;
+    const open = judged("repo:acme/*").facts;
+    expect({ ...open, check: narrow.check }).toEqual(narrow);
+    expect(open.check).not.toBe(narrow.check);
+  });
+});

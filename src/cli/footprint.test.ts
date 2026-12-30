@@ -65,12 +65,14 @@ function inventory(tagged: string[] = []): InstallInventory {
 
 async function run(argv: string[], deps: Partial<FootprintCliDeps>) {
   const out: string[] = [];
+  const err: string[] = [];
   const r = await footprintCommandWith({ uninstallPlan: uninstallPlanLines, ...deps })({
     command: parseArgv(argv),
     log: obs,
     stdout: (t) => out.push(t),
+    stderr: (t) => err.push(t),
   });
-  return { code: r.kind === "exit" ? r.code : -1, out: out.join("") };
+  return { code: r.kind === "exit" ? r.code : -1, out: out.join(""), err: err.join("") };
 }
 
 const reads = (inv: unknown) => () => Promise.resolve(JSON.parse(JSON.stringify(inv)) as unknown);
@@ -181,6 +183,8 @@ describe("warden footprint", () => {
       afterNarrow.out.split("\n").every(
         (l) =>
           l.length <= 60 ||
+          // A copied command keeps a flag and its value on one row.
+          /^ *--\S+ \S+(?: \\)?$/.test(l) ||
           l
             .trim()
             .split(/\s+/)
@@ -214,17 +218,20 @@ describe("warden footprint", () => {
       { read: () => Promise.reject(new Error("x")) },
       { read: () => Promise.resolve({ v: 2 }) },
     ]) {
-      const { code, out } = await run(["footprint"], deps);
-      expect(code).toBe(1);
-      expect(out).toMatch(
-        /^warden footprint: stopped \(FOOTPRINT_UNREAD\): .*(inventory|Install inventory read failed)/i,
-      );
+      for (const view of [[], ["--json"], ["--plain"], ["--uninstall-plan"], ["--after-uninstall"]]) {
+        const { code, out, err } = await run(["footprint", ...view], deps);
+        expect([code, out], view.join("")).toEqual([1, ""]);
+        expect(err).toMatch(
+          /^warden footprint: stopped \(FOOTPRINT_UNREAD\): .*(inventory|Install inventory read failed)/i,
+        );
+      }
     }
     // No inventory yet is its own code with its own next step, never the unreadable one.
     const none = await run(["footprint"], { read: () => Promise.resolve(null) });
     expect(none).toEqual({
       code: 1,
-      out: "warden footprint: stopped (FOOTPRINT_NOT_YET): No full scan has written an install inventory yet. The first full scan after setup writes it; run warden footprint again then.\n",
+      out: "",
+      err: "warden footprint: stopped (FOOTPRINT_NOT_YET): No full scan has written an install inventory yet. The first full scan after setup writes it; run warden footprint again then.\n",
     });
   });
 
@@ -235,8 +242,14 @@ describe("warden footprint", () => {
       return ["1. Kubernetes: the namespace"];
     };
     const r = await run(["footprint", "--uninstall-plan"], { read: reads(inventory()), uninstallPlan: plan });
-    expect(r).toEqual({ code: 0, out: "1. Kubernetes: the namespace\n" });
+    expect(r).toEqual({ code: 0, out: "1. Kubernetes: the namespace\n", err: "" });
     expect(seen).toHaveLength(1);
+    const failed = await run(["footprint", "--uninstall-plan"], {
+      read: reads(inventory()),
+      uninstallPlan: () => Promise.reject(new Error("x")),
+    });
+    expect([failed.code, failed.out]).toEqual([1, ""]);
+    expect(failed.err).toMatch(/^warden footprint: stopped \(/);
   });
 
   it("after uninstall, marks the ledger's survivors kept and names anything else, exit 0 only when all survive", async () => {
@@ -269,8 +282,104 @@ describe("warden footprint", () => {
     const unread = await run(["footprint", "--after-uninstall"], { read: reads(inv) });
     expect(unread).toEqual({
       code: 1,
-      out: `warden footprint: stopped (AFTER_UNINSTALL_UNREAD): ${AFTER_NOT_READ_LINE}\n`,
+      out: "",
+      err: `warden footprint: stopped (AFTER_UNINSTALL_UNREAD): ${AFTER_NOT_READ_LINE}\n`,
     });
+    const failed = await run(["footprint", "--after-uninstall"], {
+      read: reads(inv),
+      tagSearch: () => Promise.reject(new Error("x")),
+    });
+    expect([failed.code, failed.out]).toEqual([1, ""]);
+    expect(failed.err).toMatch(/^warden footprint: stopped \(/);
+    // Something left behind is the report, whatever the exit.
+    expect([ok.err, bad.err]).toEqual(["", ""]);
+  });
+});
+
+describe("a bucket the removal keeps, whose own read AWS refused", () => {
+  const search = (id: string, inv: InstallInventory, why: { denied?: true } = { denied: true }) =>
+    run(["footprint", "--after-uninstall"], {
+      read: reads(inv),
+      tagSearch: () =>
+        Promise.resolve([
+          {
+            ...HUB,
+            arn: `arn:aws:s3:::${id}`,
+            unread: `aws s3api get-bucket-tagging --region ${HUB.region} --bucket ${id} --expected-bucket-owner ${HUB.account}`,
+            ...why,
+          },
+        ]),
+    });
+
+  it("is not verified, so the check does not pass", async () => {
+    const r = await search("wd-state-q2r3s4t5", inventory());
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(
+      /^UNCHECKED\s+111111111111\/us-east-1 ‹arn:aws:s3:::wd-state-q2r3s4t5›: its state could not be/m,
+    );
+    expect(r.out).not.toMatch(/^KEPT/m);
+    expect(r.out).toContain("After uninstall: 1 left; 0 of them should not be there; 1 could not be checked;");
+  });
+
+  it("is said as the custodian's to verify when its kept policy refuses every other session", async () => {
+    const inv = inventory();
+    const state = inv.rows.find((r) => r.name === "StateBucket");
+    if (state === undefined) throw new Error("the inventory has no state bucket");
+    const journal = {
+      ...state,
+      name: "ApplierJournal",
+      id: "wardensec-apply-1",
+      origin: "stack:wardensec-applier" as const,
+    };
+    const applier = { ...journal, part: "applier" as const, uninstall: "keeper_task" as const };
+    const kept = { ...inv, rows: [...inv.rows, applier] };
+    // The policy explains a refusal. It explains no other failure, which leaves the bucket unchecked.
+    const failed = await search("wardensec-apply-1", kept, {});
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain("0 of them should not be there; 1 could not be checked;");
+    expect(failed.out).not.toContain("custodian");
+    const r = await search("wardensec-apply-1", kept);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(
+      /^UNCHECKED .*Warden did not verify that it still stands\. The custodian checks it with: aws s3api/m,
+    );
+    expect(r.out).not.toMatch(/^KEPT/m);
+    expect(r.out).toContain("1 kept for the deployment custodian could not be verified;");
+  });
+});
+
+describe("what warden footprint --after-uninstall says its count does not cover", () => {
+  const search = (inv: InstallInventory) =>
+    run(["footprint", "--after-uninstall"], { read: reads(inv), tagSearch: () => Promise.resolve([]) });
+
+  it("names the account and Regions searched, and how to look for an isolation group", async () => {
+    const r = await search(inventory());
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("After uninstall: 0 left");
+    expect(r.out).toContain(
+      "The count covers only resources that carry this install's tag in account 111111111111, Region us-east-1.",
+    );
+    // The group carries no install tag, so an empty search never says it is gone.
+    expect(r.out).toContain("a security group named wardensec-isolation can still be in that instance's VPC");
+    expect(r.out).toContain("the final search cannot list it");
+    expect(r.out).toContain("A match is a candidate, not proof that this install made it");
+    expect(r.out).not.toContain("Not searched:");
+  });
+
+  it("names each account another administrator clears, with the search to run there", async () => {
+    const inv = inventory();
+    const [row] = inv.rows;
+    if (row === undefined) throw new Error("the inventory has no row");
+    const elsewhere = {
+      ...row,
+      origin: "stack:wardensec-org" as const,
+      place: { account: "222222222222", region: "us-east-1" },
+    };
+    const r = await search({ ...inv, rows: [...inv.rows, elsewhere] });
+    expect(r.out).toContain("Not searched: accounts where another administrator removes Warden's stacks.");
+    expect(r.out).toContain(
+      `222222222222: aws resourcegroupstaggingapi get-resources --region us-east-1 --tag-filters Key=wardensec:install,Values=${inv.install_id}`,
+    );
   });
 });
 
@@ -351,10 +460,12 @@ describe("warden footprint --plain", () => {
         "permissions inventory could not be read",
       ],
     ] as const) {
-      const { code, out } = await run(["footprint", "--plain"], deps);
+      const { code, out, err } = await run(["footprint", "--plain"], deps);
       expect(code).toBe(1);
-      expect(out).toContain(words);
+      expect(err).toContain(words);
+      expect(out).not.toContain("stopped (");
       if ("read" in deps) expect(out).toContain("WHERE IT LIVES");
+      else expect(out).toBe("");
     }
   });
 });
@@ -383,14 +494,16 @@ describe("warden footprint: the stored inventory", () => {
 
   async function run(view: "table" | "json" | "uninstall_plan", config = loaded, env = { AWS_REGION: "us-east-1" }) {
     const out: string[] = [];
+    const err: string[] = [];
     const result = await footprintCommand({
       command: { name: "footprint", view },
       config,
       log: obs,
       env,
       stdout: (t) => out.push(t),
+      stderr: (t) => err.push(t),
     });
-    return { out: out.join(""), result };
+    return { out: out.join(""), err: err.join(""), result };
   }
 
   it("prints the newest stored inventory, as a table, as JSON and as the uninstall plan", async () => {
@@ -417,14 +530,15 @@ describe("warden footprint: the stored inventory", () => {
   it("says not read, and exits 1, with no inventory written, one that is not the shape, no config or no region", async () => {
     const empty = stored({});
     try {
-      expect((await run("table")).out).toContain("No full scan has written an install inventory yet.");
+      expect((await run("table")).err).toContain("No full scan has written an install inventory yet.");
     } finally {
       empty.restore();
     }
     const bad = stored({ [KEY("01JAB3C4D5E6F7G8H9J0K1M2N3")]: { v: 1 } });
     try {
       const r = await run("table");
-      expect([r.out.trim(), r.result]).toEqual([
+      expect([r.out, r.err.trim(), r.result]).toEqual([
+        "",
         "warden footprint: stopped (FOOTPRINT_UNREAD): The newest inventory has an unrecognized format. Open Install › Footprint, which reads it with the installed release.",
         { kind: "exit", code: 1 },
       ]);
@@ -432,7 +546,7 @@ describe("warden footprint: the stored inventory", () => {
       bad.restore();
     }
 
-    expect((await run("table", loaded, {} as never)).out).toContain("No inventory reader is configured");
+    expect((await run("table", loaded, {} as never)).err).toContain("No inventory reader is configured");
     expect(storedInventoryReader({ command: { name: "footprint", view: "table" }, log: obs })).toBeUndefined();
   });
 });

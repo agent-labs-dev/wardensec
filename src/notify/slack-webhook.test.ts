@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Channel } from "../authority/kernel/kinds/witness-channels.js";
-import type { PinnedRequest } from "../witness/courier/webhook.js";
+import { type PinnedRequest, WEBHOOK_URL_MAX_CHARS } from "../witness/courier/webhook.js";
 import { caseNoticeDraft } from "./case-notice.js";
 import {
   checkSlackWebhookUrl,
@@ -87,6 +87,34 @@ describe("checkSlackWebhookUrl", () => {
   });
 });
 
+describe("a Slack Workflow Builder address is told apart from a malformed one", () => {
+  it.each([
+    "https://hooks.slack.com/workflows/T0ABC123/A0ABCDEF2/123456789012345678/abcdefghijklmnopqrstuvwx",
+    "https://hooks.slack.com/triggers/T0ABC123/1234567890123/abcdefghijklmnopqrstuvwxyz012345",
+    `https://hooks.slack.com/workflows/T0ABC123/A0ABCDEF2/123456789012345678/${"a".repeat(120)}`,
+  ])("names %s a workflow address", (url) => {
+    expect(checkSlackWebhookUrl(url)).toEqual({ ok: false, why: "workflow" });
+  });
+
+  it("names a workflow address up to the length limit, and refuses a longer one as too long", () => {
+    const start = "https://hooks.slack.com/workflows/T0ABC123/A0ABCDEF2/123456789012345678/";
+    const at = (length: number) => checkSlackWebhookUrl(start.padEnd(length, "a"));
+    for (const length of [161, WEBHOOK_URL_MAX_CHARS])
+      expect(at(length), String(length)).toEqual({ ok: false, why: "workflow" });
+    expect(at(WEBHOOK_URL_MAX_CHARS + 1)).toEqual({ ok: false, why: "too_long" });
+  });
+
+  it("keeps every other refusal as it was", () => {
+    for (const [url, why] of [
+      ["https://hooks.slack.com/services/T0ABC123", "path"],
+      ["https://hooks.slack.com/workflowsX/T0ABC123", "path"],
+      ["https://example.com/workflows/T0ABC123", "host"],
+      ["http://hooks.slack.com/workflows/T0ABC123", "not_https"],
+    ] as const)
+      expect(checkSlackWebhookUrl(url), url).toEqual({ ok: false, why });
+  });
+});
+
 describe("slackTargets: a URL is a target only when the signed set holds its fingerprint", () => {
   it("binds a staged URL to its chat webhook channel", () => {
     expect(slackTargets([channel()], [URL_OK])).toEqual([{ channel_id: "C-0a1b2c3d", url: URL_OK }]);
@@ -131,7 +159,53 @@ describe("sendSlackWebhook", () => {
       d,
     );
     expect(st).toMatchObject({ outcome: "refused", withheld: true, reason: "withheld" });
-    expect(JSON.parse((sent[0] as PinnedRequest).body).text).toContain("withheld by the delivery gate");
+    expect(JSON.parse((sent[0] as PinnedRequest).body).text).toContain("held back by Warden's safety check");
+  });
+
+  it("posts the withheld text exactly once when only one attempt is allowed", async () => {
+    const refusedDraft = { subject: "x", lines: ["see https://example.invalid/now"] };
+    const once = deps([200], { singleAttempt: true });
+    expect(await sendSlackWebhook(target, refusedDraft, "notice", once.d)).toMatchObject({
+      outcome: "refused",
+      reason: "withheld",
+      attempts: 1,
+    });
+    expect(once.sent).toHaveLength(1);
+    // The caller may name what was withheld, and a post that failed is told apart from a text that was refused.
+    const own = deps([503], { singleAttempt: true, withheldDraft: () => ({ subject: "own words", lines: ["y"] }) });
+    expect(await sendSlackWebhook(target, refusedDraft, "notice", own.d)).toMatchObject({
+      outcome: "failed",
+      reason: "status",
+      withheld: true,
+    });
+    expect(JSON.parse((own.sent[0] as PinnedRequest).body).text).toBe("own words\ny");
+  });
+
+  it("frames the notice and its substitute, and checks the text after the frame", async () => {
+    const frame = (d: { subject: string; lines: readonly string[] }) => ({
+      ...d,
+      lines: [...d.lines, "Install ID: a."],
+    });
+    const ok = deps([200], { frame });
+    await sendSlackWebhook(target, draft, "notice", ok.d);
+    expect(
+      JSON.parse((ok.sent[0] as PinnedRequest).body)
+        .text.split("\n")
+        .at(-1),
+    ).toBe("Install ID: a.");
+    // The link comes from the frame, so only a check after the frame can refuse it.
+    const linked = (d: { subject: string; lines: readonly string[] }) => ({
+      ...d,
+      lines: [...d.lines, d.subject === draft.subject ? "see https://example.invalid/now" : "Install ID: a."],
+    });
+    const held = deps([200], { frame: linked });
+    expect(await sendSlackWebhook(target, draft, "notice", held.d)).toMatchObject({
+      outcome: "refused",
+      withheld: true,
+    });
+    const text = JSON.parse((held.sent[0] as PinnedRequest).body).text as string;
+    expect(text).toContain("held back by Warden's safety check");
+    expect(text.split("\n").at(-1)).toBe("Install ID: a.");
   });
 
   it("escapes Slack markup so no text can page a room or carry a link, and the gate refuses a mention", async () => {
@@ -189,6 +263,28 @@ describe("sendSlackWebhook", () => {
     const late = deps([200], { now: () => 9_000, deadline: 5_000 });
     expect(await sendSlackWebhook(target, draft, "notice", late.d)).toMatchObject({ outcome: "skipped", attempts: 0 });
     expect(late.sent).toHaveLength(0);
+  });
+
+  it("waits for no answer and starts no retry once its signal aborts", async () => {
+    const during = new AbortController();
+    const hangs = vi.fn((r: PinnedRequest) => {
+      expect(r.signal).toBe(during.signal);
+      setTimeout(() => during.abort(), 10);
+      return new Promise<never>(() => undefined);
+    });
+    const target = { channel_id: "C-0a1b2c3d", url: URL_OK };
+    const first = deps([], { transport: hangs, signal: during.signal });
+    expect(await sendSlackWebhook(target, draft, "notice", first.d)).toMatchObject({ outcome: "failed", attempts: 1 });
+    expect(hangs).toHaveBeenCalledTimes(1);
+
+    const waiting = new AbortController();
+    const sleep = () => {
+      waiting.abort();
+      return new Promise<never>(() => undefined);
+    };
+    const retry = deps([503, 200], { sleep, signal: waiting.signal });
+    expect(await sendSlackWebhook(target, draft, "notice", retry.d)).toMatchObject({ outcome: "failed", attempts: 1 });
+    expect(retry.sent).toHaveLength(1);
   });
 
   it("bounds a flood of notices to one deadline, posting targets concurrently", async () => {

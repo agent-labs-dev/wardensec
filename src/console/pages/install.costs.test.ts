@@ -32,7 +32,7 @@ const every = footprintSections(read);
 
 const dollars = (s: string): number => Number(s.replace(/[$,]/g, ""));
 const tableRows = (html: string) =>
-  [...html.matchAll(/<tr><td><b>([^<]+)<\/b>.*?<td class="num">([^<]+)<\/td>/g)].map((m) => ({
+  [...html.matchAll(/<tr><td><b>([^<]+)<\/b>.*?<td[^>]* class="num">([^<]+)<\/td>/g)].map((m) => ({
     item: m[1] ?? "",
     usd: m[2] ?? "",
   }));

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { removalStackDigest } from "../../authority/kernel/kinds/removal-stacks.js";
-import { parseInventory } from "../../footprint/record.js";
+import { parseInventory, savedInventory } from "../../footprint/record.js";
 import { isNamespaceInventory, type NamespaceInventory } from "../../footprint/uninstall-namespace.js";
 import { kubernetesEvidenceNote, type UninstallPlanInput, uninstallPlan } from "../../footprint/uninstall-plan.js";
 import { RETIRING_PARAMETERS } from "../../install/release-parameters.js";
@@ -22,6 +22,7 @@ export { versionProof } from "../../install/version-delete.js";
 
 import { ECS_TASK_FAMILIES } from "../../model/ecs-task-families.js";
 import { redactString } from "../../redact/log-text.js";
+import { inventoryForV010, sameSteps } from "./approval-inventory.js";
 import type { NamesIo } from "./names.js";
 
 export class PreviousApprovalVersion extends Error {
@@ -72,6 +73,12 @@ const Saved = z
     validation: ValidationSnapshot.nullable().optional(),
   })
   .strict();
+
+/** What v0.1.0's strict reader would refuse in the approval itself, kept beside it for the same run. */
+const Beside = z.strictObject({
+  organization: z.boolean().optional(),
+  whole: z.strictObject({ inventory: z.unknown(), steps: Saved.shape.steps }).optional(),
+});
 
 const immutable = (io: NamesIo, path: string, text: string) => {
   const old = io.read(path);
@@ -143,6 +150,13 @@ export function recordRemovalStarted(io: NamesIo, dir: string, at: number) {
 export const approvalFile = (dir: string, install: string) => join(dir, install, "uninstall-approval");
 export function localApproval(io: NamesIo, dir: string, scope: RemovalScope, targets: RemovalTargets) {
   const file = approvalFile(dir, scope.install);
+  const besideFile = (run: string) => join(dir, scope.install, `uninstall-${run}-organization`);
+  const readable = (value: unknown) => {
+    const inventory = parseInventory(value);
+    return inventory && kubernetesEvidenceNote(inventory) === null && inventory.install_id === scope.install
+      ? inventory
+      : null;
+  };
   const read = () => {
     const text = io.read(file);
     if (text === null) return null;
@@ -150,11 +164,9 @@ export function localApproval(io: NamesIo, dir: string, scope: RemovalScope, tar
     const row: unknown = JSON.parse(text);
     if (typeof row === "object" && row !== null && "v" in row && row.v === 1) throw new PreviousApprovalVersion();
     const data = Saved.parse(row);
-    const inventory = parseInventory(data.inventory);
+    const inventory = readable(data.inventory);
     if (
       !inventory ||
-      kubernetesEvidenceNote(inventory) !== null ||
-      inventory.install_id !== scope.install ||
       (data.binding &&
         (data.binding.from >= data.until_ms ||
           removalStackDigest(stackRows(targets, scope.region)) !== data.binding.digest)) ||
@@ -166,21 +178,39 @@ export function localApproval(io: NamesIo, dir: string, scope: RemovalScope, tar
       Object.entries(targets).some(([name, id]) => data.targets[name] !== id)
     )
       throw new Error("local approval scope changed");
-    const plan = uninstallPlan({
+    const kept = io.read(besideFile(data.run));
+    if (kept !== null && kept.length > 16 * 1024 * 1024) throw new Error("local approval is too large");
+    // Without this file nothing says the install stands alone, so the organization's policies are read at the end. No
+    // later run writes it again: what the first one knew of the member accounts is lost with it.
+    const beside = kept === null ? null : Beside.parse(JSON.parse(kept));
+    const input: UninstallPlanInput = {
       inventory,
       stack_targets: targets,
       defend: data.defend,
       trail: data.trail,
       ...(data.fence_attachments === undefined ? {} : { fence_attachments: data.fence_attachments }),
       ...(data.state_notification === undefined ? {} : { state_notification: data.state_notification }),
-    });
-    if (plan.refusal !== null || hash(plan.steps) !== data.steps)
-      throw new Error("the saved plan could not be reproduced");
+      ...(beside?.organization === undefined ? {} : { organization: beside.organization }),
+    };
+    // The hash was approved: it decides which of the two sequences this removal is, never the release that resumes it.
+    let approved = [input, { ...input, earlier_steps: true as const }]
+      .map((i) => ({ inventory, plan: uninstallPlan(i), earlierSteps: i.earlier_steps === true }))
+      .find((p) => p.plan.refusal === null && hash(p.plan.steps) === data.steps);
+    if (beside?.whole) {
+      const whole = readable(beside.whole.inventory);
+      const plan = whole && uninstallPlan({ ...input, inventory: whole });
+      if (!plan || plan.refusal !== null || hash(plan.steps) !== beside.whole.steps)
+        throw new Error("the saved plan could not be reproduced");
+      // v0.1.0 can have approved this run itself after a first save here was cut short: its own file then stands.
+      // Where v0.1.0 cannot number the steps, the approval's hash is of these.
+      if (approved ? sameSteps(plan.steps, approved.plan.steps) : beside.whole.steps === data.steps)
+        approved = { inventory: whole, plan, earlierSteps: false };
+    }
+    if (approved === undefined) throw new Error("the saved plan could not be reproduced");
     const evidence = readRemovalEvidence(data.evidence, Object.keys(targets));
     if (!evidence) throw new Error("the removal identities could not be read");
     return {
-      inventory,
-      plan,
+      ...approved,
       windowProtocol: data.window_protocol,
       freezeRelease: data.freeze_release === true,
       identities: data.identities,
@@ -261,6 +291,18 @@ export function localApproval(io: NamesIo, dir: string, scope: RemovalScope, tar
           throw new Error("the previous removal approval differs");
         return;
       }
+      if (previous !== null && now < previous.until_ms) throw new Error("a previous signed removal is still in force");
+      const forV010 = inventoryForV010(input.inventory, scope.account);
+      const numbered = uninstallPlan({ ...input, inventory: forV010, earlier_steps: true }).steps;
+      // Where v0.1.0 would still number the work otherwise, it must refuse this approval, not resume other steps.
+      const readableThere = sameSteps(numbered, plan.steps);
+      const beside = Beside.parse({
+        // An earlier approval may have seen member stacks that its removal has since deleted.
+        organization: plan.handoff !== undefined || previous?.plan.handoff !== undefined,
+        ...(hash(forV010) !== hash(input.inventory)
+          ? { whole: { inventory: savedInventory(input.inventory), steps: hash(plan.steps) } }
+          : {}),
+      });
       const data = Saved.parse({
         v: 2,
         window_protocol: 1,
@@ -271,18 +313,21 @@ export function localApproval(io: NamesIo, dir: string, scope: RemovalScope, tar
         scope,
         targets,
         run,
-        inventory: input.inventory,
+        inventory: savedInventory(forV010),
         defend: input.defend,
         trail: input.trail,
         fence_attachments: input.fence_attachments,
         identities: [...identities],
         validation,
-        steps: hash(plan.steps),
+        steps: hash(readableThere ? numbered : plan.steps),
         ...(input.state_notification === undefined ? {} : { state_notification: input.state_notification }),
       });
-      if (previous === null) immutable(io, file, JSON.stringify(data));
+      // First, so an approval never stands without it.
+      const pending = `${besideFile(run)}.${randomUUID()}.tmp`;
+      immutable(io, pending, JSON.stringify(beside));
+      io.rename(pending, besideFile(run));
+      if (io.read(file) === null) immutable(io, file, JSON.stringify(data));
       else {
-        if (now < previous.until_ms) throw new Error("a previous signed removal is still in force");
         const tmp = `${file}.${randomUUID()}`;
         immutable(io, tmp, JSON.stringify(data));
         io.rename(tmp, file);

@@ -3,10 +3,14 @@ import type { Json } from "../authority/kernel/strictjson.js";
 import { AwsError } from "../awslite/http.js";
 import { iamClient } from "../awslite/svc/iam.js";
 import { isoSecondWords } from "../console/words/when.js";
+import { ledgerCodes } from "../defend/ledger-codes.js";
+import { LATE_UNDO_WORDS } from "../defend/words.js";
+import { defendActFacts } from "./act-facts.js";
 import { pagerMail } from "./echo.js";
 import { iamHand } from "./hands/iam.js";
 import { ACT12_MARK } from "./judge/plan.js";
-import { executeAccepted, runStep } from "./reconcile.js";
+import type { DefendEntry } from "./ledger.js";
+import { type CallDraft, executeAccepted, reconcile, runStep } from "./reconcile.js";
 import {
   ENDING_MIN_MS,
   endingDue,
@@ -15,6 +19,7 @@ import {
   revertDue,
   revertNow,
   STUCK_AFTER_MS,
+  UNREAD_RETRY_MS,
 } from "./revert.js";
 import { mailInputFor } from "./steps.js";
 import { ACT_START, actLedger } from "./testing/__fixtures__/act-ledger.js";
@@ -258,6 +263,43 @@ describe("the revert engine", () => {
     expect(w.L.kinds().filter((k) => k.startsWith("revert_held"))).toHaveLength(1);
   });
 
+  it("a signed undo after `revert_failed` runs, with its own hour", async () => {
+    const w = await world(KEY);
+    w.setForeign("some");
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS);
+    await w.sweep();
+    expect(ends(w.L.kinds())).toEqual([expect.stringMatching(/^revert_failed/)]);
+    const sign = async (digit: string) =>
+      expect(
+        await (await w.L.open()).append({
+          kind: "revert_accepted",
+          act_hash: w.L.act_hash,
+          request_hash: digit.repeat(64),
+        }),
+      ).toMatchObject({ ok: true });
+    await sign("a");
+    expect(await w.sweep()).toMatchObject({ due: 1, reverted: 1, failed: 0 });
+    expect([w.user.keys.get("AKIAEXAMPLEEXAMPLE01"), w.user.tags.size]).toEqual(["Active", 0]);
+    expect((await w.L.open()).state.active.size).toBe(0);
+  });
+
+  it("a second signed undo restarts the hour of a first one that was given up on", async () => {
+    const o = { failInverse: true };
+    const w = await world(ATTACH, o);
+    const sign = async (digit: string) =>
+      (await w.L.open()).append({ kind: "revert_accepted", act_hash: w.L.act_hash, request_hash: digit.repeat(64) });
+    await sign("a");
+    await w.sweep();
+    w.L.clock.set(ACT_START + STUCK_AFTER_MS + 60_000);
+    expect(await w.sweep()).toMatchObject({ failed: 1 });
+    o.failInverse = false;
+    expect(await w.sweep()).toMatchObject({ due: 0 });
+    expect(w.role.attached).toEqual([DENY_ALL]);
+    await sign("b");
+    expect(await w.sweep()).toMatchObject({ reverted: 1, failed: 0 });
+    expect(w.role.attached).toEqual([]);
+  });
+
   it("waits, without a held entry, while the trail cannot be read", async () => {
     const w = await world(KEY);
     w.setForeign("unknown");
@@ -287,6 +329,168 @@ describe("the revert engine", () => {
     expect(await w.sweep()).toMatchObject({ due: 0 });
     expect(w.role.attached).toEqual([DENY_ALL]);
   });
+
+  // The box ended while nothing could run: the first sweep that can work is already past the hour.
+  it("tries the undo once when the first working sweep comes more than 60 minutes after the box ended", async () => {
+    const w = await world(BOUNDARY);
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+    expect(await w.sweep()).toMatchObject({ due: 1, reverted: 1, failed: 0, findings: [] });
+    expect([w.role.boundary, w.role.tags.size]).toEqual([DEV_BOUNDARY, 0]);
+    expect((await w.L.open()).state.active.size).toBe(0);
+  });
+
+  it("gives an overdue box one try, not a retry every sweep", async () => {
+    const w = await world(ATTACH, { failInverse: true });
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+    const r = await w.sweep();
+    expect(r).toMatchObject({ failed: 1, reverted: 0 });
+    expect(r.findings.map((f) => f.code)).toEqual(["DEFEND_REVERT_STUCK"]);
+    w.L.clock.advance(60_000);
+    expect(await w.sweep()).toMatchObject({ due: 0 });
+    expect(w.L.kinds().filter((k) => k.startsWith("revert_intent"))).toHaveLength(1);
+    expect(ends(w.L.kinds())).toEqual(["revert_failed:detach_role_policy"]);
+  });
+
+  it("never gives up on an overdue box because the sweep ran out of time before or between its inverses", async () => {
+    const w = await world(BOUNDARY);
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+    for (const [calls, done] of [
+      [0, 0],
+      [1, 1],
+    ] as const) {
+      let left: number = calls;
+      const c = await w.ctx();
+      expect(await revertDue({ ...c, mayStartEffect: () => left-- > 0 }, w.L.entries() as never)).toMatchObject({
+        waiting: 1,
+        failed: 0,
+      });
+      expect(w.L.kinds().filter((k) => k.startsWith("revert_intent"))).toHaveLength(done);
+      w.L.clock.advance(60_000);
+    }
+    expect(await w.sweep()).toMatchObject({ reverted: 1, failed: 0 });
+    expect([w.role.boundary, w.role.tags.size]).toEqual([DEV_BOUNDARY, 0]);
+  });
+
+  const lateMarks = (w: Awaited<ReturnType<typeof world>>) =>
+    w.L.entries().flatMap((e) => (e.kind === "revert_held" ? [(e.call as Obj).outcome ?? null] : []));
+  /** What a person is told about the item's late undo: the mail's lead and the routed finding codes. */
+  async function told(w: Awaited<ReturnType<typeof world>>) {
+    const entries = w.L.entries() as never as DefendEntry[];
+    const leads: (string | undefined)[] = [];
+    for (const e of entries.filter((x) => x.kind === "revert_held")) {
+      const input = await mailInputFor(e, entries, { act: () => Promise.resolve(null) });
+      leads.push(pagerMail(input as never, {}).text.split("\n")[1]);
+    }
+    const { signals } = ledgerCodes(entries, null, w.L.clock.now(), ACCOUNT as never);
+    return { leads, codes: signals.map((s) => s.code) };
+  }
+
+  it("still tries an overdue undo once when the first sweep back could not read the trail", async () => {
+    const w = await world(ATTACH);
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 10 * 60_000);
+    w.setForeign("unknown");
+    const r = await w.sweep();
+    expect(r).toMatchObject({ waiting: 1, failed: 0 });
+    expect(r.findings.map((f) => f.code)).toEqual(["DEFEND_REVERT_STUCK"]);
+    expect(await told(w)).toEqual({ leads: [LATE_UNDO_WORDS.UndoUnread], codes: ["DEFEND_REVERT_STUCK"] });
+    w.L.clock.advance(5 * 60_000);
+    w.setForeign("none");
+    expect(await w.sweep()).toMatchObject({ reverted: 1, failed: 0 });
+    expect(w.role.attached).toEqual([]);
+  });
+
+  it("gives up on an overdue undo it still cannot read ten minutes later", async () => {
+    const w = await world(ATTACH);
+    w.setForeign("unknown");
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS);
+    await w.sweep();
+    w.L.clock.advance(UNREAD_RETRY_MS - 1_000);
+    expect(await w.sweep()).toMatchObject({ failed: 0, findings: [] });
+    w.L.clock.advance(1_000);
+    expect(await w.sweep()).toMatchObject({ failed: 1 });
+    expect([ends(w.L.kinds()), lateMarks(w)]).toEqual([["revert_failed:detach_role_policy"], ["UndoUnread"]]);
+  });
+
+  it.each([0, 1])(
+    "waits for a session, and pages once, when an overdue undo gets none after %i of its inverses",
+    async (had) => {
+      const w = await world(BOUNDARY);
+      w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+      const c = await w.ctx();
+      let left = had;
+      const session: typeof c.hands.session = (...a) =>
+        left-- > 0 ? c.hands.session(...a) : Promise.reject(new Error("throttled"));
+      for (let n = 0; n < 3; n++) {
+        const r = await revertDue({ ...c, hands: { ...c.hands, session } }, w.L.entries() as never);
+        expect(r).toMatchObject({ waiting: 1, failed: 0 });
+        expect(r.findings).toHaveLength(n === 0 ? 1 : 0);
+        w.L.clock.advance(60_000);
+      }
+      expect(lateMarks(w)).toEqual(["UndoDeferred"]);
+      expect(await w.sweep()).toMatchObject({ reverted: 1, failed: 0 });
+      expect([w.role.boundary, w.role.tags.size]).toEqual([DEV_BOUNDARY, 0]);
+    },
+  );
+
+  it("gives an overdue inverse whose prior does not read ten minutes, then leaves it to a person", async () => {
+    const w = await world(ATTACH);
+    w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+    const c = await w.ctx();
+    const prior = () => Promise.reject(new Error("throttled"));
+    const sweep = () => revertDue({ ...c, hands: { ...c.hands, prior } }, w.L.entries() as never);
+    expect(await sweep()).toMatchObject({ waiting: 1, failed: 0 });
+    expect(lateMarks(w)).toEqual(["UndoUnread"]);
+    w.L.clock.advance(UNREAD_RETRY_MS);
+    expect(await sweep()).toMatchObject({ failed: 1 });
+    expect(w.L.kinds().filter((k) => k.startsWith("revert_intent"))).toEqual([]);
+  });
+
+  it("reports a late undo that landed by how it ended, and a real hold as held", async () => {
+    const end = async (w: Awaited<ReturnType<typeof world>>) =>
+      defendActFacts({ entries: w.L.entries(), state: (await w.L.open()).state }, 0).acts[0]?.end;
+    for (const late of ["UndoUnread", "UndoDeferred"]) {
+      const w = await world(ATTACH);
+      w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+      if (late === "UndoUnread") {
+        w.setForeign("unknown");
+        await w.sweep();
+      } else await revertDue({ ...(await w.ctx()), mayStartEffect: () => false }, w.L.entries() as never);
+      expect([lateMarks(w), await end(w)]).toEqual([[late], "live"]);
+      w.setForeign("none");
+      w.L.clock.advance(60_000);
+      expect(await w.sweep()).toMatchObject({ reverted: 1 });
+      expect(await end(w)).toBe("expired");
+    }
+    const w = await world(KEY);
+    w.setForeign("some");
+    w.L.clock.set(EXPIRY);
+    expect(await w.sweep()).toMatchObject({ held: 1 });
+    expect(await end(w)).toBe("held");
+  });
+
+  it.each(["none", "unknown"] as const)(
+    "tells a person once that an undo is late while no sweep may start one (trail: %s), and never gives up",
+    async (foreign) => {
+      const w = await world(ATTACH);
+      w.setForeign(foreign);
+      const shut = async () => revertDue({ ...(await w.ctx()), mayStartEffect: () => false }, w.L.entries() as never);
+      w.L.clock.set(EXPIRY + STUCK_AFTER_MS - 60_000);
+      expect((await shut()).findings).toEqual([]);
+      w.L.clock.set(EXPIRY + STUCK_AFTER_MS + 60_000);
+      expect((await shut()).findings.map((f) => f.code)).toEqual(["DEFEND_REVERT_STUCK"]);
+      for (let n = 0; n < 5; n++) {
+        w.L.clock.advance(3_600_000);
+        expect(await shut()).toMatchObject({ failed: 0, findings: [] });
+      }
+      expect(lateMarks(w)).toEqual(["UndoDeferred"]);
+      expect((await told(w)).leads).toEqual([LATE_UNDO_WORDS.UndoDeferred]);
+      // The window to read starts once a sweep can work, not when the wait did.
+      w.setForeign("unknown");
+      expect(await w.sweep()).toMatchObject({ failed: 0 });
+      w.setForeign("none");
+      expect(await w.sweep()).toMatchObject({ reverted: 1 });
+    },
+  );
 
   it("finishes a revert once started, without deciding again", async () => {
     const w = await world(BOUNDARY);
@@ -351,6 +555,92 @@ describe("the revert engine", () => {
 
 // The notice before a box ends (U-END): one `expiring` entry per act and end, never after the act is undone, and its
 // mail is ENDING with the end and where to renew.
+// A fence's deny policy comes off while its hold tag is still there: the writer refuses a principal without the tag.
+describe.each(["role", "user"])("the undo order of a %s fence", (kind) => {
+  async function fenced(refused: boolean) {
+    const arn = kind === "role" ? ROLE_ARN : USER_ARN;
+    const L = await actLedger(
+      [
+        step(0, `tag_${kind}`, { Key: "wardensec-fenced", Value: ACT12_MARK }, arn),
+        step(1, `write_${kind}_fence`, {}, arn),
+      ],
+      () => ({
+        prior: () => Promise.resolve(undefined),
+        call: (_h, c) =>
+          Promise.resolve({ outcome: refused && String(c.op).startsWith("write_") ? "FenceMismatch" : "ok" }),
+        observe: () => Promise.resolve("effect"),
+        inverse: (_h, f) => ({
+          ...(f as unknown as CallDraft),
+          op: String(f.op).startsWith("write_") ? `remove_${kind}_fence` : `untag_${kind}`,
+        }),
+        readBack: () => Promise.resolve(true),
+      }),
+      { inverse_rule: "remove_fence", session: SESSION },
+    );
+    const ctx: RevertContext = {
+      ledger: await L.open(),
+      hands: L.hands,
+      now: L.clock.now,
+      mayStartEffect: () => true,
+      renewalPending: () => Promise.resolve(false),
+      foreignWrites: () => Promise.resolve("none"),
+    };
+    await executeAccepted(ctx, L.accepted);
+    return { L, ctx };
+  }
+  const undone = (kinds: string[]) => kinds.filter((k) => k.startsWith("revert_intent"));
+  const order = [`revert_intent:remove_${kind}_fence`, `revert_intent:untag_${kind}`];
+
+  it("removes the policy before the tag at the box's end", async () => {
+    const { L, ctx } = await fenced(false);
+    L.clock.set(EXPIRY);
+    expect(await revertDue(ctx, L.entries() as never)).toMatchObject({ reverted: 1 });
+    expect(undone(L.kinds())).toEqual(order);
+  });
+
+  it("removes the policy before the tag when a refused fence is compensated", async () => {
+    const { L } = await fenced(true);
+    expect(undone(L.kinds())).toEqual(order);
+  });
+});
+
+describe("a standing firing whose rollback is refused", () => {
+  it("stops after ten minutes with one `revert_failed`, and stays live for a person", async () => {
+    const w = await world(ATTACH);
+    const L = await actLedger(
+      [...ATTACH, step(1, "tag_role", { Key: "wardensec-held", Value: ACT12_MARK })],
+      () => ({
+        prior: () => Promise.resolve(undefined),
+        call: (_h, c) => Promise.resolve({ outcome: c.op === "attach_role_policy" ? "ok" : "AccessDenied" }),
+        observe: () => Promise.resolve("effect"),
+        inverse: (_h, f) => ({
+          ...(f as unknown as CallDraft),
+          op: f.op === "attach_role_policy" ? "detach_role_policy" : "untag_role",
+        }),
+        readBack: () => Promise.resolve(true),
+      }),
+      { inverse_rule: "detach_denyall", session: SESSION },
+    );
+    const fired = () =>
+      L.entries().map((e) =>
+        e.kind === "accepted" ? { ...e, kind: "standing_fired", firing: (e.request as Obj).body } : e,
+      );
+    const sweep = async () => {
+      const ctx = { ...(await w.ctx()), ledger: await L.open(), hands: L.hands, now: L.clock.now };
+      return reconcile({ ...ctx, allowFiring: () => Promise.resolve(true) }, fired() as never);
+    };
+    for (let n = 0; n < 30; n++) {
+      await sweep();
+      L.clock.advance(60_000);
+    }
+    const tries = L.kinds().filter((k) => k === "revert_intent:detach_role_policy").length;
+    expect(tries).toBeGreaterThan(1);
+    expect(tries).toBeLessThanOrEqual(12);
+    expect(ends(L.kinds())).toEqual(["revert_failed:detach_role_policy"]);
+    expect((await L.open()).state.active.size).toBe(1);
+  });
+});
+
 describe("the ending notice", () => {
   const ending = (k: string[]) => k.filter((x) => x === "expiring");
   const due = async (w: Awaited<ReturnType<typeof world>>) => endingDue(await w.ctx(), w.L.entries() as never);
@@ -371,7 +661,7 @@ describe("the ending notice", () => {
     const entry = entries.find((e) => e.kind === "expiring") as Obj;
     expect(entry.expires_at).toBe(new Date(EXPIRY).toISOString().replace(/\.\d{3}Z$/, "Z"));
     const input = await mailInputFor(entry as never, entries as never, { act: () => Promise.resolve(null) });
-    const m = pagerMail(input as never, { console_origin: "https://console.wd.example.test" });
+    const m = pagerMail(input as never, {});
     expect(m.text.split("\n")[0]).toBe("ENDING");
     expect(m.text).toContain(`Ends by itself: ${isoSecondWords(String(entry.expires_at))}`);
     expect(m.text).toContain(`To renew, open action ${String(entry.act_hash).slice(0, 12)} in Defend in your console.`);
@@ -438,7 +728,7 @@ describe("the ending notice", () => {
       act: () => Promise.resolve(null),
     });
     expect(input).toEqual({ kind: "plan_ending", plan_hash, plan_id, box_end: "2026-10-19T14:00:00Z" });
-    const m = pagerMail(input as never, { console_origin: "https://console.wd.example.test" });
+    const m = pagerMail(input as never, {});
     expect(m.text).toContain(`To renew, open plan ${plan_hash.slice(0, 12)} in Defend in your console.`);
   });
 

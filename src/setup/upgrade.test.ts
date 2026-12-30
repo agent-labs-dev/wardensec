@@ -8,6 +8,7 @@ import { releaseCommand } from "../release/command.js";
 import { installHosting } from "../verifier/inputs.js";
 import { foundedWorld, gateHeadAt } from "./__fixtures__/gate-head.js";
 import { verifiedWith } from "./__fixtures__/verified.js";
+import type { Published } from "./a02.js";
 import { moveGateStack } from "./dispatch.js";
 import { headUpgradePort } from "./gate-client.js";
 import {
@@ -52,11 +53,14 @@ function billingFixture() {
     signedRole: vi.fn(async () => "standalone" as const),
     present: vi.fn(async () => false),
     publish: vi.fn(async () => ({ ok: true as const })),
+    offerIndex: vi.fn<() => Promise<Published>>(async () => ({ ok: true })),
   };
+  const offerReleaseIndex = vi.fn<() => Promise<string | null>>(async () => null);
   const pinInstaller = vi.fn();
   const output = io();
   const args: Parameters<typeof verifySignedDeployment>[0] = {
     held,
+    offerReleaseIndex,
     management: "management",
     gate: { port: { ...port, readback: async () => true }, target, consoleLink: output.consoleLink },
     io: output,
@@ -83,7 +87,7 @@ function billingFixture() {
         ),
     },
   };
-  return { args, held, pinInstaller, output, port };
+  return { args, held, offerReleaseIndex, pinInstaller, output, port };
 }
 
 function repairId(
@@ -101,7 +105,7 @@ function repairId(
   return createHash("sha256").update(JSON.stringify(review)).digest("hex").slice(0, 8);
 }
 
-it("binds a rollback repair review to the failed stack and Region before publishing", async () => {
+it("binds a rollback repair review to every stack before publishing", async () => {
   const { args, held, output, port } = billingFixture();
   const target = { name: "wardensec-edge", region: args.at.region };
   const confirm = vi.spyOn(output, "approve").mockResolvedValueOnce(false);
@@ -115,8 +119,55 @@ it("binds a rollback repair review to the failed stack and Region before publish
     held: { ...held, failedStack: () => Promise.resolve({ ...target, reason: "Update rolled back" }) },
   };
   expect(await verifySignedDeployment(rolledBack)).not.toBe(0);
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(Array), repairId(rolledBack, target));
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(Array), repairId(rolledBack, "all"));
   expect(held.publish).not.toHaveBeenCalled();
+});
+
+describe("a new review of an adopted release when AWS has dropped an alert address", () => {
+  const LINE = "ALERTS_UNCONFIRMED: The hub update cannot change this notice address: ops@example.com.";
+  const addressStop = vi.fn(async (_signed?: boolean): Promise<string | null> => LINE);
+
+  async function review(change: `${"gate" | "hub" | "edge"} rollback` | "scope" | "stack changed") {
+    addressStop.mockClear();
+    const { args, held, output, port } = billingFixture();
+    const confirm = vi.spyOn(output, "approve");
+    const target = { name: `wardensec-${change.split(" ")[0]}`, region: args.at.region };
+    const exit = await verifySignedDeployment({
+      ...args,
+      management: change === "scope" ? "management" : undefined,
+      gate: {
+        ...args.gate,
+        port: {
+          ...port,
+          readback: async () => change === "scope",
+          verifiedRollback: async () => target,
+          verifiedStateChange: async () => change === "stack changed",
+        },
+      },
+      held: { ...held, addressStop, failedStack: async () => ({ ...target, reason: "Update rolled back" }) },
+    });
+    return { exit, asked: confirm.mock.calls.length, published: held.publish.mock.calls, text: output.lines };
+  }
+
+  const HUB_REVIEWED = ["gate rollback", "hub rollback", "edge rollback", "stack changed"] as const;
+
+  it.each(HUB_REVIEWED)("stops before it asks (%s)", async (change) => {
+    const r = await review(change);
+    expect(r).toMatchObject({ exit: 1, asked: 0, published: [] });
+    expect(addressStop).toHaveBeenCalledExactlyOnceWith(true);
+    expect(r.text.join("\n").endsWith(LINE)).toBe(true);
+  });
+
+  it.each(HUB_REVIEWED)("prepares the review of every stack when no address is in the way (%s)", async (change) => {
+    addressStop.mockResolvedValueOnce(null);
+    expect(await review(change)).toMatchObject({ exit: 0, asked: 1, published: [["all"]] });
+    expect(addressStop).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("does not read the addresses where only the billing scope changes", async () => {
+    expect(await review("scope")).toMatchObject({ exit: 0, asked: 1, published: [[{ name: "wardensec-hub" }]] });
+    expect(addressStop).not.toHaveBeenCalled();
+  });
 });
 
 it("requests a new signed hub update when a settled install becomes the management account", async () => {
@@ -145,6 +196,98 @@ it("refuses a pending standalone plan after the account becomes management on ei
   }
   expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.any(Array), repairId(args, "all"));
   expect(held.publish).toHaveBeenLastCalledWith("all");
+});
+
+// The index a release was stocked under can expire while its signed adoption waits. The rerun that checks the
+// deployment is then the only command that can offer a newer one to the install service and to the applier.
+describe("the current signed index on the rerun that checks a signed deployment", () => {
+  async function rerun(
+    o: {
+      settled?: boolean;
+      planOnly?: boolean;
+      management?: "management";
+      after?: "rollback" | "stack changed";
+      approve?: boolean;
+      issue?: string;
+      cause?: string;
+    } = {},
+  ) {
+    const { args, held, offerReleaseIndex, output, pinInstaller, port } = billingFixture();
+    const said: string[] = [];
+    const target = { name: "wardensec-hub", region: args.at.region };
+    offerReleaseIndex.mockImplementation(() => {
+      said.push("release");
+      return Promise.resolve(o.issue ?? null);
+    });
+    held.offerIndex.mockImplementation(() => {
+      said.push("deployment");
+      return Promise.resolve(o.cause === undefined ? { ok: true } : { ok: false, cause: o.cause });
+    });
+    held.publish.mockImplementation(() => {
+      said.push("publish");
+      return Promise.resolve({ ok: true });
+    });
+    vi.spyOn(output, "approve").mockImplementation(() => {
+      said.push("approve");
+      return Promise.resolve(o.approve ?? true);
+    });
+    const exit = await verifySignedDeployment({
+      ...args,
+      management: o.management,
+      planOnly: o.planOnly ?? false,
+      gate: {
+        ...args.gate,
+        port: {
+          ...port,
+          readback() {
+            said.push("readback");
+            return Promise.resolve(o.settled ?? false);
+          },
+          verifiedRollback: async () => (o.after === "rollback" ? target : null),
+          verifiedStateChange: async () => o.after === "stack changed",
+        },
+      },
+      held: { ...held, failedStack: async () => ({ ...target, reason: "Update rolled back" }) },
+    });
+    return { exit, order: said.filter((step, i) => step !== said[i - 1]), text: output.lines.join("\n"), pinInstaller };
+  }
+
+  it("offers it to both stores when the deployment has not settled, and asks nothing", async () => {
+    const r = await rerun();
+    expect(r).toMatchObject({ exit: 2, order: ["readback", "release", "deployment"] });
+    expect(r.text).toContain("Could not verify deployment now");
+    expect(r.text).not.toContain("could not be offered");
+  });
+
+  it("offers nothing once the deployment has settled, or on a plan", async () => {
+    const settled = await rerun({ settled: true });
+    expect(settled).toMatchObject({ exit: 0, order: ["readback"] });
+    expect(settled.pinInstaller).toHaveBeenCalledOnce();
+    expect(await rerun({ planOnly: true })).toMatchObject({ exit: 0, order: [] });
+    expect(await rerun({ planOnly: true, management: "management" })).toMatchObject({ exit: 1, order: ["readback"] });
+  });
+
+  it.each(["rollback", "stack changed"] as const)(
+    "waits for the approval of a new review before it writes anything (%s)",
+    async (after) => {
+      expect(await rerun({ after, approve: false })).toMatchObject({ exit: 2, order: ["readback", "approve"] });
+      expect(await rerun({ after })).toMatchObject({
+        exit: 0,
+        order: ["readback", "approve", "publish", "release", "deployment"],
+      });
+      const refused = await rerun({ after, cause: "s3:PutObject (AccessDenied)" });
+      expect(refused.exit).toBe(1);
+      expect(refused.text).toContain("could not be offered to the deployment store: s3:PutObject (AccessDenied).");
+      expect(refused.text).not.toContain("choose Review repair");
+    },
+  );
+
+  it("offers it to the second store when the first refuses, and names each refusal", async () => {
+    const r = await rerun({ issue: "The first store refused it.", cause: "the approved session is missing" });
+    expect(r).toMatchObject({ exit: 2, order: ["readback", "release", "deployment"] });
+    expect(r.text).toContain("The first store refused it.");
+    expect(r.text).toContain("could not be offered to the deployment store: the approved session is missing.");
+  });
 });
 
 describe("the upgrade engine's port over the install gate head", () => {

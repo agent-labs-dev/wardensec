@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { draftGenesis, genesisEnrolLink } from "../console/authority/genesis.js";
 import { IntentSigner } from "../console/intent.js";
 import { sha256Hex } from "../model/primitives.js";
-import { storedBytes } from "../notary/place.js";
+import { MIN_SIGN_BY_LEFT_MS, storedBytes } from "../notary/place.js";
 import { pairFirstSignature } from "../setup/first-signature.js";
 import { eksFoundingSnapshot, issueFoundingDraft } from "../setup/founding-draft.js";
 import { drawSetupCode } from "../setup/genesis.js";
@@ -249,7 +249,7 @@ describe("paired first signature", () => {
     const publishDraft = vi.fn(() => Promise.resolve());
     const port = { publishDraft, candidate: () => Promise.resolve(Buffer.from(JSON.stringify(input))) };
     const issue = (pin: string) =>
-      issueFoundingDraft(at, { release: "1.0.0", seq: 1 }, pin, null, null, port, () => T0);
+      issueFoundingDraft(at, { release: "v1.0.0", seq: 1 }, pin, null, null, port, () => T0);
     expect(await issue("0".repeat(64))).toBeNull();
     const first = await issue(sha256Hex("[]"));
     const second = await issue(sha256Hex("[]"));
@@ -275,7 +275,7 @@ describe("paired first signature", () => {
     };
     const draft = await issueFoundingDraft(
       at,
-      { release: release.version, seq: release.seq },
+      { release: `v${release.version}`, seq: release.seq },
       sha256Hex("[]"),
       null,
       null,
@@ -414,7 +414,11 @@ describe("paired first signature", () => {
     const recordedHash = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(hash);
     expect(await pairFirstSignature(at, drawn.code, { ...port, recordedHash })).toBe("landed");
     expect(port.candidate).toHaveBeenCalledTimes(1);
-    expect(port.confirm).toHaveBeenCalledExactlyOnceWith(expected?.words, expected?.signBy, expected?.reading);
+    expect(port.confirm).toHaveBeenCalledExactlyOnceWith(
+      expected?.words,
+      (expected?.signBy ?? 0) - MIN_SIGN_BY_LEFT_MS,
+      expected?.reading,
+    );
     expect(submitted).toHaveBeenCalledExactlyOnceWith(expected?.record, expected?.body, expected?.digest);
   });
 

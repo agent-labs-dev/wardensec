@@ -30,7 +30,7 @@ export const technique: Technique = {
           fromTemplate("i-0selfplay00000014", "2026-04-01T00:05:00.000Z"),
         );
       },
-      expect: [{ rule: "V-013", title: "Launch template launches instances that accept IMDSv1" }],
+      expect: [{ rule: "V-013", title: "Launch template launches instances that accept IMDSv1", min: "high" }],
     },
   ],
 };

@@ -176,3 +176,42 @@ describe("days_complete", () => {
     expect(out.aggregates.daily[D1]?.drained).toEqual({ [`${SCOPE}|tamper`]: 1 });
   });
 });
+
+describe("many scopes completing one earlier day", () => {
+  const REGIONS = ["eu-west-1", "eu-west-2", "us-east-1", "us-east-2", "us-west-2"];
+  const receipts = REGIONS.map((region) => ({ ...drained, region }));
+  const scopes = (from: string, to: string): RollScope[] =>
+    REGIONS.map((region) => ({ ...scope(from, to, [coverage("tamper", true), coverage("identity", true)]), region }));
+  const roll = (previous: BehavioralAggregates | null, date: string, from: string, to: string, by = scopes(from, to)) =>
+    rollAggregates({ previous, date, events: [], receipts, fingerprintKeyId: KEY_ID, scopes: by });
+  const marks = REGIONS.flatMap((r) => [`${ACCOUNT}|${r}|tamper`, `${ACCOUNT}|${r}|identity`]);
+
+  it("marks every scope in scope order, and never edits the stored day", () => {
+    const first = roll(null, D1, D1_FROM, D1_TO).aggregates;
+    const stored = first.daily[D1];
+    if (stored === undefined) throw new Error("missing day");
+    Object.freeze(stored.days_complete);
+    Object.freeze(stored);
+    const second = roll(first, D2, D2_FROM, D2_TO);
+    expect(second.completed).toBe(marks.length);
+    // The stored bytes depend on this order.
+    expect(Object.keys(second.aggregates.daily[D1]?.days_complete ?? {})).toEqual(marks);
+    expect(stored.days_complete).toEqual({});
+  });
+
+  it("gives the same day whether the scopes complete it in one roll or one at a time", () => {
+    const first = roll(null, D1, D1_FROM, D1_TO).aggregates;
+    const together = roll(first, D2, D2_FROM, D2_TO).aggregates.daily[D1];
+    let apart = first;
+    for (const one of scopes(D2_FROM, D2_TO)) apart = roll(apart, D2, D2_FROM, D2_TO, [one]).aggregates;
+    expect(JSON.stringify(together)).toBe(JSON.stringify(apart.daily[D1]));
+  });
+
+  it("copies nothing when no scope completes anything", () => {
+    const first = roll(null, D1, D1_FROM, D1_TO).aggregates;
+    const done = roll(first, D2, D2_FROM, D2_TO).aggregates;
+    const again = roll(done, D2, D2_FROM, D2_TO);
+    expect(again.completed).toBe(0);
+    expect(again.aggregates.daily[D1]).toBe(done.daily[D1]);
+  });
+});

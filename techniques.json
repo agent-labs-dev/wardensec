@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generator": "wardensec-selfplay 1",
+  "generator": "wardensec-selfplay 2",
   "label": "Synthetic and offline: the build-time adversary and benign corpus replayed through the full pipeline over a synthetic estate. Not a measurement of any real estate.",
   "corpus": {
     "attack": 95,
@@ -70,7 +70,7 @@
       "n": 1,
       "replay": {
         "covered": 1,
-        "total": 5
+        "total": 6
       },
       "detected": 1,
       "band": null,
@@ -160,7 +160,7 @@
       "n": 1,
       "replay": {
         "covered": 1,
-        "total": 14
+        "total": 15
       },
       "detected": 1,
       "band": null,

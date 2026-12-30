@@ -23,7 +23,7 @@ import type { EntryApi } from "./entry.js";
 import { observeKube } from "./kube.js";
 import type { KubeApi } from "./kube-api.js";
 import { handOf } from "./routed.js";
-import { type HandClients, type TrailLookup, transportHands } from "./transport.js";
+import { type HandClients, type TrailLookup, type TransportDeps, transportHands } from "./transport.js";
 
 const account = "444455556666";
 const region = "eu-west-1";
@@ -87,7 +87,9 @@ function harness(id: string, t: Obj, clients: Partial<HandClients>, packed: numb
   const roles: string[] = [];
   const lookup = vi.fn<TrailLookup>(async () => []);
   const protectedIds = new Set<string>();
+  const principalId = vi.fn<NonNullable<TransportDeps["principalId"]>>(async () => ({ id: "AROAAPPROLE000000001" }));
   const hands = transportHands({
+    principalId,
     nodeGroupHash: () => createHash("sha256").update("ops-dedicated").digest("hex"),
     inScope: () => true,
     protectedIds: () => protectedIds,
@@ -177,6 +179,7 @@ function harness(id: string, t: Obj, clients: Partial<HandClients>, packed: numb
     apply,
     lookup,
     undo,
+    principalId,
     protectedIds,
     entries,
     hands,
@@ -210,8 +213,18 @@ function kubernetes(kind: string, labels: Record<string, string> = { app: "web" 
   };
   const spec: Record<string, Json> = kind === "CronJob" ? { suspend: false, schedule: "0 0 * * *" } : {};
   let policy: Obj | null = null;
+  const others: Obj[] = [];
+  const reads: string[] = [];
   const api: KubeApi = {
     getObject(path) {
+      reads.push(path);
+      if (path.endsWith("/networkpolicies"))
+        return Promise.resolve({
+          apiVersion: "networking.k8s.io/v1",
+          kind: "NetworkPolicyList",
+          metadata: { resourceVersion: "20" },
+          items: policy ? [policy, ...others] : [...others],
+        });
       if (path.includes("/networkpolicies/")) return Promise.resolve(policy);
       return Promise.resolve({ apiVersion: kind === "CronJob" ? "batch/v1" : "v1", kind, metadata, spec });
     },
@@ -242,6 +255,8 @@ function kubernetes(kind: string, labels: Record<string, string> = { app: "web" 
     api,
     metadata,
     spec,
+    others,
+    reads,
     policy: () => policy,
     removePolicy: () => {
       policy = null;
@@ -581,6 +596,97 @@ it("observes each suspended entry effect independently and refuses writes over a
   await expect(h.hands.observe(h.hash, disassociate)).rejects.toThrow("EntryPoliciesUnread");
 });
 
+/** Anyone who can tag, or edit, an access entry can give it one of our markers. */
+const markers: readonly ((f: ReturnType<typeof entries>) => void)[] = [
+  (f) => {
+    f.info.tags["wardensec:install"] = "demo";
+  },
+  (f) => {
+    f.info.kubernetesGroups = ["wardensec-readers"];
+  },
+];
+it.each(markers)("sees a held EKS entry through a marker added after the hold (%#)", async (mark) => {
+  const f = entries();
+  const h = harness("aws.eks.access_entry.suspend", entry, { entry: () => f.api });
+  await h.apply();
+  mark(f);
+  expect(await h.hands.identity(h.hash, 0)).toBe(entry.arn);
+  expect(await h.hands.observe(h.hash, h.calls[0] as Obj)).toBe("effect");
+  expect(await h.hands.observe(h.hash, h.calls[1] as Obj)).toBe(f.info.kubernetesGroups.length ? "none" : "effect");
+});
+it("re-asserts an EKS suspension over an added marker, even with the hold tag stripped", async () => {
+  const f = entries();
+  const h = harness("aws.eks.access_entry.suspend", entry, { entry: () => f.api });
+  await h.apply();
+  const again = async (n: number) => {
+    const { recorded_prior } = h.calls[n] as { recorded_prior: Obj };
+    return h.hands.call(
+      h.hash,
+      await h.intent({ ...(h.drafts[n] as CallDraft), recorded_prior }, "act"),
+      time + 900000,
+    );
+  };
+  f.info.tags["wardensec:install"] = "demo";
+  f.info.username = String((h.calls[0]?.recorded_prior as Obj | undefined)?.Username);
+  f.info.kubernetesGroups = ["ops"];
+  expect(await again(1)).toEqual({ outcome: "ok" });
+  expect(f.info).toMatchObject({ username: `wardensec-suspended:${h.hash.slice(0, 12)}`, kubernetesGroups: [] });
+  delete f.info.tags[hold];
+  expect(await h.hands.observe(h.hash, h.calls[0] as Obj)).toBe("none");
+  expect(await again(0)).toEqual({ outcome: "ok" });
+  expect(f.info.tags[hold]).toBe(h.hash.slice(0, 12));
+});
+it("undoes an EKS suspension to the end over an added marker", async () => {
+  const f = entries();
+  const before = structuredClone(f.info);
+  const h = harness("aws.eks.access_entry.suspend", entry, { entry: () => f.api });
+  await h.apply();
+  f.info.tags["wardensec:install"] = "demo";
+  await h.undo();
+  expect(f.info).toEqual({ ...before, tags: { "wardensec:install": "demo" } });
+  expect(f.policies).toHaveLength(2);
+});
+it("still refuses a first EKS suspension of an entry that carries our marker", async () => {
+  const f = entries();
+  const h = harness("aws.eks.access_entry.suspend", entry, { entry: () => f.api });
+  const c = await h.intent(h.drafts[0] as CallDraft, "act");
+  f.info.tags["wardensec:install"] = "demo";
+  expect(await h.hands.call(h.hash, c, time + 900000)).toEqual({ outcome: "ProtectedTarget" });
+  expect(f.info.tags[hold]).toBeUndefined();
+  h.entries.length = 1;
+  await expect(h.hands.identity(h.hash, 0)).rejects.toThrow("ProtectedTarget");
+  await expect(h.hands.prior(h.hash, h.drafts[0] as CallDraft)).rejects.toThrow("ProtectedTarget");
+});
+
+it("refuses to suspend an EKS entry whose principal is protected by unique id alone, and still undoes one", async () => {
+  const id = "AROAKEEPERROLE000001";
+  const f = entries();
+  const h = harness("aws.eks.access_entry.suspend", entry, { entry: () => f.api });
+  h.protectedIds.add(id);
+  h.principalId.mockResolvedValueOnce({ id });
+  const c = await h.intent(h.drafts[0] as CallDraft, "act");
+  expect(await h.hands.call(h.hash, c, time + 900000)).toEqual({ outcome: "ProtectedTarget" });
+  expect(h.principalId).toHaveBeenCalledWith(entry.principal_arn);
+  expect(f.info.tags).toEqual({});
+  await h.apply();
+  h.principalId.mockResolvedValue({ id });
+  expect(await h.hands.call(h.hash, h.calls[0] as Obj, time + 900000)).toEqual({ outcome: "ProtectedTarget" });
+  await h.undo();
+  expect(f.info.tags).toEqual({});
+});
+it.each([
+  ["gone", "TargetIdentityMissing"],
+  ["unread", "TargetIdentityUnread"],
+  ["outside", "ok"],
+] as const)("answers an EKS entry whose principal is %s with %s", async (read, outcome) => {
+  const f = entries();
+  const h = harness("aws.eks.access_entry.suspend", entry, { entry: () => f.api });
+  h.principalId.mockResolvedValue(read);
+  const c = await h.intent(h.drafts[0] as CallDraft, "act");
+  expect(await h.hands.call(h.hash, c, time + 900000)).toEqual({ outcome });
+  expect(Object.keys(f.info.tags)).toEqual(outcome === "ok" ? [hold] : []);
+});
+
 it("never takes an incomplete EKS policy listing as an empty set", async () => {
   const f = entries();
   const list = f.api.listPolicies;
@@ -764,3 +870,233 @@ it.each(["legacy", "", "other-123456abcdef", `${uid}-invalid`])(
     expect(k.policy()).toBeNull();
   },
 );
+
+const allowAll = { ingress: [{}] };
+const networkPolicy = (spec: Obj): Obj => ({
+  metadata: { name: "team-allow", namespace: "default" },
+  spec: { podSelector: {}, ...spec },
+});
+const listed = "/apis/networking.k8s.io/v1/namespaces/default/networkpolicies";
+
+it.each<[string, Obj]>([
+  ["an ingress allow on every pod", allowAll],
+  ["an egress allow on every pod", { egress: [{ to: [{ ipBlock: { cidr: "0.0.0.0/0" } }] }] }],
+  ["the ingress rules it governs", { ...allowAll, policyTypes: ["Ingress"] }],
+  ["the egress rules it governs", { egress: [{}], policyTypes: ["Ingress", "Egress"] }],
+  ["matching labels", { ...allowAll, podSelector: { matchLabels: { app: "web" } } }],
+  ["In", { ...allowAll, podSelector: { matchExpressions: [{ key: "app", operator: "In", values: ["api", "web"] }] } }],
+  ["NotIn", { ...allowAll, podSelector: { matchExpressions: [{ key: "tier", operator: "NotIn", values: ["db"] }] } }],
+  ["Exists", { ...allowAll, podSelector: { matchExpressions: [{ key: "app", operator: "Exists" }] } }],
+  ["DoesNotExist", { ...allowAll, podSelector: { matchExpressions: [{ key: "tier", operator: "DoesNotExist" }] } }],
+  // The label Warden itself adds is part of what the other policy selects on.
+  [
+    "the quarantine label",
+    { ...allowAll, podSelector: { matchExpressions: [{ key: quarantine, operator: "Exists" }] } },
+  ],
+])("refuses to isolate a pod another policy admits through %s", async (_name, spec) => {
+  const k = kubernetes("Pod");
+  k.others.push(networkPolicy(spec));
+  await expect(observeKube(k.api, kube("Pod"), undefined)).rejects.toThrow("OtherPoliciesSelecting");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  const call = await h.intent(h.drafts[0] as CallDraft, "act");
+  expect(await h.hands.call(h.hash, call, time + 900000)).toEqual({ outcome: "OtherPoliciesSelecting" });
+  expect(k.policy()).toBeNull();
+  expect(k.metadata.labels).toEqual({ app: "web" });
+});
+
+it.each<[string, Obj]>([
+  ["denies only", { policyTypes: ["Ingress", "Egress"] }],
+  ["has empty rule lists", { ingress: [], egress: [] }],
+  ["has ingress rules but governs egress only", { ...allowAll, policyTypes: ["Egress"] }],
+  ["has egress rules but governs ingress only", { egress: [{}], policyTypes: ["Ingress"] }],
+  ["matches other labels", { ...allowAll, podSelector: { matchLabels: { app: "api" } } }],
+  [
+    "excludes it with NotIn",
+    { ...allowAll, podSelector: { matchExpressions: [{ key: "app", operator: "NotIn", values: ["web"] }] } },
+  ],
+  ["needs an absent key", { ...allowAll, podSelector: { matchExpressions: [{ key: "tier", operator: "Exists" }] } }],
+  [
+    "excludes quarantined pods",
+    { ...allowAll, podSelector: { matchExpressions: [{ key: quarantine, operator: "DoesNotExist" }] } },
+  ],
+])("isolates a pod when the only other policy %s", async (_name, spec) => {
+  const k = kubernetes("Pod");
+  k.others.push(networkPolicy(spec));
+  expect(await observeKube(k.api, kube("Pod"), undefined)).toEqual({ quarantine_label: null });
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  await h.apply();
+  await h.undo();
+  expect(k.policy()).toBeNull();
+});
+
+it("refuses the label when an allow policy appears after the quarantine policy, and still undoes", async () => {
+  const k = kubernetes("Pod");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  const [first, second] = h.drafts as [CallDraft, CallDraft];
+  const policy = await h.intent(first, "act");
+  expect(await h.hands.call(h.hash, policy, time + 900000)).toEqual({ outcome: "ok" });
+  k.others.push(networkPolicy(allowAll));
+  const label = await h.intent(second, "act");
+  expect(await h.hands.call(h.hash, label, time + 900000)).toEqual({ outcome: "OtherPoliciesSelecting" });
+  expect(k.metadata.labels).toEqual({ app: "web" });
+  k.reads.length = 0;
+  const inverse = h.hands.inverse(h.hash, policy) ?? unused();
+  expect(await h.hands.call(h.hash, await h.intent(inverse, "revert"))).toEqual({ outcome: "ok" });
+  expect(k.policy()).toBeNull();
+  // An undo never waits on, or is refused by, anyone else's policies.
+  expect(k.reads).not.toContain(listed);
+});
+
+const shaped = `${uid}-${"0".repeat(12)}`;
+const byLabel = (operator: string, values: string[]): Obj => ({
+  matchExpressions: [{ key: quarantine, operator, values }],
+});
+
+it("never confirms an isolation in place while another policy admits the pod, and still undoes it", async () => {
+  const k = kubernetes("Pod");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  await h.apply();
+  k.others.push(networkPolicy(allowAll));
+  expect(await h.hands.readBack?.(h.hash, h.calls)).toBe(false);
+  for (const call of h.calls) {
+    expect(await h.hands.readBack?.(h.hash, [call])).toBe(false);
+    // Not a refusal either: that would say the write never happened, and the undo could be skipped.
+    await expect(h.hands.call(h.hash, call, time + 900000)).rejects.toThrow("Kubernetes readback pending");
+    // What an undo at the box's end acts on: Warden's own writes are still there.
+    expect(await h.hands.observe(h.hash, call)).toBe("effect");
+  }
+  k.reads.length = 0;
+  await h.undo();
+  expect(k.reads).not.toContain(listed);
+  expect(k.metadata.labels).toEqual({ app: "web" });
+  expect(k.policy()).toBeNull();
+});
+
+it("confirms an isolation again once the other policy is gone", async () => {
+  const k = kubernetes("Pod");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  await h.apply();
+  k.others.push(networkPolicy(allowAll));
+  expect(await h.hands.readBack?.(h.hash, h.calls)).toBe(false);
+  k.others.length = 0;
+  expect(await h.hands.readBack?.(h.hash, h.calls)).toBe(true);
+  expect(await h.hands.call(h.hash, h.calls[1] as Obj, time + 900000)).toEqual({ outcome: "already" });
+});
+
+it("does not answer ok when another policy appears while the label is written", async () => {
+  const k = kubernetes("Pod");
+  const api: KubeApi = {
+    ...k.api,
+    async write(method, path, body) {
+      await k.api.write(method, path, body);
+      if (method === "PATCH") k.others.push(networkPolicy(allowAll));
+    },
+  };
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => api });
+  const [first, second] = h.drafts as [CallDraft, CallDraft];
+  expect(await h.hands.call(h.hash, await h.intent(first, "act"), time + 900000)).toEqual({ outcome: "ok" });
+  const label = await h.intent(second, "act");
+  await expect(h.hands.call(h.hash, label, time + 900000)).rejects.toThrow("Kubernetes readback pending");
+});
+
+it("does not confirm a label whose own quarantine policy is gone", async () => {
+  const k = kubernetes("Pod");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  await h.apply();
+  k.removePolicy();
+  const label = h.calls[1] as Obj;
+  expect(await h.hands.readBack?.(h.hash, [label])).toBe(false);
+  await expect(h.hands.call(h.hash, label, time + 900000)).rejects.toThrow("Kubernetes readback pending");
+});
+
+it("does not confirm an isolation in place when the other policies cannot be read, and still undoes it", async () => {
+  const k = kubernetes("Pod");
+  const refused = Object.assign(new Error("Kubernetes refused the request"), { kind: "client", code: "Kubernetes403" });
+  let answer: (() => Promise<Obj | null>) | null = null;
+  const api: KubeApi = { ...k.api, getObject: (p) => (p === listed && answer ? answer() : k.api.getObject(p)) };
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => api });
+  await h.apply();
+  for (const next of [
+    () => Promise.reject(refused),
+    () => Promise.reject(new Error("Kubernetes response unavailable")),
+    () => Promise.resolve(null),
+  ]) {
+    answer = next;
+    expect(await h.hands.readBack?.(h.hash, h.calls)).toBe(false);
+    await expect(h.hands.call(h.hash, h.calls[1] as Obj, time + 900000)).rejects.toThrow("Kubernetes readback pending");
+  }
+  await h.undo();
+  expect(k.metadata.labels).toEqual({ app: "web" });
+  expect(k.policy()).toBeNull();
+});
+
+// The label's value carries the act's hash, which no plan knows yet.
+it.each<[string, (value: string) => Obj, string]>([
+  ["In names it", (value) => byLabel("In", ["other", value]), "OtherPoliciesUndecided"],
+  ["matchLabels names it", (value) => ({ matchLabels: { [quarantine]: value } }), "OtherPoliciesUndecided"],
+  ["NotIn names another act's", () => byLabel("NotIn", [shaped]), "OtherPoliciesUndecided"],
+  ["NotIn names no act's", () => byLabel("NotIn", ["true"]), "OtherPoliciesSelecting"],
+])("offers no isolation when another policy selects on the label's value: %s", async (_name, selector, why) => {
+  const k = kubernetes("Pod");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  k.others.push(networkPolicy({ ...allowAll, podSelector: selector(`${uid}-${h.hash.slice(0, 12)}`) }));
+  await expect(observeKube(k.api, kube("Pod"), undefined)).rejects.toThrow(why);
+  // Once signed the value is known, so the write is refused for what the policy does.
+  const call = await h.intent(h.drafts[0] as CallDraft, "act");
+  expect(await h.hands.call(h.hash, call, time + 900000)).toEqual({ outcome: "OtherPoliciesSelecting" });
+  expect(k.policy()).toBeNull();
+});
+
+it.each<[string, Obj]>([
+  ["a value no act writes", { matchLabels: { [quarantine]: "true" } }],
+  ["another pod's value", byLabel("In", [`other-${"0".repeat(12)}`])],
+  ["this label's value on other pods", { ...byLabel("In", [shaped]), matchLabels: { app: "api" } }],
+])("offers and makes the isolation when another policy selects only on %s", async (_name, podSelector) => {
+  const k = kubernetes("Pod");
+  k.others.push(networkPolicy({ ...allowAll, podSelector }));
+  expect(await observeKube(k.api, kube("Pod"), undefined)).toEqual({ quarantine_label: null });
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  await h.apply();
+  await h.undo();
+});
+
+it("makes no containment claim when the other policies cannot be read", async () => {
+  const k = kubernetes("Pod");
+  const refused = Object.assign(new Error("Kubernetes refused the request"), { kind: "client", code: "Kubernetes403" });
+  let answer: () => Promise<Obj | null> = () => Promise.reject(refused);
+  const api: KubeApi = { ...k.api, getObject: (path) => (path === listed ? answer() : k.api.getObject(path)) };
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => api });
+  const call = await h.intent(h.drafts[0] as CallDraft, "act");
+  const list = { apiVersion: "networking.k8s.io/v1", kind: "NetworkPolicyList", metadata: {}, items: [] as Obj[] };
+  const unknown = networkPolicy({ ...allowAll, podSelector: { matchExpressions: [{ key: "app", operator: "Like" }] } });
+  for (const next of [
+    () => Promise.reject(refused),
+    () => Promise.resolve(null),
+    () => Promise.resolve({ ...list, kind: "PodList" }),
+    () => Promise.resolve({ ...list, metadata: { continue: "more" } }),
+    () => Promise.resolve({ ...list, items: [{ metadata: {} }] }),
+    () => Promise.resolve({ ...list, items: [unknown] }),
+  ]) {
+    answer = next;
+    await expect(observeKube(api, kube("Pod"), undefined)).rejects.toThrow("OtherPoliciesUnread");
+    expect(await h.hands.call(h.hash, call, time + 900000)).toEqual({ outcome: "OtherPoliciesUnread" });
+  }
+  answer = () => Promise.reject(new Error("Kubernetes response unavailable"));
+  await expect(observeKube(api, kube("Pod"), undefined)).rejects.toThrow("response unavailable");
+  await expect(h.hands.call(h.hash, call, time + 900000)).rejects.toThrow("response unavailable");
+  expect(k.policy()).toBeNull();
+});
+
+it("refuses a host network pod, which no NetworkPolicy reaches, and can still undo an earlier hold on one", async () => {
+  const k = kubernetes("Pod");
+  const h = harness("k8s.pod.isolate", kube("Pod"), { kube: () => k.api });
+  await h.apply();
+  k.spec.hostNetwork = true;
+  await h.undo();
+  expect(k.metadata.labels).toEqual({ app: "web" });
+  expect(k.policy()).toBeNull();
+  await expect(observeKube(k.api, kube("Pod"), undefined)).rejects.toThrow("HostNetwork");
+  const call = await h.intent(h.drafts[0] as CallDraft, "act");
+  expect(await h.hands.call(h.hash, call, time + 900000)).toEqual({ outcome: "HostNetwork" });
+  expect(k.policy()).toBeNull();
+});

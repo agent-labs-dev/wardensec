@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { AwsCallError, type AwsCaller } from "../install/aws-call.js";
 import { readStack } from "../install/context.js";
 import { STACK_NAMES } from "../install/contract.js";
@@ -9,47 +8,14 @@ import {
   watcherZonesFit,
 } from "../install/parameter-changes.js";
 import { GLOBAL_REGION } from "../model/primitives.js";
+import { enabledRegionsReader } from "./account-regions.js";
 import { auditOptOutOf } from "./audit-regions.js";
-import type { SetupAws } from "./aws.js";
+import type { Journal } from "./journal.js";
+import { lastChangePutBack } from "./put-back.js";
 import type { Found, ResolveDeps } from "./resolve.js";
 import { pacedAll } from "./stack-reads.js";
 
-const REGION = /^[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}$/;
 const ZONE = /^Z[A-Z0-9]{1,32}$/;
-const Regions = z.object({
-  Regions: z
-    .array(
-      z.object({
-        RegionName: z.string().regex(REGION),
-        OptInStatus: z.enum(["opt-in-not-required", "opted-in", "not-opted-in"]).optional(),
-      }),
-    )
-    .min(1),
-});
-
-export type EnabledRegionsRead = { ok: true; regions: readonly string[] } | { ok: false; why: string };
-
-export function enabledRegionsReader(aws: SetupAws): () => Promise<EnabledRegionsRead> {
-  return async () => {
-    try {
-      const { Regions: regions } = await aws.call("ec2", "DescribeRegions", { AllRegions: false }, Regions);
-      return {
-        ok: true,
-        regions: [
-          ...new Set(regions.filter((r) => r.OptInStatus !== "not-opted-in").map(({ RegionName }) => RegionName)),
-        ].sort(),
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        why:
-          error instanceof AwsCallError
-            ? `the call was refused (${error.code})`
-            : "the account's regions read back malformed",
-      };
-    }
-  };
-}
 
 export async function globalWatcherZones(
   aws: AwsCaller,
@@ -57,6 +23,8 @@ export async function globalWatcherZones(
   current?: string,
   typed?: string,
   auditRegionOptOut?: string,
+  // Whether the last change setup sent to this stack (by ARN) is one AWS put back, so the stack stands as before.
+  putBack?: (stackId: string) => boolean,
 ) {
   const held = (what: string): never => {
     throw new Error(`A07 could not verify ${what}. Resume setup after the inventory can be read.`);
@@ -78,7 +46,8 @@ export async function globalWatcherZones(
     });
     // A change set's new stack never executed: setup proposes it again, so it holds no zones yet.
     if (!stack || (stack.status === "REVIEW_IN_PROGRESS" && name !== STACK_NAMES.base)) return null;
-    if (!["CREATE_COMPLETE", "UPDATE_COMPLETE"].includes(stack.status))
+    const standsAsBefore = stack.status === "UPDATE_ROLLBACK_COMPLETE" && putBack?.(stack.id) === true;
+    if (!standsAsBefore && !["CREATE_COMPLETE", "UPDATE_COMPLETE"].includes(stack.status))
       return held(`${name} in ${region} (${stack.status})`);
     return stack;
   };
@@ -156,8 +125,20 @@ export async function resolveWatcherZones(given: ResolveDeps, found: Found) {
 }
 
 export function watcherZoneInventory(
-  g: { aws: AwsCaller; session: { region: string }; answers: { auditRegionOptOut?: string | undefined } },
+  g: {
+    aws: AwsCaller;
+    journal: Pick<Journal, "lines">;
+    session: { region: string };
+    answers: { auditRegionOptOut?: string | undefined };
+  },
   inputs?: Readonly<Record<string, string>>,
 ) {
-  return globalWatcherZones(g.aws, g.session.region, undefined, inputs?.EdgeZoneIds, g.answers.auditRegionOptOut);
+  return globalWatcherZones(
+    g.aws,
+    g.session.region,
+    undefined,
+    inputs?.EdgeZoneIds,
+    g.answers.auditRegionOptOut,
+    (stackId) => lastChangePutBack(g.journal.lines(), stackId),
+  );
 }

@@ -25,26 +25,15 @@ function visibleWordCount(html: string): number {
 }
 
 describe("demo shell polish and byte-level freshness check", () => {
-  it("removes always-empty Also names column and raw unset collector JSON in decorated demo pages", () => {
-    const findingsSample =
+  it("drops the forced reload of a static page and leaves the rest of it alone", () => {
+    const page =
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<noscript><meta http-equiv="refresh" content="60"></noscript></head><body><main>' +
+      '<span class="c-res" role="gridcell"></span></main></body></html>';
+    expect(demoShellPolish(page)).toBe(
       '<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><main>' +
-      '<div class="list"><div class="list-head" data-titled role="row"><span aria-hidden="true"></span>' +
-      '<span role="columnheader">Resource</span><span role="columnheader"></span>' +
-      '<span class="c-where" role="columnheader">Where</span><span class="c-res" role="columnheader">Also names</span>' +
-      '<span class="c-age" role="columnheader">Age</span></div>' +
-      '<a class="row" data-titled><span class="c-where" role="gridcell">shared-services · us-east-1</span>' +
-      '<span class="c-res" role="gridcell"></span><span class="c-age" role="gridcell">22d</span></a></div>' +
-      "</main></body></html>";
-    const polishedFindings = decoratePage(findingsSample, "/findings");
-    expect(polishedFindings).not.toContain("Also names");
-    expect(polishedFindings).toContain("shared-services · us-east-1");
-
-    // Non-empty Also names column is preserved when rows actually name secondary resources.
-    const withAlso = findingsSample.replace(
-      '<span class="c-res" role="gridcell"></span>',
-      '<span class="c-res" role="gridcell">arn:aws:s3:::bucket</span>',
+        '<span class="c-res" role="gridcell"></span></main></body></html>',
     );
-    expect(demoShellPolish(withAlso)).toContain("Also names");
   });
 
   it("keeps both installed console and decorated demo pages free of raw collector JSON and within a readable default word budget", async () => {
@@ -54,7 +43,8 @@ describe("demo shell polish and byte-level freshness check", () => {
     });
     const get = (url: string) =>
       c.serve({ method: "GET", url, headers: { cookie: "wardensec_local_as=alice" }, body: "" });
-    for (const url of ["/", "/findings", "/settings", "/install"]) {
+    // Settings opens as an index now; its forms stand on its section pages.
+    for (const url of ["/", "/findings", "/settings?tab=waits", "/install"]) {
       const reply = await get(url);
       expect(reply.status, url).toBe(200);
       const html = typeof reply.body === "string" ? reply.body : Buffer.from(reply.body).toString("utf8");
@@ -63,7 +53,7 @@ describe("demo shell polish and byte-level freshness check", () => {
         '{"endpoint_sha256":null,"signals":[]}',
       );
       expect(html, `${url} installed literal null collector JSON`).not.toContain('"endpoint_sha256":null');
-      if (url === "/settings") {
+      if (url === "/settings?tab=waits") {
         expect(html).not.toContain("Written as JSON.");
         expect(html).not.toContain("endpoint_sha256");
         expect(html).toContain('name="key" value="network.org_egress_cidrs"');
@@ -71,12 +61,7 @@ describe("demo shell polish and byte-level freshness check", () => {
       const decorated = decoratePage(html, url);
       const visible = stripClosedDetails(decorated);
       expect(visible, `${url} raw unset collector JSON`).not.toContain('{"endpoint_sha256":null,"signals":[]}');
-      if (url === "/findings") {
-        // When all rows have empty Also names cells, the column header is removed.
-        if (!/<span class="c-res" role="gridcell">(?!<\/span>)/.test(html)) {
-          expect(decorated).not.toContain("Also names");
-        }
-      }
+      expect(decorated, url).not.toContain("Also names");
       // Home, Findings, and Settings stay below the 4,000-word wall on default load (Install body belongs to its page unit).
       if (url !== "/install") {
         expect(visibleWordCount(decorated), `${url} visible word count`).toBeLessThan(3500);

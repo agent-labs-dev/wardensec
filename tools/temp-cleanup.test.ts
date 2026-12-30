@@ -38,6 +38,10 @@ const ownedAllocations = new Map([
     "The MFA session holder removes its shared lease directory in finally. Restore also removes an expired matching lease after a holder crash.",
   ],
   [
+    'src/trial/capture-docker.ts:mkdtemp(join(directory, "docker-"))',
+    "Each trial Docker invocation gets a private empty config directory inside the owned trial directory and removes it in finally.",
+  ],
+  [
     'launcher/npm/wardensec.cjs:fs.mkdtempSync(path.join(e.tmp, "wardensec-"))',
     "The published npm entry point removes it on validation failure and in main's finally.",
   ],
@@ -46,7 +50,11 @@ const ownedAllocations = new Map([
     "The release tool tracks each scratch directory (the builder's empty configuration, each OCI build directory) and removes it in finally.",
   ],
   [
-    'launcher/warden:wd_w=$(mktemp -d) && [ -d "$wd_w" ] || wd_die TMP "no private temporary directory."',
+    'tools/look-check.mjs:mkdtempSync(join(tmpdir(), "warden-look-"))',
+    "The browser's profile. The script removes it when the browser closes, or at its own exit if the browser never started.",
+  ],
+  [
+    'launcher/warden:wd_w=$(mktemp -d) && [ -d "$wd_w" ] || wd_die TMP "Could not create a private temporary directory." "" "Check that TMPDIR is writable and has free space, then repeat this command."',
     "The standalone launcher removes it in its exit trap.",
   ],
   [

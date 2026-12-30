@@ -20,7 +20,6 @@ import { withFindingHasher } from "../fieldpolicy/finding-value.js";
 import { FieldPolicy } from "../fieldpolicy/policy.js";
 import type { LoadedConfig } from "../model/config.js";
 import type { AccountId, Region, RegionOrGlobal, RunId } from "../model/index.js";
-import { sha256Hex } from "../model/primitives.js";
 import type { ProxyEnv } from "../net/http.js";
 import { AssetClassifier } from "../normalise/assets.js";
 import { HandleTable } from "../normalise/handles.js";
@@ -40,6 +39,7 @@ import { deployGenerationOf, hubStackIn } from "./agents/ports.js";
 import { authorityBucket, readAndFold, sdkSources } from "./authority.js";
 import { awsliteCredentialsFor } from "./awslite-creds.js";
 import { eventFamilies } from "./collect.js";
+import { VULN_VIEW_KINDS } from "./first-match.js";
 import { awsliteRecon, firstCycleAt } from "./lane-checks.js";
 import { readLaneHealth } from "./lane-health.js";
 import { laneReader } from "./lane-store.js";
@@ -50,13 +50,14 @@ import { noticeTopicArn } from "./push.js";
 import { scanRequestHandler } from "./scan-http.js";
 import { scanReadPass, scanReadTrust } from "./scan-read.js";
 import { STATIC_REGIONS } from "./scope.js";
+import { installHostingOf } from "./self.js";
 import { heldKinds, stateKinds } from "./steps/rules.js";
 import { type CadenceStore, parseCadenceState, serialiseCadenceState, type TickCall, type TickRecord } from "./tick.js";
 import { customWake, publishedCustomIds } from "./tick-custom.js";
 import { awsliteDescriber } from "./tick-describe.js";
 import { readAccountBlock, readBucket, readInstanceProfile, readRole, readUser } from "./tick-reads.js";
 import { type ComposedAnswer, serialiseTickRecords, type TickNormaliser, tickRecordsKey } from "./tick-records.js";
-import { memoRematch } from "./tick-vulns.js";
+import { listHeadOf, memoRematch } from "./tick-vulns.js";
 import { hourlyRules, runTickWork, type TickScope, type TickWorkResult } from "./tick-work.js";
 import { probeVerdict } from "./verdict-probe.js";
 import { type AdvisorySources, advisoriesBucketOf, advisorySourcesOf } from "./vuln-chain.js";
@@ -361,20 +362,21 @@ async function build(i: TickBuildInput, callSignal?: AbortSignal): Promise<Built
   const generation = config.config.authority.generation;
   const bucket = authorityBucket(hub.account, config.config.instance_id, generation);
   const iam = clients.client("iam", { account: hub.account, region: i.home_region });
+  const foldNow = async () =>
+    (
+      await readAndFold({
+        account: hub.account,
+        instance_id: config.config.instance_id,
+        generation,
+        sources: (signal) => sdkSources(s3, iam, bucket, signal),
+        deadlineMs: 8_000,
+      })
+    ).state;
   const custom: Parameters<typeof runTickWork>[0]["custom"] = (input) =>
     customWake(
       {
         store: state,
-        authority: async () =>
-          (
-            await readAndFold({
-              account: hub.account,
-              instance_id: config.config.instance_id,
-              generation,
-              sources: (signal) => sdkSources(s3, iam, bucket, signal),
-              deadlineMs: 8_000,
-            })
-          ).state,
+        authority: foldNow,
         watchingSince: async () => {
           const head = await scanReadPass("tick_runtime", () => state.getLedgerHead());
           if (head === null) return null;
@@ -423,16 +425,34 @@ async function build(i: TickBuildInput, callSignal?: AbortSignal): Promise<Built
           hub: hub.account,
           mode: config.policy.intel.advisories.fetch,
           now: () => new Date(i.clock.now()),
+          // a fold that did not verify in full adopts nothing, as in the full run.
+          adopted: async () => {
+            const fold = await foldNow();
+            return fold.status === "folded" && fold.degraded === null
+              ? (fold.trust.adopted?.release_sha256 ?? null)
+              : null;
+          },
+          first: {
+            held: async () =>
+              await readHeldState(
+                state,
+                await scanReadPass("tick_runtime", () => state.getLedgerHead()),
+                new Date(i.clock.now()),
+                VULN_VIEW_KINDS,
+              ),
+            store: state,
+            keyed: (v) => fieldPolicy.keyring.hash(v),
+          },
           // a cycle's new matches, keyed, written once for the next full run to date and file.
           recorder: {
             prefix: state.prefix,
             putBytesOnce: (key, bytes, type) => state.putBytesOnce(key, bytes, type),
             keyed: (v) => fieldPolicy.keyring.hash(v),
           },
-          headSha: async () => {
+          listHead: async () => {
             const bucket = advisoriesBucketOf(config.config.state.bucket);
             const bytes = bucket === null ? null : await s3Objects(s3, bucket).bytes(OBJECTS.head, BOUNDS.head);
-            return bytes === null ? null : sha256Hex(bytes);
+            return bytes === null ? null : listHeadOf(bytes);
           },
         })
       : undefined;
@@ -489,6 +509,7 @@ async function build(i: TickBuildInput, callSignal?: AbortSignal): Promise<Built
         ? Promise.resolve()
         : collectAlerts({
             store: state,
+            hosting: installHostingOf(config),
             bucket: state.bucket,
             region: i.home_region,
             egressRegions:
@@ -667,19 +688,17 @@ export function productionTick(i: TickBuildInput): ProductionTick {
       const combined = combineSignals(i.signal, signal);
       if (combined?.aborted) return;
       try {
-        await awaitAbort(
-          saveQuickLook((await get(combined)).cadence, {
-            schema_version: 1,
-            mark: new Date(tick.mark).toISOString(),
-            started: new Date(tick.started).toISOString(),
-            ended: new Date(tick.ended).toISOString(),
-            late_seconds: Math.round(tick.late_ms / 1000),
-            outcome: tick.outcome,
-            reasons: work?.reasons ?? ["tick_unavailable"],
-            rules: work?.rules?.summary?.slice() ?? [],
-          }),
-          combined,
-        );
+        // Ends only when the write has: the caller stops waiting on a stop, and must know what is still under way.
+        await saveQuickLook((await get(combined)).cadence, {
+          schema_version: 1,
+          mark: new Date(tick.mark).toISOString(),
+          started: new Date(tick.started).toISOString(),
+          ended: new Date(tick.ended).toISOString(),
+          late_seconds: Math.round(tick.late_ms / 1000),
+          outcome: tick.outcome,
+          reasons: work?.reasons ?? ["tick_unavailable"],
+          rules: work?.rules?.summary?.slice() ?? [],
+        });
       } catch (e) {
         if (!combined?.aborted) i.log.warn("obs.push.failed", { read: "quick_look", error: errorInfo(e) });
       }

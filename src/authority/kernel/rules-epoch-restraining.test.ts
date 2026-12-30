@@ -6,7 +6,7 @@ import { ownTrust, trustHashes } from "./trust.js";
 
 // The turn-on record's no-lock path is for restraining rules only, by the kernel table's declaration: a fixture
 // rule this kernel knows but does not declare restraining, added by the very same same-release adoption, takes
-// the ordinary authority-form path (root, 72 hours). The mock adds that one rule to the table every other
+// the ordinary authority-form path (root.long). The mock adds that one rule to the table every other
 // module reads, so the fold's own branch is what decides.
 
 vi.mock("./trust.js", async (importOriginal) => {

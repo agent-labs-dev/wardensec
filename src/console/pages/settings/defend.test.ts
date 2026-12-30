@@ -1,18 +1,25 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { FoldState } from "../../../authority/kernel/fold.js";
-import { Ledger, newKey } from "../../../testing/authority-ledger.js";
+import { omittedProtectionWords } from "../../../install/defend-plan-request.js";
+import { escHtml } from "../../../render/html-escape.js";
+import { type Key, Ledger, MIN, newKey } from "../../../testing/authority-ledger.js";
 import {
   estate,
   foldNow,
   K1,
+  K2,
+  offAfterSettings,
   PROTECTED,
   removalInForceFold,
+  SIGNED_LATER,
   SIGNED_LIMITS,
 } from "../../../testing/defend-authority.js";
 import { CAP_IDS } from "../../../verifier/judge/limits.js";
 import { DEFEND_FORM_FIELD } from "../../authority/defend-forms.js";
-import { DEFEND_WORDS, DEFEND_CONTROL_WORDS as W } from "../../words/settings.js";
-import { type DefendControls, defendSection, type HeldRow } from "./defend.js";
+import { DEFEND_OFF_WORDS as OFF } from "../../words/defend-off.js";
+import { DEFEND_FORM_WORDS, DEFEND_WORDS, DEFEND_CONTROL_WORDS as W } from "../../words/settings.js";
+import { type DefendControls, defendSection, type HeldRow, pauseOutlastsOff } from "./defend.js";
 import { defendExclusions } from "./exceptions.js";
 import { timeWords } from "./row.js";
 
@@ -58,6 +65,36 @@ describe("Settings › Defend while Defend is off", () => {
     expect(html).not.toContain(W.limits);
   });
 
+  it("lists what stays protected after Turn off, each with a box to stop, and ticks the kinds signed last", () => {
+    const e = offAfterSettings();
+    const off = licensed(foldNow(e.L));
+    const standing = e.standing.defend.on;
+    const html = defendSection(off, AT, { ...keeper(), standing });
+    expect(forms(html)).toEqual(["/authority/defend.enable/draft"]);
+    expect(html).toContain(W.protected_carried);
+    for (const id of [...PROTECTED, ...SIGNED_LATER.protected_add])
+      expect(html).toContain(`name="protect_remove" value="${id}"`);
+    expect(html).toContain("role/release-operator AROAEXAMPLEDEPLOYR02");
+    expect(html).toMatch(/value="contain" checked/);
+    expect(html).not.toMatch(/value="exposure" checked/);
+  });
+
+  it("names the protected identities the published review leaves out of the session cutoff", () => {
+    const e = offAfterSettings();
+    const page = (omitted?: readonly string[]) =>
+      defendSection(licensed(foldNow(e.L)), AT, { ...keeper(), standing: e.standing.defend.on, omitted });
+    const left = escHtml(omittedProtectionWords(SIGNED_LATER.protected_add));
+    expect(page(SIGNED_LATER.protected_add)).toContain(left);
+    expect(page([])).not.toContain("no session cutoff names them");
+    expect(page()).not.toContain("no session cutoff names them");
+  });
+
+  it("says so in place of Turn on when what was signed before Turn off could not be read", () => {
+    const html = defendSection(licensed(foldNow(offAfterSettings().L)), AT, { ...keeper(), standing: "unread" });
+    expect(html).not.toContain("<form");
+    expect(html).toContain(escHtml(DEFEND_FORM_WORDS.prior_unread as string));
+  });
+
   it("offers a viewer nothing to change", () => {
     const html = defendSection(offState(), AT, viewer());
     expect(html).not.toContain("<form");
@@ -95,9 +132,14 @@ describe("Settings › Defend while Defend is on", () => {
     expect(forms(html)).toEqual([
       "/authority/defend.pause/draft",
       "/authority/defend.settings/draft",
-      "/authority/defend.disable/draft",
       "/authority/defend.order/draft",
     ]);
+    // Turn off is there, and leads to the pause it needs first: the draft route refuses it before then.
+    expect(html).toContain(
+      '<details class="setting-change" id="defend-off"><summary class="button">Turn off</summary>',
+    );
+    expect(html).toContain('<a href="#defend-pause-note">Pause Defend</a>');
+    expect(html).toContain('id="defend-pause-note"');
     expect(html).not.toContain('name="defend_class"');
   });
 
@@ -107,6 +149,135 @@ describe("Settings › Defend while Defend is on", () => {
     expect(html).toContain(DEFEND_WORDS.paused);
     expect(forms(html)[0]).toBe("/authority/defend.resume/draft");
     expect(forms(html)).not.toContain("/authority/defend.pause/draft");
+  });
+
+  describe("under the verifier's own pause, with no pause an approver signed", () => {
+    /** The page with the pause in the verifier's ledger alone; `resumed_ms` signs a Resume that long after it. */
+    const paused = (o: { solo?: boolean; resumed_ms?: number; wrong_ms?: number; later?: number } = {}) => {
+      const { L, a, b } = estate(o.solo === true);
+      const at = L.t;
+      if (o.resumed_ms !== undefined) {
+        L.wait(o.resumed_ms);
+        const r = L.put("defend.resume", K1, {}, { key: a, lm: at + o.resumed_ms });
+        const ref = { ref: { seq: r.seq, body_sha256: r.body_sha256 }, ref_body_c14n: r.body_c14n };
+        if (b !== null) L.put("approve", K2, ref, { key: b, lm: at + o.resumed_ms + 1000 });
+        L.wait(5 * MIN);
+      }
+      const state = licensed(foldNow(L));
+      const verifierPause = { paused_ms: at, wrong_ms: at + (o.wrong_ms ?? 0) };
+      const show = (who: DefendControls) => defendSection(state, L.t + (o.later ?? 0), { ...who, verifierPause });
+      return { at, html: show(keeper()), read: show(viewer()) };
+    };
+    const resume = "/authority/defend.resume/draft";
+
+    it("says Warden paused Defend and offers Resume, never Pause now", () => {
+      const { html, read } = paused();
+      expect(html).toContain(DEFEND_WORDS.verifier_paused);
+      expect(forms(html)[0]).toBe(resume);
+      expect(html).toContain('<summary class="button">Resume</summary>');
+      // The state's own word is Paused, and nothing on the section says Defend is ready.
+      expect(html).toMatch(/<p data-defend-canonical-state="[a-z_]+"><b>Paused<\/b><\/p><div data-defend-paused>/);
+      expect(html).not.toContain(DEFEND_WORDS.on);
+      expect(html).not.toContain(`<summary class="button">${W.pause}</summary>`);
+      expect(html).toContain(W.resume_review);
+      // Turn off still asks for a pause approvers sign, since a Resume could end this one.
+      expect(html).toContain(`<summary class="button">${OFF.pause_again}</summary>`);
+      // The rollback runbook names this button.
+      const runbook = new URL("../../../../runbooks/R-release-transition.md", import.meta.url);
+      expect(readFileSync(runbook, "utf8")).toContain(`**${OFF.pause_again}**`);
+      expect(forms(html)).not.toContain("/authority/defend.disable/draft");
+      expect(read).toContain(DEFEND_WORDS.verifier_paused);
+      expect(read).not.toContain("<form");
+    });
+
+    it("says how long a sole approver's Resume waits, before it is signed", () => {
+      expect(paused({ solo: true }).html).toContain(W.resume_wait("4 hours"));
+    });
+
+    it("says when a signed Resume takes effect and offers no second one", () => {
+      const { at, html } = paused({ solo: true, resumed_ms: 10 * MIN });
+      expect(html).toContain(DEFEND_WORDS.resume_at(timeWords(at + 10 * MIN + 240 * MIN)));
+      expect(forms(html)).not.toContain(resume);
+      const due = paused({ resumed_ms: 10 * MIN, later: MIN }).html;
+      expect(due).toContain(DEFEND_WORDS.resume_due);
+      expect(forms(due)).not.toContain(resume);
+    });
+
+    it("asks for Resume again once a wrong write found later has voided the signed one", () => {
+      const { html } = paused({ solo: true, resumed_ms: 10 * MIN, wrong_ms: 12 * MIN });
+      expect(html).toContain("A new wrong write was found. Sign Resume again.");
+      expect(forms(html)[0]).toBe(resume);
+      expect(paused({ wrong_ms: 12 * MIN }).html).not.toContain(DEFEND_WORDS.resume_again);
+    });
+
+    it("still offers Resume when the pause's own entry is too old to have been read", () => {
+      const verifierPause = { paused_ms: null, wrong_ms: null };
+      const html = defendSection(onState(), AT, { ...keeper(), verifierPause });
+      expect(html).toContain(DEFEND_WORDS.verifier_paused);
+      expect(forms(html)[0]).toBe(resume);
+    });
+  });
+
+  it("offers the Turn off form only while Defend is paused and holds nothing, and Undo all, then turn off until then", () => {
+    const paused = { ...onState(), defend_paused_by_recovery: true } as FoldState;
+    const disable = "/authority/defend.disable/draft";
+    expect(forms(defendSection(paused, AT, keeper([])))).toContain(disable);
+    for (const [state, holds] of [
+      [onState(), []],
+      [onState(), [HOLD]],
+      [paused, [HOLD]],
+      [paused, null],
+    ] as const)
+      expect(forms(defendSection(state, AT, keeper(holds)))).not.toContain(disable);
+
+    const held = defendSection(paused, AT, keeper([HOLD]));
+    expect(held).toContain('<summary class="button">Undo all, then turn off</summary>');
+    expect(held).toContain(OFF.step_paused);
+    // The step leads to the one Undo all on the page.
+    expect(held).toContain('<a href="#defend-undo-all-note">Undo all</a>');
+    expect(held.match(/id="defend-undo-all-note"/g)).toHaveLength(1);
+    expect(held).toContain("Turn off is available once Defend is paused and holds nothing.");
+    const undoing = defendSection(paused, AT, keeper([{ ...HOLD, undo: "Undo signed." }]));
+    expect(undoing).toContain(OFF.step_undoing);
+    expect(undoing).not.toContain("#defend-undo-all-note");
+    expect(defendSection(paused, AT, keeper(null))).toContain(OFF.step_unread);
+    expect(defendSection(paused, AT, viewer([HOLD]))).not.toContain('id="defend-off"');
+  });
+
+  it("offers Pause again in place of Turn off once the pause could end before Turn off takes effect", () => {
+    const paused = (cosigned: boolean) => {
+      const { L, a, b } = estate();
+      const at = L.t;
+      const cosig = cosigned ? { cosig: b as Key } : {};
+      L.put("defend.pause", K1, { reason: "Before turning it off." }, { key: a, link: "anchor", lm: at, ...cosig });
+      L.wait(5 * MIN);
+      return { at, state: licensed(foldNow(L)) };
+    };
+    const one = paused(false);
+    // The hour, less the five minutes a change settles and ten to sign it: 45 minutes in, there is no time left.
+    for (const [min, outlasts] of [
+      [5, true],
+      [44, true],
+      [45, false],
+      [59, false],
+      [61, false],
+    ] as const)
+      expect(pauseOutlastsOff(one.state, one.at + min * MIN), `${min} minutes`).toBe(outlasts);
+    const disable = "/authority/defend.disable/draft";
+    const pause = "/authority/defend.pause/draft";
+    const early = forms(defendSection(one.state, one.at + 44 * MIN, keeper()));
+    expect([early.includes(disable), early.includes(pause)]).toEqual([true, false]);
+    const late = defendSection(one.state, one.at + 50 * MIN, keeper());
+    expect([forms(late).includes(disable), forms(late).includes(pause)]).toEqual([false, true]);
+    expect(late).toContain(`<summary class="button">${OFF.pause_again}</summary>`);
+
+    // Signed by both approvers it never lapses.
+    const both = paused(true);
+    for (const min of [5, 59, 600]) expect(pauseOutlastsOff(both.state, both.at + min * MIN)).toBe(true);
+    // With one approver left, Turn off waits the hour a sole approver waits: longer than the pause has.
+    const { keepers } = one.state.roster;
+    const alone = { ...one.state, roster: { ...one.state.roster, keepers: keepers.slice(0, 1) } };
+    expect(pauseOutlastsOff(alone, one.at + 5 * MIN)).toBe(false);
   });
 
   // The verifier holds every new act while a signed removal is in force (verifier/authority.ts), and does not raise it

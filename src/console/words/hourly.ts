@@ -110,7 +110,7 @@ export function missedWhy(m: ChangeMissed): string {
     ...(m.failed === undefined ? [] : [stepFailed(m.failed)]),
     ...(m.cut.length === 0
       ? []
-      : [`${stepsStopped(m.cut)}${m.cut.some((s) => s.step === "rules") ? ", so its rules were not evaluated" : ""}`]),
+      : [`${stepsStopped(m.cut)}${m.cut.some((s) => s.step === "rules") ? ", so its rules were not checked" : ""}`]),
     ...m.marks.filter((k) => !m.cut.some((c) => k === `STEP_${c.step.toUpperCase()}_BREACHED`)).map(degradedWords),
   ];
   if (parts.length > 0) return parts.join("; ");

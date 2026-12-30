@@ -5,6 +5,7 @@ import { principalPin } from "../../rules/clauses/standing-inventory.js";
 import { K1 } from "../../testing/defend-authority.js";
 import { INSTALL_ID } from "../../testing/verifier-world.js";
 import { verifierWake } from "../main.js";
+import { pauseAs } from "../testing/__fixtures__/pause.js";
 import { VerifierWorld } from "../testing/__fixtures__/world.js";
 import { installationParams, scan } from "./__fixtures__/inventory.js";
 import { envelope } from "./__fixtures__/night.js";
@@ -225,6 +226,36 @@ describe("signed caller orders through the verifier and its hands", () => {
     expect(ledger(w).map((e) => e.kind)).toContain("reverted");
     expect(listed.attached).toEqual([]);
   });
+  it.each(["console", "rule"])(
+    "puts back a live %s hold someone undoes under a signed pause, until its end",
+    async (mode) => {
+      const { w, principal, listed, wiring } = await exercise(trail, mode);
+      const from = w.at;
+      const at = async (min: number) => {
+        w.at = from + min * 60_000;
+        await verifierWake(wiring);
+      };
+      const held = () =>
+        mode === "rule"
+          ? principal.keys.get(KEY) === "Inactive"
+          : listed.attached.some((a) => a.endsWith(`/Wardensec-Defend-Fence-${INSTALL_ID}`));
+      expect(held()).toBe(true);
+      await at(1);
+      await pauseAs(w, "a signed", w.at + 10_000);
+      if (mode === "rule") principal.keys.set(KEY, "Active");
+      else listed.attached.splice(0);
+      expect(held()).toBe(false);
+      // The sweep that first sees the hold gone starts the wait for the trail to name who undid it.
+      for (const min of [2, 18]) await at(min);
+      expect(held()).toBe(true);
+      expect(ledger(w).map((e) => e.kind)).toContain("reasserted");
+      expect(ledger(w).filter((e) => e.kind === "standing_fired")).toHaveLength(1);
+      for (const min of [62, 63]) await at(min);
+      expect(held()).toBe(false);
+      expect(ledger(w).map((e) => e.kind)).toContain("reverted");
+    },
+  );
+
   it.each([grant, door])("%s holds a verified fresh user while its caller's history is unsettled", async (id) => {
     const { w, principal } = await exercise(id, "fresh");
     const target = w.fake.users.get("existing");

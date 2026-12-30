@@ -73,8 +73,8 @@ export const PLAIN_WORDS: readonly PlainWord[] = Object.freeze([
   w("generation", `${PLAIN.recover} / ${PLAIN.regenesis}`, /\bgenerations?\b/i),
   w("quorum", PLAIN.quorum, /\bquorums?\b/i),
   w("solo lock", PLAIN.solo_lock, /\bsolo[ -]locks?\b/i),
-  // The noun (Defend's countdown), not the verb: "the hold", "a hold", "on hold".
-  w("hold", PLAIN.hold, /\b(?:a|an|the|its|every|each|on) holds?\b/i),
+  // The noun (Defend's countdown), not the verb: "the hold", "a hold". A finding someone set aside is "on hold".
+  w("hold", PLAIN.hold, /\b(?:a|an|the|its|every|each) holds?\b/i),
   w("withdraw", PLAIN.cancel, /\bwithdraw\b/i),
   w("veto", PLAIN.cancel, /\bvetoe?s?\b/i),
   w("owner cancel", PLAIN.cancel, /\bowner cancel\b/i),

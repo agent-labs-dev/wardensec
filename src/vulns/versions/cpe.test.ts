@@ -17,6 +17,26 @@ describe("cpe version order", () => {
     expect(cpeVersion.compare("01.2", "1.2")).toBe(0);
   });
 
+  it("orders a word named like an inherited object property as any other word", () => {
+    for (const word of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
+      const version = `1.0-${word}`;
+      // Words rank after a pre-release and after the end, before a number, and by their bytes among themselves.
+      for (const [other, order] of [
+        ["1.0-rc", 1],
+        ["1.0", 1],
+        ["1.0-aaa", 1],
+        ["1.0-zzz", -1],
+        ["1.0.1", -1],
+      ] as const) {
+        expect(cpeVersion.compare(version, other), `${version} against ${other}`).toBe(order);
+        expect(cpeVersion.compare(other, version), `${other} against ${version}`).toBe(-order);
+      }
+      expect(cpeVersion.compare(version, version.toLowerCase()), word).toBe(0);
+    }
+    // Its underscores leave an empty segment, which never parses.
+    expect(cpeVersion.parse("1.0-__proto__")).toBeNull();
+  });
+
   it("refuses NVD's any and not-applicable values and free text", () => {
     for (const bad of ["*", "-", "", "1.0 beta", "1.0;", "v", "1.0\n", "\uff11.\uff10"])
       expect(cpeVersion.parse(bad), bad).toBeNull();
@@ -52,6 +72,20 @@ describe("inCpeRange", () => {
     expect(inCpeRange("3.2", { version: "*" })).toBe(true);
     expect(inCpeRange("3.2", { version: "-" })).toBe("unknown");
   });
+  it("never matches a version word named like an inherited object property to another version", () => {
+    for (const word of ["constructor", "toString"]) {
+      const version = `1.0-${word}`;
+      expect(inCpeRange(version, { version }), word).toBe(true);
+      for (const other of ["1.0", "1.0-rc", "1.0-zzz", "1.0.1", "2.0"]) {
+        expect(inCpeRange(version, { version: other }), `${version} as ${other}`).toBe(false);
+        expect(inCpeRange(other, { version }), `${other} as ${version}`).toBe(false);
+      }
+      expect(inCpeRange(version, { end_including: "1.0" }), word).toBe(false);
+      expect(inCpeRange(version, { start_excluding: "1.0", end_excluding: "1.0.1" }), word).toBe(true);
+    }
+    expect(inCpeRange("1.0", { version: "1.0-__proto__" })).toBe("unknown");
+    expect(inCpeRange("1.0-__proto__", { version: "*" })).toBe("unknown");
+  });
   it("answers unknown when the version or any bound does not parse, or the range is contradictory", () => {
     expect(inCpeRange("latest", webd)).toBe("unknown");
     expect(inCpeRange("1.20.1", { end_excluding: "next" })).toBe("unknown");
@@ -76,6 +110,20 @@ describe("parseCpeProduct", () => {
       product: "langd",
       version: "*",
     });
+  });
+  it("reads vendor and product names that match inherited object properties as plain tokens", () => {
+    for (const name of ["constructor", "tostring", "__proto__"]) {
+      expect(parseCpeProduct(`cpe:2.3:a:${name}:${name}:1.0:*:*:*:*:*:*:*`), name).toEqual({
+        part: "a",
+        vendor: name,
+        product: name,
+        version: "1.0",
+      });
+    }
+    // The token alphabet is lower case.
+    expect(parseCpeProduct("cpe:2.3:a:toString:toString:1.0:*:*:*:*:*:*:*")).toBeNull();
+    expect(parseCpeProduct("cpe:2.3:a:vendorx:webd:1.0-constructor:*:*:*:*:*:*:*")?.version).toBe("1.0-constructor");
+    expect(parseCpeProduct("cpe:2.3:a:vendorx:webd:__proto__:*:*:*:*:*:*:*")).toBeNull();
   });
   it("refuses anything else", () => {
     for (const bad of [

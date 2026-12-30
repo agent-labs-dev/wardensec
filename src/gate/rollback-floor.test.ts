@@ -260,3 +260,48 @@ describe("D-G12 freshness by AWS's clock, and channel", () => {
     ).toMatchObject({ ok: true });
   });
 });
+
+describe("adoptions that took effect out of ledger order", () => {
+  const v4 = facts(V4, 4);
+  const v5 = facts(V5, 5);
+  const at = (sha: string, rseq: number, seq: number, effective_at: number, over: Partial<AdoptionView> = {}) =>
+    adoption(sha, rseq, "effective", { seq, effective_at, body_sha256: h(String(seq)), ...over });
+  const start = [adoption(V4, 4, "effective", { seq: 0, effective_at: null }), at(V5, 5, 1, 100)];
+
+  it("consents to the release the fold adopted last, and to no other", () => {
+    // Record 2 returns to 4 and record 3 repairs 5. The fold applied the repair first, before the locked return with
+    // the earlier time.
+    const adoptions = [...start, at(V5, 5, 3, 400), at(V4, 4, 2, 300)];
+    const ask = (target: ReleaseFacts, adopted: ReleaseFacts, rows: AdoptionView[] = adoptions) =>
+      decideConsent(consent({ target, adopted, running: [], adoptions: rows, facts: loaded(v4, v5) }));
+    expect(ask(v4, v4)).toMatchObject({ ok: true, lane: "adopted", executable: true });
+    // An active adoption still counts beside them, and binds nothing.
+    expect(ask(v4, v4, [...adoptions, adoption(V5, 5, "active", { seq: 4 })])).toMatchObject({ lane: "adopted" });
+    // The last record of the ledger is not in force: a caller that loaded its release is refused.
+    expect(ask(v5, v5)).toMatchObject({ ok: false, refusals: [{ code: "GATE_FOLD_DEGRADED" }] });
+    const repaired = [...start, at(V4, 4, 2, 300), at(V5, 5, 3, 400)];
+    expect(ask(v5, v5, repaired)).toMatchObject({ ok: true, lane: "adopted", executable: true });
+    expect(ask(v4, v4, repaired)).toMatchObject({ ok: false, refusals: [{ code: "GATE_FOLD_DEGRADED" }] });
+  });
+
+  it("names the release a return replaced under every later approval of it, with the first one's floor", () => {
+    const floored = facts(V5, 5, { rollback_floor: 5 });
+    const back = at(V4, 4, 2, 200, { below_floor: true });
+    const walk = (...rows: AdoptionView[]) => bindingAdoption([...start, ...rows], () => true, loaded(v4, floored));
+    const replaced = { facts: { release_sha256: V5 }, by: { body_sha256: back.body_sha256, below_floor: true } };
+    expect(walk(back)).toMatchObject({ ok: true, binding: { adoption: { seq: 2 } }, replaced });
+    expect(walk(back, at(V4, 4, 3, 300), at(V4, 4, 4, 400))).toMatchObject({
+      ok: true,
+      binding: { adoption: { seq: 4 } },
+      replaced,
+    });
+    // Without that approval the return is void, and the newer release still replaces the first.
+    expect(walk(at(V4, 4, 2, 200))).toMatchObject({
+      ok: true,
+      binding: { facts: { release_sha256: V5 } },
+      replaced: { facts: { release_sha256: V4 }, by: { seq: 1 } },
+      void: [{ adoption: { seq: 2 } }],
+    });
+    expect(bindingAdoption(start.slice(0, 1), () => true, loaded(v4))).toMatchObject({ ok: true, replaced: null });
+  });
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildCatalogue } from "../../tools/acts/index.js";
 import { pricingTemplate, quotedRows } from "../../tools/acts/pricing.js";
@@ -24,15 +25,18 @@ import {
   type Route,
 } from "../install/__fixtures__/estate.js";
 import { regionalWindow } from "../install/__fixtures__/regional-window.js";
+import { AwsCallError } from "../install/aws-call.js";
 import { rowChecks, runCheck } from "../install/checks/index.js";
 import {
   requireSetupStackBudget,
   WindowCleanupError,
   withSetupWindowSession,
 } from "../install/deploy-window-caller.js";
+import { forgetRoundTrips, networkRoundTripMs, recordRoundTrip } from "../install/network-profile.js";
 import { WINDOW_CLOSE_GAP_MS } from "../install/window-close-wire.js";
 import { recordedReleaseCommand } from "../release/command.js";
 import { ECS_INTERFACE_ENDPOINTS } from "../runtime/ecs-workload-render.js";
+import { makeTempDir } from "../testing/__fixtures__/temp.js";
 import { qualifiedVpcEndpoints } from "./__fixtures__/go-eks.js";
 import { verifiedWith } from "./__fixtures__/verified.js";
 import type { ReleaseDirPort } from "./a03.js";
@@ -71,6 +75,7 @@ import {
   SUMMARY_FILE_ONLY,
   SUMMARY_SHOWN,
   setupTimes,
+  showGoPlan,
   signerZipOf,
   stackDrift,
   typedFor,
@@ -83,14 +88,18 @@ import { approvesSharedWindow } from "./go-plan.js";
 import { goSummaryLines, setupCheckpointTimes, setupSessionWorkLine, wholePlanLines } from "./go-summary.js";
 import { SetupHeldSession } from "./held-session.js";
 import { catalogueFor } from "./hosting-view.js";
+import { nodeJournalIo } from "./journal.js";
 import { setupChartLines, setupChartObjects } from "./kube-apply.js";
 import { renderApprovalScreen } from "./plan-summary.js";
+import { reconcileApprovedRegionalAudit } from "./regional-audit-run.js";
 import { actStepBudget, SETUP_PROPOSAL_ESTIMATE_MS, WINDOW_CLOSE_BUDGET_MS } from "./session-budget.js";
 import { GO_RENEW_EXIT } from "./session-renew.js";
 import { keptSource } from "./sources.js";
+import type { SetupStop } from "./stop-screen.js";
 import { templateResources } from "./template-intent.js";
 import { estimateRunDuration } from "./time-estimate.js";
 import { stateOf, type VerifyVerdict, verifySentence } from "./verify.js";
+import { ORG_SCOPE_DISCLOSURE } from "./watch-scope.js";
 
 const ACCOUNT = "123456789012";
 const REGION = "eu-central-1";
@@ -1576,6 +1585,148 @@ describe("running the plan", () => {
     expect(w.said.join("\n")).not.toContain("First read-only check:");
   });
 
+  it.each(["already done", "just applied"])(
+    "ends a false checkpoint on one stop screen with one next (%s)",
+    async (how) => {
+      const w = world();
+      w.states.set("A02", "done");
+      if (how === "already done") w.states.set("A05", "done");
+      const stops: SetupStop[] = [];
+      const end = await runGo(
+        {
+          ...w.port,
+          approvedLine: "warden setup go --plan-sha approved",
+          after: (act) => Promise.resolve(act.id !== "A05"),
+          stop: (issue) => {
+            stops.push(issue);
+            return Promise.resolve(1);
+          },
+        },
+        w.p,
+        () => 0,
+      );
+      expect(end).toEqual({ state: "stopped", code: 1 });
+      expect(stops).toHaveLength(1);
+      expect(stops[0]?.next).toBe("warden setup go --plan-sha approved");
+      expect(stops[0]?.cause).toContain("follow-up check did not finish");
+    },
+  );
+
+  it("takes a fresh session between steps only when no window is held and the step already fits", async () => {
+    const asked: number[] = [];
+    const early = (answer: (asks: number) => number | null, over: Partial<GoPort> = {}) => {
+      const w = world({ left: 60 * 60_000 });
+      w.states.set("A02", "done");
+      asked.length = 0;
+      const port: GoPort = {
+        ...w.port,
+        ...over,
+        renewEarly: (neededMs) => {
+          asked.push(neededMs);
+          return answer(asked.length);
+        },
+      };
+      return { w, end: runGo(port, w.p, () => 60_000) };
+    };
+    // The second step asks and gets one: the run hands over before that step, with the first applied.
+    const second = early((asks) => (asks === 2 ? 75 : null));
+    expect(await second.end).toEqual({ state: "stopped", code: 75 });
+    expect(second.w.applied).toHaveLength(1);
+    expect(asked).toEqual([60_000, 60_000]);
+    // A refusal goes on with the session as it is.
+    const refused = early(() => null);
+    expect(await refused.end).toMatchObject({ state: "finished" });
+    // A held window is never left behind for it.
+    const held = { active: true, finish: () => Promise.resolve(), park: () => Promise.resolve() };
+    const busy = early(() => 75, { heldSession: held as unknown as SetupHeldSession });
+    expect(await busy.end).toMatchObject({ state: "finished" });
+    expect(asked).toEqual([]);
+  });
+
+  it("ends a denied Region at the hub on one screen that names it and the plan without it", async () => {
+    const w = world();
+    w.states.set("A02", "done");
+    const intent = regionalAuditIntent({
+      enabled: [REGION, "us-west-2"],
+      optedOut: [],
+      home: REGION,
+      account: ACCOUNT,
+      partition: "aws",
+      templateSha256: "b".repeat(64),
+    });
+    const stops: SetupStop[] = [];
+    const end = await runGo(
+      {
+        ...w.port,
+        freshLine: () => Promise.resolve("warden setup go"),
+        approvedLine: "warden setup go --plan-sha approved",
+        after: async (act) => {
+          if (act.id !== "A06") return true;
+          const denied = () =>
+            Promise.reject(
+              new AwsCallError(
+                "cloudformation",
+                "DescribeStacks",
+                "AccessDenied",
+                403,
+                undefined,
+                "service control policy",
+              ),
+            );
+          const outcomes = await reconcileApprovedRegionalAudit({
+            aws: { call: denied } as never,
+            account: ACCOUNT,
+            installId: "abcd2345",
+            intent,
+            parameters: {},
+            expectedCanon: undefined,
+            templateUrl: async () => null,
+            issueOps: async () => null,
+            sleep: async () => undefined,
+            now: () => 0,
+            deadline: 1,
+          });
+          return outcomes.every((o) => o.state === "completed");
+        },
+        stop: (issue) => {
+          stops.push(issue);
+          return Promise.resolve(1);
+        },
+      },
+      { ...w.p, regional_audit: intent },
+      () => 0,
+    );
+    expect(end.state).toBe("stopped");
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toMatchObject({
+      code: "BOOTSTRAP_AUDIT_REFUSED",
+      cause: "Regional forwarding failed in us-west-2.",
+      next: "warden setup answers --expert --audit-region-opt-out us-west-2 && warden setup go",
+    });
+  });
+
+  it("opens the approval screen with what the scope costs, and saves the same words in the full plan", async () => {
+    const dir = makeTempDir("warden-go-scope-");
+    const shown: string[] = [];
+    const base = plan();
+    const audit = { deployment: "planned" as const, regions: [], opted_out: ["us-west-2"], template_sha256: null };
+    await showGoPlan(
+      { files: nodeJournalIo(), prompt: undefined, stdout: (s: string) => void shown.push(s) } as never,
+      {},
+      { ...base, watch_scope: "organization", regional_audit: audit },
+      {},
+      { dir, hostDir: dir, short: "ab12cd34", terminal: true, approvalEnd: 0, advice: [], diagnostics: [] },
+    );
+    const flat = (text: string) => text.replace(/\s+/g, " ");
+    const screen = flat(shown.join(""));
+    const saved = flat(readFileSync(join(dir, "plan-ab12cd34.txt"), "utf8"));
+    for (const text of [screen, saved]) {
+      expect(text).toContain(ORG_SCOPE_DISCLOSURE);
+      expect(text).toContain("No live detection in us-west-2");
+    }
+    expect(screen.indexOf(ORG_SCOPE_DISCLOSURE)).toBeLessThan(screen.indexOf("Approve: type"));
+  });
+
   it("prints no early line when an after() callback throws while the early read is pending", async () => {
     const w = world();
     w.states.set("A02", "done");
@@ -2339,9 +2490,14 @@ describe("review fixes: the first screen follows the answers", () => {
       });
       const reviewed = buildWholePlan({ ...fixture, hosting, regionalAudit });
       expect(goSummaryLines(reviewed).filter((line) => line.startsWith("Regional forwarding:"))).toEqual([
-        "Regional forwarding: 1 Region. See --full for routes and opt-outs.",
+        "Regional forwarding: us-east-1.",
       ]);
-      // Sixteen Regions cost the short plan the same one line; the list is one flag away.
+      const short = goSummaryLines(reviewed).join(" ").replace(/\s+/g, " ");
+      expect(short).toContain(
+        "To leave one out, run warden setup answers --expert --audit-region-opt-out '<regions>', then warden setup go.",
+      );
+      expect(short).toContain("Regions are fixed when setup finishes. This release cannot add or remove one later.");
+      // Sixteen Regions are named too: leaving one out is decided on this screen.
       const many = regionalAuditIntent({
         enabled: [
           fixture.region,
@@ -2353,13 +2509,26 @@ describe("review fixes: the first screen follows the answers", () => {
         partition: "aws",
       });
       expect(many.regions.length).toBe(16);
-      expect(goSummaryLines(buildWholePlan({ ...fixture, hosting, regionalAudit: many })).length).toBe(
-        goSummaryLines(reviewed).length,
+      const named = goSummaryLines(buildWholePlan({ ...fixture, hosting, regionalAudit: many }));
+      expect(named.join(" ").replace(/\s+/g, " ")).toContain(
+        `Regional forwarding: ${many.regions.map(({ region }) => region).join(", ")}.`,
       );
+      expect(named.length - goSummaryLines(reviewed).length).toBeLessThanOrEqual(3);
       const full = wholePlanLines(reviewed, { file: true }).join("\n");
       expect(full).toContain("us-west-2 · opted out of forwarding");
       expect(full).toContain("TrailForwarder (wardensec-trail)");
       expect(wholePlanSha256(reviewed)).not.toBe(wholePlanSha256(buildWholePlan({ ...fixture, hosting })));
+    }
+  });
+
+  it("hashes the same plan whatever the network, so a resume from another place is the same approval", () => {
+    const near = wholePlanSha256(plan());
+    for (let i = 0; i < 5; i++) recordRoundTrip(600);
+    try {
+      expect(networkRoundTripMs()).toBe(600);
+      expect(wholePlanSha256(plan())).toBe(near);
+    } finally {
+      forgetRoundTrips();
     }
   });
 
@@ -2449,7 +2618,19 @@ describe("review fixes: the first screen follows the answers", () => {
     // The ECS preview run-manifest read grant updates the ECS base-deploy and workload template digests.
     // The deployment grants, activation reads and install-scoped alarms change the reviewed templates.
     // The console's 640 MiB heap changes the ECS task definition in the approved catalogue.
-    expect(wholePlanSha256(reviewed)).toBe("bd3a9ed2f3dc8fbaef586beb846103773b81dafe9ad15056c634a4715f484472");
+    // The service-role and permission-boundary watchers change the A07 template and catalogue digests.
+    // A02 quotes the Defend confirmation key in its Defend price lines: only acts_sha256 moved.
+    // The hub bus rules leave out data and network activity events, moving the hub and Defend template digests.
+    // The ECS health checks, rollout, preview size and console stop time, and the registration watcher and drain delay
+    // in the edge template, change the reviewed template digests.
+    // The admission filter covers every admission policy and the audit alarms name the log group; only the hub digest moved.
+    // The namespace alarms describe requests, refused ones included; only the hub digest moved.
+    // The mail watchers leave out refused calls and the notice subscriptions clear their filters; only the digests
+    // of the templates that hold them moved.
+    // The ledger watcher names the answers it pages on and the endpoint watchers cover both request shapes and
+    // deletion; the Defend watchers follow.
+    // The lease and lane window lifecycle rules and the failed-create words move the hub template digest.
+    expect(wholePlanSha256(reviewed)).toBe("96429ee917be033656d42cc165454e1d6f22030ce077141ec69512f4c8e71e00");
   });
 });
 

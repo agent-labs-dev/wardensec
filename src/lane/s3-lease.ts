@@ -6,8 +6,13 @@
 //
 // Two holders use it. The lane holds "lane" through LaneLease, exactly as it holds the Kubernetes Lease on EKS. The
 // scanner takes "scanner" once at start (takeRunLease): a scheduled task that finds it held exits at once, which is
-// what CronJob Forbid gives on EKS. A scanner process exits at the one-hour deadline, and its lease runs five minutes
-// longer, so nobody takes it over while the holder can still write.
+// what CronJob Forbid gives on EKS. The run renews it while it lasts, so a killed run blocks the next one for two
+// minutes after its last renewal, and for up to four when its clock ran ahead of S3's. A run that loses its lease must
+// stop: most state writes do not check it. So the run counts its lease as lost RUN_LEASE_MARGIN_MS before another run
+// could take it, on a timer that waits for no reply from S3.
+//
+// A v0.1.0 scanner reads the same object after a rollback, and judges duration_s by its own clock. So a scanner lease
+// states the duration v0.1.0 writes there, and its real one in lapse_s, which v0.1.0 passes over.
 
 import { AwsError } from "../awslite/http.js";
 import type { PutOptions, S3Client } from "../awslite/s3.js";
@@ -24,15 +29,32 @@ export type LeaseObjectStore = Pick<S3Client, "getObject" | "putObjectIfAbsent" 
 /** A lease as S3 holds it: the record, and when it was last written by the later of S3's clock and the writer's. */
 export interface S3LeaseRecord extends LeaseRecord {
   readonly renewedMs: number;
+  /** The renewal time as its writer wrote it, which says which of its writes this is. */
+  readonly renewTime: string;
+  /** S3's own time when it answered the read; null when the answer carried none. */
+  readonly readMs: number | null;
 }
 
 export interface S3LeaseApi extends LeaseApi {
   get(): Promise<S3LeaseRecord | null>;
+  /** `wanted` is asked again before a second write, for a holder that may have stopped wanting the lease meanwhile. */
+  replace(spec: LeaseSpec, resourceVersion: string, wanted?: () => boolean): Promise<LeaseWrite>;
 }
 
-/** The scanner's run lease outlives the process's one-hour deadline by five minutes. */
 export const RUN_DEADLINE_MS = ECS_RUN_DEADLINE_MS;
-export const RUN_LEASE_DURATION_S = 3900;
+/** The run lease lapses this long after its last renewal. */
+export const RUN_LEASE_DURATION_S = 120;
+/** The duration v0.1.0 gives its run lease, and the least it is shown: far more than its clock can be off. */
+const V010_RUN_LEASE_DURATION_S = 3900;
+export const RUN_LEASE_RENEW_MS = 40_000;
+/**
+ * How long before the lapse a run with no confirmed renewal gives the lease up for lost: the time it needs to stop its
+ * work and exit, and for S3's clock, which dates a write to the whole second, to differ from the next run's. One renewal
+ * can fail and the next still keep it.
+ */
+export const RUN_LEASE_MARGIN_MS = 20_000;
+/** How far S3 lets the clock that signs a request be from its own. */
+export const MAX_CLOCK_SKEW_MS = 900_000;
 
 const MAX_BYTES = 4096;
 const MAX_DURATION_S = 7200;
@@ -50,6 +72,8 @@ interface Body {
   readonly name: LeaseName;
   readonly holder: string | null;
   readonly duration_s: number;
+  /** When the lease lapses, if that is before duration_s: the scanner's only. */
+  readonly lapse_s?: number;
   readonly transitions: number;
   readonly last_cycle: string | null;
   readonly acquire_time: string;
@@ -61,7 +85,9 @@ function bytesOf(name: LeaseName, spec: LeaseSpec): Uint8Array {
     v: 1,
     name,
     holder: spec.holder,
-    duration_s: spec.durationS,
+    ...(name === "scanner"
+      ? { duration_s: Math.max(spec.durationS, V010_RUN_LEASE_DURATION_S), lapse_s: spec.durationS }
+      : { duration_s: spec.durationS }),
     transitions: spec.transitions,
     last_cycle: spec.lastCycle,
     acquire_time: spec.acquireTime,
@@ -71,15 +97,20 @@ function bytesOf(name: LeaseName, spec: LeaseSpec): Uint8Array {
 }
 
 // The holder's own time, held to at most one duration past S3's, so a holder with a clock far ahead cannot keep
-// the lease for ever; S3's time alone when the writer's is unreadable.
+// the lease for ever; S3's time alone when the writer's is unreadable. Without S3's time, the holder's clock counts as
+// being as far behind as a signed request allows, so the lease is never taken while its holder still counts on it.
 function renewedAt(renewTime: string, durationS: number, modified: Date | null): number | null {
   const own = Date.parse(renewTime);
-  if (modified === null) return Number.isFinite(own) ? own : null;
+  if (modified === null) return Number.isFinite(own) ? own + MAX_CLOCK_SKEW_MS : null;
   const s3 = modified.getTime();
   return Number.isFinite(own) ? Math.max(s3, Math.min(own, s3 + durationS * 1000)) : s3;
 }
 
-function parseBody(bytes: Uint8Array, name: LeaseName, etag: string, modified: Date | null): S3LeaseRecord | null {
+function parseBody(
+  bytes: Uint8Array,
+  name: LeaseName,
+  { etag, lastModified, date }: { etag: string; lastModified: Date | null; date: Date | null },
+): S3LeaseRecord | null {
   let b: Partial<Record<keyof Body, unknown>>;
   try {
     b = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as typeof b;
@@ -87,15 +118,26 @@ function parseBody(bytes: Uint8Array, name: LeaseName, etag: string, modified: D
     return null;
   }
   if (b === null || typeof b !== "object" || b.v !== 1 || b.name !== name) return null;
-  const { holder, duration_s: d, transitions: t, last_cycle: cycle, renew_time: renew } = b;
+  const { holder, duration_s: d, lapse_s: lapse = d, transitions: t, last_cycle: cycle, renew_time: renew } = b;
   if (holder !== null && (typeof holder !== "string" || !HOLDER.test(holder))) return null;
   if (typeof d !== "number" || !Number.isInteger(d) || d < 1 || d > MAX_DURATION_S) return null;
+  if (typeof lapse !== "number" || !Number.isInteger(lapse) || lapse < 1 || lapse > d) return null;
   if (typeof t !== "number" || !Number.isInteger(t) || t < 0) return null;
   if (cycle !== null && (typeof cycle !== "string" || !CYCLE_ID.test(cycle))) return null;
   if (typeof renew !== "string") return null;
-  const renewedMs = renewedAt(renew, d, modified);
+  const renewedMs = renewedAt(renew, lapse, lastModified);
   if (renewedMs === null) return null;
-  return { holder, durationS: d, transitions: t, lastCycle: cycle, resourceVersion: etag, renewedMs };
+  const readMs = date?.getTime() ?? null;
+  return {
+    holder,
+    durationS: lapse,
+    transitions: t,
+    lastCycle: cycle,
+    resourceVersion: etag,
+    renewedMs,
+    renewTime: renew,
+    readMs,
+  };
 }
 
 /** The LeaseApi over one object of the state bucket. A read S3 refuses, or a body off its shape, throws. */
@@ -118,7 +160,7 @@ export function s3LeaseApi(o: {
           throw error;
         }
       },
-      (object) => parseBody(object.body, o.name, object.etag, object.lastModified),
+      (object) => parseBody(object.body, o.name, object),
     );
     if (base.value === null) throw new Error("lease read failed");
     return base.value ?? null;
@@ -142,7 +184,7 @@ export function s3LeaseApi(o: {
       const r = await o.s3.putObjectIfAbsent(o.bucket, key, bytesOf(o.name, spec), PUT);
       return r.ok ? landed(spec, r) : { ok: false, reason: "conflict" };
     },
-    async replace(spec, rv) {
+    async replace(spec, rv, wanted = () => true) {
       const bytes = bytesOf(o.name, spec);
       const r = await o.s3.putObjectIfMatch(o.bucket, key, bytes, rv, PUT);
       if (r.ok) return landed(spec, r);
@@ -150,7 +192,7 @@ export function s3LeaseApi(o: {
         // A renewal whose reply was lost moved the ETag on. If the object still names this holder, the last write was
         // its own (nobody else writes that name), so it renews over what S3 holds now. Any other holder: lost.
         const cur = await get();
-        if (cur !== null && cur.holder === spec.holder) {
+        if (cur !== null && cur.holder === spec.holder && wanted()) {
           const again = await o.s3.putObjectIfMatch(o.bucket, key, bytes, cur.resourceVersion, PUT);
           if (again.ok) return landed(spec, again);
         }
@@ -165,62 +207,192 @@ export type RunLeaseTake =
   | { readonly status: "busy" }
   | { readonly status: "unread" };
 
+/** What keeps a run lease renewed while the run lasts. */
+export interface RunLeaseHeartbeat {
+  /** Calls `beat` every `ms`, without keeping the process alive, until the function it returns is called. */
+  readonly every: (ms: number, beat: () => void) => () => void;
+  /** Calls `expire` once after `ms`, without keeping the process alive, unless the function it returns is called. */
+  readonly after: (ms: number, expire: () => void) => () => void;
+  /** Milliseconds on a clock that is never set back or forward. */
+  readonly monotonic: () => number;
+  /**
+   * Called at most once, when another run holds the lease or no renewal was confirmed in time, with how long is left
+   * before the last confirmed renewal lapses: RUN_LEASE_MARGIN_MS, or less (even below zero) after a stall.
+   */
+  readonly onLost: (lapsesInMs: number) => void;
+  /** Called when the lease could not be given up at the end, so the next run waits for it to lapse. */
+  readonly onUnreleased: (error: unknown) => void;
+}
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /**
  * The scanner's one try at its run lease at start. "busy": another run holds it and has not run out (by S3's time);
- * "unread": the lease could not be read or written, so no run may start. A held lease is given up when the run ends.
+ * "unread": the lease could not be read, or written in time, so no run may start. A held lease is renewed by
+ * `heartbeat`, when one is given, and is given up when the run ends. One with no renewal confirmed RUN_LEASE_MARGIN_MS
+ * before it lapses is lost, and one S3 took that long to grant is never held.
  */
 export async function takeRunLease(
   api: S3LeaseApi,
   identity: string,
   clock: () => number,
   durationS = RUN_LEASE_DURATION_S,
+  heartbeat?: RunLeaseHeartbeat,
 ): Promise<RunLeaseTake> {
   if (!HOLDER.test(identity)) throw new Error("holder identity is off its grammar");
-  const spec = (now: number, transitions: number, lastCycle: string | null): LeaseSpec => ({
+  const spec = (now: number, transitions: number, lastCycle: string | null, acquired = now): LeaseSpec => ({
     holder: identity,
     durationS,
     transitions,
     lastCycle,
-    acquireTime: iso(now),
+    acquireTime: iso(acquired),
     renewTime: iso(now),
   });
-  const held = (record: LeaseRecord): RunLeaseTake => ({
-    status: "held",
-    async stillHeld() {
-      const current = await api.get().catch(() => null);
-      if (
-        !current ||
-        current.holder !== identity ||
-        current.resourceVersion !== record.resourceVersion ||
-        current.durationS !== durationS ||
-        current.transitions !== record.transitions
-      )
-        return false;
-      const age = clock() - current.renewedMs;
-      return age >= 0 && age < durationS * 1000;
-    },
-    release: async () => {
-      const now = clock();
+  const monotonic = heartbeat?.monotonic ?? clock;
+  const held = async (taken: LeaseRecord, acquired: number, sent: number): Promise<RunLeaseTake> => {
+    let latest = taken;
+    // When the last renewal known to have landed was sent, on the monotonic clock.
+    let confirmed = sent;
+    let state: "held" | "lost" | "released" = "held";
+    // When each renewal with no reply yet was sent, by the time it wrote.
+    const unconfirmed = new Map<string, number>();
+    let renewing = false;
+    let released: Promise<void> | null = null;
+    let stopBeats: () => void = () => undefined;
+    let disarm: () => void = () => undefined;
+    // Renewals and checks run one at a time, so neither works from a version the other has replaced.
+    let queue: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+      const next = queue.then(work);
+      queue = next.catch(() => undefined);
+      return next;
+    };
+    const lapsesIn = () => confirmed + durationS * 1000 - monotonic();
+    const left = () => lapsesIn() - RUN_LEASE_MARGIN_MS;
+    const end = (as: "lost" | "released") => {
+      state = as;
+      stopBeats();
+      disarm();
+    };
+    const lose = () => {
+      if (state !== "held") return;
+      end("lost");
+      heartbeat?.onLost(lapsesIn());
+    };
+    /** Only a confirmed renewal moves the deadline. It fires whatever a request in flight is doing. */
+    const confirm = (record: LeaseRecord, at: number) => {
+      latest = record;
+      // A renewal sent after this one may still land.
+      for (const [time, sentAt] of unconfirmed) if (sentAt <= at) unconfirmed.delete(time);
+      confirmed = Math.max(confirmed, at);
+      if (heartbeat === undefined || state !== "held") return;
+      disarm();
+      disarm = heartbeat.after(Math.max(0, left()), lose);
+    };
+    /** Hold the version S3 names when it is a renewal of this run's whose reply was lost. */
+    const adopt = (current: S3LeaseRecord) => confirm(current, unconfirmed.get(current.renewTime) ?? confirmed);
+    const renew = async (): Promise<void> => {
+      if (state !== "held") return;
+      // A beat that comes this late, after a stall, renews nothing: the lease is already given up for lost.
+      if (left() <= 0) return lose();
+      const sentAt = monotonic();
+      const next = spec(clock(), latest.transitions, latest.lastCycle, acquired);
+      // Two that wrote the same time cannot be told apart: the earlier one counts.
+      if (!unconfirmed.has(next.renewTime)) unconfirmed.set(next.renewTime, sentAt);
+      const w = await api.replace(next, latest.resourceVersion, () => state === "held" && left() > 0).catch(() => null);
+      if (state !== "held") return;
+      if (w?.ok) return confirm(w.record, sentAt);
+      // The reply may have been lost, or another run may hold the lease: S3 has the answer.
+      const now = await api.get().catch(() => undefined);
+      if (state !== "held" || now === undefined) return;
+      if (now === null || now.holder !== identity) return lose();
+      if (now.resourceVersion !== latest.resourceVersion) adopt(now);
+    };
+    const giveUp = async (): Promise<void> => {
+      const free = { ...spec(clock(), latest.transitions, latest.lastCycle), holder: null };
       // If-Match on this run's own write: a successor that took an expired lease is never cleared.
-      await api
-        .replace({ ...spec(now, record.transitions, record.lastCycle), holder: null }, record.resourceVersion)
-        .catch(() => undefined);
-    },
-  });
+      const clear = async (version: string): Promise<{ readonly done: boolean; readonly error: unknown }> => {
+        try {
+          const w = await api.replace(free, version);
+          // A write that landed without naming its version cleared the lease all the same.
+          return { done: w.ok || w.reason === "failed", error: new Error("lease changed during its release") };
+        } catch (error) {
+          return { done: false, error };
+        }
+      };
+      let tried = await clear(latest.resourceVersion);
+      if (tried.done) return;
+      // A renewal or this release may have landed without its reply. While the lease still names this run, the version
+      // S3 holds now is this run's own.
+      const current = await api.get().catch(() => undefined);
+      if (current === null || (current !== undefined && current.holder !== identity)) return;
+      if (current !== undefined) tried = await clear(current.resourceVersion);
+      if (!tried.done) heartbeat?.onUnreleased(tried.error);
+    };
+    if (left() <= 0) {
+      // The answer came too late to run on: the lease may already be another run's. If it is not, it is given back.
+      end("released");
+      const current = await api.get().catch(() => undefined);
+      if (current?.holder && current.holder !== identity) return { status: "busy" };
+      await giveUp();
+      return { status: "unread" };
+    }
+    confirm(taken, sent);
+    if (heartbeat !== undefined)
+      stopBeats = heartbeat.every(RUN_LEASE_RENEW_MS, () => {
+        if (renewing) return;
+        renewing = true;
+        void inTurn(renew).finally(() => {
+          renewing = false;
+        });
+      });
+    return {
+      status: "held",
+      stillHeld: () =>
+        inTurn(async () => {
+          if (state !== "held") return false;
+          const current = await api.get().catch(() => undefined);
+          // A read that failed says nothing about who holds it.
+          if (state !== "held" || current === undefined) return false;
+          if (current === null || current.holder !== identity) {
+            lose();
+            return false;
+          }
+          if (current.durationS !== durationS || current.transitions !== latest.transitions) return false;
+          // Nobody else writes this run's name, so another version is a renewal whose reply was lost.
+          if (current.resourceVersion !== latest.resourceVersion) adopt(current);
+          return left() > 0;
+        }),
+      release: () => {
+        if (released !== null) return released;
+        // A lost lease is another run's to take: nothing is written to it.
+        if (state === "lost") return Promise.resolve();
+        end("released");
+        // Not in turn: a renewal S3 is slow to answer would use up the time a stopped run has. Both writes name the
+        // version they replace, so a renewal that lands first is read back and cleared, and a later one is refused.
+        released = giveUp();
+        return released;
+      },
+    };
+  };
   let w: LeaseWrite;
+  let now = clock();
+  let sent = monotonic();
   try {
     const cur = await api.get();
-    const now = clock();
+    now = clock();
+    sent = monotonic();
     if (cur === null) w = await api.create(spec(now, 0, null));
-    else if (cur.holder !== null && now - cur.renewedMs < cur.durationS * 1000) return { status: "busy" };
+    // Both times are S3's, so this task's clock cannot end another run's lease early. Without S3's, the clock counts as
+    // being as far ahead as a signed request allows.
+    else if (cur.holder !== null && (cur.readMs ?? now - MAX_CLOCK_SKEW_MS) - cur.renewedMs < cur.durationS * 1000)
+      return { status: "busy" };
     else w = await api.replace(spec(now, cur.transitions + 1, cur.lastCycle), cur.resourceVersion);
   } catch {
     // A write whose reply was lost: it landed if the lease now names this run.
     const back = await api.get().catch(() => null);
-    return back !== null && back.holder === identity ? held(back) : { status: "unread" };
+    return back !== null && back.holder === identity ? held(back, now, sent) : { status: "unread" };
   }
-  if (w.ok) return held(w.record);
+  if (w.ok) return held(w.record, now, sent);
   return w.reason === "conflict" ? { status: "busy" } : { status: "unread" };
 }

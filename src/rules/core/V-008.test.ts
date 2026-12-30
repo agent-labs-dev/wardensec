@@ -1148,3 +1148,58 @@ it("classifies cluster snapshot operations and top-level sharing fields", () => 
     expect(share({ operationType: "remove", groupNames: ["all"] })).toEqual([]);
   }
 });
+
+describe("V-008 a share inside the organization", () => {
+  // The first recipient sits at the plain key and each later one at an indexed key, as the normaliser keeps them.
+  const share = (userIds: readonly string[], count: number, isPublic = false, event = {}) =>
+    ec2Event({
+      name: "ModifySnapshotAttribute",
+      request: {
+        attributeType: "CREATE_VOLUME_PERMISSION",
+        "createVolumePermission.add.count": count,
+        "createVolumePermission.add.public": isPublic,
+        ...Object.fromEntries(
+          userIds.map((id, i) => [`createVolumePermission.add.userId${i === 0 ? "" : `.${i}`}`, id]),
+        ),
+      },
+      resources: [{ type: "AWS::EC2::Snapshot", arn_h: SNAPSHOT_ARN_H }],
+      ...event,
+    });
+  const floorOf = (e: ReturnType<typeof share>, evidence = orgEstate()) => {
+    const [f] = byCheck(run({ evidence, events: [e] }).findings, "share_event");
+    return f?.severity.floor;
+  };
+
+  it("is LOW for one call naming several accounts, every one of them a member", () => {
+    expect(floorOf(share([SIBLING_ACCOUNT], 1))).toBe("low");
+    expect(floorOf(share([ACCOUNT, SIBLING_ACCOUNT], 2))).toBe("low");
+  });
+
+  it("stays CRITICAL when one recipient is outside, unnamed, everyone, or the organization was not read", () => {
+    expect(floorOf(share([SIBLING_ACCOUNT, OTHER_ACCOUNT], 2))).toBe("critical");
+    expect(floorOf(share([SIBLING_ACCOUNT], 2))).toBe("critical");
+    expect(floorOf(share([], 1))).toBe("critical");
+    expect(floorOf(share([SIBLING_ACCOUNT], 2, true))).toBe("critical");
+    expect(floorOf(share([ACCOUNT, SIBLING_ACCOUNT], 2), [])).toBe("critical");
+  });
+
+  it("stays CRITICAL for a flat list of users: a flat list of organizations beside it would not be counted", () => {
+    const flat = (ids: readonly string[]) =>
+      ec2Event({
+        name: "ModifyImageAttribute",
+        request: {
+          operationType: "add",
+          "userIds.count": ids.length,
+          ...Object.fromEntries(ids.map((id, i) => [`userIds.account${i === 0 ? "" : `.${i}`}`, id])),
+        },
+        resources: [{ type: "AWS::EC2::Image", arn_h: SNAPSHOT_ARN_H }],
+      });
+    expect(floorOf(flat([SIBLING_ACCOUNT]))).toBe("low");
+    expect(floorOf(flat([ACCOUNT, SIBLING_ACCOUNT]))).toBe("critical");
+  });
+
+  it("stays CRITICAL when the caller is outside the organization", () => {
+    const outside = { principal_account: OTHER_ACCOUNT, in_org: false };
+    expect(floorOf(share([ACCOUNT, SIBLING_ACCOUNT], 2, false, outside))).toBe("critical");
+  });
+});

@@ -13,6 +13,7 @@ import type { Json } from "../../authority/kernel/strictjson.js";
 import { escHtml } from "../../render/html-escape.js";
 import { estate } from "../../testing/defend-authority.js";
 import { defendTestLicense } from "../../testing/license-keys.js";
+import { everySection } from "../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { policyForm, renderPolicyForm } from "../authority/policy-form.js";
@@ -138,7 +139,7 @@ describe("the Settings rows and sections", () => {
 
     restraint(L, a, "llm.enabled", true, false);
     L.wait(MIN);
-    const res = await (await page(L)).get(ALICE, "/settings");
+    const res = await everySection(await page(L), ALICE);
     // A signed row opens in full: who signed it and why, under its value.
     expect(res.body).toContain(
       '<details class="fold why"><summary>Reason this value was set</summary><p>Test record.</p></details>',
@@ -147,7 +148,7 @@ describe("the Settings rows and sections", () => {
 
   it("puts each section's rows in the 5.2 order and folds the tuning rows under More settings", async () => {
     const { L } = founded();
-    const html = (await (await page(L)).get(ALICE, "/settings")).body;
+    const html = (await everySection(await page(L), ALICE)).body;
     const at = (s: string, key: string) => sectionOf(html, s).indexOf(`id="s-${key.replaceAll(".", "-")}"`);
     const order = (s: string, keys: string[]) => {
       const idx = keys.map((k) => at(s, k));
@@ -198,7 +199,7 @@ describe("the Settings rows and sections", () => {
 
   it("says Defend's state from the ledger and links to Defend, with no control and no empty-section line", async () => {
     const { L } = founded();
-    const html = (await (await page(L)).get(ALICE, "/settings")).body;
+    const html = (await everySection(await page(L), ALICE)).body;
     const defend = sectionOf(html, "defend");
     // This ledger holds no Defend licence: the state's word is locked, as on the Defend page.
     expect(defend).toContain(DEFEND_WORDS.locked);
@@ -207,7 +208,8 @@ describe("the Settings rows and sections", () => {
     expect(defend).not.toContain("<form");
     // The fixture ledger carries no licence: one sentence and the plan link.
     expect(defend).toContain(DEFEND_WORDS.no_licence);
-    expect(defend).toContain('href="#licence"');
+    // The license stands on its own section page.
+    expect(defend).toContain('href="/settings?tab=licence"');
   });
 
   // the section reads the fold's one Defend reading (`defend`), not genesis_defend or a count of decisions.
@@ -228,6 +230,7 @@ describe("the Settings rows and sections", () => {
       starting: false,
       classes: ["identity", "contain"],
       paused: false,
+      pause_lines: [],
       waiting: false,
     });
     const out = defendSection(base, 0);
@@ -283,19 +286,19 @@ describe("the Settings rows and sections", () => {
     it("is paused while an uncosigned pause stands", () => {
       const r = pausedAt({ after: 5 * MIN });
       expect(r.now.paused).toBe(true);
-      expect(r.html).toContain(DEFEND_WORDS.paused);
+      expect(r.html).toContain(DEFEND_WORDS.paused_signed);
     });
 
     it("is no longer paused once a second approver countermands it", () => {
       const r = pausedAt({ countermand: true, after: 5 * MIN });
       expect(r.now.paused).toBe(false);
-      expect(r.html).not.toContain(DEFEND_WORDS.paused);
+      expect(r.html).not.toContain(DEFEND_WORDS.paused_signed);
     });
 
     it("is no longer paused once an uncosigned pause lapses after the hour", () => {
       const r = pausedAt({ after: 61 * MIN });
       expect(r.now.paused).toBe(false);
-      expect(r.html).not.toContain(DEFEND_WORDS.paused);
+      expect(r.html).not.toContain(DEFEND_WORDS.paused_signed);
     });
 
     it("stays paused past the hour when a second approver cosigned it", () => {
@@ -367,7 +370,7 @@ describe("Settings and the signer cannot disagree, and every choice reads as wor
 
   it("shows Defend on with its kinds of action when genesis carried the choice and it took effect", async () => {
     const e = estate();
-    const res = await (await page(e.L)).get(ALICE, "/settings");
+    const res = await everySection(await page(e.L), ALICE);
     expect(res.body).toContain(escHtml(DEFEND_WORDS.on));
     expect(res.body).toContain(escHtml(DEFEND_WORDS.classes("identities and containment")));
   });

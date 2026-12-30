@@ -9,7 +9,7 @@ export function stepWords(failed: readonly string[]): string {
 export const UNRECORDED_WORDS = {
   runNote: (failed: readonly string[]): string =>
     `It ran, but its run record could not be written${failed.length === 0 ? "" : ` (failed: ${stepWords(failed)})`}, so Warden does not count it as a read. Health names the failed write.`,
-  stoppedNote: "Stopped after writing its manifest, before the ledger recorded it.",
+  stoppedNote: "Stopped before the scan was recorded.",
   setAside: "Set aside: not a baseline.",
   title: "Last failed write",
   profile: { full: "full scan", log: "hourly log scan" },
@@ -19,7 +19,7 @@ export const UNRECORDED_WORDS = {
     failureCopy`Failed: ${stepWords(failed)}${codes.length === 0 ? "" : ` (${codes.join(", ")})`}.`,
   markerUnread: "Warden could not read the run details, so the failed step is not known. Check the run log.",
   until: {
-    full: "Until a full scan writes its record, Warden does not count its read as a full read; Now says whether the watch is still current.",
+    full: "Until a full scan writes its record, Warden does not count its read as a full read. Home shows whether monitoring is current.",
     log: "Until an hourly log scan writes its record, Warden does not count that hour's log read.",
   },
   logLine: "The scanner's log line for the failed step names the AWS error under it.",

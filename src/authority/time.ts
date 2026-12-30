@@ -46,6 +46,12 @@ export interface FoldTime {
   readonly aws_answers: number;
 }
 
+/** One clock reading as the kernel takes it: the whole second it falls in, as the verifier's sweep reads its clock. */
+export function wholeSecondNow(ms: number): Now {
+  const t = Math.floor(ms / 1000) * 1000;
+  return { early: t, late: t };
+}
+
 /** The two readings the kernel folds at. Throws RangeError if the clock produced something the kernel would refuse. */
 export function foldTime(clock: FoldClock): FoldTime {
   const r = clock.clock.reading();

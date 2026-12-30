@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
 import { bigBoardInput } from "../__fixtures__/big-board.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
-import { say } from "../model/cases.js";
+import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { openProblems } from "../model/problems.js";
-import { RANK_WORDS } from "../words/posture.js";
-import { unreadSentences } from "../words/unread.js";
-import { featureSection, homeRailQuiet, liveSections, stateSection, topRisks } from "./now.js";
+import { featureSection, liveSections } from "./now.js";
 
-// What Now says about what was read and what is open, held to the facts behind it: the newest run's receipts and the
-// newest full scan's state, the ranking only when one was written, the critical count by what it holds, and the
-// features only once they were read.
+// What Home says about what was read and what is open, held to the facts behind it: the receipts of the newest full
+// scan, every open critical row counted as Findings counts it, and the features only once they were read.
 
 const text = (html: string) =>
   html
@@ -49,285 +47,157 @@ function boardWith(findings: readonly Partial<Finding>[], run: Partial<Dashboard
 const ACCOUNT = { id: "111122223333" };
 const REGIONS = ["us-east-1", "us-east-2", "us-west-1", "us-west-2", "eu-west-1", "eu-west-2", "ap-south-1"];
 
-describe("Now's scope line says every source is reporting only when it is true", () => {
-  it("says it after a complete full scan whose newest run left nothing unread", async () => {
-    const s = await quiet();
-    const board = boardWith([]);
-    board.coverage.receipts = [{ collector: "iam", account: ACCOUNT.id, region: "global", status: "OK" }];
-    const html = stateSection(s, Date.parse(s.at), undefined, null, undefined, board);
-    expect(text(html)).toContain("Every source Warden reads is reporting.");
+describe("Home says that everything was read only when it was", () => {
+  type Receipt = DashboardInput["coverage"]["receipts"][number];
+  const read: Receipt = { collector: "iam", account: ACCOUNT.id, region: "global", status: "OK" };
+  const refused: Receipt = { ...read, status: "FAILED", reason: "AccessDenied" };
+
+  async function home(receipts: Receipt[], run: Partial<DashboardInput["run"]> = {}) {
+    const h = await consoleHarness();
+    const board = boardWith([], { started: "2026-09-12T05:40:00Z", finished: "2026-09-12T06:00:00Z", ...run });
+    board.coverage.receipts = receipts;
+    board.history = { ...board.history, runs: board.history.runs.slice(-2) };
+    h.deps.store.dashboard = async () => board;
+    const [full, integrity] = [healthVerdict("full"), healthVerdict("integrity")];
+    h.deps.health = async () => ({ full, integrity, reads: { ok: 1, wanted: 1, unwatched: 0 }, defend_on: false });
+    const { body } = await h.get(ALICE, "/");
+    const main = body.slice(body.indexOf("<main"), body.indexOf("</main>"));
+    return { title: text(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(main)?.[1] ?? ""), words: text(main) };
+  }
+
+  it("says so after a full scan with every read answered, and only then says that nothing was found", async () => {
+    const { title, words } = await home([read]);
+    expect(words).toContain("Everything it should read was read.");
+    expect(title).toBe("No problems found.");
   });
 
-  it("stays off quiet when an account denial is known but the full account count is missing", async () => {
-    const s = await quiet();
-    const board = boardWith([]);
-    board.coverage.receipts = [
-      {
-        collector: "iam",
-        account: ACCOUNT.id,
-        region: "global",
-        status: "FAILED",
-        reason: "AccessDenied",
-        detail: "AssumeRole AccessDenied",
-      },
-    ];
-    const now = new Date(s.at);
-    const input = {
-      page: "now" as const,
-      snapshot: { ...s, needs_you: [], posture: [], plans: [] },
-      board,
-      boardNotice: "",
-      now,
-    };
-    const html = liveSections(input);
-    expect(html).toContain("<h1>Watch needs attention.</h1>");
-    expect(html).toContain("data-account-diagnosis");
-    expect(homeRailQuiet(input)).toBe(false);
-  });
-
-  it("names what a partial full scan left unread, from its receipts, even after a clean change check", async () => {
-    const s = await quiet();
-    const board = boardWith([], { state: "PARTIAL", run_id: "01M786N9T9PZ4SPNQRFTTPPFJ2" });
-    board.coverage.receipts = [
-      { collector: "iam", account: ACCOUNT.id, region: "global", status: "OK" },
-      {
-        collector: "cloudtrail-events",
-        account: ACCOUNT.id,
-        region: "us-east-1",
-        status: "PARTIAL",
-        reason: "BudgetExhausted",
-      },
-      {
-        collector: "identity-center",
-        account: ACCOUNT.id,
-        region: "us-east-1",
-        status: "PARTIAL",
-        reason: "AccessDenied",
-      },
-    ];
-    const html = stateSection(s, Date.parse(s.at), undefined, board.run.finished, undefined, board);
-    const t = text(html);
-    expect(t).not.toContain("Every source Warden reads is reporting");
-    expect(t).toContain(
-      "The full scan of 13:40 UTC did not read everything: the event trail in us-east-1 (the read stopped at its budget); IAM Identity Center in us-east-1 (Warden's role was refused).",
-    );
-    expect(html).toContain('href="/runs/01M786N9T9PZ4SPNQRFTTPPFJ2"');
-  });
-
-  it("says a full scan that read everything and ran a step late read everything, naming the step", async () => {
-    const s = await quiet();
-    const board = boardWith([], { state: "DEGRADED", degraded_by: ["STEP_VULNS_OVERRAN"] });
-    board.coverage.receipts = [];
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, board));
-    expect(t).not.toContain("did not read or finish everything");
-    expect(t).toContain(
-      "The full scan of 13:40 UTC read and wrote everything; its vulnerability match step ran past its time budget. See the run",
-    );
-    // Inverted: a step that never returned did not finish.
-    const cut = boardWith([], { state: "DEGRADED", degraded_by: ["STEP_VULNS_BREACHED"] });
-    cut.coverage.receipts = [];
-    expect(text(stateSection(s, Date.parse(s.at), undefined, null, undefined, cut))).toContain(
-      "did not read or finish everything",
-    );
-  });
-
-  it("says a partial full scan did not finish when no receipt names the gap", async () => {
-    const s = await quiet();
-    const board = boardWith([], { state: "DEGRADED" });
-    board.coverage.receipts = [];
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, board));
-    expect(t).not.toContain("Every source Warden reads is reporting");
-    expect(t).toContain("The full scan of 13:40 UTC did not read or finish everything. See the run");
-  });
-
-  it("never says it after a complete full scan whose own receipts hold an unread read", async () => {
-    const s = await quiet();
-    const board = boardWith([], { run_id: "01M786N9T9PZ4SPNQRFTTPPFJ2" });
-    board.coverage.receipts = [
-      {
-        collector: "cloudtrail-events",
-        account: ACCOUNT.id,
-        region: "us-east-1",
-        status: "PARTIAL",
-        reason: "BudgetExhausted",
-      },
-    ];
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, board));
-    expect(t).not.toContain("Every source Warden reads is reporting");
-    expect(t).toContain(
-      "The full scan of 13:40 UTC did not read everything: the event trail in us-east-1 (the read stopped at its budget). See the run",
-    );
-  });
-
-  it("before any full scan has written its results, says that instead of every source reporting", async () => {
-    const s = await quiet();
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, null));
-    expect(t).not.toContain("Every source Warden reads is reporting");
-    expect(t).toContain(
-      "No full scan has written its results yet. Until one does, Warden does not say every source is reporting.",
-    );
-  });
-
-  it("names one unread region once when a source left several reads unread there", async () => {
-    const s = await quiet();
-    const board = boardWith([], { state: "PARTIAL" });
-    const page = {
-      collector: "s3",
-      account: ACCOUNT.id,
-      region: "us-east-1",
-      status: "PARTIAL" as const,
-      reason: "Throttled",
-    };
-    board.coverage.receipts = [page, { ...page }];
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, board));
-    expect(t).toMatch(/did not read everything: [^;]* in us-east-1 \(/);
-    expect(t).not.toContain("2 regions");
-  });
-
-  it("tells a change check's capped event read in the scope line while its record is the newest", async () => {
-    const s = await quiet();
-    s.now.scope.not_visible = unreadSentences([
-      {
-        collector: "cloudtrail-events",
-        account: ACCOUNT.id,
-        region: "us-east-1",
-        status: "PARTIAL",
-        reason: "PaginationIncomplete",
-      },
-    ]);
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, boardWith([])));
-    expect(t).toContain("event trail in us-east-1 (not every page was read)");
-    expect(t).not.toContain("Every source Warden reads is reporting");
-  });
-
-  it("lists the newest run's own unread reads in the scope line, and then no all-reporting line", async () => {
-    const s = await quiet();
-    s.now.scope.not_visible = [say`The event trail in us-east-1 (the read stopped at its budget).`];
-    const t = text(stateSection(s, Date.parse(s.at), undefined, null, undefined, boardWith([])));
-    expect(t).toContain("Warden cannot see:");
-    expect(t).toContain("event trail in us-east-1 (the read stopped at its budget)");
-    expect(t).not.toContain("Every source Warden reads is reporting");
+  it.each([
+    ["a refused read", [read, refused], {}],
+    [
+      "a read that stopped at its budget",
+      [read, { ...read, collector: "s3", status: "PARTIAL" }],
+      { state: "PARTIAL" },
+    ],
+    ["a step that did not finish", [read], { state: "DEGRADED", degraded_by: ["STEP_VULNS_BREACHED"] }],
+  ] as [string, Receipt[], Partial<DashboardInput["run"]>][])("never after %s", async (_name, receipts, run) => {
+    const { title, words } = await home(receipts, run);
+    expect(title).toBe("No critical problems in what Warden could read.");
+    expect(words).not.toContain("No problems found");
+    if (receipts.length > 1) expect(words).not.toContain("Everything it should read was read.");
   });
 });
 
-describe("Home without ranked stories", () => {
-  it("uses the highest-severity scan findings and omits informational rows", () => {
-    const board = boardWith([
+describe("Home lists every open critical problem as Findings counts it", () => {
+  const rowsOf = (html: string) =>
+    [...html.matchAll(/<li class="item fix"[\s\S]*?<\/li>/g)].map(([row]) => text(row).trim());
+  const home = (board: DashboardInput, hourly: DashboardInput | null = null) =>
+    liveSections({
+      page: "now",
+      snapshot: null,
+      board,
+      boardNotice: "",
+      ...(hourly === null ? {} : { hourly: { started: hourly.run.started, state: "COMPLETE", board: hourly } }),
+      now: new Date("2026-10-19T14:05:00Z"),
+    });
+  const title = (html: string) => text(/<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1] ?? "");
+
+  it("shows critical rows only, and says how many high ones can wait", () => {
+    const rows = [
       { severity: "info", title: "Informational row" },
       { severity: "high", title: "High problem" },
       { severity: "critical", title: "Critical problem" },
-    ]);
-    const html = text(topRisks(null, board));
-    expect(html).not.toContain("Informational row");
-    expect(html).toContain("Critical problem");
-    expect(html).toContain("High problem");
-    expect(html.indexOf("Critical problem")).toBeLessThan(html.indexOf("High problem"));
-    expect(html).toContain(
-      "The worst open problems, one line per open problem by resource and scope, from the full scan and the change checks since.",
-    );
-    expect(topRisks(null)).toContain('id="proactive" hidden');
+    ] as const;
+    const html = home(boardWith(rows));
+    expect(rowsOf(html)).toHaveLength(1);
+    // The name of the thing comes first, so what is wrong goes on in small letters.
+    expect(rowsOf(html)[0]).toContain(": critical problem.");
+    expect(title(home(boardWith(rows.slice(0, 2))))).toMatch(/1 high problem can wait/);
   });
 
-  it("tells tied open problems apart by resource, account or Region, never by repeating the rule id", () => {
-    const board = boardWith([
-      {
-        fid: "f/inst111111",
-        rule_id: "V-051",
-        severity: "high",
-        title: "EC2 instance has a public address",
-        account: ACCOUNT,
-        region: "us-east-1",
-        resources: [{ type: "ec2_instance", handle: "ec2-1", name: "i-01111111111111111" }],
-      },
-      {
-        fid: "f/inst222222",
-        rule_id: "V-051",
-        severity: "high",
-        title: "EC2 instance has a public address",
-        account: ACCOUNT,
-        region: "us-east-1",
-        resources: [{ type: "ec2_instance", handle: "ec2-2", name: "i-02222222222222222" }],
-      },
-    ]);
-    const html = topRisks(null, board);
-    const items = [...html.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) => text(item ?? ""));
-    expect(items).toHaveLength(2);
-    expect(items[0]).not.toBe(items[1]);
-    expect(items[0]).toContain("i-01111111111111111");
-    expect(items[1]).toContain("i-02222222222222222");
-    expect(html).not.toContain("V-051");
+  it("tells two rows with the same sentence apart by resource, account or Region, never by a rule's code", () => {
+    const row = { rule_id: "V-999", severity: "critical", title: "A thing is open", account: ACCOUNT } as const;
+    for (const [one, two] of [
+      [
+        {
+          ...row,
+          region: "us-east-1",
+          resources: [{ type: "ec2_instance", handle: "ec2-1", name: "i-0111111111111" }],
+        },
+        {
+          ...row,
+          region: "us-east-1",
+          resources: [{ type: "ec2_instance", handle: "ec2-2", name: "i-0222222222222" }],
+        },
+      ],
+      [
+        { ...row, account: { id: "111122223333", alias: "prod" }, region: "us-east-1", resources: [] },
+        { ...row, account: { id: "444455556666", alias: "staging" }, region: "us-east-1", resources: [] },
+      ],
+      [
+        { ...row, region: "us-east-1", resources: [] },
+        { ...row, region: "eu-west-1", resources: [] },
+      ],
+    ] as [Partial<Finding>, Partial<Finding>][]) {
+      const board = boardWith([one, two]);
+      board.coverage.accounts = [2, 2];
+      const items = rowsOf(home(board));
+      expect(items).toHaveLength(2);
+      expect(items[0]).not.toBe(items[1]);
+      expect(items.join(" ")).not.toContain("V-999");
+    }
+  });
 
-    const byAccount = topRisks(
-      null,
+  it("counts the same problem in seven Regions as seven rows, in the title and in the list", () => {
+    const html = home(
+      boardWith(
+        REGIONS.map((region) => ({
+          severity: "critical" as const,
+          rule_id: "V-002",
+          title: "GuardDuty detector absent in an enabled region",
+          account: ACCOUNT,
+          region,
+          resources: [],
+        })),
+      ),
+    );
+    expect(title(html)).toContain("7 critical problems");
+    expect(new Set(rowsOf(html)).size).toBe(7);
+  });
+
+  it("shows each different problem once before it repeats one, so seven Regions never push another off the page", () => {
+    const row = { severity: "critical" as const, rule_id: "V-999", account: ACCOUNT, resources: [] };
+    const html = home(
       boardWith([
-        {
-          fid: "f/acct111111",
-          rule_id: "V-002",
-          severity: "high",
-          title: "GuardDuty detector absent in an enabled region",
-          account: { id: "111122223333", alias: "prod" },
-          region: "us-east-1",
-          resources: [],
-        },
-        {
-          fid: "f/acct222222",
-          rule_id: "V-002",
-          severity: "high",
-          title: "GuardDuty detector absent in an enabled region",
-          account: { id: "444455556666", alias: "staging" },
-          region: "us-east-1",
-          resources: [],
-        },
+        ...REGIONS.map((region) => ({ ...row, title: "A thing is off", region })),
+        { ...row, title: "A door is open", region: "us-east-1" },
+        { ...row, title: "A key is shared", region: "us-east-1" },
       ]),
     );
-    const acctItems = [...byAccount.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) => text(item ?? ""));
-    expect(acctItems).toHaveLength(2);
-    expect(acctItems[0]).toContain("prod 111122223333");
-    expect(acctItems[1]).toContain("staging 444455556666");
-    expect(byAccount).not.toContain("V-002");
+    expect(rowsOf(html).map((words) => /: (a thing is off|a door is open|a key is shared)\./.exec(words)?.[1])).toEqual(
+      ["a thing is off", "a door is open", "a key is shared", ...REGIONS.slice(1).map(() => "a thing is off")],
+    );
   });
 
-  it("includes a change-check finding in Top risks and keeps the fallback label true", () => {
-    const full = boardWith([
-      {
-        fid: "f/full111111",
-        rule_id: "V-051",
-        severity: "medium",
-        title: "Full scan finding",
-        account: ACCOUNT,
-        region: "us-east-1",
-      },
-    ]);
-    const changeBoard = boardWith(
+  it("adds what a change check found since the last full scan", () => {
+    const changed = boardWith(
       [
         {
           fid: "f/hour111111",
           rule_id: "V-011",
           severity: "critical",
-          title: "Change-check critical finding",
+          title: "Found by a change check",
           account: ACCOUNT,
-          region: "us-east-1",
         },
       ],
       { started: "2026-10-19T14:00:00Z", finished: "2026-10-19T14:01:00Z" },
     );
-    const html = liveSections({
-      page: "now",
-      snapshot: null,
-      board: full,
-      boardNotice: "",
-      hourly: { started: changeBoard.run.started, state: "COMPLETE", board: changeBoard },
-      now: new Date("2026-10-19T14:05:00Z"),
-    });
-    const proactive = html.match(/<section[^>]+id="proactive"[^>]*>.*?<\/section>/)?.[0] ?? "";
-    expect(text(proactive)).toContain("Change-check critical finding");
-    expect(text(proactive)).toContain(RANK_WORDS.home_board);
-    expect(text(proactive)).toContain("from the full scan and the change checks since");
-    expect(text(proactive)).not.toContain("one line for each rule and title");
+    const html = home(boardWith([{ severity: "medium", title: "Found by the full scan" }]), changed);
+    expect(title(html)).toContain("1 critical problem");
+    expect(rowsOf(html)[0]).toContain(": found by a change check.");
   });
 });
 
-describe("Now's critical count says what it is made of", () => {
+describe("A problem repeated in several Regions can be told as one", () => {
   const guardDuty = (region: string) => ({
     severity: "critical" as const,
     rule_id: "V-002",

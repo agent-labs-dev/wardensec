@@ -5,6 +5,7 @@ import {
   DescribeImagesCommand,
   DescribeInstancesCommand,
   DescribeKeyPairsCommand,
+  DescribeManagedPrefixListsCommand,
   DescribeNatGatewaysCommand,
   DescribeNetworkInterfacesCommand,
   DescribeSecurityGroupsCommand,
@@ -297,10 +298,45 @@ const MetadataDefaults = z.looseObject({
     .optional(),
 });
 const SecurityGroupsPage = z.looseObject({
-  SecurityGroups: z.array(z.looseObject({ GroupId: z.string().optional() })).optional(),
+  SecurityGroups: z
+    .array(
+      z.looseObject({
+        GroupId: z.string().optional(),
+        IpPermissions: z
+          .array(
+            z.looseObject({
+              PrefixListIds: z.array(z.looseObject({ PrefixListId: z.string().optional() })).optional(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .optional(),
   ...Paged,
 });
 type SecurityGroupsPage = z.infer<typeof SecurityGroupsPage>;
+const PrefixListsPage = z.looseObject({
+  PrefixLists: z
+    .array(
+      z.looseObject({
+        PrefixListId: z.string().optional(),
+        PrefixListName: z.string().optional(),
+        AddressFamily: z.string().optional(),
+        OwnerId: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
+type PrefixListsPage = z.infer<typeof PrefixListsPage>;
+// AWS's own lists of the addresses CloudFront reaches an origin from. A list's id differs by Region and its name does
+// not; only AWS owns a list under these names, and the owner is checked beside them.
+const CLOUDFRONT_LISTS: ReadonlyMap<string, "IPv4" | "IPv6"> = new Map([
+  ["com.amazonaws.global.cloudfront.origin-facing", "IPv4"],
+  ["com.amazonaws.global.ipv6.cloudfront.origin-facing", "IPv6"],
+]);
+const listsNamed = (g: {
+  IpPermissions?: { PrefixListIds?: { PrefixListId?: string | undefined }[] | undefined }[] | undefined;
+}): string[] => (g.IpPermissions ?? []).flatMap((p) => (p.PrefixListIds ?? []).flatMap((l) => l.PrefixListId ?? []));
 const AssociationsPage = z.looseObject({
   IamInstanceProfileAssociations: z.array(z.looseObject({})).optional(),
   ...Paged,
@@ -487,10 +523,20 @@ export async function collectEc2(
   // the primary read always spends the budget first and the held pages can still carry the launch key stamps.
   const bufferedInstances: { env: PageEnvelope<InstancesPage>; request: RequestParams }[] = [];
   let deferInstances = true;
+  // The pages whose groups name a prefix list wait until it is known which of those lists are CloudFront's.
+  const bufferedGroups: { env: PageEnvelope<SecurityGroupsPage>; request: RequestParams }[] = [];
+  let deferGroups = true;
   const emit = async <O>(api: ApiName, request: RequestParams, env: PageEnvelope<O>): Promise<void> => {
     if (deferInstances && api === "ec2:DescribeInstances") {
       bufferedInstances.push({ env: env as PageEnvelope<InstancesPage>, request });
       return;
+    }
+    if (deferGroups && api === "ec2:DescribeSecurityGroups") {
+      const page = env as PageEnvelope<SecurityGroupsPage>;
+      if (page.out.SecurityGroups?.some((g) => listsNamed(g).length > 0)) {
+        bufferedGroups.push({ env: page, request });
+        return;
+      }
     }
     const n = (pageNo.get(api) ?? 0) + 1;
     pageNo.set(api, n);
@@ -947,6 +993,62 @@ export async function collectEc2(
     },
   );
 
+  // 1c. Which prefix lists those groups name are CloudFront's, asked only when a group names one. A read that fails is
+  //     an error on the receipt and leaves the lists unnamed; the groups themselves were read whole.
+  deferGroups = false;
+  if (bufferedGroups.length > 0) {
+    const cloudFront = new Map<string, "IPv4" | "IPv6">();
+    const api = "ec2:DescribeManagedPrefixLists";
+    if (halted === undefined && ctx.budget.api_calls.remaining > 0) {
+      const own = new ReceiptBuilder("ec2", { account: ctx.account, region: ctx.region }, ctx.clock);
+      const r = await callOnce<PrefixListsPage>(ctx, own, {
+        api,
+        bucket,
+        request: {},
+        send: async () =>
+          PrefixListsPage.parse(
+            await client.send(
+              new DescribeManagedPrefixListsCommand({
+                Filters: [
+                  { Name: "owner-id", Values: ["AWS"] },
+                  { Name: "prefix-list-name", Values: [...CLOUDFRONT_LISTS.keys()] },
+                ],
+              }),
+            ),
+          ),
+      });
+      receipt.call(own.counts.api_calls);
+      if (r.ok) {
+        for (const l of r.env.out.PrefixLists ?? []) {
+          const family = CLOUDFRONT_LISTS.get(l.PrefixListName ?? "");
+          if (l.OwnerId === "AWS" && l.PrefixListId !== undefined && family !== undefined)
+            cloudFront.set(l.PrefixListId, family);
+        }
+      } else receipt.error(api, r.code ?? r.stop);
+    } else receipt.error(api, "BudgetExhausted");
+    for (const held of bufferedGroups) {
+      const out = {
+        ...held.env.out,
+        SecurityGroups: held.env.out.SecurityGroups?.map((g) => {
+          const lists = [...new Set(listsNamed(g))].sort().flatMap((id) => {
+            const family = cloudFront.get(id);
+            return family === undefined ? [] : [{ PrefixListId: id, AddressFamily: family }];
+          });
+          return lists.length === 0 ? g : { ...g, CloudFrontPrefixLists: lists };
+        }),
+      };
+      const body = jsonReady(out);
+      await emit("ec2:DescribeSecurityGroups", held.request, {
+        ...held.env,
+        out,
+        body,
+        response_sha256: pageDigest(body),
+        bytes: pageBytes(body),
+      });
+    }
+    bufferedGroups.length = 0;
+  }
+
   // 2. Account-level IMDS defaults (V-013a).
   await single(
     "ec2:GetInstanceMetadataDefaults",
@@ -1193,7 +1295,8 @@ export async function collectEc2(
 
   // 10b. The machine images instances run from, whoever owns them: DescribeImages by image-id filter, which
   //      (unlike ImageIds) answers for the ids that still exist when another was deregistered. The page carries a
-  //      projection: a customer-written image Name never leaves the collector.
+  //      projection: a customer-written image Name never leaves the collector. EC2 leaves another owner's deprecated
+  //      image out unless asked, and a deprecated image still in use is the one to report.
   const inUse = [...new Set(instanceImages.values())].sort();
   counts.amis_in_use = inUse.length;
   const facts = new Map<string, AmiFacts>();
@@ -1209,6 +1312,7 @@ export async function collectEc2(
           await client.send(
             new DescribeImagesCommand({
               Filters: [{ Name: "image-id", Values: chunk }],
+              IncludeDeprecated: true,
               MaxResults: EC2_PAGE_SIZE,
               NextToken: token,
             }),

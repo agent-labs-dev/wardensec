@@ -123,6 +123,12 @@ export function aclAllows(
   return false;
 }
 
+const SHARED_IPV4_SPACE = { base: 0x64400000, prefix: 10 };
+
+function isPrivateApiAddress(address: Ipv4Cidr): boolean {
+  return isPrivate(address) || contains(SHARED_IPV4_SPACE, address);
+}
+
 export function ipv4(cidr: string): Ipv4Cidr {
   const parsed = parseCidr(cidr);
   if (parsed === null) throw new Error("Cannot verify the network address.");
@@ -292,10 +298,12 @@ export async function confirmAdministratorPaths(
       eni.Description !== description ||
       eni.RequesterManaged !== true ||
       owner === undefined ||
-      owner === scope.account ||
-      !isPrivate(ipv4(`${eni.PrivateIpAddress}/32`))
+      owner === scope.account
     )
-      throw new Error("Cannot verify private IPv4 endpoints for the cluster API.");
+      throw new Error("Cannot verify the EKS ownership of the cluster API network interfaces.");
+    const address = ipv4(`${eni.PrivateIpAddress}/32`);
+    if (!isPrivateApiAddress(address))
+      throw new Error(`Cluster API interface address ${eni.PrivateIpAddress} is outside RFC 1918 and 100.64.0.0/10.`);
     return eni.PrivateIpAddress;
   });
 

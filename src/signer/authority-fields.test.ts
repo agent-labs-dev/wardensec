@@ -699,6 +699,7 @@ const DRAFTERS_WALKED = [
   "src/console/authority/ember-forms.ts#authorityDraftForm:1",
   "src/console/authority/keeper-accept.ts#authority-body:1",
   "src/console/authority/effect-draft.ts#draftAuthority:1",
+  "src/console/authority/unsaved.ts#authorityDraftForm:1",
   "src/console/authority/routes.ts#draftAuthority:3",
   "src/console/authority/routes.ts#draftAuthority:5",
   "src/console/authority/routes.ts#draftAuthority:8",
@@ -716,6 +717,7 @@ const DRAFTERS_WALKED = [
   "src/console/pages/settings/defend.ts#draftForm:5",
   "src/console/pages/settings/defend.ts#draftForm:6",
   "src/console/pages/settings/defend.ts#draftForm:7",
+  "src/console/pages/settings/defend.ts#draftForm:8",
   "src/console/pages/settings/people.ts#typedForm:1",
   "src/console/pages/uninstall.ts#authorityDraftForm:1",
   "src/console/pages/release.ts#authorityDraftForm:1",
@@ -846,6 +848,8 @@ it("accounts for the producers that reach an authority body serializer", () => {
     "const spread = (state: State, now: Date) => draft(state, { ...input, fields: JSON.stringify({ ...helper() }) }, now);",
     'const action = "/authority/defend.enable/draft";',
     `export const form = \`<form method="post" action="\${action}"></form>\`;`,
+    "function late() { return JSON.stringify({ late: true }); }",
+    "const fallback = (state: State, now: Date, given?: string) => draft(state, { ...input, fields: given ?? late() }, now);",
   ].join("\n");
   const producers = draftProducers({ [path]: fixture });
   const production = producers.filter((producer) => producer.path !== path);
@@ -861,7 +865,7 @@ it("accounts for the producers that reach an authority body serializer", () => {
     } else if (count === 1) remaining.delete(producer.key);
     else remaining.set(producer.key, count - 1);
   }
-  expect(negatives).toEqual(expect.arrayContaining([2, 3, 9].map((line) => `${path}:${line}`)));
+  expect(negatives).toEqual(expect.arrayContaining([2, 3, 9, 10].map((line) => `${path}:${line}`)));
   expect({ missing, stale: [...remaining.keys()] }).toEqual({ missing: [], stale: [] });
   const caseByProducer = new Map<string, (typeof VERIFIED_DRAFT_CASES)[number]>();
   for (const testCase of VERIFIED_DRAFT_CASES) {

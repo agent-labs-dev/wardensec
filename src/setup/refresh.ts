@@ -1,5 +1,5 @@
 import { REFRESH_WORDS as W } from "../cli/words.js";
-import type { GateIssue, GitopsRollout } from "../gate/api.js";
+import type { GateIssue, GitopsRollout, RuntimeAnswer } from "../gate/api.js";
 import { DEFEND_PLAN_PREFIX, defendDeployRemedy } from "../gate/defend-deployment.js";
 import { raiseSetupRefusal } from "./refusal.js";
 import {
@@ -31,7 +31,12 @@ export interface RefreshPort extends UpgradePort {
   reconcile(): Promise<ReconcileAnswer>;
   admissionReadback?(): Promise<readonly string[]>;
   /** Console health, read through the gate the way its adoption watch reads it; null when it could not be read. */
-  runtimeStatus?(): Promise<{ gitops?: GitopsRollout; health?: HealthRead } | null>;
+  runtimeStatus?(): Promise<{
+    gitops?: GitopsRollout;
+    health?: HealthRead;
+    /** The release of each component that the install service proved. */
+    running?: RuntimeAnswer["running"];
+  } | null>;
   consoleHealth(): Promise<HealthRead>;
   /**
    * The adopted release that ran before the binding one (the gate's adoption journal `previous_sha256`, or the newest

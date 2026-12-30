@@ -7,6 +7,9 @@ import type { LedgerCounts, PushRecord, PushStatus } from "../model/ledger.js";
 import { NOT_PUSHED } from "../model/ledger.js";
 import type { RunState } from "../model/manifest.js";
 import { OWN_HEALTH_RULE } from "../model/own-finding.js";
+import { SEVERITY_PATH } from "../model/severity-rise.js";
+import { casePath, caseRef } from "../notify/case-notice.js";
+import { caseNoticeReference, type OutboxEntry } from "../notify/case-outbox-shapes.js";
 import { consoleDestination } from "../notify/console.js";
 import { type DefendEnableNotice, defendEnableNotice, defendEnableNoticeShort } from "../notify/defend-notice.js";
 import { type DeliverOptions, deliverAll, gateMail } from "../notify/deliver.js";
@@ -18,6 +21,7 @@ import {
   SEND_TEST_DRAFT,
   SEND_TEST_KIND,
   WEBHOOK_OPEN_ALARMS_MAX,
+  WEBHOOK_TEXT_MAX_CHARS,
 } from "../notify/destination.js";
 import { NOTIFY_REFUSED, notificationLink, pushRecordOf, runSummaryLine } from "../notify/push.js";
 import {
@@ -40,9 +44,11 @@ import { isSelfCode, selfCodeSpec } from "../rules/selfcodes/index.js";
 import type { PostResult } from "../state/persist.js";
 import { type LetterAssurance, letterDraft } from "../witness/courier/letter.js";
 import {
+  chatFrame,
   courierMark,
   type FramedMail,
   frameMail,
+  isReporterLine,
   type MailDraft,
   type MailFrame,
   wrapWords,
@@ -51,6 +57,7 @@ import {
   alarmLines,
   type DeliveryStatement,
   deliveryTally,
+  isRaised,
   type MailAlarm,
   type MailSendDeps,
   type MessageKind,
@@ -149,22 +156,24 @@ export function triggerFindings(
     state: string;
     severity: { assigned: string };
     facts: Record<string, unknown>;
+    change?: readonly { path: string }[] | undefined;
   }[],
 ): TriggerFinding[] {
   return findings.map((f) => {
     const code = f.rule_id === OWN_HEALTH_RULE && typeof f.facts.code === "string" ? f.facts.code : null;
-    return { state: f.state, severity: f.severity.assigned, self_code: code };
+    const rose = f.state === "CHANGED" && f.change?.some((c) => c.path === SEVERITY_PATH) === true;
+    return { state: f.state, severity: f.severity.assigned, self_code: code, ...(rose ? { rose } : {}) };
   });
 }
 
-/** The self codes first raised at HIGH or above, by their registry title: fixed words, never a record's text. */
+/** The self codes first raised at, or risen to, HIGH or above, by their registry title: fixed words, never a record's text. */
 export function raisedAlarms(findings: readonly TriggerFinding[]): MailAlarm[] {
   const seen = new Set<string>();
   const out: MailAlarm[] = [];
   for (const f of findings) {
     const code = f.self_code;
     if (code === null || seen.has(code) || !isSelfCode(code)) continue;
-    if (!["NEW", "BASELINE", "REOPENED"].includes(f.state) || !["high", "critical"].includes(f.severity)) continue;
+    if (!isRaised(f) || !["high", "critical"].includes(f.severity)) continue;
     seen.add(code);
     out.push({ code, band: f.severity, title: selfCodeSpec(code).title });
   }
@@ -177,13 +186,14 @@ function operationsNotices(findings: readonly TriggerFinding[], reported: readon
   const opened = new Map<string, MailAlarm>();
   const resolved = new Map<string, MailAlarm>();
   const active = new Set<string>();
-  for (const { self_code: code, severity, state } of findings) {
+  for (const f of findings) {
+    const { self_code: code, severity, state } = f;
     if (!isNoticeCode(code)) continue;
     const alarm = { code, band: severity, title: selfCodeSpec(code).title };
     if (state === "RESOLVED") resolved.set(code, alarm);
     else {
       active.add(code);
-      if (["NEW", "BASELINE", "REOPENED"].includes(state)) opened.set(code, alarm);
+      if (isRaised(f)) opened.set(code, alarm);
     }
   }
   for (const { code } of reported) opened.delete(code);
@@ -242,7 +252,7 @@ export function defendEnablesSince(
     .sort((a, b) => a.seq - b.seq);
 }
 
-/** the one audience a notice may be narrowed to. */
+/** The reader a notice names. Every address of the notice topic gets it: a filter would also drop every other mail. */
 export type NoticeAudience = "owner";
 
 export interface NoticeTopic {
@@ -479,6 +489,67 @@ export function runWebhookBody(i: RunWebhookInput, target_id: string, delivery_i
   };
 }
 
+/** What one case alert's webhook says (type wardensec.case), before a target and a delivery id. */
+export interface CaseWebhookInput {
+  readonly entry: Pick<OutboxEntry, "id" | "notice_id" | "case_id" | "kind" | "severity" | "since" | "detected_at">;
+  readonly draft: MailDraft;
+  /** The install's account, named in the text when the draft names no account itself. */
+  readonly account: string;
+  readonly spki: Buffer;
+}
+
+/**
+ * A draft as one line of webhook text: the subject with its account, then the body, cut to the text's limit. A cut never
+ * takes the sentence that says which install reported it.
+ */
+export function webhookLine(draft: MailDraft, account: string): string {
+  const { subject, lines } = chatFrame(draft, { account });
+  const all = [`${subject}.`, ...lines.filter((l) => l !== "")];
+  const text = all.join(" ");
+  if (text.length <= WEBHOOK_TEXT_MAX_CHARS) return text;
+  const reporter = lines
+    .filter(isReporterLine)
+    .map((l) => ` ${l}`)
+    .join("");
+  const rest = all.filter((l) => !isReporterLine(l)).join(" ");
+  return `${rest.slice(0, WEBHOOK_TEXT_MAX_CHARS - 3 - reporter.length).trimEnd()}...${reporter}`;
+}
+
+/** The wardensec.case body for one target. */
+export function caseWebhookBody(i: CaseWebhookInput, target_id: string, delivery_id: string): unknown {
+  const { entry } = i;
+  return {
+    text: webhookLine(i.draft, i.account),
+    wardensec: {
+      v: 2,
+      type: "wardensec.case",
+      delivery_id,
+      target_id,
+      install: { mark: courierMark(i.spki) },
+      case: {
+        state: entry.kind,
+        ref: caseRef(entry.case_id),
+        path: casePath(entry.case_id),
+        severity: entry.severity,
+        since: entry.since,
+        detected_at: entry.detected_at,
+        notice_id: caseNoticeReference(entry.notice_id ?? entry.id),
+      },
+    },
+  };
+}
+
+/** The signed json channels that take case alerts: role alarm, for every event or for alarms among them. */
+export function alarmWebhooks(channels: readonly Channel[] | null): Channel[] {
+  return (channels ?? []).filter(
+    (c) =>
+      c.kind === "webhook" &&
+      c.format === "json" &&
+      c.role === "alarm" &&
+      (c.events === null || c.events.includes("alarm")),
+  );
+}
+
 /**
  * the json channels the run's webhook may reach: each staged URL that passes the webhook URL rule and whose sha256 is
  * the fingerprint of a `json` webhook channel of role report or alarm.
@@ -557,7 +628,7 @@ export async function courierRound(o: CourierRoundOptions): Promise<CourierRound
     statements.push(m.statement);
   }
 
-  // 1b: the genesis readback, to the owner address only, once per genesis. Not queued: until its marker is written
+  // 1b: the genesis readback, for the owner, once per genesis. Not queued: until its marker is written
   // every run is its retry, so a failed send is stated and sent again, never dropped.
   let readback: DeliveryStatement | null = null;
   if (o.readback != null) {

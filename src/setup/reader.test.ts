@@ -1,8 +1,12 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadTemplate, TEMPLATES, type Template } from "../../tools/policy-docs.js";
+import { loadConfig } from "../config/load.js";
 import { AwsCallError } from "../install/aws-call.js";
 import { OPERATOR_ROLE_DEFAULTS } from "../install/context.js";
 import { WardenConfig } from "../model/config.js";
+import { makeTempDir } from "../testing/__fixtures__/temp.js";
 import {
   DEFEND_UNDO_UNREAD,
   LEDGER_READ_REMEDY,
@@ -43,6 +47,52 @@ describe("setup reader: the read-only commands' config", () => {
     expect(r.text).not.toMatch(/secret|key|token|password/i);
   });
 
+  it("records the release the hub runs, only when its parameters name one whole", () => {
+    const RELEASE = {
+      ReleaseSha256: "1".repeat(64),
+      KernelSha256: "2".repeat(64),
+      ReleaseBucket: `wardensec-release-${ACCOUNT}-abcdefgh`,
+    };
+    const read = (parameters: Record<string, string>) => {
+      const r = readerConfig({ base: BASE, hub: HUB, release: { account: ACCOUNT, parameters } });
+      if (!r.ok) throw new Error(r.reasons.join("; "));
+      return r.text;
+    };
+    const plain = readerConfig({ base: BASE, hub: HUB });
+    if (!plain.ok) throw new Error(plain.reasons.join("; "));
+    const text = read(RELEASE);
+    expect((JSON.parse(text) as Record<string, unknown>).reader_release).toEqual({
+      release_sha256: RELEASE.ReleaseSha256,
+      kernel_sha256: RELEASE.KernelSha256,
+      bucket: RELEASE.ReleaseBucket,
+    });
+    expect(text).not.toMatch(/secret|key|token|password/i);
+    for (const parameters of [
+      {},
+      { ...RELEASE, ReleaseSha256: "", KernelSha256: "" },
+      { ...RELEASE, KernelSha256: "" },
+      { ...RELEASE, ReleaseSha256: "A".repeat(64) },
+      { ...RELEASE, ReleaseBucket: "" },
+      { ...RELEASE, ReleaseBucket: "wardensec-release-444455556666-abcdefgh" },
+      { ...RELEASE, ReleaseBucket: `wardensec-release-${ACCOUNT}-zzzzzzzz` },
+    ])
+      expect(read(parameters), JSON.stringify(parameters)).toBe(plain.text);
+
+    // The loader takes the block off and gives the reader its release.
+    const dir = makeTempDir("wd-reader-config-");
+    try {
+      const configFile = join(dir, READER_FILE);
+      writeFileSync(configFile, text);
+      const loaded = loadConfig({ paths: { configFile }, env: {} });
+      expect(loaded.readerRelease).toEqual({
+        release: { release_sha256: RELEASE.ReleaseSha256, kernel_sha256: RELEASE.KernelSha256 },
+        bucket: RELEASE.ReleaseBucket,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("says which stack is missing, and refuses an output that is not the shape its source reads", () => {
     expect(readerConfig({ base: null, hub: HUB })).toEqual({
       ok: false,
@@ -56,6 +106,11 @@ describe("setup reader: the read-only commands' config", () => {
   it("writes the file whole, through a temporary name, and writes nothing when a stack is missing", async () => {
     const writes: [string, string][] = [];
     const renames: [string, string][] = [];
+    const parameters = {
+      ReleaseSha256: "1".repeat(64),
+      KernelSha256: "2".repeat(64),
+      ReleaseBucket: `wardensec-release-${ACCOUNT}-abcdefgh`,
+    };
     const stacks: Record<string, Record<string, string> | null> = { "wardensec-base": BASE, "wardensec-hub": HUB };
     const readOnly = {
       call: (_svc: string, _op: string, input: { StackName: string }) => {
@@ -70,6 +125,9 @@ describe("setup reader: the read-only commands' config", () => {
               StackName: input.StackName,
               StackStatus: "UPDATE_COMPLETE",
               CreationTime: new Date(0),
+              Parameters: Object.entries(input.StackName === "wardensec-hub" ? parameters : {}).map(
+                ([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }),
+              ),
               Outputs: Object.entries(outputs).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue })),
             },
           ],
@@ -86,6 +144,9 @@ describe("setup reader: the read-only commands' config", () => {
     };
     expect(await writeReaderConfig(d)).toEqual({ ok: true, lines: [] });
     expect(writes.map(([p]) => p)).toEqual([`/journal/${READER_FILE}.tmp`]);
+    expect(JSON.parse(writes[0]?.[1] ?? "")).toMatchObject({
+      reader_release: { bucket: parameters.ReleaseBucket, release_sha256: parameters.ReleaseSha256 },
+    });
     expect(renames).toEqual([[`/journal/${READER_FILE}.tmp`, `/journal/${READER_FILE}`]]);
     stacks["wardensec-hub"] = null;
     writes.length = 0;

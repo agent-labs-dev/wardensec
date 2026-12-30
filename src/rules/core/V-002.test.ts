@@ -54,7 +54,14 @@ import { evidenceLines, projectEvidence } from "../evidence-view.js";
 import { detectorAbsentRegions } from "../finding-checks.js";
 import { loadRuleFixture, runFixture } from "../fixtures.js";
 import type { RunInfo } from "../types.js";
-import { BUCKET_UNOBSERVED_TITLES, CHECKS, DIRECTED_TITLES, ELSEWHERE_TITLES, V002 } from "./V-002.js";
+import {
+  BUCKET_UNOBSERVED_TITLES,
+  CHECKS,
+  DIRECTED_TITLES,
+  ELSEWHERE_TITLES,
+  ENTITY_SET_TITLE,
+  V002,
+} from "./V-002.js";
 
 type Source = RunInfo["cloudtrail_source"];
 
@@ -804,6 +811,180 @@ describe("V-002 audit-logging & detection posture/tamper", () => {
     expect(hashed).toMatchObject({ state: "UNOBSERVED", facts: { unobserved_collector: "cloudtrail-posture" } });
   });
 
+  describe("an S3 data selector covers a sensitive bucket only when it records every read and every write", () => {
+    const policy = { policy: { assets: { sensitive_buckets: [SENSITIVE_BUCKET] } } };
+    type Field = Record<string, string | string[]>;
+    const object: Field[] = [
+      { Field: "eventCategory", Equals: ["Data"] },
+      { Field: "resources.type", Equals: ["AWS::S3::Object"] },
+    ];
+    const whole: Field = { Field: "resources.ARN", StartsWith: [`arn:aws:s3:::${SENSITIVE_BUCKET}/`] };
+    const trail = (id: string, selectors: Field[][]) => {
+      const t = trailRecord(id, {
+        selectors: "advanced_management",
+        arn_h: h(`arn:aws:cloudtrail:us-east-1:${ACCOUNT}:trail/${id}`),
+      });
+      t.material.AdvancedEventSelectors = [
+        { FieldSelectors: [{ Field: "eventCategory", Equals: ["Management"] }] },
+        ...selectors.map((s) => ({ FieldSelectors: s })),
+      ];
+      return t;
+    };
+    const over = (...trails: ReturnType<typeof trail>[]) =>
+      checks(
+        run({ evidence: [...trails, ...healthyEvidence().slice(1)], events: [cmkUseEvent()], policy }, "lookup")
+          .findings,
+      );
+    const readOnly = (v: string): Field => ({ Field: "readOnly", Equals: [v] });
+
+    it("the bucket's own prefix, or every bucket, with no other field", () => {
+      expect(over(trail("t", [[...object, whole]]))).toEqual([]);
+      expect(over(trail("t", [object]))).toEqual([]);
+    });
+
+    it.each<[string, Field[]]>([
+      ["writes alone", [readOnly("false")]],
+      ["reads alone", [readOnly("true")]],
+      ["one event name", [{ Field: "eventName", Equals: ["DeleteObject"] }]],
+      ["a prefix of an event name", [{ Field: "eventName", StartsWith: ["Put"] }]],
+      ["one source", [{ Field: "eventSource", Equals: ["s3.amazonaws.com"] }]],
+      ["one identity", [{ Field: "userIdentity.arn", StartsWith: ["arn:aws:iam::"] }]],
+      ["an exclusion", [{ Field: "eventName", NotEquals: ["GetObject"] }]],
+      ["a field this release does not know", [{ Field: "futureField", Equals: ["x"] }]],
+    ])("%s is not coverage", (_name, extra) => {
+      expect(over(trail("t", [[...object, whole, ...extra]]))).toEqual(["trail_data_events"]);
+    });
+
+    it("reads and writes recorded apart cover it together, in one trail or two", () => {
+      const reads = [...object, whole, readOnly("true")];
+      const writes = [...object, whole, readOnly("false")];
+      expect(over(trail("t", [reads, writes]))).toEqual([]);
+      expect(over(trail("t", [reads]), trail("u", [writes]))).toEqual([]);
+      expect(over(trail("t", [reads]), trail("u", [reads]))).toEqual(["trail_data_events"]);
+      expect(over(trail("t", [[...object, whole, { Field: "readOnly", Equals: ["true", "false"] }]]))).toEqual([]);
+    });
+  });
+
+  describe("a trail covers a sensitive bucket only where the bucket is", () => {
+    const MEMBER = OTHER_ACCOUNT;
+    const FAR = "eu-west-1";
+    const name = SENSITIVE_BUCKET;
+    const policy = { policy: { assets: { sensitive_buckets: [name] } }, sensitive_buckets_h: [h(name)] };
+    type Side = "read" | "write" | "both";
+    const trail = (
+      id: string,
+      over: Parameters<typeof trailRecord>[1] = {},
+      side: Side = "both",
+      arn: Record<string, string | string[]> = { StartsWith: [`arn:aws:s3:::${name}/`] },
+    ) => {
+      const account = over.owner_account ?? over.account ?? ACCOUNT;
+      const t = trailRecord(id, {
+        selectors: "advanced_management",
+        organization: false,
+        arn_h: h(`arn:aws:cloudtrail:us-east-1:${account}:trail/${id}`),
+        ...over,
+      });
+      t.material.AdvancedEventSelectors = [
+        { FieldSelectors: [{ Field: "eventCategory", Equals: ["Management"] }] },
+        {
+          FieldSelectors: [
+            { Field: "eventCategory", Equals: ["Data"] },
+            { Field: "resources.type", Equals: ["AWS::S3::Object"] },
+            { Field: "resources.ARN", ...arn },
+            ...(side === "both" ? [] : [{ Field: "readOnly", Equals: [String(side === "read")] }]),
+          ],
+        },
+      ];
+      return t;
+    };
+    const org = [ACCOUNT, MEMBER].map((a) => orgAccountRecord(a));
+    const judge = (
+      evidence: EvidenceRecord[],
+      bucket: Parameters<typeof trailBucketRecord>[0] | null = {},
+      orgs: Parameters<typeof receipt>[1] = {},
+    ) =>
+      checks(
+        run(
+          {
+            evidence: [
+              ...evidence,
+              ...(bucket === null ? [] : [trailBucketRecord({ name, ...bucket })]),
+              ...healthyEvidence().filter((r) => r.kind !== "cloudtrail.trail" && r.kind !== "orgs.account"),
+            ],
+            regions_by_account: { [ACCOUNT]: [REGION, FAR], [MEMBER]: [REGION, FAR] },
+            receipts: [ACCOUNT, MEMBER].flatMap((account) =>
+              healthyReceipts()
+                .map((r) => (r.collector === "orgs" ? { ...r, ...orgs } : r))
+                .flatMap((r) =>
+                  r.region === REGION
+                    ? [REGION, FAR].map((region) => ({ ...r, account, region }))
+                    : [{ ...r, account }],
+                ),
+            ),
+            events: [cmkUseEvent()],
+            policy,
+          },
+          "lookup",
+        ).findings,
+      ).filter((c) => c.startsWith("trail_data_events"));
+
+    it("in the account it records", () => {
+      expect(judge([...org, trail("own")])).toEqual([]);
+      expect(judge([...org, trail("own")], { account: MEMBER })).toEqual(["trail_data_events"]);
+      expect(judge([...org, trail("theirs", { account: MEMBER })], { account: MEMBER })).toEqual([]);
+      // Reads recorded in one account and writes in another are not both sides of either's bucket.
+      const apart = [trail("reads", {}, "read"), trail("writes", { account: MEMBER }, "write")];
+      expect(judge([...org, ...apart])).toEqual(["trail_data_events"]);
+      expect(judge([...org, trail("reads", {}, "read"), trail("writes", {}, "write")])).toEqual([]);
+    });
+
+    it("in the Region it records", () => {
+      const home = { multi_region: false, region: REGION };
+      expect(judge([...org, trail("home", home)])).toEqual([]);
+      expect(judge([...org, trail("home", home)], { region: FAR })).toEqual(["trail_data_events"]);
+      expect(judge([...org, trail("all")], { region: FAR })).toEqual([]);
+      const apart = [trail("reads", home, "read"), trail("writes", { ...home, region: FAR }, "write")];
+      expect(judge([...org, ...apart])).toEqual(["trail_data_events"]);
+    });
+
+    it("in every account of its organization, and nowhere it is not known to reach", () => {
+      const whole = trail("org", { organization: true });
+      expect(judge([...org, whole], { account: MEMBER })).toEqual([]);
+      expect(judge([orgAccountRecord(ACCOUNT), whole], { account: MEMBER })).toEqual(["trail_data_events"]);
+      // The organization's accounts were not read, and no copy of the trail was seen in that account.
+      expect(judge([whole], { account: MEMBER })).toEqual(["trail_data_events_unobserved"]);
+      const home = trail("org", { organization: true, multi_region: false });
+      expect(judge([...org, home], { account: MEMBER, region: FAR })).toEqual(["trail_data_events"]);
+    });
+
+    it("an account missing from a list of accounts read in part is not known to be outside", () => {
+      const whole = trail("org", { organization: true });
+      const partial = { status: "PARTIAL", reason: "Throttled" } as const;
+      const some = [orgAccountRecord(ACCOUNT), whole];
+      expect(judge(some, { account: MEMBER }, partial)).toEqual(["trail_data_events_unobserved"]);
+      expect(judge([orgAccountRecord(MEMBER), whole], { account: MEMBER }, partial)).toEqual([
+        "trail_data_events_unobserved",
+      ]);
+      // Both accounts were seen in it, and a trail of one account needs no list.
+      expect(judge([...org, whole], { account: MEMBER }, partial)).toEqual([]);
+      expect(judge([orgAccountRecord(ACCOUNT), trail("own")], { account: MEMBER }, partial)).toEqual([
+        "trail_data_events",
+      ]);
+    });
+
+    it("by prefix, never by one exact ARN", () => {
+      for (const exact of [`arn:aws:s3:::${name}/`, `arn:aws:s3:::${name}`, `bucket:${h(name)}`, h("one object")])
+        expect(judge([...org, trail("t", {}, "both", { Equals: [exact] })])).toEqual(["trail_data_events"]);
+      expect(judge([...org, trail("t", {}, "both", { StartsWith: [`bucket:${h(name)}`] })])).toEqual([]);
+    });
+
+    it("for a bucket that was not read, only when the trails record every planned account and Region alike", () => {
+      expect(judge([...org, trail("org", { organization: true })], null)).toEqual([]);
+      expect(judge([...org, trail("own")], null)).toEqual(["trail_data_events_unobserved"]);
+      expect(judge([...org, trail("t", {}, "both", { Equals: ["x"] })], null)).toEqual(["trail_data_events"]);
+    });
+  });
+
   it("marks the trail CMK unobserved when it is not in the kms slice and observed only through use events", () => {
     const evidence = healthyEvidence().filter((r) => r.kind !== "kms.key");
     const unresolved = run({ evidence, events: [cmkUseEvent()] }, "lookup").findings;
@@ -1017,6 +1198,58 @@ describe("V-002 audit-logging & detection posture/tamper", () => {
     expect(byEvent("DisassociateFromAdministratorAccount").severity.assigned).toBe("critical");
   });
 
+  it("files the trusted entity sets and the older name of the disassociation as it files their siblings", () => {
+    const principal_h = h("arn:aws:iam::123456789012:user/ops-a");
+    const filed = (name: string, request: Record<string, unknown> = {}) =>
+      run(
+        twoRegionInput({
+          evidence: healthyEvidence(),
+          events: [tamperEvent(name, { principal_h, resource: null, request } as Parameters<typeof tamperEvent>[1])],
+        }),
+        "lookup",
+      )
+        .findings.filter((f) => f.facts.event === name)
+        .map((f) => [f.facts.check, f.title, f.severity.floor, f.severity.assigned]);
+    const active = { activate: true };
+    expect(filed("CreateIPSet", active)).toHaveLength(1);
+    for (const verb of ["Create", "Update"]) {
+      const [ip] = filed(`${verb}IPSet`, active);
+      expect(ip).toEqual(["ev_ipset", CHECKS.ev_ipset.title, "high", "high"]);
+      // The same row, but for the domains such a set also trusts.
+      const [check, , ...severity] = ip ?? [];
+      expect(filed(`${verb}TrustedEntitySet`, active)).toEqual([[check, ENTITY_SET_TITLE, ...severity]]);
+    }
+    expect(filed("DisassociateFromMasterAccount")).toHaveLength(1);
+    expect(filed("DisassociateFromMasterAccount")).toEqual(filed("DisassociateFromAdministratorAccount"));
+  });
+
+  it.each(["CreateIPSet", "UpdateIPSet", "CreateTrustedEntitySet", "UpdateTrustedEntitySet"])(
+    "tells %s by which way it went",
+    (name) => {
+      const filed = (request: Record<string, unknown>) =>
+        run(
+          twoRegionInput({
+            evidence: healthyEvidence(),
+            events: [
+              tamperEvent(name, { principal_h: h("ops-a"), resource: null, request } as Parameters<
+                typeof tamperEvent
+              >[1]),
+            ],
+          }),
+          "lookup",
+        )
+          .findings.filter((f) => f.facts.event === name)
+          .map((f) => [f.title, f.severity.floor, f.severity.assigned, f.attack.attck.length > 0]);
+      const words = DIRECTED_TITLES.ev_ipset;
+      // Trusting nobody widens what is detected; a call that does not say stands at the check's own floor.
+      expect(filed({ activate: false })).toEqual([[words?.on, "info", "info", false]]);
+      expect(filed({})).toEqual([[words?.open, "high", "high", true]]);
+      expect(filed({ activate: true })).toEqual([
+        [expect.stringMatching(/^GuardDuty trusted (IP|entity) set/), "high", "high", true],
+      ]);
+    },
+  );
+
   it("each stop by a principal that is not a deployment identity is its own finding; a deployer's repeats are one", () => {
     const principal_h = h("arn:aws:iam::123456789012:user/ops-a");
     const at = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString();
@@ -1047,6 +1280,42 @@ describe("V-002 audit-logging & detection posture/tamper", () => {
     const updates = findings.filter((f) => f.facts.event === "UpdateTrail");
     expect(updates).toHaveLength(1);
     expect(updates[0]?.facts).toMatchObject({ events: 2, by_deployer: true });
+  });
+
+  it("keeps a deployer's refused and successful calls apart, whichever came first", () => {
+    const principal_h = h("arn:aws:iam::123456789012:role/deploy-pipeline");
+    const at = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString();
+    const call = (name: string, minutes: number, error_code?: string) =>
+      tamperEvent(name, {
+        principal_h,
+        is_deployer: true,
+        time: at(minutes),
+        ...(error_code === undefined ? {} : { error_code }),
+      });
+    const rows = (name: string, events: EventRecord[]) =>
+      run(twoRegionInput({ evidence: healthyEvidence(), events }), "lookup").findings.filter(
+        (f) => f.facts.event === name,
+      );
+    for (const name of ["StopLogging", "UpdateTrail"]) {
+      const [alone] = rows(name, [call(name, 20)]);
+      for (const [refusedAt, doneAt] of [
+        [10, 5],
+        [5, 10],
+      ] as const) {
+        const refused = call(name, refusedAt, "AccessDenied");
+        const done = call(name, doneAt);
+        const found = rows(name, [refused, done]);
+        expect(found).toHaveLength(2);
+        const success = found.find((f) => f.facts.succeeded === true);
+        const failure = found.find((f) => f.facts.succeeded === false);
+        expect(success?.evidence.map((c) => c.ref)).toContain(done.tid);
+        expect(failure?.evidence.map((c) => c.ref)).toContain(refused.tid);
+        expect(success?.severity.assigned).toBe(alone?.severity.assigned);
+        // The successful call keeps the identity it has with no refusal beside it.
+        expect(success?.fingerprint).toBe(alone?.fingerprint);
+        expect(failure?.fingerprint).not.toBe(alone?.fingerprint);
+      }
+    }
   });
 
   it("reports a key tamper event as unobserved only when no trail was read; other keys belong to V-006", () => {
@@ -1154,7 +1423,7 @@ describe("V-002 audit-logging & detection posture/tamper", () => {
         directed.length +
         Object.keys(BUCKET_UNOBSERVED_TITLES).length +
         Object.keys(ELSEWHERE_TITLES).length +
-        2,
+        4,
     );
   });
 
@@ -1463,5 +1732,104 @@ describe("first CloudWatch Logs delivery", () => {
       check({}, {}, { extra: "unknown" }),
     ])
       expect(["critical", "high"]).toContain(f.severity.assigned);
+  });
+});
+
+describe("V-002 management events across a trail's selectors and across trails", () => {
+  const ctx = normaliseCtx();
+  type Raw = Record<string, unknown>;
+  const ALL = { ReadWriteType: "All", IncludeManagementEvents: true, ExcludeManagementEventSources: [] };
+  // The selectors as the normaliser keeps them from what GetEventSelectors answered.
+  const kept = (selectors: Raw): EvidenceRecord["material"] => {
+    const result = normaliseEvidence(
+      "cloudtrail.trail",
+      { TrailARN: `arn:aws:cloudtrail:${REGION}:${ACCOUNT}:trail/log`, ...selectors } as never,
+      ctx,
+    );
+    if (!result.ok) throw new Error(result.detail);
+    return result.record.material;
+  };
+  const basic = (...EventSelectors: Raw[]): Raw => ({ EventSelectors });
+  const trail = (id: string, selectors: Raw, opts: Parameters<typeof trailRecord>[1] = {}) => {
+    const record = trailRecord(id, { arn_h: h(`arn:trail/${id}`), selectors: "absent", ...opts });
+    const { EventSelectors, AdvancedEventSelectors } = kept(selectors);
+    if (EventSelectors !== undefined) record.material.EventSelectors = EventSelectors;
+    if (AdvancedEventSelectors !== undefined) record.material.AdvancedEventSelectors = AdvancedEventSelectors;
+    return record;
+  };
+  const partial = (...trails: EvidenceRecord[]) =>
+    by(
+      run({ evidence: [...trails, ...healthyEvidence().slice(1)], events: [cmkUseEvent()] }, "lookup").findings,
+      "trail_management_events",
+    );
+  const DATA_ONLY = basic({
+    ReadWriteType: "All",
+    IncludeManagementEvents: false,
+    DataResources: [{ Type: "AWS::S3::Object", Values: ["arn:aws:s3"] }],
+  });
+
+  it("is not full when a selector leaves out KMS or RDS Data events", () => {
+    for (const source of ["kms.amazonaws.com", "rdsdata.amazonaws.com"]) {
+      const f = partial(trail("org-trail", basic({ ...ALL, ExcludeManagementEventSources: [source] })));
+      expect(f, source).toHaveLength(1);
+    }
+    expect(partial(trail("org-trail", basic(ALL)))).toEqual([]);
+  });
+
+  it("keeps no field for an empty exclusion list, so a trail that excludes nothing is the record it was", () => {
+    const { ExcludeManagementEventSources: _none, ...bare } = ALL;
+    expect(kept(basic(ALL))).toEqual(kept(basic(bare)));
+  });
+
+  it("is full when a read-only and a write-only selector together record everything", () => {
+    const side = (ReadWriteType: string, over: Raw = {}) => ({ ...ALL, ReadWriteType, ...over });
+    expect(partial(trail("org-trail", basic(side("ReadOnly"), side("WriteOnly"))))).toEqual([]);
+    expect(partial(trail("org-trail", basic(side("ReadOnly"))))).toHaveLength(1);
+    expect(
+      partial(
+        trail(
+          "org-trail",
+          basic(side("ReadOnly"), side("WriteOnly", { ExcludeManagementEventSources: ["kms.amazonaws.com"] })),
+        ),
+      ),
+    ).toHaveLength(1);
+    const advanced = (value: string) => ({
+      FieldSelectors: [
+        { Field: "eventCategory", Equals: ["Management"] },
+        { Field: "readOnly", Equals: [value] },
+      ],
+    });
+    expect(partial(trail("org-trail", { AdvancedEventSelectors: [advanced("true"), advanced("false")] }))).toEqual([]);
+    expect(partial(trail("org-trail", { AdvancedEventSelectors: [advanced("true")] }))).toHaveLength(1);
+  });
+
+  it("raises nothing on a data-only trail beside a trail that records every management event", () => {
+    const data = trail("data-trail", DATA_ONLY);
+    expect(partial(trail("org-trail", basic(ALL)), data)).toEqual([]);
+    expect(partial(data)).toHaveLength(1);
+  });
+
+  it("still raises it when the other trail is stopped, unread, partial, single-Region or another account's own", () => {
+    const data = trail("data-trail", DATA_ONLY);
+    const cases: [string, EvidenceRecord, EvidenceRecord][] = [
+      ["stopped", trail("org-trail", basic(ALL), { logging: false }), data],
+      ["selectors unread", trailRecord("org-trail", { selectors: "absent" }), data],
+      [
+        "excludes KMS",
+        trail("org-trail", basic({ ...ALL, ExcludeManagementEventSources: ["kms.amazonaws.com"] })),
+        data,
+      ],
+      ["single Region", trail("org-trail", basic(ALL), { multi_region: false, organization: false }), data],
+      ["one account's trail beside an organization's", trail("own-trail", basic(ALL), { organization: false }), data],
+      [
+        "another account's trail",
+        trail("own-trail", basic(ALL), { organization: false, account: OTHER_ACCOUNT }),
+        trail("data-trail", DATA_ONLY, { organization: false }),
+      ],
+    ];
+    for (const [why, other, mine] of cases) {
+      const cited = partial(other, mine).flatMap((f) => f.evidence.map((c) => c.ref));
+      expect(cited, why).toContain(mine.eid);
+    }
   });
 });

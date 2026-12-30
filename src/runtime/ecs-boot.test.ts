@@ -12,7 +12,7 @@ import { dispatch } from "../cli/dispatch.js";
 import { egressCommandWith } from "../cli/egress.js";
 import { ECS_START_WORDS } from "../cli/words.js";
 import { FakeS3 } from "../lane/__fixtures__/fake-s3.js";
-import { s3LeaseKey } from "../lane/s3-lease.js";
+import { RUN_LEASE_MARGIN_MS, s3LeaseKey } from "../lane/s3-lease.js";
 import { ACCOUNT, HMAC_KEY_B64, MINIMAL_CONFIG_YAML } from "../model/__fixtures__/samples.js";
 import { ExitCode } from "../model/exit.js";
 import { type LogTarget, obsLog } from "../obs/log.js";
@@ -93,7 +93,18 @@ function world(o: { pins?: Record<string, unknown>; secret?: string | null; env?
     });
   });
   let suffixes = 0;
-  const deadline = vi.fn();
+  const timers: { ms: number; expire: () => void; live: boolean }[] = [];
+  const deadline = vi.fn<EcsBootPorts["deadline"]>((ms, expire) => {
+    const timer = { ms, expire, live: true };
+    timers.push(timer);
+    return () => {
+      timer.live = false;
+    };
+  });
+  const offEvery = vi.fn();
+  const every = vi.fn<EcsBootPorts["every"]>(() => offEvery);
+  const offTerm = vi.fn();
+  const onTerm = vi.fn<EcsBootPorts["onTerm"]>(() => offTerm);
   const exit = vi.fn();
   const stderr = vi.fn();
   const ports: Partial<EcsBootPorts> = {
@@ -101,12 +112,15 @@ function world(o: { pins?: Record<string, unknown>; secret?: string | null; env?
     metadata,
     s3: () => s3,
     clock: () => clock.now,
+    monotonic: () => clock.now,
     suffix: () => `0000bee${suffixes++}`,
     deadline,
+    every,
+    onTerm,
     exit,
     stderr,
   };
-  return { clock, s3, root, env, ports, metadata, deadline, exit, stderr };
+  return { clock, s3, root, env, ports, metadata, timers, deadline, every, offEvery, onTerm, offTerm, exit, stderr };
 }
 
 describe("an EKS start", () => {
@@ -119,8 +133,11 @@ describe("an EKS start", () => {
       metadata: touched,
       s3: touched,
       clock: touched,
+      monotonic: touched,
       suffix: touched,
       deadline: touched,
+      every: touched,
+      onTerm: touched,
       exit: touched,
       stderr: touched,
     };
@@ -258,6 +275,7 @@ describe("the ECS start", () => {
     expect(lane.env.WARDEN_LOG_CONFIG).toBeUndefined();
     expect(lane.env.WARDEN_SECRETS_DIR).toBe(join(lane.root, "secrets"));
     expect(lane.deadline).not.toHaveBeenCalled();
+    expect(lane.onTerm).not.toHaveBeenCalled();
 
     const con = world({
       pins: { config: pin(CONFIG, "cfg-v1") },
@@ -569,5 +587,437 @@ describe("the hand-over to the ordinary entry points", () => {
     })({ command: { name: "egress" }, log: obsLog(quiet), env: { WARDEN_RUNTIME: "ecs" } });
     await expect(p).rejects.toMatchObject({ code: "CONFIG_MISSING" });
     expect(read).toBe(ECS_EGRESS_CONFIG_PATH);
+  });
+});
+
+describe("how an ECS scan that may not go on ends", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const key = s3LeaseKey(INSTALL, "scanner");
+  const FAILED = [[ExitCode.FAILED]];
+
+  /** A started scanner. `after` runs the live timers of exactly that many milliseconds; `ends` ends its run. */
+  async function scanner(take = true) {
+    const w = world();
+    const r = await startOnEcs([], w.env, w.ports);
+    if (!r.ok || !r.started?.runLease) throw new Error("not started");
+    const { started } = r;
+    const config = { config: { instance_id: INSTALL, state: { bucket: STATE } } } as unknown as Parameters<
+      NonNullable<typeof started.runLease>
+    >[0];
+    const runLease = () => started.runLease?.(config) ?? Promise.reject(new Error("no lease"));
+    const lease = take ? await runLease() : null;
+    if (take && lease?.status !== "held") throw new Error("not held");
+    const live = (ms?: number) => w.timers.filter((t) => t.live && (ms === undefined || t.ms === ms));
+    const after = (ms: number) => {
+      const due = live(ms);
+      expect(due.length, `a timer of ${ms} ms`).toBeGreaterThan(0);
+      for (const t of due) {
+        t.live = false;
+        t.expire();
+      }
+    };
+    const term = () => w.onTerm.mock.calls[0]?.[0]();
+    const beat = () => w.every.mock.calls[0]?.[1]();
+    const ends = () => (lease?.status === "held" ? lease.release() : Promise.reject(new Error("no lease")));
+    const hang = () => vi.spyOn(w.s3, "putObjectIfMatch").mockReturnValue(new Promise<never>(() => undefined));
+    const holder = () => w.s3.holderAt(key);
+    return { ...w, started, signal: started.signal, runLease, live, after, term, beat, ends, hang, holder };
+  }
+
+  it("at the one-hour limit cancels the run, waits for it to end, gives the lease up and only then exits", async () => {
+    const w = await scanner();
+    let heldAtExit: string | null = "never exited";
+    w.exit.mockImplementation(() => {
+      heldAtExit = w.holder();
+    });
+    w.after(3600_000);
+    expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.deadline]]);
+    expect(w.signal.aborted).toBe(true);
+    await settle();
+    expect(w.holder()).not.toBeNull();
+    expect(w.exit).not.toHaveBeenCalled();
+    await w.ends();
+    expect(heldAtExit).toBeNull();
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.live()).toEqual([]);
+  });
+
+  it("on SIGTERM cancels the run at once, gives the lease up after it ended and leaves the exit to the command", async () => {
+    const w = await scanner();
+    w.term();
+    expect(w.signal.aborted).toBe(true);
+    await settle();
+    expect(w.holder()).not.toBeNull();
+    await w.ends();
+    expect(w.holder()).toBeNull();
+    expect(w.exit).not.toHaveBeenCalled();
+    expect(w.live()).toEqual([]);
+    expect(w.offTerm).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the limit", 3600_000],
+    ["SIGTERM", null],
+  ])(
+    "exits 25 seconds after %s when the run does not end, and never gives the lease up under it",
+    async (_what, ms) => {
+      const w = await scanner();
+      if (ms === null) w.term();
+      else w.after(ms);
+      const puts = w.s3.puts;
+      w.after(25_000);
+      await settle();
+      expect(w.exit.mock.calls).toEqual(FAILED);
+      expect(w.s3.puts).toBe(puts);
+      expect(w.holder()).not.toBeNull();
+      // Nor is it renewed while the process exits.
+      expect(w.offEvery).toHaveBeenCalled();
+      expect(w.live()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["the limit", 3600_000, 5_000],
+    ["SIGTERM", null, 2_000],
+  ])("bounds the release after %s when S3 does not answer", async (_what, ms, bound) => {
+    const w = await scanner();
+    w.hang();
+    if (ms === null) w.term();
+    else w.after(ms);
+    void w.ends();
+    await settle();
+    expect(w.exit).not.toHaveBeenCalled();
+    // The bound on the run went with the run: only the release's own is left.
+    expect(w.live(25_000)).toEqual([]);
+    w.after(bound);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.stderr).toHaveBeenLastCalledWith(ECS_START_WORDS.leaseUnreleased("no answer in time"));
+  });
+
+  it("gives the lease up in time on SIGTERM while a renewal gets no answer", async () => {
+    const w = await scanner();
+    vi.spyOn(w.s3, "putObjectIfMatch").mockReturnValueOnce(new Promise<never>(() => undefined));
+    w.beat();
+    await settle();
+    w.term();
+    void w.ends();
+    await settle();
+    expect(w.holder()).toBeNull();
+    expect(w.exit).not.toHaveBeenCalled();
+    expect(w.live()).toEqual([]);
+  });
+
+  it("bounds a release already under way when SIGTERM comes", async () => {
+    const w = await scanner();
+    w.hang();
+    void w.ends();
+    await settle();
+    expect(w.live(2_000)).toEqual([]);
+    w.term();
+    w.after(2_000);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+  });
+
+  it("arms one backstop however often SIGTERM is sent", async () => {
+    const w = await scanner();
+    for (let i = 0; i < 5; i++) w.term();
+    expect(w.live(25_000)).toHaveLength(1);
+    w.after(3600_000);
+    expect(w.live(25_000)).toHaveLength(1);
+    w.after(25_000);
+    w.term();
+    expect(w.live()).toEqual([]);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+  });
+
+  it("drops its timers and its SIGTERM listener when the run finished", async () => {
+    const w = await scanner();
+    await w.ends();
+    expect(w.live()).toEqual([]);
+    expect(w.offTerm).toHaveBeenCalledTimes(1);
+    w.term();
+    expect(w.live()).toEqual([]);
+    expect(w.signal.aborted).toBe(false);
+    expect(w.exit).not.toHaveBeenCalled();
+  });
+
+  it("drops them when the command ended without a lease and when the start was refused", async () => {
+    const w = await scanner(false);
+    expect(w.live(3600_000)).toHaveLength(1);
+    w.started.close();
+    expect(w.live()).toEqual([]);
+    expect(w.offTerm).toHaveBeenCalled();
+    const refused = world({ secret: null });
+    expect((await startOnEcs([], refused.env, refused.ports)).ok).toBe(false);
+    expect(refused.offTerm).toHaveBeenCalled();
+  });
+
+  it("puts the process's own SIGTERM listeners and timers back", async () => {
+    const w = world();
+    const { onTerm: _onTerm, deadline: _deadline, ...ports } = w.ports;
+    const timeouts = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+    const before = [process.listenerCount("SIGTERM"), timeouts()];
+    const r = await startOnEcs([], w.env, ports);
+    if (!r.ok || r.started === null) throw new Error("not started");
+    expect(process.listenerCount("SIGTERM")).toBe((before[0] ?? 0) + 1);
+    r.started.close();
+    expect([process.listenerCount("SIGTERM"), timeouts()]).toEqual(before);
+  });
+
+  it("exits at once on SIGTERM when no lease was taken, and takes none after it", async () => {
+    const w = await scanner(false);
+    w.term();
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect((await w.runLease()).status).toBe("unread");
+    expect(w.s3.puts).toBe(0);
+  });
+
+  it("starts no run and gives the lease back when SIGTERM came while it was being taken", async () => {
+    const w = await scanner(false);
+    const atExit: (string | null)[] = [];
+    w.exit.mockImplementation(() => void atExit.push(w.holder()));
+    const put = w.s3.putObjectIfAbsent.bind(w.s3);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    // S3 holds the lease for this task, and its answer is still on the way.
+    vi.spyOn(w.s3, "putObjectIfAbsent").mockImplementationOnce((...a) => {
+      const landed = put(...a);
+      return answered.then(async () => await landed) as typeof landed;
+    });
+    const taking = w.runLease();
+    await settle();
+    expect(w.holder()).not.toBeNull();
+    w.term();
+    expect(w.signal.aborted).toBe(true);
+    expect(w.exit).not.toHaveBeenCalled();
+    answer();
+    expect((await taking).status).toBe("unread");
+    expect(w.s3.puts).toBe(2);
+    expect(atExit).toEqual([null]);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.live()).toEqual([]);
+  });
+
+  it("bounds a take S3 does not answer after SIGTERM, and the giving back of one it does", async () => {
+    const w = await scanner(false);
+    vi.spyOn(w.s3, "getObject").mockReturnValueOnce(new Promise<never>(() => undefined));
+    void w.runLease();
+    await settle();
+    w.term();
+    expect(w.exit).not.toHaveBeenCalled();
+    w.after(25_000);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.leaseUnreleased("it was still being taken")]]);
+    const v = await scanner(false);
+    v.hang();
+    void v.runLease();
+    v.term();
+    await settle();
+    expect(v.live(25_000)).toEqual([]);
+    v.after(2_000);
+    expect(v.exit.mock.calls).toEqual(FAILED);
+  });
+
+  it("exits on SIGTERM once a take is answered that another run holds the lease", async () => {
+    const w = await scanner(false);
+    const other = await scanner();
+    const held = other.s3.objects.get(key);
+    if (held === undefined) throw new Error("no lease");
+    w.s3.objects.set(key, held);
+    const taking = w.runLease();
+    w.term();
+    expect((await taking).status).toBe("unread");
+    expect(w.s3.puts).toBe(0);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.live()).toEqual([]);
+  });
+
+  it("exits at once on SIGTERM while the start is still reading its task and config", async () => {
+    const w = world();
+    let answer: (value: unknown) => void = () => undefined;
+    w.metadata.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const start = startOnEcs([], w.env, w.ports);
+    expect(w.onTerm).toHaveBeenCalledTimes(1);
+    w.onTerm.mock.calls[0]?.[0]();
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    answer({});
+    await start;
+    expect(w.s3.puts).toBe(0);
+  });
+
+  it.each(["taken by another run", "not renewed in time"])(
+    "cancels the run before it exits when the lease is %s, and writes nothing to it",
+    async (how) => {
+      const w = await scanner();
+      expect(w.every).toHaveBeenCalledWith(40_000, expect.any(Function));
+      if (how === "not renewed in time") {
+        w.hang();
+        w.beat();
+        w.after(100_000);
+      } else {
+        const held = w.s3.objects.get(key);
+        if (held === undefined) throw new Error("no lease");
+        const body = held.body.toString("utf8").replace(`${TASK_ID}-0000bee0`, `${TASK_ID}-0000beef`);
+        w.s3.objects.set(key, { ...held, body: Buffer.from(body), etag: '"rival"' });
+        w.beat();
+      }
+      await settle();
+      expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.leaseLost]]);
+      expect(w.signal.aborted).toBe(true);
+      expect(w.exit).not.toHaveBeenCalled();
+      const [puts, holder] = [w.s3.puts, w.holder()];
+      await w.ends();
+      expect(w.exit.mock.calls).toEqual(FAILED);
+      expect([w.s3.puts, w.holder()]).toEqual([puts, holder]);
+      expect(w.live()).toEqual([]);
+    },
+  );
+
+  it("exits after a lost lease before another run could start, even when its own run does not end", async () => {
+    const w = await scanner();
+    w.after(100_000);
+    expect(w.exit).not.toHaveBeenCalled();
+    // The exit itself may take ten seconds to write the log out.
+    expect(5_000 + 10_000).toBeLessThan(RUN_LEASE_MARGIN_MS);
+    w.after(5_000);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+  });
+
+  it.each([
+    ["8 seconds", 108_000, 2_000, [ExitCode.FAILED]],
+    ["15 seconds", 115_000, null, [ExitCode.FAILED, 5_000]],
+    ["ten minutes", 700_000, null, [ExitCode.FAILED, 0]],
+  ])("takes no more than what is left of the lease when its loss is seen %s late", async (_what, at, drain, exit) => {
+    const w = await scanner();
+    w.clock.now += at;
+    w.after(100_000);
+    expect(w.signal.aborted).toBe(true);
+    expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.leaseLost]]);
+    if (drain !== null) {
+      expect(w.exit).not.toHaveBeenCalled();
+      expect(w.live(5_000)).toEqual([]);
+      w.after(drain);
+    }
+    expect(w.exit.mock.calls).toEqual([exit]);
+    expect(w.live()).toEqual([]);
+  });
+
+  it("does not let a lost lease extend a stop already under way", async () => {
+    const w = await scanner();
+    w.term();
+    w.after(100_000);
+    expect([w.live(25_000).length, w.live(5_000).length]).toEqual([1, 1]);
+    w.after(25_000);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.live()).toEqual([]);
+  });
+
+  it("says so when the lease could not be given up", async () => {
+    const w = await scanner();
+    vi.spyOn(w.s3, "putObjectIfMatch").mockRejectedValue(new Error("chosen by someone else"));
+    await w.ends();
+    expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.leaseUnreleased("no answer")]]);
+    expect(w.exit).not.toHaveBeenCalled();
+  });
+
+  it("does not give the lease up for a run command cut off with work under way", async () => {
+    const w = world();
+    const r = await startOnEcs([], w.env, w.ports);
+    if (!r.ok || r.started === null) throw new Error("not started");
+    const clock = new VirtualClock(Date.UTC(2026, 10, 19, 12));
+    const run = makeRunCommand({
+      clock,
+      stages: () => ({ stages: testStages(), baseline: idleBaseline }),
+      // It ignores its signal, as a commit in flight does.
+      lifecycle: () => {
+        void clock.sleep(1_000).then(() => w.onTerm.mock.calls[0]?.[0]());
+        return new Promise<RunResult>(() => undefined);
+      },
+      cadenceStore: null,
+    });
+    const code = await clock.drive(
+      dispatch([], {
+        commands: testCommands({ run }),
+        ecs: r.started,
+        env: w.env,
+        stderr: () => undefined,
+        stdout: () => undefined,
+      }),
+    );
+    expect(code).toBe(ExitCode.FAILED);
+    expect(w.s3.puts).toBe(1);
+    expect(w.s3.holderAt(s3LeaseKey("wardensec", "scanner"))).toBe(`${TASK_ID}-0000bee0`);
+    expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.leaseUnreleased("the run did not end in time")]]);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    expect(w.timers.filter((t) => t.live)).toEqual([]);
+  });
+
+  it("keeps the answer and the lease of a run that finished with a step still under way", async () => {
+    const w = await scanner();
+    w.started.undrained();
+    const puts = w.s3.puts;
+    await w.ends();
+    expect(w.s3.puts).toBe(puts);
+    expect(w.holder()).not.toBeNull();
+    expect(w.stderr.mock.calls).toEqual([[ECS_START_WORDS.leaseUnreleased("a step did not end in time")]]);
+    expect(w.exit).not.toHaveBeenCalled();
+    expect(w.live()).toEqual([]);
+    expect(w.offEvery).toHaveBeenCalled();
+    expect(w.offTerm).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no timer for a renewal answered after the scan's end", async () => {
+    const w = await scanner();
+    const put = w.s3.putObjectIfMatch.bind(w.s3);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    vi.spyOn(w.s3, "putObjectIfMatch").mockImplementationOnce((...a) => {
+      const landed = put(...a);
+      return answered.then(async () => await landed) as typeof landed;
+    });
+    w.beat();
+    await settle();
+    w.term();
+    w.after(25_000);
+    expect(w.exit.mock.calls).toEqual(FAILED);
+    answer();
+    await settle();
+    expect(w.s3.puts).toBe(2);
+    expect(w.live()).toEqual([]);
+  });
+
+  it("cancels the run dispatch started, and gives the lease up only after that run has ended", async () => {
+    const w = world();
+    const r = await startOnEcs([], w.env, w.ports);
+    if (!r.ok || r.started === null) throw new Error("not started");
+    const lease = s3LeaseKey("wardensec", "scanner");
+    const seen: (string | null)[] = [];
+    const run = async (ctx: Parameters<Parameters<typeof testCommands>[0]["run"] & object>[0]) => {
+      const stopped = new Promise((resolve) => ctx.signal?.addEventListener("abort", resolve));
+      w.onTerm.mock.calls[0]?.[0]();
+      await stopped;
+      await settle();
+      seen.push(w.s3.holderAt(lease));
+      return { kind: "exit" as const, code: ExitCode.FAILED };
+    };
+    const code = await dispatch([], {
+      commands: testCommands({ run }),
+      ecs: r.started,
+      env: w.env,
+      stderr: () => undefined,
+      stdout: () => undefined,
+    });
+    expect(code).toBe(ExitCode.FAILED);
+    expect(seen).toEqual([`${TASK_ID}-0000bee0`]);
+    expect(w.s3.holderAt(lease)).toBeNull();
+    expect(w.exit).not.toHaveBeenCalled();
   });
 });

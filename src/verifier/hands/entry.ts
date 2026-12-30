@@ -59,22 +59,27 @@ function names(username: unknown, groups: unknown): asserts username is string {
     "EntryNotRestorable",
   );
 }
-async function current(r: Reader, t: Obj) {
+/**
+ * Our own markers protect an entry until an act holds it. Afterwards anyone who can tag it could add one to stop the
+ * act seeing, keeping or undoing its hold, so `held` skips them: the act's hold tag, or true once it has written.
+ */
+async function current(r: Reader, t: Obj, held: string | boolean = false) {
   target(t);
   const e = await r.describeEntry();
   requireState(e.accessEntryArn === t.arn && e.principalArn === t.principal_arn, "TargetIdentityChanged");
+  const ours =
+    Object.hasOwn(e.tags, "wardensec:install") ||
+    e.kubernetesGroups.some((g) => /^wardensec/i.test(g)) ||
+    /^wardensec(?!-suspended:[0-9a-f]{12}$)/i.test(e.username ?? "");
   requireState(
-    e.type === "STANDARD" &&
-      !Object.hasOwn(e.tags, "wardensec:install") &&
-      !e.kubernetesGroups.some((g) => /^wardensec/i.test(g)) &&
-      !/^wardensec(?!-suspended:[0-9a-f]{12}$)/i.test(e.username ?? ""),
+    e.type === "STANDARD" && (!ours || held === true || (held !== false && e.tags[hold] === held)),
     "ProtectedTarget",
   );
   names(e.username, e.kubernetesGroups);
   return { Username: e.username, KubernetesGroups: [...e.kubernetesGroups].sort(), Marker: e.tags[hold] ?? null };
 }
-export async function entryIdentity(r: Reader, t: Obj) {
-  await current(r, t);
+export async function entryIdentity(r: Reader, t: Obj, written: boolean) {
+  await current(r, t, written);
   return String(t.arn);
 }
 
@@ -120,7 +125,12 @@ async function policies(r: Reader) {
 
 export function entryHand(p: Ports): Hand {
   const t = p.target;
-  const live = () => current(p.reader, t);
+  const live = (held: string | boolean) => current(p.reader, t, held);
+  /** A later send of a step this act already wrote ahead under another session. Its first send passed every check. */
+  function again(c: Obj) {
+    const first = p.intent(Number(c.step))?.session;
+    return object(first) && object(c.session) && first.access_key_id !== c.session.access_key_id;
+  }
   function check(c: Obj) {
     target(t);
     const n = Number(c.step);
@@ -150,7 +160,7 @@ export function entryHand(p: Ports): Hand {
   }
   async function state(h: string, c: Obj) {
     const { n, undo, marker, suspended, prior } = bound(h, c);
-    const e = await live();
+    const e = await live(undo || again(c) || marker);
     if (n === 0) {
       requireState(prior.Marker === null && (e.Marker === null || e.Marker === marker), "EntryHoldChanged");
       if (undo) {
@@ -198,7 +208,7 @@ export function entryHand(p: Ports): Hand {
         let sent = false;
         try {
           for (const x of changes) {
-            const check = await live();
+            const check = await live(marker);
             requireState(
               check.Marker === marker && check.Username === suspended && !check.KubernetesGroups.length,
               "EntryHoldChanged",
@@ -219,7 +229,7 @@ export function entryHand(p: Ports): Hand {
       // A missing earlier effect must not hide which other effects remain. Writes still verify the whole transition.
       const { n, undo, marker, suspended } = bound(h, c);
       if (undo) return (await state(h, c)).done ? "effect" : "none";
-      const e = await live();
+      const e = await live(true);
       if (n === 0) return e.Marker === marker ? "effect" : "none";
       if (n === 1) return e.Username === suspended && !e.KubernetesGroups.length ? "effect" : "none";
       return (await policies(p.reader)).length === 0 ? "effect" : "none";
@@ -227,8 +237,8 @@ export function entryHand(p: Ports): Hand {
     async prior(h, d): Promise<Obj> {
       const { n, undo } = check({ ...d });
       requireState(!undo);
-      const e = await live();
       const marker = h.slice(0, 12);
+      const e = await live(marker);
       const Entry = String(t.arn);
       if (n === 0) {
         requireState(e.Marker === null && !e.Username.startsWith("wardensec-suspended:"), "EntryAlreadyHeld");

@@ -241,3 +241,46 @@ describe("V-013 IMDS posture", () => {
     }
   });
 });
+
+describe("V-013 growth of a managed node group's own template", () => {
+  type Opts = Parameters<typeof templateInstance>[2];
+  // The board holds one node; today two more launched from the same template version.
+  const scaled = (added: Opts, material = {}, nodegroup = true, over = {}, uncovered: Opts[] = []) => {
+    const hop = { http_tokens: "required", hop_limit: 2 } as const;
+    const known = [templateInstance("i-0000000000000030a", LT_H, hop)];
+    const fresh = ["i-0000000000000030b", "i-0000000000000030c"].map((id) => {
+      const r = templateInstance(id, LT_H, { ...hop, ...added, launch_time: "2026-09-08T00:00:00Z" });
+      return { ...r, ...over, material: { ...r.material, ...material } };
+    });
+    // Instances the board did not count and today's change list does not name: an allowance for them ended.
+    const old = uncovered.map((o, i) => templateInstance(`i-0000000000000040${i}`, LT_H, { version: "1", ...o }));
+    const out = run({
+      evidence: [
+        ...known,
+        ...old,
+        ...fresh,
+        ...(nodegroup ? [nodegroupRecord(NODEGROUP, { launch_template_h: LT_H })] : []),
+      ],
+      changes: fresh.map((r) => ({ eid: r.eid, kind: "NEW" as const, changed_paths: [] })),
+      history: { baseline: [baselineTemplateFinding(LT_H, 1, known)] },
+    });
+    return bySubject(out.findings, "growth")[0]?.severity.floor;
+  };
+
+  it("is MEDIUM where every added node requires the token at the default hop limit of two", () => {
+    expect(scaled({})).toBe("medium");
+  });
+
+  it("stays HIGH where the added nodes explain only part of the growth and the rest take the old protocol", () => {
+    expect(scaled({}, {}, true, {}, [{ http_tokens: "optional" }, { http_tokens: "optional" }])).toBe("high");
+  });
+
+  it("stays HIGH where an added node takes the old protocol, a higher hop limit, or has a public address", () => {
+    expect(scaled({ http_tokens: "optional" })).toBe("high");
+    expect(scaled({ hop_limit: 3 })).toBe("high");
+    expect(scaled({}, { PublicIpAddress_h: "ab".repeat(16) })).toBe("high");
+    expect(scaled({}, { has_public_ipv6: true })).toBe("high");
+    const second = { NetworkInterfaces: [{}, { Association: { PublicIp_h: "ab".repeat(16) } }] };
+    expect(scaled({}, {}, true, { volatile: second })).toBe("high");
+  });
+});

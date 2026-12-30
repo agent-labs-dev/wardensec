@@ -69,6 +69,13 @@ describe("V-100 LOW hygiene pack", () => {
       principal("iam.group", "g", ["arn:aws:iam::123456789012:policy/AWSCloudShellFullAccess"]),
     ]);
     expect(fs.map((f) => f.facts.kind).sort()).toEqual(["iam.role", "iam.user"]);
+    // An attachment nobody read is stored as null, and hides none of the others.
+    const held = principal("iam.role", "r", [CLOUDSHELL]);
+    const listed = held.material.AttachedManagedPolicies as (typeof held.material)[string][];
+    const attached = (list: (typeof listed)[number]) =>
+      run([{ ...held, material: { ...held.material, AttachedManagedPolicies: list } }]);
+    expect(codes(attached([null, ...listed]))).toEqual(["CLOUDSHELL_ACCESS"]);
+    expect(attached(null)).toEqual([]);
   });
 
   it("security contact: only a read that answered 'none registered' is a finding; a registered contact is silent", () => {

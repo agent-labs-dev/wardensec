@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Tri, triAnd, triNot, triOr } from "../../graph/eval.js";
+import { type Tri, triAnd } from "../../graph/eval.js";
 import type {
   AccountId,
   EventRecord,
@@ -25,7 +25,15 @@ import { cite, citeEvent, lastCallOf, makeFinding, resourceOf } from "../build.j
 import { gateChecks, liveChecks } from "../checks.js";
 import { isVerifiedTrue, type UnknownFact, unknown, type VerifiedFact, verified } from "../facts/index.js";
 import { factKey } from "../facts/scope.js";
-import { actionCovers } from "../shared/glob.js";
+import {
+  grantRes,
+  includesAction,
+  type PolicyPrincipal,
+  PolicyStatement,
+  publicPolicyRestricted,
+  reachOf,
+  resourceDeny,
+} from "../shared/bucket-policy.js";
 import { scopesBy } from "../shared/scope.js";
 import { type CheckDecl, type Rule, type RuleCtx, stateSnapshot } from "../types.js";
 
@@ -93,51 +101,13 @@ const CHECKS: readonly CheckDecl[] = [
   { id: CHECK.FRONTEND_CHANGE, mode: "log", needs: ["ev:frontend"], titles: [TITLES.FRONTEND_CHANGE] },
 ];
 
-const Shape = z.looseObject({
-  s3_entry: z.string(),
-  s3_bucket_h: z.string(),
-  s3_key: z.enum(["bucket", "all", "exact", "pattern"]),
-});
-type S3KeyClass = z.infer<typeof Shape>["s3_key"];
-const Condition = z.looseObject({ op: z.string(), key: z.string(), values: z.array(z.unknown()).optional() });
-const Principal = z.looseObject({
-  Any: z.boolean().optional(),
-  Service: z.array(z.string()).optional(),
-  AWS: z
-    .array(
-      z.looseObject({
-        h: KeyedHashSchema,
-        kind: z.string().optional(),
-        account: z.string().nullable().optional(),
-        role_name_h: z.string().optional(),
-      }),
-    )
-    .optional(),
-});
-const Statement = z.looseObject({
-  Effect: z.enum(["Allow", "Deny"]).optional(),
-  Action: z.array(z.string()).optional(),
-  NotAction: z.array(z.string()).optional(),
-  Resource: z.array(z.string()).optional(),
-  NotResource: z.array(z.string()).optional(),
-  ResourceShape: z.array(Shape).optional(),
-  NotResourceShape: z.array(Shape).optional(),
-  Principal: Principal.optional(),
-  NotPrincipal: Principal.optional(),
-  Condition: z.array(Condition).optional(),
-});
-type Statement = z.infer<typeof Statement> & { policyIndex: number };
+type Statement = PolicyStatement & { policyIndex: number };
 const BucketMaterial = z.looseObject({
   Policy: z.looseObject({ Statement: z.array(z.unknown()).optional() }).optional(),
   PolicyStatus: z.looseObject({ IsPublic: z.boolean().optional() }).optional(),
 });
 
 const byEid = (a: EvidenceRecord, b: EvidenceRecord): number => (a.eid < b.eid ? -1 : a.eid > b.eid ? 1 : 0);
-
-function includesAction(s: Statement, action: string): boolean {
-  if (s.NotAction) return !s.NotAction.some((pattern) => actionCovers(pattern, action));
-  return s.Action?.some((pattern) => actionCovers(pattern, action)) ?? false;
-}
 
 type Grantee = NonNullable<NonNullable<Statement["Principal"]>["AWS"]>[number];
 
@@ -172,7 +142,7 @@ function principalOverlap(allow: Statement, deny: Statement, grantee?: Grantee):
 const accountGrant = (p: Grantee): boolean => p.kind === "root" || p.kind === "account";
 // The users and roles of the grantee's account a Deny names. A role session is never needed to except its role, so
 // sessions are set aside here.
-const ownPrincipals = (s: z.infer<typeof Principal> | undefined, grantee: Grantee): Grantee[] =>
+const ownPrincipals = (s: z.infer<typeof PolicyPrincipal> | undefined, grantee: Grantee): Grantee[] =>
   s?.AWS?.filter((p) => p.account === grantee.account && p.kind !== "assumed_role") ?? [];
 const namesAccount = (own: readonly Grantee[]): boolean => own.some(accountGrant);
 const sameRole = (p: Grantee, session: Grantee): boolean =>
@@ -181,7 +151,7 @@ const sameRole = (p: Grantee, session: Grantee): boolean =>
 // What a NotPrincipal Deny must name to except a granted user or role (its own ARN and the account's ARN) or a role
 // session (the account's ARN, its role's ARN and that session's ARN), and which of those it leaves out.
 function exceptionOf(
-  s: z.infer<typeof Principal> | undefined,
+  s: z.infer<typeof PolicyPrincipal> | undefined,
   who: Grantee,
 ): { excepted: boolean; missing: string[]; needed: number } {
   const named = s?.AWS?.filter((p) => p.account === who.account) ?? [];
@@ -203,9 +173,9 @@ function exceptionOf(
 const listed = (items: readonly string[]): string =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
-// Whether a Deny without a condition covers every allowed write of the grant, by resource and by action.
+// Whether a Deny kept whole and without a condition covers every allowed write of the grant, by resource and by action.
 function coversWrites(allow: Statement, deny: Statement, actions: readonly string[], bucket: string): boolean {
-  if (!actions.length || deny.Condition?.length) return false;
+  if (!actions.length || deny.incomplete || deny.Condition?.length) return false;
   return actions.every(
     (action) =>
       includesAction(deny, action) &&
@@ -280,98 +250,21 @@ function remainderOf(
   };
 }
 
-// A resource entry as stored (normalise/s3-resource.ts): "*", or an S3 ARN's bucket (keyed as the bucket record's
-// stable id) and object-key class beside its keyed entry. An entry without a shape is one the store cannot match.
-interface Res {
-  entry: string;
-  bucket?: string;
-  key?: S3KeyClass;
-}
-
-function resOf(s: Statement, entry: string): Res {
-  const shape = [...(s.ResourceShape ?? []), ...(s.NotResourceShape ?? [])].find((x) => x.s3_entry === entry);
-  return shape ? { entry, bucket: shape.s3_bucket_h, key: shape.s3_key } : { entry };
-}
-
-// A granted resource for one action: Resource "*" in a bucket's own policy is the bucket for PutBucketPolicy and every
-// object in it for an object write.
-function grantRes(allow: Statement, entry: string, action: string, bucket: string): Res {
-  if (entry !== "*" || allow.NotResource) return resOf(allow, entry);
-  return { entry, bucket, key: action === "s3:PutBucketPolicy" ? "bucket" : "all" };
-}
-
-// Whether pattern p covers all of resource g, and whether it meets any of it. Two exact resources meet only if equal,
-// and one exact object never covers a wildcard grant.
-function relation(p: Res, g: Res): { covers: Tri; meets: Tri } {
-  if (p.entry === "*" || p.entry === g.entry) return { covers: "yes", meets: "yes" };
-  if (p.key === undefined || g.key === undefined) return { covers: "maybe", meets: "maybe" };
-  const same = (t: Tri): { covers: Tri; meets: Tri } => ({ covers: t, meets: t });
-  if (p.bucket !== g.bucket || p.key === "bucket" || g.key === "bucket") return same("no");
-  if (p.key === "all") return same("yes");
-  if (g.key === "all") return { covers: p.key === "exact" ? "no" : "maybe", meets: "yes" };
-  if (p.key === "exact") return { covers: "no", meets: g.key === "exact" ? "no" : "maybe" };
-  return same("maybe");
-}
-
-// Whether a Deny covers all of a grant's resource (full) and whether it denies any of it (part).
-function resourceDeny(allow: Statement, deny: Statement, grant: Res): { full: Tri; part: Tri } {
-  if (allow.NotResource) {
-    const full: Tri = deny.Resource?.includes("*")
-      ? "yes"
-      : deny.NotResource?.every((r) => allow.NotResource?.includes(r))
-        ? "yes"
-        : "maybe";
-    return { full, part: full === "yes" ? "yes" : "maybe" };
-  }
-  const relations = (deny.NotResource ?? deny.Resource ?? ["*"]).map((e) => relation(resOf(deny, e), grant));
-  const any = (k: "covers" | "meets"): Tri => relations.reduce<Tri>((r, x) => triOr(r, x[k]), "no");
-  // A NotResource Deny applies outside the resources it names.
-  return deny.NotResource
-    ? { full: triNot(any("meets")), part: triNot(any("covers")) }
-    : { full: any("covers"), part: any("meets") };
-}
-
-function addressesWrite(allow: Statement, res: Res, action: string, bucket: string): Tri {
-  if (allow.NotResource) return allow.NotResource.includes("*") ? "no" : "maybe";
-  if (res.entry === "*") return "yes";
-  if (res.key === undefined) return "maybe";
-  if (res.bucket !== bucket) return "no";
-  return (res.key === "bucket") === (action === "s3:PutBucketPolicy") ? "yes" : "no";
-}
-
 function effectiveWrites(allow: Statement, actions: string[], denies: Statement[], bucket: string, grantee?: Grantee) {
   const conditions = new Set((allow.Condition ?? []).map((condition) => JSON.stringify(condition)));
   const matching = denies.map((deny) => ({
     deny,
     applies: triAnd(
       principalOverlap(allow, deny, grantee),
-      deny.Condition?.some((condition) => !conditions.has(JSON.stringify(condition))) ? "maybe" : "yes",
+      deny.incomplete || deny.Condition?.some((condition) => !conditions.has(JSON.stringify(condition)))
+        ? "maybe"
+        : "yes",
     ),
   }));
   const allowed: string[] = [];
   const unresolved: string[] = [];
   for (const action of actions) {
-    let reachable: Tri = "no";
-    for (const entry of allow.Resource ?? (allow.NotResource ? ["*"] : [])) {
-      const res = grantRes(allow, entry, action, bucket);
-      const addresses = addressesWrite(allow, res, action, bucket);
-      if (addresses === "no") continue;
-      let blocked: Tri = "no";
-      let partial = 0;
-      let open = 0;
-      for (const { deny, applies } of matching) {
-        if (!includesAction(deny, action)) continue;
-        const cover = resourceDeny(allow, deny, res);
-        blocked = triOr(blocked, triAnd(applies, cover.full));
-        if (triAnd(applies, cover.part) === "no") continue;
-        partial++;
-        if (!deny.Resource?.every((e) => resOf(deny, e).key === "exact")) open++;
-      }
-      // Denies that each cover part of the grant may together cover all of it, unless all of them name exact objects:
-      // finitely many objects never cover a grant that is not itself one exact object.
-      if (blocked === "no" && partial > 1 && open > 0) blocked = "maybe";
-      reachable = triOr(reachable, triAnd(addresses, triNot(blocked)));
-    }
+    const reachable = reachOf(allow, action, matching, bucket);
     if (reachable === "yes" && !allow.Condition?.length) allowed.push(action);
     else if (reachable !== "no") unresolved.push(action);
   }
@@ -406,7 +299,7 @@ function originsOf(ctx: RuleCtx): Origin[] {
     const m = BucketMaterial.safeParse(record.material);
     if (!m.success) continue;
     const statements = (m.data.Policy?.Statement ?? []).flatMap((s, policyIndex) => {
-      const p = Statement.safeParse(s);
+      const p = PolicyStatement.safeParse(s);
       return p.success ? [{ ...p.data, policyIndex }] : [];
     });
     const cloudfront = statements.filter(
@@ -484,6 +377,7 @@ function stateFinding(
 function stateFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>, origins: readonly Origin[]): Finding[] {
   const out: Finding[] = [];
   for (const origin of origins) {
+    const restricted = publicPolicyRestricted(ctx, origin.record);
     if (live.has(CHECK.ORIGIN_NO_SOURCE_SCOPE)) {
       const open = origin.cloudfront.filter((s) => !sourceScoped(s));
       if (open.length > 0) {
@@ -500,10 +394,10 @@ function stateFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>, orig
         );
       }
     }
-    if (live.has(CHECK.ORIGIN_PUBLIC) && origin.isPublic) {
+    if (live.has(CHECK.ORIGIN_PUBLIC) && origin.isPublic && !restricted) {
       out.push(stateFinding(rule, ctx, "ORIGIN_PUBLIC", origin, ["material.PolicyStatus.IsPublic"], {}, "high"));
     }
-    if (live.has(CHECK.ORIGIN_WRITABLE)) {
+    if (live.has(CHECK.ORIGIN_WRITABLE) && !restricted) {
       const denies = origin.statements.filter((s) => s.Effect === "Deny");
       let blockedEveryone = false;
       let blockedOutside = false;

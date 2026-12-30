@@ -1,5 +1,5 @@
 import { newNonce, securityHeaders } from "../console/headers.js";
-import { type SignerPage, signerPage } from "./page.js";
+import { type SignerPage, signerNotFoundPage, signerPage } from "./page.js";
 
 // The signer's front: GET /sign, /register, /warrant and /enrol, plus a fallback link to the console. It runs as the pinned
 // function wardensec-signer behind the edge (src/signer/lambda.ts), not as a pod. It reads no cookie, takes no body,
@@ -161,7 +161,11 @@ export function handleSignerRequest(
       !/^[a-z0-9.-]+$/.test(cfg.consoleHostname)
     )
       return bare(404, headers);
-    const body = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Warden</title><main><h1>Nothing to sign here</h1><a href="https://${cfg.consoleHostname}/">Open the Warden console</a></main></html>`;
+    const body = signerNotFoundPage({
+      nonce,
+      consoleOrigin: `https://${cfg.consoleHostname}`,
+      signingHostname: cfg.signingHostname,
+    });
     return {
       status: 404,
       body,

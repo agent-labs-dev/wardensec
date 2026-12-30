@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { ProxyRefusedError } from "../awslite/http.js";
-import { type Clock, type FakeLeaseApi, PRIORITY, type Queues, type Store, world } from "./__fixtures__/worker.js";
+import {
+  type Clock,
+  type FakeLeaseApi,
+  LANE,
+  PRIORITY,
+  type Queues,
+  type Store,
+  world,
+} from "./__fixtures__/worker.js";
 import { backoffMs, LANE_REFUSAL_CARRY_MS, LANE_STARTUP_MS, outcomeKey, refusalOf } from "./pace.js";
+import { parseReceipt } from "./receipt.js";
 import { runLane } from "./run.js";
 
 // A cycle that was not clean waits (5 s doubling to 60 s) and says so once per change of outcome; a clean cycle keeps
@@ -283,5 +292,55 @@ describe("the start-up allowance is one window per run of refusals, across resta
     a.shared.clock.advance(LANE_REFUSAL_CARRY_MS + 1_000);
     const b = await pod(a.shared, 3);
     expect(b.faults.every((f) => f.receive === 0 && f.startup === 5)).toBe(true);
+  });
+
+  /** Refuses every receive until two faulting receipts are recorded. `stopAt`: that cycle's lane polls stay open, then stop. */
+  async function untilFaultShows(stopAt?: number) {
+    let shared: Shared | undefined;
+    let started = 0;
+    let shownAfterMs: number | null = null;
+    let cycle = 0;
+    for (const stops of stopAt === undefined ? [false] : [true, false]) {
+      let stopping = false;
+      let open = 0;
+      const w = world({ maxCycles: 60, stopping: () => stopping }, shared);
+      shared ??= { api: w.api, store: w.store, clock: w.clock };
+      if (cycle === 0) started = w.clock.now;
+      (w.queues as Queues).receiveMessage = (url) => {
+        if (!stops || cycle !== stopAt || url !== LANE) return Promise.reject(refused());
+        if (++open === 4) {
+          setImmediate(() => {
+            stopping = true;
+            w.clock.advance(250);
+          });
+        }
+        return new Promise(() => undefined);
+      };
+      await runLane({
+        ...w.d,
+        beforeCycle: () => {
+          cycle++;
+          if (shownAfterMs === null && refusedReceipts(w.store).length >= 2) shownAfterMs = w.clock.now - started;
+          return Promise.resolve();
+        },
+      });
+      expect(open).toBe(stops ? 4 : 0);
+    }
+    const receipts = [...(shared as Shared).store.objects.entries()]
+      .filter(([k]) => k.startsWith("lane/receipts/"))
+      .map(([, v]) => parseReceipt(Buffer.from(v).toString("utf8")));
+    return { shownAfterMs, receipts };
+  }
+
+  it("a pod stopped with its polls open, then restarted, shows the fault when an unbroken run would", async () => {
+    const unbroken = await untilFaultShows();
+    const restarted = await untilFaultShows(24);
+    // The allowance, two counted cycles 5 s apart, and the 10 s wait before the cycle that sees them.
+    expect(unbroken.shownAfterMs).toBe(LANE_STARTUP_MS + 15_000);
+    // The restart moves the cycles by the 250 ms the stop took to be seen, and nothing more.
+    expect(restarted.shownAfterMs).toBe(LANE_STARTUP_MS + 15_250);
+    const [first] = restarted.receipts;
+    expect(first?.refused_since).toBe(first?.started);
+    expect(new Set(restarted.receipts.map((r) => r?.refused_since))).toEqual(new Set([first?.started]));
   });
 });

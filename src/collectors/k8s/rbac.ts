@@ -14,11 +14,13 @@ const RBAC_API = "rbac.authorization.k8s.io/v1";
 // Compare before the collector sorts and reduces rules and discards subject API groups.
 // The parity test reads both objects from the release chart.
 const DEFEND = "wardensec-defend";
-const DEFEND_RULES = [
+const defendRules = (policyVerbs: string[]) => [
   { apiGroups: [""], resources: ["pods", "nodes"], verbs: ["get", "patch"] },
-  { apiGroups: ["networking.k8s.io"], resources: ["networkpolicies"], verbs: ["get", "create", "delete"] },
+  { apiGroups: ["networking.k8s.io"], resources: ["networkpolicies"], verbs: policyVerbs },
   { apiGroups: ["batch"], resources: ["cronjobs"], verbs: ["get", "patch"] },
 ];
+// The role as this release ships it, and as v0.1.0 did: it stays that way until the administrator applies the new one.
+const DEFEND_RULES = [defendRules(["get", "list", "create", "delete"]), defendRules(["get", "create", "delete"])];
 const DEFEND_REF = { apiGroup: "rbac.authorization.k8s.io", kind: "ClusterRole", name: DEFEND };
 const DEFEND_SUBJECTS = [{ ...DEFEND_REF, kind: "Group" }];
 
@@ -591,7 +593,7 @@ function roleDraft(kind: "ClusterRole" | "Role", role: Role, ctx: RunCtx): ItemD
     name === DEFEND &&
     role.metadata.namespace === undefined &&
     role.aggregationRule === undefined &&
-    isDeepStrictEqual(rules, DEFEND_RULES)
+    DEFEND_RULES.some((shipped) => isDeepStrictEqual(rules, shipped))
   )
     r.volatile.defend_access_h = ctx.policy.keyring.hash(DEFEND);
   if (isChartGateRole(kind, name, rules, role.aggregationRule !== undefined)) r.volatile.chart_gate_role = true;

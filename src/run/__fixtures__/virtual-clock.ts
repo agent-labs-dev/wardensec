@@ -1,4 +1,8 @@
 import { AbortedError, type Clock } from "../../aws/ratelimit.js";
+import { inflatesInFlight } from "../../state/inflate.js";
+
+// Turns of the event loop in which promise work that waits on no timer comes to rest.
+const REST_TURNS = 8;
 
 // A discrete-event clock for code that sleeps while other code works. Every sleep registers a timer; `drive` lets the
 // promises run until all of them wait on a timer, then moves time to the earliest one and wakes it. Work is modelled as
@@ -60,7 +64,14 @@ export class VirtualClock implements Clock {
       },
     );
     for (let guard = 0; guard < 100_000; guard++) {
-      for (let i = 0; i < 8 && !settled; i++) await new Promise<void>((r) => setImmediate(r));
+      for (let turn = 0; turn < REST_TURNS && !settled; turn++) {
+        await new Promise<void>((r) => setImmediate(r));
+        // An inflate ends on a pool thread after any number of turns, and what it wakes then needs its own to rest.
+        for (let busy = inflatesInFlight(); busy !== null; busy = inflatesInFlight()) {
+          await busy;
+          turn = -1;
+        }
+      }
       if (settled) return work;
       this.timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
       const next = this.timers.shift();

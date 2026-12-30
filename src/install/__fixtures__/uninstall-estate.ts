@@ -20,11 +20,13 @@ import { appliedChartRefs } from "../../gate/retire/inventory.js";
 import { KubeDeleter } from "../../gate/retire/kube.js";
 import { pinDecision, readPinDecision } from "../../gate/retire/pins.js";
 import { KUBE_KINDS, refOf } from "../../install/kube/address.js";
+import type { EmberRegistry } from "../../model/config.js";
 import { SdkError, type SdkHandler, sdkLoader } from "../../setup/__fixtures__/sdk.js";
 import { CREDENTIALS_PKG } from "../../setup/credentials.js";
 import { Bucket as S3Bucket } from "../../testing/__fixtures__/awslite-bucket.js";
 import { jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import { DAY, iso, keeperId, Ledger, MIN, newKey } from "../../testing/authority-ledger.js";
+import { INITIAL_EMBERS_DESCRIPTION } from "../embers.js";
 import { CLUSTER_KEY, clusterRecordBytes } from "../kube/cluster-record.js";
 import { stackEvidence } from "../removal-evidence.js";
 import { signedRunRef, stackRows } from "../removal-stack-binding.js";
@@ -125,6 +127,8 @@ export function uninstallEstate(
     verifierReference?: () => boolean;
     nodeStillRegistered?: boolean;
     cutAfterHub?: boolean;
+    /** The two kept buckets are inventoried under the names an install gives them, so a removal can bind them. S3 finds neither. */
+    boundStorage?: true;
     raceProof?: () => boolean;
     missingAlb?: boolean;
     albAttributes?: string[];
@@ -154,6 +158,8 @@ export function uninstallEstate(
     partialObjectDeletes?: boolean;
     repositoryCreatedAt?: Record<string, Date>;
     foreignGuard?: boolean;
+    /** The organization's answer to the guard's detach: refused, or lost with the change made, not made, unread, or followed by another policy of the same name. */
+    detach?: "refused" | "lost_applied" | "lost_unapplied" | "lost_unread" | "lost_replaced";
     hubRead?: "emptyPage" | "validationError";
     /** Buckets in the account that no Warden stack declares, with their object counts. */
     foreignBuckets?: Record<string, number>;
@@ -170,6 +176,10 @@ export function uninstallEstate(
      * wardensec-scanner registered outside the stack stays ACTIVE after the stack is gone.
      */
     provisioningTag?: "denied" | "stray";
+    /** What DescribeSecret answers for the decoy registry on each read. Defaults to the empty value the hub writes. */
+    decoyRegistry?: () => Readonly<Record<string, unknown>> | "denied" | "missing";
+    /** The signed decoy registration the fold answers with. This ledger holds no licence, so it cannot sign one itself. */
+    decoyRegistration?: EmberRegistry;
     ecs?: {
       readonly failFirstDelete?: boolean;
       readonly scanner?: {
@@ -237,15 +247,23 @@ export function uninstallEstate(
         ? { ...r, id: EDGE_ALB }
         : r.name === "WebAcl"
           ? { ...r, id: `wardensec-edge|${FIREWALL_ID}|REGIONAL` }
-          : r.name === "EdgeLogBucket"
-            ? { ...r, id: EDGE_LOG_BUCKET }
-            : r.name === "InstallGuardPolicy"
-              ? { ...r, id: "p-install1" }
-              : r.name === "ReleaseBucket"
-                ? { ...r, id: releaseBucket }
-                : r.name === "SpoolBucket"
-                  ? { ...r, id: spool }
-                  : r;
+          : o.boundStorage && r.name === "StateBucket"
+            ? { ...r, id: STATE_BUCKET }
+            : o.boundStorage && r.name === "AuthorityBucket"
+              ? { ...r, id: `wardensec-authority-${HUB.account}-${fixture.install_id}-g01` }
+              : r.name === "EdgeLogBucket"
+                ? { ...r, id: EDGE_LOG_BUCKET }
+                : r.name === "InstallGuardPolicy"
+                  ? { ...r, id: "p-install1" }
+                  : r.name === "GuardHubPolicy"
+                    ? { ...r, id: "p-guardhub1" }
+                    : r.name === "NoDataPolicy"
+                      ? { ...r, id: "p-nodata001" }
+                      : r.name === "ReleaseBucket"
+                        ? { ...r, id: releaseBucket }
+                        : r.name === "SpoolBucket"
+                          ? { ...r, id: spool }
+                          : r;
     }),
   };
   if (o.validationZone !== "customer") {
@@ -260,6 +278,8 @@ export function uninstallEstate(
   const stacks = new Set<string>(
     inv.rows.flatMap((r) => (r.origin.startsWith("stack:") ? [r.origin.slice("stack:".length)] : [])),
   );
+  // The organization's stack stands in the management account, which this account's CloudFormation never lists.
+  stacks.delete("wardensec-org");
   if (o.lateExecutor) stacks.add("wardensec-member-defend");
   const protectedOn = new Set(["wd-UserPool", EDGE_ALB, ...stacks]);
   const buckets = new Map<string, number>([
@@ -461,7 +481,15 @@ export function uninstallEstate(
     ["receipt2", receiptKey],
   ]);
   const retireCalls: Record<string, unknown>[] = [];
-  const guard = { attached: o.orgStack === true };
+  // The policies of wardensec-org on the hub account: the install guard, and what stands until its administrator acts.
+  const guard = {
+    attached: o.orgStack === true,
+    hub: o.orgStack === true,
+    noData: o.orgStack === true,
+    replaced: false,
+    /** Which policy reads AWS refuses: every one, only the resource control policies, or all since the account left. */
+    unread: false as boolean | "resource" | "left",
+  };
 
   // The ledger: genesis, then one keeper's decommission for the adopted release, signed two hours before the
   // fold's now so it is past its 1-hour lock with its whole effect window ahead.
@@ -917,8 +945,9 @@ export function uninstallEstate(
     },
     "cloudformation:DeleteStack": (i) => {
       const name = stackNameOf(i.StackName);
-      // OnlyGateDrivesStacks: while the install guard is attached, an administrator's delete is denied.
-      if (guard.attached) return notFound("AccessDenied", 403);
+      // OnlyGateDrivesStacks: while the install guard is attached, an administrator's delete is denied. Once the hub is
+      // gone the hub copy denies what the remaining stacks delete.
+      if (guard.attached || (guard.hub && !stacks.has("wardensec-hub"))) return notFound("AccessDenied", 403);
       if (protectedOn.has(name)) return notFound("ValidationError");
       if (name === releaseStack) {
         if (!retiring) return notFound("RepositoryNotEmptyException");
@@ -1085,6 +1114,7 @@ export function uninstallEstate(
         return notFound("NoSuchVersion", 404);
       return { VersionId: i.VersionId };
     },
+    ...(o.boundStorage ? { "s3:HeadBucket": () => notFound("NotFound", 404) } : {}),
     "s3:GetBucketTagging": (i) => ({
       TagSet:
         i.Bucket === STATE_BUCKET || buckets.has(String(i.Bucket))
@@ -1394,17 +1424,32 @@ export function uninstallEstate(
       mails.push(String(i.Subject));
       return { MessageId: "notice-accepted" };
     },
-    "organizations:ListPoliciesForTarget": () => ({
-      Policies: guard.attached
-        ? [
-            { Id: "p-guardhub1", Name: "Wardensec-Guard-Hub" },
-            { Id: o.foreignGuard ? "p-foreign1" : "p-install1", Name: "Wardensec-Install-Guard" },
-          ]
-        : [{ Id: "p-guardhub1", Name: "Wardensec-Guard-Hub" }],
-    }),
+    "organizations:ListPoliciesForTarget": (i) => {
+      if (guard.unread === "left") return notFound("AWSOrganizationsNotInUseException", 400);
+      if (guard.unread === true) return notFound("AccessDeniedException", 400);
+      if (guard.unread === "resource" && i.Filter === "RESOURCE_CONTROL_POLICY")
+        return notFound("AccessDeniedException", 400);
+      if (i.Filter === "RESOURCE_CONTROL_POLICY")
+        return { Policies: guard.noData ? [{ Id: "p-nodata001", Name: "Wardensec-NoData" }] : [] };
+      return {
+        Policies: [
+          { Id: "p-customer1", Name: "Customer-Baseline" },
+          ...(guard.hub ? [{ Id: "p-guardhub1", Name: "Wardensec-Guard-Hub" }] : []),
+          ...(guard.attached
+            ? [{ Id: o.foreignGuard ? "p-foreign1" : "p-install1", Name: "Wardensec-Install-Guard" }]
+            : []),
+          ...(guard.replaced ? [{ Id: "p-foreign1", Name: "Wardensec-Install-Guard" }] : []),
+        ],
+      };
+    },
     "organizations:ListTagsForResource": () => ({ Tags: [{ Key: "wardensec:install", Value: inv.install_id }] }),
     "organizations:DetachPolicy": (i) => {
+      if (o.detach === "refused") return notFound("AccessDeniedException", 400);
+      if (o.detach === "lost_unread") guard.unread = true;
+      if (o.detach === "lost_unapplied" || o.detach === "lost_unread") throw new Error("socket hang up");
       if (i.PolicyId === "p-install1") guard.attached = false;
+      if (o.detach === "lost_replaced") guard.replaced = true;
+      if (o.detach === "lost_applied" || o.detach === "lost_replaced") throw new Error("socket hang up");
       deletes.push(`admin detach ${String(i.PolicyId)}`);
       return {};
     },
@@ -1864,7 +1909,7 @@ export function uninstallEstate(
       const left = [
         ...(o.historicalTags ?? []),
         ...(provisioning && o.provisioningTag === "stray" ? [`arn:aws:iam::${HUB.account}:role/stray`] : []),
-        ...RETAINED_LEDGER.map((b) => `arn:aws:s3:::${b}`),
+        ...(o.boundStorage ? [STATE_BUCKET, authorityBucket] : RETAINED_LEDGER).map((b) => `arn:aws:s3:::${b}`),
         ...[...buckets.keys()].map((b) => `arn:aws:s3:::${b}`),
         ...[...stacks].map((s) => `arn:aws:cloudformation:us-east-1:${HUB.account}:stack/${s}/0`),
         ...(o.pendingAliasTarget ? [`arn:aws:kms:us-east-1:${HUB.account}:key/${o.pendingAliasTarget}`] : []),
@@ -2051,6 +2096,15 @@ export function uninstallEstate(
       return jsonAnswer({ __type: "AccessDeniedException" }, 400);
     }
     if (t === "secretsmanager.DescribeSecret") {
+      if (body.SecretId === `wardensec/${inv.install_id}/embers`) {
+        const answer = o.decoyRegistry?.() ?? {
+          Description: INITIAL_EMBERS_DESCRIPTION,
+          VersionIdsToStages: { "00000000-0000-4000-8000-000000000003": ["AWSCURRENT"] },
+        };
+        if (answer === "denied") return jsonAnswer({ __type: "AccessDeniedException" }, 400);
+        if (answer === "missing") return jsonAnswer({ __type: "ResourceNotFoundException" }, 400);
+        return jsonAnswer({ Name: body.SecretId, ...answer });
+      }
       // Deleted with the hub: in its recovery window.
       return jsonAnswer(
         stacks.has("wardensec-hub") ? { Name: "scanner" } : { Name: "scanner", DeletedDate: 1793000000 },
@@ -2118,7 +2172,11 @@ export function uninstallEstate(
     loader,
     transport,
     calls,
-    fold: async () => ({ state: folded() }),
+    fold: () => {
+      const state = folded();
+      const policy = o.decoyRegistration && { ...state.policy, "assets.embers": o.decoyRegistration };
+      return Promise.resolve({ state: policy ? { ...state, policy } : state });
+    },
   };
   return estate;
 }

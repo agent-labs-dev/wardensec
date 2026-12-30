@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import { type LiveSnapshot, readSnapshot } from "../console/model/cases.js";
-import { liveHead } from "../console/pages/now.js";
 import { objectLine, parseLaneMessage } from "../lane/event.js";
 import { createObsLogger } from "../log.js";
 import { type AccountId, type IsoDateTime, type Region, type RunId, stateKeys } from "../model/index.js";
@@ -117,7 +116,7 @@ function snapshot(estate: Estate): LiveSnapshot {
   return read.value;
 }
 
-describe("the header's last AWS event clock", () => {
+describe("the live record's last AWS event time", () => {
   it(
     "follows the reader's newest event at each tick, never moves back at an hourly merge, and grows old when the reader stops",
     async () => {
@@ -126,7 +125,7 @@ describe("the header's last AWS event clock", () => {
       await liveRun(estate, 1);
       const full = snapshot(estate).now.last_event_at;
 
-      // The reader keeps a write two minutes before the tick: the header says two minutes.
+      // The reader keeps a write two minutes before the tick: the record holds that time.
       estate.clock.advance(20 * MIN);
       const kept = estate.clock.now() - 2 * MIN;
       const drained = kept + 30_000;
@@ -139,8 +138,6 @@ describe("the header's last AWS event clock", () => {
       const ticked = new Date(kept).toISOString();
       expect(snapshot(estate).now.last_event_at).toBe(ticked);
       expect(Date.parse(ticked)).toBeGreaterThan(Date.parse(full ?? ""));
-      expect(liveHead(snapshot(estate), estate.clock.now())).toContain("Last AWS event");
-      expect(liveHead(snapshot(estate), estate.clock.now())).toMatch(/>2 min ago</u);
 
       // The hourly change check reads Event history, which ends before the reader's newest event: its merge keeps the
       // later clock.
@@ -156,16 +153,13 @@ describe("the header's last AWS event clock", () => {
       expect(withCasesOf(merged, older).now.last_event_at).toBe(ticked);
       expect(withCasesOf(older, merged).now.last_event_at).toBe(ticked);
 
-      // The reader stops: an hour of ticks finds nothing new, and the header's age grows with the hour.
+      // The reader stops: an hour of ticks finds nothing new, and the record keeps the time it has.
       for (let i = 0; i < 12; i += 1) {
         estate.clock.advance(TICK_PERIOD_MS);
         const quiet = await tick(estate, state);
         expect(quiet.lane).toMatchObject({ complete: true });
       }
       expect(snapshot(estate).now.last_event_at).toBe(ticked);
-      const head = liveHead(snapshot(estate), estate.clock.now());
-      expect(head).toContain('class="beat quiet"');
-      expect(head).toMatch(/>1 h \d+ min ago</u);
 
       // The next daily full scan reads Event history, older than what the reader kept: it keeps the later clock too.
       const daily = await liveRun(estate, 3, { again: true });

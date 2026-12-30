@@ -368,7 +368,7 @@ export const NOW_ATTACK_WORDS = Object.freeze({
       : origin === null
         ? BREAK_IN.source_ip
         : BREAK_IN[origin],
-  drafting: "It appears here, ready to review, as soon as it is built.",
+  drafting: "Warden is preparing the response plan. It appears here, ready to review, as soon as it is built.",
   drafting_why:
     "Fixed code picks one step for each thing the attacker created; no model chooses steps. Nothing runs until an approver signs.",
   ready_why: "Each step can be undone; Warden redrafts the plan if the attack changes.",
@@ -384,14 +384,7 @@ export const NOW_ATTACK_WORDS = Object.freeze({
       : ["can reach ", ...namesList(names, all - names.length)],
   more: "Why?",
   need_drafting: "Plan being drafted",
-  coach: "Next: review the plan, then sign once with your passkey. Nothing runs until you do.",
-  over: "When the attack is over",
-  better_head: "Make Warden better",
-  better: (open: number) =>
-    open === 0
-      ? "Every AWS feature Warden can use is on."
-      : `${plural(open, "AWS feature")} ${open === 1 ? "is" : "are"} off or partly on; turning ${open === 1 ? "it" : "them"} on lets Warden see more.`,
-  better_link: "See what to turn on",
+  coach: "Nothing runs until you sign.",
   // Data events off: a read cannot be seen either way, so the line never says none was seen.
   reach_unseen: "Can read; Warden did not check object reads.",
 });

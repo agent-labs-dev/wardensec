@@ -19,7 +19,7 @@ import {
 import { DEFEND_CHOSEN_WORDS as CW } from "../words/defend-setup.js";
 import { attackLicence } from "../words/plain.js";
 import { ORDERS_CARD_WORDS as OW } from "../words/proactive.js";
-import { KEY_CLASS_WORDS } from "../words/settings.js";
+import { DEFEND_WORDS, KEY_CLASS_WORDS } from "../words/settings.js";
 import { SIGN_PATH_WORDS, timeLeftWords } from "../words/sign-path.js";
 import { DEFEND_STATE_LABELS } from "../words/verdict.js";
 import { dateTimeWords } from "../words/when.js";
@@ -140,8 +140,10 @@ export interface DefendStatus {
   } | null;
   /** Chosen at setup; not read back. */
   readonly chosen?: boolean;
-  /** The verifier's own pause in its head, with its end when it has one. */
-  readonly paused: { readonly until_ms: number | null } | null;
+  /** Every pause that stands, signed or the verifier's own, each in words, with an end when the head names one. */
+  readonly paused: { readonly until_ms: number | null; readonly lines?: readonly string[] } | null;
+  /** Some of the verifier's newest entries could not be read, so a pause or its times may be missing. */
+  readonly pause_incomplete?: boolean;
   /** The newest healthy tick, when the health plane can say; null otherwise. */
   readonly tick_ms: number | null;
   readonly probed: boolean;
@@ -446,7 +448,7 @@ export function defendApprovalCard({ planFloor, manual, critical }: DefendApprov
     step(A.critical(passkey(critical.floor)), critical),
     `<li>${escHtml(A.email)} · <a href="/settings#alerts">${escHtml(A.email_link)}</a></li>`,
   ].join("");
-  return `<section class="card" data-defend-approval-needs><h2>${escHtml(A.title)}</h2><ul class="list">${items}</ul></section>`;
+  return `<section class="card" data-defend-approval-needs><h2>${escHtml(A.title)}</h2><ul>${items}</ul></section>`;
 }
 
 /** Settings already shows the plan link. Both pages use the public form, without any install identifier. */
@@ -533,6 +535,13 @@ function waitingPlans(plans: readonly WaitingPlan[] | null | undefined, nowMs: n
   return `<ul class="waiting-plans"${canSign ? "" : " data-view-only"} data-waiting-plans data-k="${escHtml(plans.map((p) => p.plan_id).join(","))}"${plans.length === 0 ? " hidden" : ""}>${rows}</ul>`;
 }
 
+/** Why Defend is paused, each cause in its own line, and the way to Resume. */
+function pausedHtml(lines: readonly string[] | undefined): string {
+  if (lines === undefined) return "";
+  const said = lines.map((l) => `<p>${escHtml(l)}</p>`).join("");
+  return `<div data-defend-paused>${said}${button("/settings#s-defend", DEFEND_WORDS.resume_link, "secondary")}</div>`;
+}
+
 function coverageHtml(s: DefendStatus, orders: OrdersStatus | null, licensed: boolean, state: DefendTileState): string {
   const W = DEFEND_PAGE_WORDS;
   const orderCount = orders?.in_force;
@@ -595,7 +604,7 @@ export function renderDefendStatus(
   const strip = headHtml(
     tile.state,
     tile.words,
-    `${canonicalHtml}${coverageHtml(s, orders, licensed, tile.state)}${s.paused?.until_ms != null ? `<p class="muted">Paused until ${escHtml(utc(s.paused.until_ms))}.</p>` : ""}${
+    `${canonicalHtml}${coverageHtml(s, orders, licensed, tile.state)}${pausedHtml(s.paused?.lines)}${s.pause_incomplete ? `<p class="muted">${escHtml(DEFEND_WORDS.pause_unread)}</p>` : ""}${s.paused?.until_ms != null ? `<p class="muted">Paused until ${escHtml(utc(s.paused.until_ms))}.</p>` : ""}${
       licensed
         ? ""
         : `<p class="warn" data-licence-strip>${escHtml(DEFEND_UNLICENSED)} <a href="/settings#licence">See your plan</a></p>`

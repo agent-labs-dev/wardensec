@@ -14,6 +14,7 @@ import {
 import {
   actionWords,
   CLASS_ROSE_WORDS,
+  KEEPER_TASK_TEMPLATES,
   keeperTaskWords,
   PLAN_CAVEAT_WORDS,
   PLAN_REFUSAL_WORDS,
@@ -127,6 +128,12 @@ describe("the word tables", () => {
       expect(keeperTaskWords({ code, target: role }), code).toMatch(/^[A-Z‹].*\.$/);
       expect(keeperTaskWords({ code }), code).toMatch(/^[A-Z].*\.$/);
     }
+  });
+
+  it("ask a person to isolate a pod only because its isolation is unproven, never because no release can", () => {
+    expect(KEEPER_TASK_TEMPLATES.isolate_pod_yourself("web")).toBe(
+      "Isolate web yourself; Warden could not confirm that a network policy would isolate it.",
+    );
   });
 
   it("are one plain line each, and none calls anything safe, verified or cleared", () => {

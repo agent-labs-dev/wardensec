@@ -248,6 +248,9 @@ describe("one clock: the banner's and the page's", () => {
     const planClock = new El("span");
     const caseClock = new El("span");
     const nowClock = new El("time");
+    // The pages draw these two without seconds, so they stay without them.
+    caseClock.textContent = "09:59 UTC";
+    nowClock.textContent = "09:59 UTC";
     const p = page(manifest(), "/cases", {
       els: {
         ".demo-banner": [bar],
@@ -259,7 +262,8 @@ describe("one clock: the banner's and the page's", () => {
     p.clock.now += 3_400;
     for (const f of p.intervals) f();
     const words = "10:00:13 UTC";
-    for (const el of [clockEl, planClock, caseClock, nowClock]) expect(el.textContent).toBe(words);
+    for (const el of [clockEl, planClock]) expect(el.textContent).toBe(words);
+    for (const el of [caseClock, nowClock]) expect(el.textContent).toBe("10:00 UTC");
   });
 
   it("stamps the live record with the demo clock, not the frame's own moment", async () => {

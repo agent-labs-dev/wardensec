@@ -1,6 +1,7 @@
 import { admissionParameter } from "../install/cidr-patterns.js";
 import type { DnsCutEvidence } from "../install/dns-cut.js";
 import { DELEGATION_TTL_SECONDS } from "../install/dns-records.js";
+import { networkRoundTripMs } from "../install/network-profile.js";
 import { GLOBAL_REGION, type JsonValue, type Sha256Hex } from "../model/primitives.js";
 import { canonicalHash } from "../normalise/canonical.js";
 import { type Act, costPerMonth, monthlyPlanCost, regionCost } from "./act.js";
@@ -396,11 +397,15 @@ export function setupTimes(catalogue: BoundCatalogue, hosting: HostingKind) {
 
 // The two measured installs each took about half the sum of the individual step estimates. DNS
 // delegation depends on the operator and is shown separately. Round up to a whole minute.
-export function installEstimateMinutes(hosting: HostingKind, typicalMs: ReadonlyMap<string, number>): number {
+export function installEstimateMinutes(
+  hosting: HostingKind,
+  typicalMs: ReadonlyMap<string, number>,
+  rttMs = networkRoundTripMs(),
+): number {
   const work = goActOrder(hosting).reduce((ms, id) => ms + (id === "A09" ? 0 : (typicalMs.get(id) ?? 0)), 0);
   // The source can renew between steps, but it must fit the entire close in one session.
   const duration = typicalMs.get(hosting === "ecs" ? ECS_CLOSE : CLOSE) ?? 0;
-  const budget = actStepBudget({ id: ECS_CLOSE }, duration);
+  const budget = actStepBudget({ id: ECS_CLOSE }, duration, false, rttMs);
   const close = hosting === "ecs" && duration ? budget.workMs + budget.closeMs : duration;
   return Math.ceil(Math.max((work + close) / 2, close) / 60_000);
 }

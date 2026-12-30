@@ -33,7 +33,7 @@ describe("receipt gap projections", () => {
       if (owners.length > 0) consumers[file] = owners;
     }
     expect(consumers).toEqual({
-      "src/cli/show.ts": ["renderRun"],
+      "src/cli/show.ts": ["readStatus", "receiptLines"],
       "src/render/layouts.ts": ["coverageCounts", "coverageMatrix", "explainsPartial", "receiptClean"],
       "src/render/receipt-gaps.ts": ["dominantError"],
       "src/rules/coverage/cells.ts": ["cellStatus"],

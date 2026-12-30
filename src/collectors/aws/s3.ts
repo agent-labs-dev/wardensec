@@ -30,11 +30,14 @@ import {
   absorb,
   absorbSingle,
   callOnce,
+  outsideAllowSet,
   type PageEnvelope,
   paginate,
   type RequestParams,
   rawPage,
+  type SingleOutcome,
   type SingleSpec,
+  unnamedDenial,
 } from "./paginate.js";
 import type { CollectorResult, PageSink, S3ControlReads, ScopeContext } from "./types.js";
 
@@ -46,6 +49,15 @@ export const LIST_BUCKETS_PAGE_SIZE = 1000;
 export const S3_CONTROL_UNROUTED = "S3ControlUnrouted";
 export const TRAIL_BUCKET_REGION_MISMATCH = "TrailBucketRegionMismatch";
 export const TRAIL_BUCKET_REGION_UNCONFIGURED = "TrailBucketRegionUnconfigured";
+// Why the detail scan left a listed bucket unread, on the listing's API in the receipt with how many buckets: the scan's
+// own limit (buckets, calls or time), or a Region with no S3 route from here, as `RegionOutsideScope.<region>`.
+export const DETAIL_BUDGET_EXHAUSTED = "DetailBudgetExhausted";
+export const REGION_OUTSIDE_SCOPE = "RegionOutsideScope";
+export const DETAIL_CONCURRENCY = 8;
+export const DETAIL_WALL_MS = 4 * 60_000;
+// A cell still reading at the step's deadline loses its whole receipt, so the scan starts nothing this close to it.
+export const DETAIL_DEADLINE_MARGIN_MS = 30_000;
+const DAY_MS = 86_400_000;
 
 // General-purpose bucket naming rules; the trail name comes from DescribeTrails and is validated before it is
 // placed in a request.
@@ -123,8 +135,29 @@ export interface TrailBucketRef {
   regions?: readonly Region[];
 }
 
+// The daily scan of the other listed buckets. Where the account's own block holds all four settings, only their policies
+// are read.
+export interface DetailScan {
+  max_buckets: number;
+  // Read first, in at most half the cap so the rest still take their turn: the buckets the operator declared sensitive,
+  // then the ones the baseline holds a finding on (by the keyed hash evidence carries).
+  sensitive?: readonly string[];
+  held?: ReadonlySet<KeyedHash>;
+  // Regions with an S3 route from here, beside the home Region.
+  regions?: readonly Region[];
+  // Calls of the account's budget left for the reads that run beside this one.
+  keep_calls?: number;
+}
+
+export interface DetailOutcome {
+  read: number;
+  over_budget: number;
+  outside_scope: number;
+}
+
 export interface S3Options {
   trail_bucket?: TrailBucketRef | null;
+  detail?: DetailScan;
 }
 
 export type ReadStatus = "ok" | "absent" | "failed" | "unread";
@@ -164,6 +197,8 @@ export interface S3Result extends CollectorResult {
   listing_exhausted: boolean;
   account_pab: AccountPabStatus;
   trail_bucket: TrailBucketOutcome | null;
+  // null: no scan was asked for.
+  detail: DetailOutcome | null;
 }
 
 // Boundary schemas: loose so the page keeps every field, typed where the collector reads.
@@ -186,6 +221,7 @@ const PabOut = z.looseObject({
     RestrictPublicBuckets: z.boolean(),
   }),
 });
+type PabFlags = z.infer<typeof PabOut>["PublicAccessBlockConfiguration"];
 const LocationOut = z.looseObject({ LocationConstraint: z.string().nullish() });
 const PolicyStatusOut = z.looseObject({ PolicyStatus: z.looseObject({ IsPublic: z.boolean() }) });
 const PolicyString = z.string().min(1);
@@ -312,6 +348,42 @@ function unresolved(status: TrailBucketStatus): TrailBucketOutcome {
 }
 
 type ReadOutcome = Exclude<ReadStatus, "unread">;
+type Refusal = Extract<SingleOutcome<object>, { ok: false }>;
+type ExposureRead = "public_access_block" | "policy_status" | "policy" | "ownership_controls" | "acl";
+type Read = <O extends object>(
+  spec: SingleSpec<O>,
+  action: IamAction,
+  absent: readonly string[],
+  handle: (env: PageEnvelope<O>) => Promise<void> | void,
+) => Promise<ReadOutcome>;
+
+// All four settings in force: each set on the bucket or on the account.
+function fullyBlocked(own: PabFlags | null, account: PabFlags | null): boolean {
+  const on = (f: "BlockPublicAcls" | "IgnorePublicAcls" | "BlockPublicPolicy" | "RestrictPublicBuckets") =>
+    own?.[f] === true || account?.[f] === true;
+  return on("BlockPublicAcls") && on("IgnorePublicAcls") && on("BlockPublicPolicy") && on("RestrictPublicBuckets");
+}
+
+// The order the scan takes buckets in. Past the cap, the names that are no priority move on by a day's share each UTC
+// day, so every bucket is reached in turn.
+function detailOrder(
+  names: readonly string[],
+  scan: DetailScan,
+  keyed: S3CollectorDeps["keyed"],
+  now: number,
+): string[] {
+  const sorted = [...names].sort();
+  if (sorted.length <= scan.max_buckets) return sorted;
+  const sensitive = new Set(scan.sensitive ?? []);
+  const first = [
+    ...sorted.filter((n) => sensitive.has(n)),
+    ...sorted.filter((n) => !sensitive.has(n) && scan.held?.has(keyed(n)) === true),
+  ].slice(0, Math.floor(scan.max_buckets / 2));
+  const taken = new Set(first);
+  const rest = sorted.filter((n) => !taken.has(n));
+  const start = (Math.floor(now / DAY_MS) * (scan.max_buckets - first.length)) % rest.length;
+  return [...first, ...rest.slice(start), ...rest.slice(0, start)];
+}
 
 export async function collectS3(
   ctx: ScopeContext,
@@ -345,12 +417,7 @@ export async function collectS3(
     return false;
   };
   // One read: ok, an answered absence (one of `absent`, no error counted), or a failure folded into the receipt.
-  const read = async <O extends object>(
-    spec: SingleSpec<O>,
-    action: IamAction,
-    absent: readonly string[],
-    handle: (env: PageEnvelope<O>) => Promise<void> | void,
-  ): Promise<ReadOutcome> => {
+  const read: Read = async (spec, action, absent, handle) => {
     if (!budgetLeft()) return "failed";
     const r = await callOnce(ctx, receipt, { ...spec, expectNotFound: absent.length > 0 });
     if (r.ok) {
@@ -367,9 +434,13 @@ export async function collectS3(
     return "failed";
   };
   // GetBucketLocation against one client; the mapped region is null when the constraint is not a region.
-  const location = async (client: S3Client, name: string): Promise<{ status: ReadOutcome; region: Region | null }> => {
+  const location = async (
+    client: S3Client,
+    name: string,
+    ask: Read = read,
+  ): Promise<{ status: ReadOutcome; region: Region | null }> => {
     let region: Region | null = null;
-    const status = await read(
+    const status = await ask(
       {
         api: S3_APIS.location,
         bucket,
@@ -385,6 +456,110 @@ export async function collectS3(
       (env) => emit(S3_APIS.location, {}, env),
     );
     return { status, region };
+  };
+
+  const readPolicy = async (client: S3Client, name: string, ask: Read): Promise<ReadOutcome> => {
+    const status = await ask(
+      {
+        api: S3_APIS.policy,
+        bucket,
+        request: {},
+        send: async () => PolicyOut.parse(await client.send(new GetBucketPolicyCommand({ Bucket: name }))),
+        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
+      },
+      ACTION.policy,
+      ABSENT.policy,
+      (env) => emit(S3_APIS.policy, {}, env),
+    );
+    if (status === "absent") await emitAbsence(S3_APIS.policy, { Policy: null, Bucket: name });
+    return status;
+  };
+
+  // The five reads that say whether anyone outside can read a bucket. `enough` is asked once the bucket's own block has
+  // answered. When it is true only the policy is still read: a block stops public access, not a grant to a named account.
+  const readExposure = async (
+    client: S3Client,
+    name: string,
+    ask: Read,
+    enough?: (own: PabFlags | null) => boolean,
+  ): Promise<Record<ExposureRead, ReadStatus>> => {
+    const reads: Record<ExposureRead, ReadStatus> = {
+      public_access_block: "unread",
+      policy_status: "unread",
+      policy: "unread",
+      ownership_controls: "unread",
+      acl: "unread",
+    };
+    let own: PabFlags | null = null;
+    reads.public_access_block = await ask(
+      {
+        api: S3_APIS.pab,
+        bucket,
+        request: {},
+        send: async () => PabOut.parse(await client.send(new GetPublicAccessBlockCommand({ Bucket: name }))),
+        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
+      },
+      ACTION.pab,
+      ABSENT.pab,
+      (env) => {
+        own = env.out.PublicAccessBlockConfiguration;
+        return emit(S3_APIS.pab, {}, env);
+      },
+    );
+    if (reads.public_access_block === "absent") {
+      await emitAbsence(S3_APIS.pab, { PublicAccessBlockConfiguration: null, Bucket: name });
+    }
+    if (enough?.(own) === true) {
+      reads.policy = await readPolicy(client, name, ask);
+      return reads;
+    }
+
+    reads.policy_status = await ask(
+      {
+        api: S3_APIS.policyStatus,
+        bucket,
+        request: {},
+        send: async () => PolicyStatusOut.parse(await client.send(new GetBucketPolicyStatusCommand({ Bucket: name }))),
+        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
+      },
+      ACTION.policyStatus,
+      ABSENT.policyStatus,
+      (env) => emit(S3_APIS.policyStatus, {}, env),
+    );
+    if (reads.policy_status === "absent") await emitAbsence(S3_APIS.policyStatus, { PolicyStatus: null, Bucket: name });
+
+    reads.policy = await readPolicy(client, name, ask);
+
+    reads.ownership_controls = await ask(
+      {
+        api: S3_APIS.ownership,
+        bucket,
+        request: {},
+        send: async () =>
+          OwnershipOut.parse(await client.send(new GetBucketOwnershipControlsCommand({ Bucket: name }))),
+        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
+      },
+      ACTION.ownership,
+      ABSENT.ownership,
+      (env) => emit(S3_APIS.ownership, {}, env),
+    );
+    if (reads.ownership_controls === "absent") {
+      await emitAbsence(S3_APIS.ownership, { OwnershipControls: null, Bucket: name });
+    }
+
+    reads.acl = await ask(
+      {
+        api: S3_APIS.acl,
+        bucket,
+        request: {},
+        send: async () => AclOut.parse(await client.send(new GetBucketAclCommand({ Bucket: name }))),
+        body: (o) => ({ ...scrubAcl(o), Bucket: name }),
+      },
+      ACTION.acl,
+      [],
+      (env) => emit(S3_APIS.acl, {}, env),
+    );
+    return reads;
   };
 
   const readTrailBucket = async (ref: TrailBucketRef, listedRegion: Region | null): Promise<TrailBucketOutcome> => {
@@ -462,79 +637,7 @@ export async function collectS3(
       }
     }
 
-    reads.public_access_block = await read(
-      {
-        api: S3_APIS.pab,
-        bucket,
-        request: {},
-        send: async () => PabOut.parse(await client.send(new GetPublicAccessBlockCommand({ Bucket: name }))),
-        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
-      },
-      ACTION.pab,
-      ABSENT.pab,
-      (env) => emit(S3_APIS.pab, {}, env),
-    );
-    if (reads.public_access_block === "absent") {
-      await emitAbsence(S3_APIS.pab, { PublicAccessBlockConfiguration: null, Bucket: name });
-    }
-
-    reads.policy_status = await read(
-      {
-        api: S3_APIS.policyStatus,
-        bucket,
-        request: {},
-        send: async () => PolicyStatusOut.parse(await client.send(new GetBucketPolicyStatusCommand({ Bucket: name }))),
-        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
-      },
-      ACTION.policyStatus,
-      ABSENT.policyStatus,
-      (env) => emit(S3_APIS.policyStatus, {}, env),
-    );
-    if (reads.policy_status === "absent") await emitAbsence(S3_APIS.policyStatus, { PolicyStatus: null, Bucket: name });
-
-    reads.policy = await read(
-      {
-        api: S3_APIS.policy,
-        bucket,
-        request: {},
-        send: async () => PolicyOut.parse(await client.send(new GetBucketPolicyCommand({ Bucket: name }))),
-        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
-      },
-      ACTION.policy,
-      ABSENT.policy,
-      (env) => emit(S3_APIS.policy, {}, env),
-    );
-    if (reads.policy === "absent") await emitAbsence(S3_APIS.policy, { Policy: null, Bucket: name });
-
-    reads.ownership_controls = await read(
-      {
-        api: S3_APIS.ownership,
-        bucket,
-        request: {},
-        send: async () =>
-          OwnershipOut.parse(await client.send(new GetBucketOwnershipControlsCommand({ Bucket: name }))),
-        body: (o) => ({ ...withoutMetadata(o), Bucket: name, Exists: true }),
-      },
-      ACTION.ownership,
-      ABSENT.ownership,
-      (env) => emit(S3_APIS.ownership, {}, env),
-    );
-    if (reads.ownership_controls === "absent") {
-      await emitAbsence(S3_APIS.ownership, { OwnershipControls: null, Bucket: name });
-    }
-
-    reads.acl = await read(
-      {
-        api: S3_APIS.acl,
-        bucket,
-        request: {},
-        send: async () => AclOut.parse(await client.send(new GetBucketAclCommand({ Bucket: name }))),
-        body: (o) => ({ ...scrubAcl(o), Bucket: name }),
-      },
-      ACTION.acl,
-      [],
-      (env) => emit(S3_APIS.acl, {}, env),
-    );
+    Object.assign(reads, await readExposure(client, name, read));
 
     reads.versioning = await read(
       {
@@ -580,8 +683,128 @@ export async function collectS3(
     return out;
   };
 
-  // 1. ListBuckets: the primary read; denied ⇒ FAILED(AccessDenied).
   const listed = new Map<string, Region | null>();
+
+  const readDetails = async (
+    scan: DetailScan,
+    trailName: string | undefined,
+    account: PabFlags | null,
+  ): Promise<DetailOutcome> => {
+    const out: DetailOutcome = { read: 0, over_budget: 0, outside_scope: 0 };
+    const accountBlocked = fullyBlocked(null, account);
+    const routed = new Set<Region>([home, ...(scan.regions ?? [])]);
+    const outside = (region: Region): void => {
+      receipt.error(S3_APIS.list, `${REGION_OUTSIDE_SCOPE}.${region}`);
+      out.outside_scope += 1;
+    };
+    const names: string[] = [];
+    for (const [name, region] of listed) {
+      if (name === trailName || !BucketName.safeParse(name).success) continue;
+      if (region === null || routed.has(region)) names.push(name);
+      else outside(region);
+    }
+    const began = ctx.clock.now();
+    const stopAt = Math.min(
+      began + DETAIL_WALL_MS,
+      (ctx.budget.deadline_ms ?? Number.POSITIVE_INFINITY) - DETAIL_DEADLINE_MARGIN_MS,
+    );
+    // Reads in flight have not spent their call yet, so each one counts against what is left.
+    let asking = 0;
+    const spent = (): boolean =>
+      ctx.signal?.aborted === true ||
+      ctx.clock.now() >= stopAt ||
+      ctx.budget.api_calls.remaining - asking <= (scan.keep_calls ?? 0);
+    const answered = new Set<IamAction>();
+    const refused = new Map<IamAction, Refusal[]>();
+    // Refusals that left a policy unread behind a full block, where no other check says the bucket went unread.
+    const hidden: Refusal[] = [];
+    const readOne = async (name: string): Promise<"read" | "cut" | "unplaced"> => {
+      let cut = false;
+      let gone = false;
+      let blocked = accountBlocked;
+      const ask: Read = async (spec, action, absent, handle) => {
+        if (gone) return "failed";
+        if (cut || spent()) {
+          cut = true;
+          return "failed";
+        }
+        asking += 1;
+        const r = await callOnce(ctx, receipt, { ...spec, expectNotFound: true }).finally(() => {
+          asking -= 1;
+        });
+        if (r.ok) {
+          answered.add(action);
+          await handle(r.env);
+          return "ok";
+        }
+        if (r.stop === "NotFound") {
+          if (r.code !== undefined && absent.includes(r.code)) {
+            answered.add(action);
+            return "absent";
+          }
+          // Deleted since the listing.
+          gone = true;
+          receipt.listedReadGap(spec.api, "vanished", deps.keyed(name));
+          return "failed";
+        }
+        if (r.stop === "AccessDenied") {
+          refused.set(action, [...(refused.get(action) ?? []), r]);
+          if (blocked) hidden.push(r);
+        } else absorbSingle(receipt, r);
+        return "failed";
+      };
+      let region = listed.get(name) ?? null;
+      if (region === null) {
+        const probe = await location(homeClient, name, ask);
+        if (probe.region === null) return cut ? "cut" : "unplaced";
+        region = probe.region;
+        if (!routed.has(region)) {
+          outside(region);
+          return "unplaced";
+        }
+      }
+      const client = region === home ? homeClient : deps.clients.s3(ctx.account, region);
+      if (accountBlocked) await readPolicy(client, name, ask);
+      else
+        await readExposure(client, name, ask, (own) => {
+          blocked = fullyBlocked(own, account);
+          return blocked;
+        });
+      return cut ? "cut" : "read";
+    };
+
+    const order = detailOrder(names, scan, deps.keyed, began);
+    const queue = order.slice(0, scan.max_buckets);
+    out.over_budget = order.length - queue.length;
+    let next = 0;
+    let stopped = false;
+    const worker = async (): Promise<void> => {
+      for (let name = queue[next++]; name !== undefined; name = queue[next++]) {
+        const how = spent() ? "cut" : await readOne(name);
+        if (how === "read") out.read += 1;
+        if (how !== "cut") continue;
+        out.over_budget += 1;
+        stopped = true;
+      }
+    };
+    await Promise.all(Array.from({ length: DETAIL_CONCURRENCY }, worker));
+    if (stopped) {
+      receipt.partial("BudgetExhausted");
+      receipt.undrained();
+    }
+    for (let i = 0; i < out.over_budget; i += 1) receipt.error(S3_APIS.list, DETAIL_BUDGET_EXHAUSTED);
+    // A bucket's own policy may refuse the read, and that is the bucket's gap: its denial is on the receipt, and V-015
+    // reports the bucket unread. Behind a full block V-015 has nothing left to decide, so there the receipt itself says
+    // the read is partial. The permission is missing when AWS names Warden's own policy, or when no bucket allowed it.
+    for (const [action, denials] of refused) {
+      const missing = denials.filter((d) => !outsideAllowSet(d) && (!unnamedDenial(d) || !answered.has(action)));
+      for (const d of missing) absorbSingle(receipt, d, { action });
+    }
+    for (const d of hidden) absorbSingle(receipt, d);
+    return out;
+  };
+
+  // 1. ListBuckets: the primary read; denied ⇒ FAILED(AccessDenied).
   const listRequest: RequestParams = { MaxBuckets: LIST_BUCKETS_PAGE_SIZE };
   const list = await paginate<ListBucketsPage>(
     ctx,
@@ -613,6 +836,7 @@ export async function collectS3(
       listing_exhausted: false,
       account_pab: "unread",
       trail_bucket: opts.trail_bucket ? unresolved("unlisted") : null,
+      detail: null,
     };
   }
 
@@ -621,6 +845,7 @@ export async function collectS3(
   //    half UNOBSERVED.
   const control = deps.clients.s3control(ctx.account);
   let accountPab: AccountPabStatus;
+  let accountFlags: PabFlags | null = null;
   if (control === null) {
     receipt.error(S3_APIS.accountPab, S3_CONTROL_UNROUTED);
     receipt.declared({
@@ -644,7 +869,10 @@ export async function collectS3(
       },
       ACTION.accountPab,
       ABSENT.accountPab,
-      (env) => emit(S3_APIS.accountPab, {}, env),
+      (env) => {
+        accountFlags = env.out.PublicAccessBlockConfiguration;
+        return emit(S3_APIS.accountPab, {}, env);
+      },
     );
     if (accountPab === "absent") {
       await emitAbsence(S3_APIS.accountPab, { PublicAccessBlockConfiguration: null, AccountId: ctx.account });
@@ -666,11 +894,16 @@ export async function collectS3(
     }
   }
 
+  // 4. Every other bucket, on the daily scan.
+  const detail =
+    opts.detail === undefined ? null : await readDetails(opts.detail, opts.trail_bucket?.name, accountFlags);
+
   return {
     receipt: receipt.finish(),
     buckets: listed.size,
     listing_exhausted: list.exhausted,
     account_pab: accountPab,
     trail_bucket: trail,
+    detail,
   };
 }

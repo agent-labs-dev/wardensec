@@ -12,7 +12,7 @@ import {
   type RDSClient,
 } from "@aws-sdk/client-rds";
 import { z } from "zod";
-import type { AccountId, ApiName, IamAction, Region } from "../../model/primitives.js";
+import { type AccountId, type ApiName, type IamAction, type Region, sha256Hex } from "../../model/primitives.js";
 import { type DbMaintenancePending, dbMaintenancePending, RDS_ACTION_TYPES } from "../../vulns/aws-updates.js";
 import { type PlatformRaw, platformRaw } from "../../vulns/inventory.js";
 import { ReceiptBuilder } from "../receipt.js";
@@ -29,9 +29,11 @@ import {
   type StopReason,
 } from "./paginate.js";
 import {
+  ENGINE_NOT_JUDGED,
   EngineVersionsPage,
   EXTENDED_ENROLLED,
   engineName,
+  engineNotJudged,
   engineVersionFacts,
   MAJOR_VERSION_ENGINES,
   type MajorLifecycle,
@@ -213,6 +215,8 @@ export async function collectRds(ctx: ScopeContext, deps: RdsDeps, sink: PageSin
     enrolment: string | undefined;
   }
   const seen: EngineSeen[] = [];
+  // The databases whose engine or version is not one this release judges: read as databases, named as a gap.
+  const notJudged = new Set<string>();
   const noteEngine = (
     kind: "instance" | "cluster",
     arn: string | undefined,
@@ -220,6 +224,15 @@ export async function collectRds(ctx: ScopeContext, deps: RdsDeps, sink: PageSin
   ): void => {
     const name = engineName(e.Engine);
     const version = versionOrNull(e.EngineVersion);
+    if (
+      arn !== undefined &&
+      e.Engine !== undefined &&
+      (name === null || version === null) &&
+      engineNotJudged(e.Engine, e.EngineVersion)
+    ) {
+      notJudged.add(arn);
+      return;
+    }
     if (arn === undefined || e.Engine === undefined || name === null || version === null) {
       receipt.error(kind === "instance" ? "rds:DescribeDBInstances" : "rds:DescribeDBClusters", "EngineRejected");
       receipt.undrained();
@@ -332,6 +345,15 @@ export async function collectRds(ctx: ScopeContext, deps: RdsDeps, sink: PageSin
     },
   );
   absorb(receipt, clusters, { action: "rds:DescribeDBClusters" });
+  if (notJudged.size > 0) {
+    receipt.declared({
+      code: ENGINE_NOT_JUDGED,
+      subject: "database_engines",
+      counted: notJudged.size,
+      total: notJudged.size,
+      members_hash: sha256Hex([...notJudged].sort().join(",")),
+    });
+  }
 
   // 3. Manual DB snapshots (owned; shared and public ones belong to other accounts), then each restore attribute.
   const snapshotRefs: SnapshotRef[] = [];

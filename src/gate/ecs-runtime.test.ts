@@ -12,6 +12,7 @@ import { WardenConfig } from "../model/config.js";
 import { type Json, parseTemplateStrict } from "../release/canon.js";
 import { runtimeInputs, runtimePublication } from "../runtime/ecs-runtime-inputs.js";
 import { ecsDirectHosts } from "../runtime/ecs-workload-render.js";
+import { v010EcsTemplate } from "./__fixtures__/ecs-v010.js";
 import { describedRuntime, EPOCH, ecsChart, IMAGE, RELEASE_SHA, releaseOf } from "./__fixtures__/ecs-walk-release.js";
 import {
   ecsTemplateRefusals,
@@ -119,6 +120,39 @@ describe("the template held to the signed workload manifest", () => {
     spoil(resources(t));
     const details = ecsTemplateRefusals(t, manifest).map((x) => x.detail);
     expect(details[0]).toBe("the template does not start the event lane with the workload");
+  });
+
+  it.each(["Egress", "Lane", "Preview"])("refuses a template without the %s task's health check", (id) => {
+    const t = template();
+    const props = resources(t)[`${id}TaskDefinition`]?.Properties as Record<string, unknown>;
+    const [container] = props.ContainerDefinitions as [Record<string, unknown>];
+    expect(container.HealthCheck).toBeDefined();
+    delete container.HealthCheck;
+    expect(ecsTemplateRefusals(t, manifest)).toEqual([
+      { code: "GATE_MANIFEST_DISAGREES", detail: `${id}TaskDefinition: it differs from the manifest's render` },
+    ]);
+  });
+
+  it.each(["Console", "Egress"])("refuses the %s service with the rollout v0.1.0 gave it", (id) => {
+    const t = template();
+    const service = resources(t)[`${id}Service`]?.Properties as Record<string, unknown>;
+    const old = resources(v010EcsTemplate())[`${id}Service`]?.Properties as Record<string, unknown>;
+    expect(service.DeploymentConfiguration).not.toEqual(old.DeploymentConfiguration);
+    service.DeploymentConfiguration = old.DeploymentConfiguration;
+    expect(ecsTemplateRefusals(t, manifest)).toEqual([
+      { code: "GATE_MANIFEST_DISAGREES", detail: `${id}Service: it is not the render's` },
+    ]);
+  });
+
+  it("holds one render only: the v0.1.0 template is that release's gate's to accept, not this one's", () => {
+    expect(ecsTemplateRefusals(v010EcsTemplate(), manifest).map((r) => r.detail)).toEqual([
+      "ConsoleService: it is not the render's",
+      "ConsoleTaskDefinition: it differs from the manifest's render",
+      "EgressService: it is not the render's",
+      "EgressTaskDefinition: it differs from the manifest's render",
+      "LaneTaskDefinition: it differs from the manifest's render",
+      "PreviewTaskDefinition: its command is not the manifest's; its task size is not the manifest's",
+    ]);
   });
 
   it("refuses an environment variable the manifest does not set, by name", () => {

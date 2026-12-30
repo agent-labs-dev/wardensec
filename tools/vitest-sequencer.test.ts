@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import rootConfig from "../vitest.config.js";
 import { parseDurations } from "./test-durations.js";
 import toolsConfig from "./vitest.tools.config.js";
-import DurationSequencer, { assignShards, median, readDurations, WORKERS } from "./vitest-sequencer.js";
+import DurationSequencer, { assignShards, IMPORT_MS, median, readDurations, WORKERS } from "./vitest-sequencer.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TABLE = fileURLToPath(new URL("./test-durations.gen.json", import.meta.url));
@@ -68,7 +68,7 @@ describe("duration sharding (tools/vitest-sequencer.ts)", () => {
     .filter((file) => !rootConfig.test?.exclude?.includes(file));
   const table = readDurations(TABLE);
   const fallback = median([...table.values()]);
-  const weight = (f: string) => (table.get(f) ?? fallback) + 700;
+  const weight = (f: string) => (table.get(f) ?? fallback) + IMPORT_MS;
 
   it("wires DurationSequencer in both vitest.config.ts and tools/vitest.tools.config.ts", () => {
     expect(rootConfig.test?.sequence?.sequencer).toBe(DurationSequencer);

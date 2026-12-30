@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FoldState } from "../../authority/kernel/fold.js";
+import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
 import { escHtml } from "../../render/dashboard.js";
 import { Ledger, newKey } from "../../testing/authority-ledger.js";
 import { foldNow, K1 } from "../../testing/defend-authority.js";
@@ -23,7 +24,7 @@ import { caseDecideForms, caseDecideUnavailable } from "./case-decide.js";
 import { reviewActionHtml } from "./case-response.js";
 import { CASE_PLACEHOLDER, CHAT_PLACEHOLDER } from "./chat.js";
 import { type DefendStatus, renderDefendStatus } from "./defend.js";
-import { JOB_WORDS, liveSections } from "./now.js";
+import { HOME_WORDS, JOB_WORDS, liveSections } from "./now.js";
 import { planSignPath, signBoxHtml } from "./plan.js";
 import { hardenLink } from "./posture.js";
 
@@ -405,7 +406,7 @@ describe("under attack, the first screen names what is at risk", () => {
     const summary = /<summary>(.*?)<\/summary>/.exec(reach)?.[1] ?? "";
     expect(summary).toContain("prod-customer-exports");
     const visible = band.replace(/<details[^>]*>([\s\S]*?<\/summary>)[\s\S]*?<\/details>/g, "$1");
-    const manual = visible.indexOf('<ol class="items">');
+    const manual = visible.indexOf('<ol class="items todo">');
     expect(manual).toBeGreaterThan(0);
     const firstScreen = text(visible.slice(0, manual));
     expect(firstScreen.match(/prod-customer-exports/g)).toHaveLength(1);
@@ -497,7 +498,8 @@ describe("what you do yourself lists every manual step", () => {
       expect(own.length).toBeGreaterThan(0);
       for (const r of own) {
         expect(r).not.toContain(NOW_ATTACK_WORDS.need_drafting);
-        expect(r).toMatch(/Waiting |Just added/);
+        // The wait began with the attack, whose clock stands at the top of this card, so the row counts none again.
+        expect(r).not.toMatch(/Waiting |Just added|class="since"/);
       }
     }
     expect(seen).toBe(true);
@@ -601,21 +603,34 @@ describe("one count of what needs you, on every page", () => {
       for (const [path, n] of Object.entries(counts)) expect(n, path).toBe(open);
       const now = (await h.get(ALICE, "/")).body;
       const queue = /<section[^>]*data-sect="needs"[\s\S]*?<\/section>/.exec(now)?.[0] ?? "";
-      const showing = Number(/data-count="needs_you">(\d+)</.exec(queue)?.[1]);
-      expect(showing).toBe((queue.match(/<li class="item need /g) ?? []).length);
       const records = needsShown(s);
       expect(live.needs_you).toHaveLength(live.counters.needs_you);
       expect(records).toHaveLength(live.counters.needs_you);
       const fullQueue = (await h.get(ALICE, "/needs")).body;
+      // One number: beside Needs you in the menu, as rows on that page, and in Home's link when its list is shorter.
+      const menu = /href="\/needs"[^>]*>Needs you<span class="count"[^>]*>(\d+)</;
+      for (const [path, body] of Object.entries({ "/": now, "/needs": fullQueue }))
+        expect(Number(menu.exec(body)?.[1]), path).toBe(records.length);
+      expect(fullQueue.match(/<li class="item need /g)).toHaveLength(records.length);
+      const listed = (queue.match(/<li class="item need /g) ?? []).length;
+      expect(listed).toBe(records.filter((row) => row.case_id !== c.case_id).length);
+      expect(queue.includes(HOME_WORDS.all_needs(records.length))).toBe(listed > 0 && listed < records.length);
+      // Home leaves a row about the case to the card of that case, which holds the way in.
+      const card =
+        new RegExp(`<article class="[^"]*" data-key="${c.case_id}"[\\s\\S]*?</article>`).exec(now)?.[0] ?? "";
       for (const row of records) {
         const key = `data-key="${escHtml(row.id)}"`;
-        expect(fullQueue.split(key)).toHaveLength(2);
-        if (now.includes(key)) {
-          expect(now.split(key)).toHaveLength(2);
+        expect(fullQueue.split(key), row.id).toHaveLength(2);
+        expect(queue.split(key), row.id).toHaveLength(row.case_id === c.case_id ? 1 : 2);
+        if (row.case_id !== c.case_id) continue;
+        if (name === "suspected") {
+          expect(card, row.id).toContain(`href="/c/${c.case_id}">Look at it</a>`);
+        } else if (row.kind === "keeper_task") {
+          expect(card.split(`data-manual="${escHtml(row.id)}"`), row.id).toHaveLength(2);
         } else {
           expect(row.kind).toBe("sign_plan");
           expect(c.response.contain_plan_id).not.toBeNull();
-          expect(now).toContain(`data-primary href="${planSignPath(c.response.contain_plan_id ?? "")}"`);
+          expect(card).toContain(`data-primary data-approver href="${planSignPath(c.response.contain_plan_id ?? "")}"`);
         }
       }
     });
@@ -628,9 +643,18 @@ describe("plain words on Now and the case", () => {
   });
 
   it("joins what Warden cannot see in one sentence, without a capital after the colon", async () => {
-    const { s } = await snap("quiet", 60);
-    const html = liveSections({ page: "now", snapshot: s, board: null, boardNotice: "", now: new Date(s.at) });
-    const t = text(html);
+    const { sc, s } = await snap("quiet", 60);
+    expect(s.now.scope.not_visible.length).toBeGreaterThan(0);
+    // Home says it under an attack alone. On a quiet day it stands on Health.
+    const h = await consoleHarness([]);
+    h.deps.live = sc;
+    h.deps.health = async () => ({
+      full: healthVerdict("full"),
+      integrity: healthVerdict("integrity"),
+      reads: { ok: 1, wanted: 1, unwatched: 0 },
+      defend_on: false,
+    });
+    const t = text((await h.get(ALICE, "/install")).body);
     const at = t.indexOf("Warden cannot see:");
     expect(at).toBeGreaterThan(-1);
     expect(t.slice(at, at + 200)).not.toMatch(/: [A-Z][a-z]|; [A-Z][a-z]/);

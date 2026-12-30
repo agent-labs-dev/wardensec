@@ -8,6 +8,7 @@ import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { isOwnHealth } from "../model/own-health.js";
 import { utcWords } from "../pages/findings.js";
 import { consoleReaders } from "../readers.js";
+import { footWords, STATE_LINES } from "../words/verdict.js";
 
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
   (await import("../../testing/license-keys.js")).testLicenseKeyModule(),
@@ -44,6 +45,12 @@ async function consoleOn(estate: ReturnType<typeof makeOfflineEstate>) {
 }
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+/** Warden's one state: the mark behind Home's line, and the words at the foot of the menu. */
+const stateOf = (html: string) => ({
+  home: /data-warden-state="([^"]+)"/.exec(html)?.[1],
+  foot: /data-rail-checks[^>]*>([^<]*)/.exec(html)?.[1],
+});
+const LATE = STATE_LINES.change_late(null, false).lead;
 
 describe("the console after the first run", () => {
   // The dead-man reads the hourly lane: a late hourly read makes Now say not watching while the full scan is on time.
@@ -55,7 +62,8 @@ describe("the console after the first run", () => {
     await liveRun(estate, 2, { profile: "log", again: true });
     const { h, readers } = await consoleOn(estate);
     const fresh = await h.get(ALICE, "/");
-    expect(text(fresh.body)).not.toContain("Not watching");
+    expect(stateOf(fresh.body)).toEqual({ home: "gaps", foot: footWords("gaps", 2) });
+    expect(text(fresh.body)).not.toContain(LATE);
     expect((await readers.health())?.full.verdict).not.toBe("failing");
 
     h.clock.now = new Date(h.clock.now.getTime() + 2 * 3600_000);
@@ -66,7 +74,8 @@ describe("the console after the first run", () => {
     expect(log?.status).toBe("fail");
     expect(health?.full.verdict).toBe("failing");
     const late = await h.get(ALICE, "/");
-    expect(text(late.body)).toContain("Not watching");
+    expect(stateOf(late.body)).toEqual({ home: "not-watching", foot: footWords("not-watching") });
+    expect(text(late.body)).toContain(LATE);
     const api = JSON.parse((await h.get(ALICE, "/api/now")).body) as { key: string };
     expect(api.key).toMatch(/^not_watching/);
   });
@@ -97,7 +106,8 @@ describe("the console after the first run", () => {
 
     const now = await h.get(ALICE, "/");
     expect(now.status).toBe(200);
-    expect(text(now.body)).not.toContain("Not watching");
+    expect(stateOf(now.body)).toEqual({ home: "gaps", foot: expect.stringMatching(/^Warden: working, \d+ gaps?$/) });
+    expect(text(now.body)).not.toContain(LATE);
     const api = JSON.parse((await h.get(ALICE, "/api/now")).body) as { key: string };
     expect(api.key).not.toMatch(/^not_watching/);
 
@@ -149,7 +159,10 @@ describe("the console after the first run", () => {
     expect(log?.value).toBeLessThan(3600);
 
     const now = await h.get(ALICE, "/");
-    expect(text(now.body)).not.toContain("Not watching");
+    // The change checks are fresh. Home is red for what they found, a pager topic that reaches nobody, and for no delay.
+    expect(stateOf(now.body)).toEqual({ home: "alerts-reach-nobody", foot: footWords("alerts-reach-nobody") });
+    expect(text(now.body)).toContain(STATE_LINES.alerts().lead);
+    expect(text(now.body)).not.toContain(LATE);
 
     // What the hourly reads found that the full scan's list does not hold is listed on Findings and opens on /f/.
     const logBoard = (await h.state.withProfile("log").getDashboardCurrent())?.input;

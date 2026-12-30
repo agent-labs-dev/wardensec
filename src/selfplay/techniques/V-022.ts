@@ -25,7 +25,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-022", title: "Root credentials used in the last 24 h" }],
+      expect: [{ rule: "V-022", title: "Root credentials used in the last 24 h", min: "critical" }],
     },
   ],
 };

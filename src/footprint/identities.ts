@@ -291,7 +291,7 @@ export const IDENTITY_ROWS: readonly IdentityRow[] = Object.freeze([
     ["AWSCloudFormationStackSetAdministrationRole"],
     "CloudFormation StackSets, in Warden's account when Warden watches an organization; trusted like Wardensec-Deploy",
     "Nothing of Warden's",
-    "Becomes AWSCloudFormationStackSetExecutionRole in every member account, a role Defend's containment policy exempts. Whoever may drive Warden's self-managed StackSets, or change or assume this role, changes what runs as AWSCloudFormationStackSetExecutionRole in every member account; each such change by anyone but the install service and CloudFormation pages; every StackSet call in Warden's account pages, a customer's own StackSets there included. A Region your accounts do not enable has no forwarder, so a StackSet made or an assumption there is seen only once it acts in an enabled Region",
+    "Becomes AWSCloudFormationStackSetExecutionRole in every member account, a role Defend's containment policy exempts. Whoever may drive Warden's self-managed StackSets, or change or assume this role, changes what runs as AWSCloudFormationStackSetExecutionRole in every member account; each such change by anyone but the install service and CloudFormation pages; every StackSet call AWS accepts in Warden's account pages, a customer's own StackSets there included. A Region your accounts do not enable has no forwarder, so a StackSet made or an assumption there is seen only once it acts in an enabled Region",
     "Warden never makes or assumes it",
     { source: "estate" },
   ),

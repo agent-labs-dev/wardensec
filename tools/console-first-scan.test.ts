@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { FIRST_SCAN_FACTS } from "../src/console/__fixtures__/first-scan.js";
 import { listedRuleRow } from "../src/console/__fixtures__/rule-list.js";
+import { everySection } from "../src/console/__fixtures__/settings-pages.js";
 import { readFailed } from "../src/console/model/read-model.js";
 import type { HourlyRead } from "../src/console/model/scan-counts.js";
 import { scanReportDraft } from "../src/notify/digest.js";
@@ -20,6 +21,11 @@ const text = (html: string): string =>
     .replace(/&#39;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
+
+const titleOf = (html: string): string => text(/<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1] ?? "").trim();
+/** Home's rows under "Fix these first", in their order. */
+const fixesOf = (html: string): string[] =>
+  [...html.matchAll(/<li class="item fix"[\s\S]*?<\/li>/g)].map(([row]) => text(row).trim());
 
 let c: LocalConsole;
 const pages: Record<string, { html: string; text: string }> = {};
@@ -41,7 +47,11 @@ beforeAll(async () => {
     firstScan: { liveRecord: false },
     pager: "pending",
   });
-  for (const p of ["/", "/overview", "/runs", "/findings", "/install", "/settings", "/cases"]) pages[p] = await page(p);
+  for (const p of ["/", "/overview", "/runs", "/findings", "/install", "/cases"]) pages[p] = await page(p);
+  // Settings opens as an index now, so its section pages are read as one.
+  const get = async (_who: string, path: string) => ({ status: 200, body: (await page(path)).html });
+  const html = (await everySection({ get }, "alice")).body;
+  pages["/settings"] = { html, text: text(html) };
   const run = /href="\/runs\/([0-9A-Z]{26})"/.exec(pages["/runs"]?.html ?? "")?.[1];
   if (run !== undefined) pages.run = await page(`/runs/${run}`);
 }, 120_000);
@@ -85,12 +95,12 @@ describe("one stored first scan, one set of numbers on every page", { timeout: 1
 
   it("says whether the scan read everything in one sentence on Overview", () => {
     const sentence =
-      /The full scan of [^.]+ made all 400 of its reads in 1 account, 17 regions and 1 cluster\. [^:]+: AWS does not offer it there, so 395 of 396 planned scopes completed\. Not read:/;
+      /The full scan of [^.]+ made all 400 of its reads in 1 account, 17 regions and 1 cluster\. AWS does not offer [^.]+, so 395 of 396 service checks completed\. \d+ items? (?:was|were) left unread: check the scan in Runs\./;
     const overview = pages["/overview"]?.text ?? "";
     expect(overview).toMatch(sentence);
     for (const t of [overview]) {
       expect(t.split("The organization's list of accounts").length - 1).toBe(1);
-      expect(t).toContain("MemoryDB was not read in 1 region (ap-northeast-3): AWS does not offer it there");
+      expect(t).toContain("AWS does not offer MemoryDB in 1 region (ap-northeast-3)");
       expect(t.split("MemoryDB").length - 1).toBe(1);
       expect(t).toContain("No full scan has read everything yet.");
       expect(t).not.toContain("Every planned read finished");
@@ -100,30 +110,27 @@ describe("one stored first scan, one set of numbers on every page", { timeout: 1
     }
   });
 
-  it("says the scan finished, never that the agent is not running", () => {
-    const now = pages["/"]?.text ?? "";
-    expect(now).toContain("Your first scan found 4 critical problems.");
-    expect(now).not.toContain("Start with");
-    // The top item is the first row of Top risks.
-    expect(/<ol class="home-risks"><li>.*?<\/li>/.exec(pages["/"]?.html ?? "")?.[0]).toContain(
-      "Root account has no MFA",
+  it("says what the first scan found, in the number that Findings opens with", async () => {
+    const { html } = pages["/"] ?? { html: "" };
+    expect(titleOf(html)).toBe(`Your first scan found ${by.critical} critical problems.`);
+    expect(html).toContain('href="/findings?sev=critical"');
+    expect((await page("/findings?sev=critical")).text).toContain(`${by.critical} open`);
+    expect(pages["/"]?.text).not.toMatch(
+      /Agent not running|all quiet|Live cases have not been read|What the scan read/i,
     );
-    expect(now).toContain("Live cases have not been read.");
-    expect(now).not.toMatch(/Agent not running|all quiet/i);
-    expect(now.indexOf("Needs you")).toBeLessThan(now.indexOf("Top risks"));
-    expect(now).not.toContain("What the scan read");
   });
 
-  it("lists one row per problem, so one cause in 17 regions is one line", () => {
-    const now = pages["/"]?.text ?? "";
-    expect(now.split("GuardDuty detector absent in an enabled region").length - 1).toBe(1);
-    // Root without MFA is critical, and leads the worst-first list.
-    expect(now.indexOf("Root account has no MFA")).toBeLessThan(now.indexOf("GuardDuty detector absent"));
+  it("shows every different problem before one cause repeats in 17 Regions", () => {
+    const rows = fixesOf(pages["/"]?.html ?? "");
+    expect(rows).toHaveLength(10);
+    const off = rows.map((row) => row.includes("threat detection is not turned on"));
+    expect(off.slice(0, 4).filter((same) => same)).toHaveLength(1);
+    expect(off.slice(4)).toEqual(Array(6).fill(true));
     expect(pages["/findings"]?.text.split("GuardDuty detector absent in an enabled region").length).toBe(2);
-    expect(pages["/findings"]?.text).toContain("17 regions · 17 findings");
+    expect(pages["/findings"]?.text).toContain("17 Regions: threat detection is not turned on");
   });
 
-  it("groups the same first-scan problems when the live record has arrived", async () => {
+  it("says the same when the live record has arrived", async () => {
     const live = await freshConsole({
       defend: true,
       ended: { agoMs: 300_000, reported: true },
@@ -136,16 +143,14 @@ describe("one stored first scan, one set of numbers on every page", { timeout: 1
       headers: { cookie: "wardensec_local_as=alice" },
       body: "",
     });
-    const words = text(String(result.body));
-    expect(words).toContain("Your first scan found 4 critical problems.");
-    expect(words.indexOf("Root account has no MFA")).toBeGreaterThan(words.indexOf("Top risks"));
-    expect(words.split("GuardDuty detector absent in an enabled region").length - 1).toBe(1);
-    expect(words).toContain("17 regions");
+    const html = String(result.body);
+    expect(titleOf(html)).toBe(titleOf(pages["/"]?.html ?? ""));
+    expect(fixesOf(html)).toEqual(fixesOf(pages["/"]?.html ?? ""));
   });
 
   it("names every gap the same way on Now, Runs, the run's page and Settings › Watching, and never denies one", async () => {
     const gaps = [
-      "The organization's list of accounts, so Warden cannot tell whether other accounts exist.",
+      "The organization's list of accounts, so Warden does not know whether other accounts exist.",
       "Some groups of cluster objects.",
       /\d+ checks of \d+ rules \(V-017[^)]*V-050\), because a read they need is off or was not made\./,
     ];
@@ -199,12 +204,10 @@ describe("one stored first scan, one set of numbers on every page", { timeout: 1
     expect(s).toContain("The organization's list of accounts was not read");
   });
 
-  it("states one case state and one spend ceiling, and says the advisory list is not accepted, on Now", () => {
+  it("states one case state and one spend ceiling", () => {
     expect(pages["/cases"]?.text).toContain("Cases not known yet");
-    const now = pages["/"]?.text ?? "";
-    expect(now).not.toContain("the most the agents can spend");
+    expect(pages["/"]?.text).not.toContain("the most the agents can spend");
     expect(pages["/settings"]?.text).toContain("The most the agents can spend is $48 a day");
-    expect(now).toContain("Known flaws are not checked yet");
   });
 
   it("never presents stored first-scan counts as current when the hourly change-check read fails", async () => {

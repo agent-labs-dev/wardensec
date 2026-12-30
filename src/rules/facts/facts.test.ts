@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { caseSeverity } from "../../intel/severity.js";
 import type { StatusResult } from "../../intel/status.js";
-import { EVENT_FAMILIES, type EvidenceRecord, eidFor } from "../../model/index.js";
+import { EVENT_FAMILIES, type EvidenceRecord, eidFor, KeyedHash, sha256Hex } from "../../model/index.js";
 import {
   ACCOUNT,
   accessKeyRecord,
@@ -116,6 +116,88 @@ describe("facts layer provenance and unknown semantics", () => {
     const knownExt = allowedCtx.facts.ownership.accountMembership("999999999999", ACCOUNT);
     expect(isVerified(knownExt) && knownExt.value).toBe("known_external");
     expect(knownExt.provenance.source).toBe("allowlists.known_external_accounts");
+  });
+
+  it("ownership.orgSet places an account known only by its hash as it places the account itself", () => {
+    const keyed = (v: string) => KeyedHash.parse(sha256Hex(`k|${v}`).slice(0, 32));
+    const at = (
+      kind: "orgs.organization" | "orgs.account",
+      api: string,
+      material: EvidenceRecord["material"],
+      n: string,
+    ) => evidenceRec(kind, api, material, { region: "global", stable: n.repeat(32) });
+    const MANAGEMENT = "777777777777";
+    const PARTNER = "555555555555";
+    const LAPSED = "666666666666";
+    const evidence = [
+      at("orgs.organization", "organizations:DescribeOrganization", { MasterAccountId: MANAGEMENT, Id_h: KEY_H }, "1"),
+      at("orgs.account", "organizations:ListAccounts", { Id: ACCOUNT }, "2"),
+      at("orgs.account", "organizations:ListAccounts", { Id: OTHER_ACCOUNT }, "3"),
+    ];
+    const receipts = [
+      ...healthyReceipts().filter((r) => r.collector !== "orgs"),
+      receipt("orgs", { region: "global" }),
+    ];
+    const policy = {
+      allowlists: {
+        known_external_accounts: [
+          { id: PARTNER, reason: "partner", expires: "2027-01-01" },
+          { id: LAPSED, reason: "partner", expires: "2026-01-01" },
+        ],
+      },
+    };
+    const read = ctxWith({ receipts, evidence, policy }).facts.ownership.orgSet();
+    const place = (org: typeof read, id: string) => org.classifyHash(keyed(id), ACCOUNT, keyed);
+    for (const id of [ACCOUNT, OTHER_ACCOUNT, MANAGEMENT]) expect(place(read, id), id).toBe("org");
+    expect(place(read, PARTNER)).toBe("known_external");
+    for (const id of [LAPSED, "999999999999"]) expect(place(read, id), id).toBe("external");
+
+    const unread = ctxWith({ receipts: healthyReceipts().filter((r) => r.collector !== "orgs"), policy });
+    const org = unread.facts.ownership.orgSet();
+    expect(place(org, ACCOUNT)).toBe("org");
+    expect(place(org, PARTNER)).toBe("known_external");
+    for (const id of [LAPSED, "999999999999"]) expect(place(org, id), id).toBe("unknown");
+  });
+
+  it("ownership.orgSet hashes an organization's directory once, however many of its accounts ask", () => {
+    const at = (
+      kind: "orgs.organization" | "orgs.account",
+      api: string,
+      material: EvidenceRecord["material"],
+      n: number,
+    ) => evidenceRec(kind, api, material, { region: "global", stable: n.toString(16).padStart(32, "0") });
+    const members = [ACCOUNT, ...Array.from({ length: 40 }, (_, i) => String(i + 1).padStart(12, "0"))];
+    const evidence = [
+      at("orgs.organization", "organizations:DescribeOrganization", { MasterAccountId: ACCOUNT, Id_h: KEY_H }, 1),
+      ...members.map((Id, i) => at("orgs.account", "organizations:ListAccounts", { Id }, i + 2)),
+    ];
+    const receipts = [
+      ...healthyReceipts().filter((r) => r.collector !== "orgs"),
+      receipt("orgs", { region: "global" }),
+    ];
+    const org = ctxWith({ receipts, evidence }).facts.ownership.orgSet();
+    const counting = (salt: string) => {
+      const hashed: string[] = [];
+      const keyed = (v: string) => {
+        hashed.push(v);
+        return KeyedHash.parse(sha256Hex(`${salt}|${v}`).slice(0, 32));
+      };
+      return { hashed, keyed };
+    };
+    const first = counting("a");
+    const peer = KeyedHash.parse(sha256Hex(`a|${members[7]}`).slice(0, 32));
+    const stranger = KeyedHash.parse(sha256Hex("a|999999999999").slice(0, 32));
+    for (const local of members) {
+      expect(org.classifyHash(peer, local, first.keyed), local).toBe("org");
+      expect(org.classifyHash(stranger, local, first.keyed), local).toBe("external");
+    }
+    // Once per account, give or take the hub and management account being listed again: never once per asking account.
+    expect(new Set(first.hashed)).toEqual(new Set(members));
+    expect(first.hashed.length).toBeLessThan(members.length * 2);
+    // Another hasher spells the same accounts differently, so it has a table of its own.
+    const second = counting("b");
+    expect(org.classifyHash(peer, ACCOUNT, second.keyed)).toBe("external");
+    expect(org.classifyHash(second.keyed(members[7] as string), ACCOUNT, second.keyed)).toBe("org");
   });
 
   it("ownership.callerOutsideOrg is unknown when org_membership_unknown is set and never treated as true", () => {

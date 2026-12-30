@@ -17,7 +17,8 @@ export const DEMO_BANNER_WORDS = {
   how: "How install works",
   menu: "Demo menu",
   clock_title: "The time in the recording",
-  explanation: "The demo replays recorded activity from test accounts. Your actions stay in the demo.",
+  scope: "Multi-account EKS",
+  safety: "Nothing you do leaves this page.",
 } as const;
 
 /**
@@ -25,6 +26,8 @@ export const DEMO_BANNER_WORDS = {
  * shows an AI feature says so above its content (tools/demo-guard.ts refuses an export where one does not).
  */
 export const DEMO_PREVIEW_WORDS = `Recorded example. ${INSTALLED_MODEL_CHOICE} Installed chat answers record questions without a model.`;
+/** The notice's first line, always in view; the rest of DEMO_PREVIEW_WORDS opens under it. */
+const PREVIEW_LEAD = "Recorded example. Fixed rules run by default.";
 export const AI_FEATURE_MARKERS =
   /\b(?:AI agents?|AI models?|second opinion|Ask Warden|agent triage|triage agent|Bedrock)\b/i;
 
@@ -42,10 +45,16 @@ export function visibleText(page: string): string {
     .replace(/\s+/g, " ");
 }
 
+/** The one notice a demo page carries: a line, with the rest a press away, so the page's own first card stays in view. */
+export function demoPreviewHtml(): string {
+  const rest = DEMO_PREVIEW_WORDS.slice(PREVIEW_LEAD.length).trim();
+  return `<details class="demo-preview" data-demo-preview><summary>${escHtml(PREVIEW_LEAD)}</summary> <p>${escHtml(rest)}</p></details>`;
+}
+
 /** The preview notice, first in the page's content, on a page that shows an AI feature. */
 export function demoPreviewNotice(page: string): string {
   if (page.includes("data-demo-preview")) return page;
-  const notice = `<p class="demo-preview" role="note" data-demo-preview>${escHtml(DEMO_PREVIEW_WORDS)}</p>`;
+  const notice = demoPreviewHtml();
   const main = /<main\b[^>]*>/.exec(page);
   if (main !== null) return page.replace(main[0], () => `${main[0]}${notice}`);
   return page.replace(page.includes("</header>") ? /<\/header>/ : /<body[^>]*>/, (m) => `${m}${notice}`);
@@ -80,23 +89,11 @@ export function demoContainPanel(page: string): string {
   });
 }
 
-const ALSO_NAMES_HEAD = /<span class="c-res" role="columnheader">Also names<\/span>/g;
-const EMPTY_RES_CELL = /<span class="c-res" role="gridcell"><\/span>/g;
-const NON_EMPTY_RES_CELL = /<span class="c-res" role="gridcell">(?!<\/span>)/;
 const NOSCRIPT_REFRESH = /<noscript><meta http-equiv="refresh" content="\d+"><\/noscript>/gi;
 
-/**
- * Align static demo pages with the console shell rules: hide an always-empty "Also names" column and drop noscript
- * forced reloads on static pages.
- */
+/** A page of the static demo never reloads itself: there is no newer one to load. */
 export function demoShellPolish(page: string): string {
-  let out = page.replace(NOSCRIPT_REFRESH, "");
-  if (out.includes("Also names") && !NON_EMPTY_RES_CELL.test(out)) {
-    out = out
-      .replace(ALSO_NAMES_HEAD, '<span aria-hidden="true"></span>')
-      .replace(EMPTY_RES_CELL, '<span aria-hidden="true"></span>');
-  }
-  return out;
+  return page.replace(NOSCRIPT_REFRESH, "");
 }
 
 /**
@@ -114,6 +111,7 @@ html.demo-swap body{visibility:hidden}
 .demo-banner{position:sticky;top:0;z-index:50;display:flex;flex-wrap:nowrap;align-items:center;gap:var(--s-3,12px);min-height:32px;padding:var(--s-1,4px) var(--s-4,16px);background:var(--bg-2,#18202E);color:var(--fg-2,#ECE8DF);border-bottom:var(--hairline,1px) solid var(--line-1,#273143);font:var(--w-regular,400) var(--t-13,13px)/1.4 var(--sans,system-ui,sans-serif);white-space:nowrap}
 .demo-info{min-width:0;white-space:normal}
 .demo-scope{margin-left:var(--s-2,8px)}
+.demo-banner .demo-links>.demo-scope-menu{display:none}
 @media (max-width:1100px){.demo-scope{display:block;margin-left:0;font-size:var(--t-12,12px)}}
 .demo-banner strong{color:var(--fg-1,#ECE8DF);font-weight:var(--w-semibold,600)}
 .demo-banner .demo-clock{font-variant-numeric:tabular-nums lining-nums;color:var(--fg-3,#A4AAB6)}
@@ -132,8 +130,9 @@ html.demo-swap body{visibility:hidden}
 .demo-banner .demo-menu::after{content:"";display:inline-block;width:6px;height:6px;margin:0 0 3px var(--s-2,8px);border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);vertical-align:middle}
 .demo-banner[data-open] .demo-menu::after{transform:rotate(-135deg);margin-bottom:-1px}
 @media (max-width:${DEMO_BANNER_COMPACT_MAX_PX}px){
-.demo-banner{flex-wrap:nowrap;gap:var(--s-2,8px);min-height:40px;padding:0 var(--s-3,12px)}
-.demo-banner strong{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.demo-banner{flex-wrap:nowrap;gap:var(--s-2,8px);min-height:40px;padding:3px var(--s-3,12px)}
+.demo-info{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.demo-info .demo-scope{display:none}
 .demo-banner .demo-clock{display:none}
 .pill.demo-tag{display:none}
 .demo-banner .demo-tour-dock{order:1;min-height:32px;margin-left:auto}
@@ -142,10 +141,16 @@ html.demo-swap body{visibility:hidden}
 .demo-banner .demo-links>*{display:none;font-size:var(--t-14,14px)}
 .demo-banner[data-open] .demo-links{position:absolute;top:100%;right:0;left:0;flex-direction:column;align-items:stretch;gap:0;margin:0;padding:var(--s-2,8px) var(--s-3,12px);background:var(--bg-2,#18202E);border-bottom:var(--hairline,1px) solid var(--line-1,#273143);white-space:normal}
 .demo-banner[data-open] .demo-links>*{display:block}
+.demo-banner[data-open] .demo-links>.demo-scope-menu{display:block;padding:var(--s-2,8px) 0;color:var(--fg-2,#ECE8DF);line-height:1.5}
 .demo-banner[data-open] .demo-links>a,.demo-banner[data-open] .demo-links>[data-demo-slot]>button,.demo-banner[data-open] .demo-cta a{display:block;padding:var(--s-2,8px) 0;min-height:40px;box-sizing:border-box;height:auto;background:none;color:var(--fg-1,#ECE8DF);font-weight:inherit;text-decoration:underline}
 .demo-banner .demo-links>[data-demo-slot]>button{width:100%;text-align:left;border:0;padding-left:0}
 .demo-banner [data-demo-slot]:not(:empty)::before{content:none}
 }
+@media (max-width:720px){.demo-banner{min-height:44px;padding-block:0;border-bottom:0;box-shadow:inset 0 -1px var(--line-1,#273143)}.demo-banner .demo-tour-dock,.demo-banner .demo-menu{position:relative;border-color:transparent;background:none}
+/* A thumb gets the bar's whole height; the button is drawn smaller inside it. */
+.demo-banner .demo-tour-dock::before,.demo-banner .demo-menu::before{content:"";position:absolute;inset:6px 0;border:var(--hairline,1px) solid var(--line-3,#5A6578);border-radius:var(--r,4px)}
+.demo-banner .demo-tour-dock,.demo-banner .demo-menu,.demo-banner[data-open] .demo-links>a,.demo-banner[data-open] .demo-links>[data-demo-slot]>button,.demo-banner[data-open] .demo-cta a{min-height:44px}
+.demo-banner[data-open] .demo-links>.demo-scope-menu{padding:12px 0}.demo-scope-menu a{position:relative;display:inline-block;padding:12px 0;margin:-12px 0}}
 .demo-toast{position:fixed;left:50%;top:calc(var(--banner-h,33px) + 12px);transform:translateX(-50%);z-index:60;max-width:min(560px,calc(100vw - 32px));padding:var(--s-2,8px) var(--s-4,16px);background:var(--bg-3,#18202E);color:var(--fg-1,#ECE8DF);border:var(--hairline,1px) solid var(--line-2,#273143);border-radius:var(--r,4px);font:var(--w-regular,400) var(--t-14,14px)/1.4 var(--sans,system-ui,sans-serif);box-shadow:0 6px 24px rgba(0,0,0,.4)}
 .demo-dialog{max-width:min(520px,calc(100vw - 32px));border:var(--hairline,1px) solid var(--line-2,#273143);border-radius:var(--r,4px);background:var(--bg-1,#111722);color:var(--fg-1,#ECE8DF);padding:var(--s-5,20px);font:var(--w-regular,400) var(--t-15,15px)/1.5 var(--sans,system-ui,sans-serif)}
 .demo-dialog::backdrop{background:rgba(0,0,0,.55)}
@@ -154,8 +159,12 @@ html.demo-swap body{visibility:hidden}
 .demo-dialog .demo-dialog-act{display:flex;flex-wrap:wrap;gap:var(--s-3,12px);align-items:center;margin-top:var(--s-4,16px)}
 .demo-dialog a{color:var(--fg-1,#ECE8DF);text-decoration:underline;text-underline-offset:2px}
 .demo-dialog button{font:inherit;min-height:32px;padding:0 var(--s-4,16px);border-radius:var(--r,4px);border:var(--hairline,1px) solid var(--line-2,#273143);background:var(--bg-3,#18202E);color:var(--fg-1,#ECE8DF);cursor:pointer}
-.demo-preview{max-width:none;margin:0 0 var(--s-4,16px);padding:var(--s-2,8px) var(--s-3,12px);border:var(--hairline,1px) solid var(--line-2,#273143);border-radius:var(--r,4px);color:var(--fg-1,#ECE8DF);font-size:var(--t-14,14px)}
-.demo-preview[data-demo-explain]{max-width:none;margin:0;border-width:0 0 1px;border-radius:0;padding:4px 16px;font-size:13px}
+.demo-preview{max-width:none;margin:0 0 var(--s-4,16px);padding:0 var(--s-3,12px);border:var(--hairline,1px) solid var(--line-2,#273143);border-radius:var(--r,4px);color:var(--fg-2,#ECE8DF);font-size:var(--t-13,13px);line-height:1.5}
+.demo-preview>summary{padding:var(--s-15,6px) 0;cursor:pointer}
+.demo-preview>p{max-width:none;margin:0;padding:0 0 var(--s-2,8px)}
+@media (max-width:720px){.demo-preview{margin-bottom:var(--s-3,12px)}.demo-preview>summary{min-height:44px;box-sizing:border-box;padding:var(--s-3,12px) 0}}
+/* The bar above already shows the recording's time, so the page header does not repeat it. */
+@media (min-width:960px){.pagehead .livehead>.clock,.pagehead .livehead:has(>.clock:only-child){display:none}}
 .chat-demo-note{margin:var(--s-2,8px) 0 0;color:var(--fg-3,#A4AAB6);font-size:var(--t-12,12px)}
 .chat-demo-asks{display:flex;flex-wrap:wrap;gap:var(--s-2,8px);margin:var(--s-2,8px) 0 0;padding:0;list-style:none}
 .chat-demo-asks button{font:inherit;font-size:var(--t-13,13px);min-height:32px;padding:0 var(--s-3,12px);border-radius:var(--r,4px);border:var(--hairline,1px) solid var(--line-2,#273143);background:transparent;color:var(--fg-1,#ECE8DF);cursor:pointer}
@@ -165,17 +174,16 @@ ${TOUR_CSS}`;
  * The banner's markup: one line. The Tour button sits beside the clock, where the guided tour folds to. The links live
  * in one span, because the website's wrapper adds its own link there; the call to action is the anchor it always was,
  * and the Replay button is drawn into the slot by the runtime (it needs the runtime to do anything). Under 960px the bar
- * stays one row: the label, the Tour button and the Demo menu, which every link folds under, the call to action too.
+ * stays one row: the label, the Tour button and the Demo menu, which every link folds under, the call to action and
+ * what the demo covers too.
  */
 export function demoBannerHtml(): string {
   const w = DEMO_BANNER_WORDS;
   // Plain text between the links, as the website's wrapper expects (it reuses the separator it finds).
   const sep = " · ";
-  return `<div class="demo-banner" role="note"><span class="demo-info"><strong>${escHtml(w.lead)}</strong><span class="demo-scope"><a href="${DEMO_SITE_URL}docs/supported-scope#limits-on-ecsfargate">Multi-account EKS</a> · v${escHtml(RECORDING_VERSION)} · Nothing you do leaves this page.</span></span><span class="demo-clock" data-demo-clock title="${escHtml(w.clock_title)}"></span><button type="button" class="demo-tour-dock" data-demo-tour aria-controls="demo-tour" aria-expanded="false">${escHtml(w.start)}</button><button type="button" class="demo-menu" aria-expanded="false" aria-controls="demo-links">${escHtml(w.menu)}</button><span class="demo-links" id="demo-links" data-demo-links><a href="${DEMO_SITE_URL}">${escHtml(w.site)}</a>${sep}<a href="${DEMO_HOW_INSTALL_URL}">${escHtml(w.how)}</a>${sep}<span class="demo-cta"><a href="${DEMO_INSTALL_URL}">${escHtml(w.cta)}</a></span><span data-demo-slot></span></span></div>`;
-}
-
-export function demoExplainHtml(): string {
-  return `<p class="demo-preview" data-demo-explain>${escHtml(DEMO_BANNER_WORDS.explanation)}</p>`;
+  const scope = (cls: string) =>
+    `<span class="${cls}"><a href="${DEMO_SITE_URL}docs/supported-scope#limits-on-ecsfargate">${escHtml(w.scope)}</a> · v${escHtml(RECORDING_VERSION)} · ${escHtml(w.safety)}</span>`;
+  return `<div class="demo-banner" role="note"><span class="demo-info"><strong>${escHtml(w.lead)}</strong>${scope("demo-scope")}</span><span class="demo-clock" data-demo-clock title="${escHtml(w.clock_title)}"></span><button type="button" class="demo-tour-dock" data-demo-tour aria-controls="demo-tour" aria-expanded="false">${escHtml(w.start)}</button><button type="button" class="demo-menu" aria-expanded="false" aria-controls="demo-links">${escHtml(w.menu)}</button><span class="demo-links" id="demo-links" data-demo-links>${scope("demo-scope-menu")}<a href="${DEMO_SITE_URL}">${escHtml(w.site)}</a>${sep}<a href="${DEMO_HOW_INSTALL_URL}">${escHtml(w.how)}</a>${sep}<span class="demo-cta"><a href="${DEMO_INSTALL_URL}">${escHtml(w.cta)}</a></span><span data-demo-slot></span></span></div>`;
 }
 
 export function demoCsp(nonce: string): string {
@@ -247,7 +255,7 @@ export function decoratePage(page: string, url: string): string {
   // After the page's skip link, so the first Tab still lands on "Skip to the content".
   out = out.replace(
     /(<body[^>]*>)(<a class="skip"[^>]*>[^<]*<\/a>)?/,
-    (_m, body: string, skip: string | undefined) => `${body}${skip ?? ""}${demoBannerHtml()}${demoExplainHtml()}`,
+    (_m, body: string, skip: string | undefined) => `${body}${skip ?? ""}${demoBannerHtml()}`,
   );
   return snappyPage(demoShellPolish(demoContainPanel(demoPreviewNotice(out))));
 }

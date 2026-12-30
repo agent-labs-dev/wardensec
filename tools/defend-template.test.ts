@@ -145,12 +145,15 @@ describe("wardensec-defend.yaml part 1: the enclave (defend 3.2; S31)", () => {
     OrgId: "o-abcdefghij",
   };
 
+  // The three watchers that mail straight from the bus leave out refused calls, two of them name function calls by a
+  // shared prefix, and the enclave watcher names its groups and endpoints in both request shapes, its endpoints'
+  // deletion and their tags; nothing else moves these renders.
   it("pins EKS resources and outputs with one or four routes and the administrator confirmation key", () => {
     expect(Buffer.from(renderDigest(renderStack(legacyDeployArns(T), first, {})), "hex").toString("base64")).toBe(
-      "4crHx6bBWeHUQwVa7r/A/5xINX29D8GxYXczxypMe+4=",
+      "aHg2P2OMQ6p08b5+QqVBwR3aUSCDqxrVar0D4LKtQX0=",
     );
     expect(Buffer.from(renderDigest(renderStack(legacyDeployArns(T), all, {})), "hex").toString("base64")).toBe(
-      "qv9Ox8SMV1OL5Kj6AoVfRQw4Sb1Rp+ffG/Cnugk96gY=",
+      "1VoFI5tgqFsB/4nbP5KsonitJcWinr/jcUREgGyAFaI=",
     );
   });
 
@@ -169,7 +172,7 @@ describe("wardensec-defend.yaml part 1: the enclave (defend 3.2; S31)", () => {
         ),
       );
     }
-    expect(digest.digest("base64")).toBe("hooB4AL/mlbfIibY35GtaXTVSL0Nlx6AjUvrBsVLD9o=");
+    expect(digest.digest("base64")).toBe("8VX0aNx3/a9NOTob12AWlXCrTd6jmDIdiUs3v+RZOxI=");
   });
 
   it("renders a standalone ECS enclave with only default routes", () => {
@@ -872,10 +875,58 @@ describe("wardensec-defend.yaml part 2: the verifier (defend 3.9, 3.10; S32)", (
       { vpcId: SPEC.map.refs.DefendVpc },
       { routeTableId: SPEC.map.refs.PrivateRouteTable },
       { groupId: SPEC.map.refs.VerifierSecurityGroup },
-      { resourcesSet: { items: [{ resourceId: SPEC.map.refs.NatGateway }] } },
+      ...["VerifierSecurityGroup", "StsEndpointSecurityGroup"].map((id) => ({
+        ModifySecurityGroupRulesRequest: { GroupId: SPEC.map.refs[id] },
+      })),
+      ...["StsEndpoint", "S3Endpoint"].flatMap((id) => [
+        { vpcEndpointId: SPEC.map.refs[id] },
+        { ModifyVpcEndpointRequest: { VpcEndpointId: SPEC.map.refs[id] } },
+        { DeleteVpcEndpointsRequest: { VpcEndpointId: ["vpce-unrelated", SPEC.map.refs[id]] } },
+        { DeleteVpcEndpointsRequest: { VpcEndpointId: { content: SPEC.map.refs[id], tag: 1 } } },
+      ]),
     ])
       expect(matches(request), JSON.stringify(request)).toBe(true);
     expect(matches({ vpcId: "vpc-unrelated" })).toBe(false);
+    expect(matches({ ModifySecurityGroupRulesRequest: { GroupId: "sg-unrelated" } })).toBe(false);
+    expect(matches({ ModifyVpcEndpointRequest: { VpcEndpointId: "vpce-unrelated" } })).toBe(false);
+    expect(matches({ DeleteVpcEndpointsRequest: { VpcEndpointId: { content: "vpce-unrelated", tag: 1 } } })).toBe(
+      false,
+    );
+  });
+
+  // The organisation guard knows Defend's network by this tag. The pattern has no room for the last three that carry it.
+  it("matches a tag deleted from the network's resources, both endpoints included", () => {
+    const unwatched = ["InternetGateway", "NatAddress", "HubPeering"];
+    const carriers = Object.entries(resources())
+      .filter(([, r]) => JSON.stringify((r.Properties as CfnObject)?.Tags ?? "").includes('"wardensec:defend-net"'))
+      .map(([id]) => id);
+    expect(carriers).toEqual(expect.arrayContaining(unwatched));
+    const tagged = carriers.filter((id) => !unwatched.includes(id));
+    expect(tagged).toHaveLength(11);
+    expect(tagged).toEqual(expect.arrayContaining(["StsEndpoint", "S3Endpoint"]));
+    const ids = Object.fromEntries(tagged.map((id) => [id, `id-of-${id}`]));
+    const pattern = placeholderDoc(props("DefendWatcherRule").EventPattern as CfnValue, {
+      ...SPEC.map,
+      refs: { ...SPEC.map.refs, ...ids },
+    }) as EventPattern;
+    const untag = (resourceId: string, errorCode?: string) =>
+      matchesEvent(pattern, {
+        source: "aws.ec2",
+        "detail-type": API_CALL,
+        detail: {
+          eventName: "DeleteTags",
+          requestParameters: {
+            resourcesSet: { items: [{ resourceId: "vpc-unrelated" }, { resourceId }] },
+            tagSet: { items: [{ key: "wardensec:defend-net" }] },
+          },
+          ...(errorCode === undefined ? {} : { errorCode }),
+        },
+      });
+    for (const [id, physical] of Object.entries(ids)) {
+      expect(untag(physical), id).toBe(true);
+      expect(untag(physical, "Client.UnauthorizedOperation"), id).toBe(false);
+    }
+    expect(untag("vpce-unrelated")).toBe(false);
   });
 
   it("watches the verifier, its rules, the bucket's notifications and the enclave, to the pager", () => {
@@ -1026,8 +1077,23 @@ describe("wardensec-defend.yaml part 3: the mailed confirmation", () => {
     expect(w.Name).toBe("wardensec-defend-watch-confirm");
     expect(w.State).toBe("ENABLED");
     // Every reference resolves to an id or ARN at most ~60 characters longer than its intrinsic, so 1,800 leaves room.
-    for (const id of ["DefendWatcherRule", "ConfirmWatcherRule"])
-      expect(JSON.stringify(props(id).EventPattern).length, id).toBeLessThan(1800);
+    expect(JSON.stringify(w.EventPattern).length).toBeLessThan(1800);
+    // The enclave watcher is past that, so it is measured with each reference at the longest value it can have.
+    const id17 = "0".repeat(17);
+    const longest = (name: string): string => {
+      const type = String(resources()[name]?.Type).replace("AWS::EC2::", "");
+      const prefix = { VPC: "vpc", Subnet: "subnet", RouteTable: "rtb", SecurityGroup: "sg", NatGateway: "nat" }[type];
+      if (name === "StateBucket") return "b".repeat(63);
+      if (type === "VPCEndpoint") return `vpce-${id17}`;
+      if (prefix === undefined) throw new Error(`no longest value for ${name}`);
+      return `${prefix}-${id17}`;
+    };
+    const enclave = JSON.stringify(props("DefendWatcherRule").EventPattern).replace(
+      /\{"Ref":"(\w+)"\}/g,
+      (_, name: string) => JSON.stringify(longest(name)),
+    );
+    expect(enclave).not.toMatch(/"(?:Ref|Fn::\w+)"/);
+    expect(enclave.length).toBeLessThanOrEqual(2000);
     expect((w.Targets as CfnObject[]).map((t) => t.Arn)).toEqual([
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a CloudFormation Sub, not JavaScript
       { "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager" },

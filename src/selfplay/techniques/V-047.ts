@@ -41,8 +41,16 @@ export const technique: Technique = {
         };
       },
       expect: [
-        { rule: "V-047", title: "Vulnerability exploited in the wild on software open to the internet" },
-        { rule: "V-047", title: "Vulnerability exploited in the wild on software with powerful access" },
+        {
+          rule: "V-047",
+          title: "Vulnerability exploited in the wild on software open to the internet",
+          min: "critical",
+        },
+        {
+          rule: "V-047",
+          title: "Vulnerability exploited in the wild on software with powerful access",
+          min: "critical",
+        },
       ],
     },
     {
@@ -86,7 +94,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-047", title: "Signs of an attack on a resource with a known vulnerability" }],
+      expect: [{ rule: "V-047", title: "Signs of an attack on a resource with a known vulnerability", min: "high" }],
     },
     {
       id: "V-047.hash-confirmed-malicious-package",
@@ -112,7 +120,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-047", title: "Proven malicious package is running" }],
+      expect: [{ rule: "V-047", title: "Proven malicious package is running", min: "critical" }],
     },
   ],
 };

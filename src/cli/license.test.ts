@@ -132,14 +132,16 @@ function access(L: Ledger): LedgerAccess {
 
 async function run(argv: string[], deps: Parameters<typeof licenseCommandWith>[0] = {}) {
   const out: string[] = [];
+  const err: string[] = [];
   const result = await licenseCommandWith({ now: () => T0, ...deps })({
     command: parseArgv(argv),
     config,
     log,
     env: {},
     stdout: (t) => void out.push(t),
+    stderr: (t) => void err.push(t),
   });
-  return { code: result.kind === "exit" ? result.code : -1, text: out.join("") };
+  return { code: result.kind === "exit" ? result.code : -1, text: out.join(""), err: err.join("") };
 }
 
 beforeEach(() => {
@@ -190,7 +192,13 @@ describe("license check <file>", () => {
     expect(e.text).toMatch(/expired on 4 Oct 2026/);
     expect(e.text).toMatch(/turns off: changes to what it watches or does, and Defend/);
     const missing = await run(["license", "check", join(dir, "absent.txt")]);
-    expect(missing.code).toBe(64);
+    expect(missing).toEqual({
+      code: 64,
+      text: "",
+      err: "FILE_UNREADABLE: The license file could not be read (unreadable).\nNext:\n  warden help license\n",
+    });
+    // A license that was read and is not valid is still the report.
+    expect([t.err, e.err]).toEqual(["", ""]);
   });
 
   it("a Watch license turns Defend off and says so", async () => {
@@ -249,7 +257,7 @@ describe("license (the ledger's)", () => {
   });
 
   it("reports the refused session, ledger and next step", async () => {
-    const { code, text } = await run(["license"], {
+    const { code, text, err } = await run(["license"], {
       authority: {
         open: async () => ({
           ...access(new Ledger()),
@@ -272,13 +280,13 @@ describe("license (the ledger's)", () => {
         }),
       },
     });
-    expect(code).toBe(1);
-    expect(text).toContain("LICENSE_UNREAD:");
-    expect(text).toContain(`arn:aws:iam::${ACCOUNT}:user/reader`);
-    expect(text).toContain(`wardensec-authority-${ACCOUNT}-${INSTANCE}-g01`);
-    expect(text).toContain("(AccessDenied)");
-    expect(text).toContain("Open Settings › License in the console");
-    expect(text).not.toContain("Provider details");
+    expect([code, text]).toEqual([1, ""]);
+    expect(err).toContain("LICENSE_UNREAD:");
+    expect(err).toContain(`arn:aws:iam::${ACCOUNT}:user/reader`);
+    expect(err).toContain(`wardensec-authority-${ACCOUNT}-${INSTANCE}-g01`);
+    expect(err).toContain("(AccessDenied)");
+    expect(err).toContain("open Settings › License in the console");
+    expect(err).not.toContain("Provider details");
   });
 
   it("reports s3:GetObjectVersion AccessDenied as AccessDenied rather than other", async () => {
@@ -307,12 +315,12 @@ describe("license (the ledger's)", () => {
         }),
       },
     });
-    expect(getDenied.code).toBe(1);
-    expect(getDenied.text).toContain("LICENSE_UNREAD:");
-    expect(getDenied.text).toContain(bucketName);
-    expect(getDenied.text).toContain("s3:GetObjectVersion");
-    expect(getDenied.text).toContain("(AccessDenied)");
-    expect(getDenied.text).not.toContain("(other)");
+    expect([getDenied.code, getDenied.text]).toEqual([1, ""]);
+    expect(getDenied.err).toContain("LICENSE_UNREAD:");
+    expect(getDenied.err).toContain(bucketName);
+    expect(getDenied.err).toContain("s3:GetObjectVersion");
+    expect(getDenied.err).toContain("(AccessDenied)");
+    expect(getDenied.err).not.toContain("(other)");
   });
 
   it("attributes iam:ListRoleTags AccessDenied on license to Wardensec-Hub-ReadOnly rather than the bucket", async () => {
@@ -337,12 +345,12 @@ describe("license (the ledger's)", () => {
         }),
       },
     });
-    expect(iamDenied.code).toBe(1);
-    expect(iamDenied.text).toContain("LICENSE_UNREAD:");
-    expect(iamDenied.text).toContain("iam:ListRoleTags");
-    expect(iamDenied.text).toContain(READ_LEDGER_PERMISSIONS.hubRole.resource);
-    expect(iamDenied.text).toContain("wardensec-auditor");
-    expect(iamDenied.text).not.toContain(bucketName);
+    expect([iamDenied.code, iamDenied.text]).toEqual([1, ""]);
+    expect(iamDenied.err).toContain("LICENSE_UNREAD:");
+    expect(iamDenied.err).toContain("iam:ListRoleTags");
+    expect(iamDenied.err).toContain(READ_LEDGER_PERMISSIONS.hubRole.resource);
+    expect(iamDenied.err).toContain("wardensec-auditor");
+    expect(iamDenied.err).not.toContain(bucketName);
   });
 
   it("attributes CloudWatch Logs AccessDeniedException on license to the run log group rather than the bucket", async () => {
@@ -372,14 +380,14 @@ describe("license (the ledger's)", () => {
         }),
       },
     });
-    expect(logsDenied.code).toBe(1);
-    expect(logsDenied.text).toContain("LICENSE_UNREAD:");
-    expect(logsDenied.text).toContain("logs:DescribeLogStreams");
-    expect(logsDenied.text.replace(/\s+/g, " ")).toContain(
+    expect([logsDenied.code, logsDenied.text]).toEqual([1, ""]);
+    expect(logsDenied.err).toContain("LICENSE_UNREAD:");
+    expect(logsDenied.err).toContain("logs:DescribeLogStreams");
+    expect(logsDenied.err.replace(/\s+/g, " ")).toContain(
       `${READ_LEDGER_PERMISSIONS.runLogGroup.actions.join(" and ")} on ${READ_LEDGER_PERMISSIONS.runLogGroup.resource}`,
     );
-    expect(logsDenied.text).toContain("wardensec-auditor");
-    expect(logsDenied.text).not.toContain(bucketName);
+    expect(logsDenied.err).toContain("wardensec-auditor");
+    expect(logsDenied.err).not.toContain(bucketName);
   });
 
   it("attributes kms:Decrypt AccessDeniedException on license to the ledger key rather than the bucket", async () => {
@@ -411,14 +419,14 @@ describe("license (the ledger's)", () => {
         }),
       },
     });
-    expect(kmsDenied.code).toBe(1);
-    expect(kmsDenied.text).toContain("LICENSE_UNREAD:");
-    expect(kmsDenied.text).toContain("kms:Decrypt");
-    expect(kmsDenied.text.replace(/\s+/g, " ")).toContain(
+    expect([kmsDenied.code, kmsDenied.text]).toEqual([1, ""]);
+    expect(kmsDenied.err).toContain("LICENSE_UNREAD:");
+    expect(kmsDenied.err).toContain("kms:Decrypt");
+    expect(kmsDenied.err.replace(/\s+/g, " ")).toContain(
       `${READ_LEDGER_PERMISSIONS.ledgerKey.actions.join(" and ")} on ${READ_LEDGER_PERMISSIONS.ledgerKey.resource}`,
     );
-    expect(kmsDenied.text).toContain("wardensec-auditor");
-    expect(kmsDenied.text).not.toContain(bucketName);
-    expect(kmsDenied.text).not.toContain("arn:aws:kms:");
+    expect(kmsDenied.err).toContain("wardensec-auditor");
+    expect(kmsDenied.err).not.toContain(bucketName);
+    expect(kmsDenied.err).not.toContain("arn:aws:kms:");
   });
 });

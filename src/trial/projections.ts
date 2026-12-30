@@ -77,6 +77,7 @@ const projections: Readonly<Record<string, z.ZodType>> = {
       port: port.nullable(),
       protocol: nullable,
       sslPolicy: nullable,
+      redirectsToHttps: flag.optional(),
       certificates: words(100),
       mutualAuthentication: tls.nullable(),
     }),

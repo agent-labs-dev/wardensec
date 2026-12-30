@@ -341,7 +341,7 @@ describe("the Pending page", () => {
     const d = await harness(t, { fold: () => Promise.resolve({ ...run(t.L), degraded: "unread" as never }) });
     const body = (await d.get(BOB, "/pending")).body;
     expect(body).not.toContain("/authority/approve/draft");
-    expect(body).toContain("could not read the whole ledger");
+    expect(body).toContain("could not read the whole signed record");
   });
 
   it("says the ledger could not be read when the fold throws", async () => {

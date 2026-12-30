@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { rmdir } from "node:fs/promises";
+import { constants } from "node:os";
 import { join } from "node:path";
 import type { Manifest, ReleaseBinding } from "./contract.js";
 import {
@@ -14,7 +15,7 @@ import { HelperRefused, readVerifiedHelper, stageVerifiedHelper } from "./helper
 import type { TrialSigner } from "./host-seal.js";
 import type { IsolationMode } from "./isolation.js";
 import { eraseTrialKeys, type TrialKeys } from "./seal.js";
-import type { ReportEvidence } from "./worker-schema.js";
+import { type ReportEvidence, readWorkerReport } from "./worker-schema.js";
 
 // The host side of one local look, in the only order that keeps the session and the result apart: a preflight that
 // starts nothing; the capture marker, taken before any runtime starts, so no viewer can open while one may hold a
@@ -56,6 +57,27 @@ export class HostRefused extends Error {
   ) {
     super(`${code}: ${[WORDS[code], ...detail].join(" ")}`);
   }
+}
+
+export type StopSignal = "SIGINT" | "SIGTERM";
+
+/** A stop somebody asked for. It keeps its identity up to the exit code and carries no advice about Docker or AWS. */
+export class HostInterrupted extends HostRefused {
+  constructor(
+    code: "TRIAL_PREFLIGHT" | "TRIAL_CAPTURE" = "TRIAL_CAPTURE",
+    readonly signal: StopSignal = "SIGINT",
+  ) {
+    super(code, ["The read was stopped on request. Run warden try to start again."]);
+  }
+}
+
+/** What a shell reports for a command that Ctrl-C ended: 128 and the number of SIGINT. */
+export const INTERRUPTED_EXIT = 130;
+
+// Ctrl-C reaches every process of the terminal at once, so a Docker or AWS CLI call can end before this host hears it.
+export function endedByInterrupt(end: unknown): boolean {
+  if (typeof end !== "object" || end === null) return false;
+  return ("code" in end && end.code === INTERRUPTED_EXIT) || ("signal" in end && end.signal === "SIGINT");
 }
 
 /**
@@ -110,8 +132,8 @@ export interface ViewerChild {
 }
 
 export interface SignalPort {
-  on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
-  off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  on(signal: StopSignal, listener: () => void): unknown;
+  off(signal: StopSignal, listener: () => void): unknown;
 }
 
 export interface HostPorts {
@@ -120,8 +142,8 @@ export interface HostPorts {
   signer?(): TrialSigner;
   plan(id: string): RunPlan;
   // Starts the broker, relay and worker of the plan and resolves with the worker's sealed report and the broker's
-  // own evidence for it.
-  capture(plan: RunPlan, signal: AbortSignal): Promise<Captured>;
+  // own evidence for it. `signedIn` is called once the sign-in is over and nothing else will ask the terminal.
+  capture(plan: RunPlan, signal: AbortSignal, signedIn?: () => void): Promise<Captured>;
   teardown(plan: RunPlan): Promise<void>;
   readback(plan: RunPlan): Promise<TeardownReadback>;
   recover?(id: string, clear: boolean): Promise<readonly string[]>;
@@ -166,7 +188,7 @@ export function teardownProblems(plan: RunPlan, readback: TeardownReadback): str
   return problems;
 }
 
-export type ViewerEnd = "closed" | "unopened" | "cleared" | "cleanup-failed" | "ended";
+export type ViewerEnd = "closed" | "unopened" | "idle" | "expired" | "cleared" | "cleanup-failed" | "ended";
 
 export interface ViewerSession {
   readonly url: string;
@@ -254,7 +276,7 @@ async function openViewer(
       throw new HostRefused("TRIAL_VIEWER", typeof first.message === "string" ? [first.message] : []);
     }
     const url = first.url;
-    const finals = ["closed", "unopened", "cleared", "cleanup-failed"] as const;
+    const finals = ["closed", "unopened", "idle", "expired", "cleared", "cleanup-failed"] as const;
     const done = next(finals).then((last) => last.kind as ViewerEnd);
     // The final state is whatever the viewer reported: a person is told the snapshot is gone only on "cleared".
     const ask = (command: "clear" | "close") => (): Promise<ViewerEnd> => {
@@ -272,11 +294,58 @@ function sleep(ms: number): Promise<void> {
 }
 
 export type TrialResult =
-  | { readonly kind: "open"; readonly file: string; readonly viewer: ViewerSession }
+  | {
+      readonly kind: "open";
+      readonly file: string;
+      readonly report: ReturnType<typeof readWorkerReport>;
+      readonly viewer: ViewerSession;
+    }
   | { readonly kind: "refused"; readonly error: HostRefused; readonly held: boolean };
 
 export const CLEAR_SNAPSHOT_HINT = "Run warden try --clear.";
 const checkAgain = CLEAR_SNAPSHOT_HINT;
+
+// The publisher throws both filesystem errors and fixed validation codes.
+// Never echo an arbitrary exception, provider string or file contents.
+const snapshotCodes = new Set([
+  "TRIAL_DIRECTORY_NAME",
+  "TRIAL_DIRECTORY_NOT_PRIVATE",
+  "TRIAL_DIRECTORY_HAS_LINK",
+  "TRIAL_DIRECTORY_LIMIT",
+  "TRIAL_IN_USE",
+  "TRIAL_SNAPSHOT_EXISTS",
+  "TRIAL_SNAPSHOT_CHANGED",
+  "TRIAL_SNAPSHOT_SCOPE",
+  "TRIAL_SNAPSHOT_OPERATION",
+  "TRIAL_SNAPSHOT_SIZE",
+  "TRIAL_RUN_MISMATCH",
+  "TRIAL_SEAL_MISSING",
+  "TRIAL_SEAL_ENCODING",
+  "TRIAL_SEAL_INVALID",
+  "TRIAL_SEAL_KEY",
+]);
+
+function publishAdvice(directory: string, error: unknown): string {
+  const value = error instanceof Error ? ("code" in error ? error.code : error.message) : null;
+  const code =
+    typeof value === "string" && (Object.hasOwn(constants.errno, value) || snapshotCodes.has(value))
+      ? value
+      : "TRIAL_PUBLISH";
+  const path = JSON.stringify(directory);
+  switch (code) {
+    case "ENOSPC":
+    case "EDQUOT":
+      return `No space left in ${path} (${code}). Free some space and run the same command again.`;
+    case "EACCES":
+    case "EPERM":
+    case "EROFS":
+      return `Cannot write to ${path} (${code}). Check directory permissions and that the filesystem is writable, then retry.`;
+    case "TRIAL_SNAPSHOT_EXISTS":
+      return `A snapshot is already saved. ${CLEAR_SNAPSHOT_HINT}`;
+    default:
+      return `Check the snapshot directory ${path} and retry. If this happens again, report ${code} to support.`;
+  }
+}
 
 async function recoverTrial(
   directory: string,
@@ -404,9 +473,15 @@ async function captureTrial(
     return refuse(new HostRefused("TRIAL_PREFLIGHT", [why, checkAgain]));
   }
   const stop = new AbortController();
-  const interrupt = () => stop.abort();
+  const stopped: { by?: StopSignal } = {};
+  const halt = (signal: StopSignal) => () => {
+    stopped.by ??= signal;
+    stop.abort();
+  };
+  const interrupt = halt("SIGINT");
+  const terminate = halt("SIGTERM");
   ports.signals.on("SIGINT", interrupt);
-  ports.signals.on("SIGTERM", interrupt);
+  ports.signals.on("SIGTERM", terminate);
   let captured: Captured | undefined;
   let captureRefusal: HostRefused | undefined;
   let problems: string[];
@@ -416,11 +491,17 @@ async function captureTrial(
       input.disclose?.();
       captured = await ports.capture(plan, stop.signal);
     } catch (error) {
-      if (error instanceof HostRefused) captureRefusal = error;
-      else if (!stop.signal.aborted)
-        captureRefusal = new HostRefused("TRIAL_CAPTURE", [
-          "Check docker info, the selected AWS profile and direct HTTPS access to AWS, then retry warden try.",
-        ]);
+      // A stop also ends the Docker or AWS CLI call in progress, whose own advice would blame the wrong thing. What
+      // failed before the stop is still the thing to fix, and so is a sign-in in another account.
+      const refusal = error instanceof HostRefused ? error : undefined;
+      if (refusal ? stopped.by && refusal.code !== "TRIAL_ACCOUNT" : stopped.by || endedByInterrupt(error))
+        captureRefusal = new HostInterrupted("TRIAL_CAPTURE", stopped.by);
+      else
+        captureRefusal =
+          refusal ??
+          new HostRefused("TRIAL_CAPTURE", [
+            "Check docker info, the selected AWS profile and direct HTTPS access to AWS, then retry warden try.",
+          ]);
     }
     await ports.teardown(plan).catch(() => undefined);
     problems = teardownProblems(plan, await ports.readback(plan));
@@ -449,24 +530,28 @@ async function captureTrial(
     );
   } finally {
     ports.signals.off("SIGINT", interrupt);
-    ports.signals.off("SIGTERM", interrupt);
+    ports.signals.off("SIGTERM", terminate);
   }
-  if (captured === undefined || stop.signal.aborted) return refuse(captureRefusal ?? new HostRefused("TRIAL_CAPTURE"));
+  if (captureRefusal) return refuse(captureRefusal);
+  if (captured === undefined || stopped.by) return refuse(new HostInterrupted("TRIAL_CAPTURE", stopped.by));
   let file: string;
+  let report: ReturnType<typeof readWorkerReport>;
   try {
     if (Boolean(signer) !== Boolean(captured.transcript)) throw new Error("TRIAL_SEAL_MISSING");
+    // Read before it is saved: a report that cannot be shown must not leave a snapshot behind.
+    report = readWorkerReport(captured.bytes, captured.evidence);
     file = await publishTrialSnapshot(input.directory, captured.bytes, captured.evidence, {
       retain: input.retain,
       now: ports.now?.(),
       isolation: captured.isolation,
       ...(signer && captured.transcript ? { seal: { signer, run: plan.id, transcript: captured.transcript } } : {}),
     });
-  } catch {
-    return refuse(new HostRefused("TRIAL_PUBLISH"));
+  } catch (error) {
+    return refuse(new HostRefused("TRIAL_PUBLISH", [publishAdvice(input.directory, error)]));
   }
   try {
     const viewer = await openViewer(input, ports, input.staging, signer?.keys);
-    return { kind: "open", file, viewer };
+    return { kind: "open", file, report, viewer };
   } catch (error) {
     const refusal = error instanceof HostRefused ? error : new HostRefused("TRIAL_VIEWER");
     if (input.retain) return refuse(refusal);

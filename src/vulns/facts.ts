@@ -14,6 +14,7 @@ export const INTERNET_PATHS = [
 ] as const;
 export type InternetPath = (typeof INTERNET_PATHS)[number];
 
+/** In the order one is told when several hold: the widest gap first. */
 export const EXPOSURE_UNKNOWN_REASONS = ["graph_incomplete", "network_unread", "targets_unread"] as const;
 export type ExposureUnknownReason = (typeof EXPOSURE_UNKNOWN_REASONS)[number];
 
@@ -33,7 +34,14 @@ export interface FactInput {
   evidence: readonly HereEvidence[];
   /** When the vulnerable version was first seen running on this resource. */
   first_seen_running?: string;
-  graph: { complete: true; internet: readonly InternetPath[] } | { complete: false; reason: ExposureUnknownReason };
+  graph:
+    | {
+        complete: true;
+        internet: readonly InternetPath[];
+        /** The internet reaches the function, perhaps in a version whose packages the match says nothing of. */
+        version_unread?: true;
+      }
+    | { complete: false; reason: ExposureUnknownReason };
   power: {
     admin_paths: number;
     jewels: number;
@@ -49,6 +57,7 @@ export interface Facts {
   exploited: Exploited;
   strength: Strength;
   exposure: Exposure;
+  /** Why exposure is unknown. Beside internet, targets_unread: the path may run a version the match was not checked in. */
   exposure_reason?: ExposureUnknownReason;
   power: Power;
   /** Admin paths plus jewels reached: the first key of the 5.3 order. */
@@ -149,7 +158,10 @@ export function factsOf(input: FactInput): Facts {
   else if (!input.graph.complete) {
     exposure = networkVector ? "unknown" : "inside";
     if (networkVector) reason = input.graph.reason;
-  } else exposure = networkVector && input.graph.internet.length > 0 ? "internet" : "inside";
+  } else {
+    exposure = networkVector && input.graph.internet.length > 0 ? "internet" : "inside";
+    if (exposure === "internet" && input.graph.version_unread === true) reason = "targets_unread";
+  }
 
   const p = input.power;
   const power: Power =

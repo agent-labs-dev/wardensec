@@ -2013,8 +2013,14 @@ describe("the retire stack set inside one deploy window (retire/wiring.ts)", () 
     if (!record || !attempt) throw new Error("missing signed removal");
     await resumeSerialRemoval(x, record, attempt, {
       invoke: () => invoke("stacks"),
-      async check(retry) {
+      // Live: the next batch refused with RetireDeployWindowBusy, because the uninstall did not name the signed removal
+      // to its window, so the seal its own last batch left read as another operation's until the lease ran out.
+      async check(retry, unsigned) {
+        const journal = x.w.release.latest("deploy-window.json");
+        expect(await unsigned()).toMatchObject({ failed: "RetireDeployWindowBusy" });
+        expect(x.w.release.latest("deploy-window.json")).toEqual(journal);
         const second = await retry();
+        expect(x.clock.t).toBeLessThan(held.lease.until);
         expect(second, JSON.stringify(second)).toMatchObject({ failed: "RetireIncomplete" });
       },
     });

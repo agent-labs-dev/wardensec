@@ -635,6 +635,14 @@
       "iam.user",
       "ev:key"
      ]
+    },
+    {
+     "id": "quarantined",
+     "mode": "state",
+     "needs": [
+      "iam.access_key",
+      "iam.user"
+     ]
     }
    ]
   },
@@ -1004,6 +1012,14 @@
     },
     {
      "id": "web_identity_wildcard_sub",
+     "mode": "state",
+     "needs": [
+      "iam.role",
+      "iam.oidc_provider"
+     ]
+    },
+    {
+     "id": "web_identity_repo_scoped_sub",
      "mode": "state",
      "needs": [
       "iam.role",

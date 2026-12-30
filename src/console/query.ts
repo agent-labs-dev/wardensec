@@ -193,6 +193,15 @@ const FINDINGS_ROUTE_QUERY_SPECS: readonly QueryParamSpec[] = Object.freeze([
   ].map(anyNonEmpty),
 ]);
 
+// The page number as the list reads it (pages/vulns.ts pageOf).
+const VULN_PAGE: QueryParamSpec = {
+  name: "page",
+  label: "Page",
+  accepted: [],
+  accept: (v) => /^[1-9][0-9]{0,5}$/.test(v),
+  acceptedLabel: "a positive page number",
+};
+
 const VULN_ROUTE_QUERY_SPECS: readonly QueryParamSpec[] = Object.freeze(
   [
     "band",
@@ -250,7 +259,7 @@ const ROUTE_QUERY_SPECS: Readonly<Record<string, readonly QueryParamSpec[]>> = O
       },
     },
   ],
-  "/vulnerabilities": VULN_ROUTE_QUERY_SPECS,
+  "/vulnerabilities": [...VULN_ROUTE_QUERY_SPECS, VULN_PAGE],
   "/vulnerabilities/long-tail": VULN_ROUTE_QUERY_SPECS,
   "/vulnerabilities/where": [anyNonEmpty("p")],
   "/vulnerabilities/search": ["q", "p"].map(anyNonEmpty),
@@ -272,6 +281,7 @@ const ROUTE_QUERY_SPECS: Readonly<Record<string, readonly QueryParamSpec[]>> = O
   "/genesis": [
     { name: "change", label: "Change", accepted: ["1"] },
     { name: "words", label: "Words", accepted: ["1"] },
+    { name: "options", label: "Options", accepted: ["1"] },
   ],
   "/passkeys": ["enrolled", "removed"].map(anyNonEmpty),
   "/defend/plans/:id": [anyNonEmpty("done")],

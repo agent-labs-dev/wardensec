@@ -238,21 +238,15 @@ export interface FenceTrailEvent {
 
 export const FENCE_WRITER_ROLE = "Wardensec-Defend-FenceWriter";
 
-/** Match the account-local writer, target, policy, operation and the request ID if AWS returned one. */
-export function fenceTrailVerdict(
-  _act_hash: string,
-  call: Obj,
-  events: readonly FenceTrailEvent[],
-  since = 0,
-): "confirmed" | "mismatch" | "missing" {
+/** The attaches and detaches in `events` of the call's fence policy on its principal that succeeded since `since`. */
+function* fenceWrites(call: Obj, events: readonly FenceTrailEvent[], since: number) {
   const p = parse(call);
   const policy = boundFencePolicy(call);
   const kindName = p.kind === "role" ? "Role" : "User";
-  const eventName = `${p.write ? "Attach" : "Detach"}${kindName}Policy`;
   const writerArn = `${p.arn.split(":", 5).join(":")}:role/${FENCE_WRITER_ROLE}`;
-  let found = false;
   for (const e of events) {
-    if (e.eventSource !== "iam.amazonaws.com" || e.eventName !== eventName) continue;
+    const verb = /^(Attach|Detach)(Role|User)Policy$/.exec(e.eventName);
+    if (e.eventSource !== "iam.amazonaws.com" || verb?.[2] !== kindName) continue;
     const r = parseStrict(e.cloudTrailEvent);
     if (!r.ok || typeof r.value !== "object" || r.value === null || Array.isArray(r.value)) continue;
     const rec = r.value as Obj;
@@ -263,9 +257,25 @@ export function fenceTrailVerdict(
     if (since > 0 && (!Number.isFinite(at) || at < Math.floor(since / 1000) * 1000)) continue;
     const ui = (rec.userIdentity ?? {}) as Obj;
     const issuer = ((ui.sessionContext ?? {}) as Obj).sessionIssuer as Obj | undefined;
-    if (issuer?.arn !== writerArn) return "mismatch";
-    if (call.aws_request_id !== undefined && rec.requestID !== call.aws_request_id) continue;
-    found = true;
+    yield { rec, ours: issuer?.arn === writerArn, same: (verb[1] === "Attach") === Boolean(p.write) };
   }
-  return found ? "confirmed" : "missing";
+}
+
+/** Match the account-local writer, target, policy, operation and the request ID if AWS returned one. */
+export function fenceTrailVerdict(
+  _act_hash: string,
+  call: Obj,
+  events: readonly FenceTrailEvent[],
+  since = 0,
+): "confirmed" | "mismatch" | "missing" {
+  // Anyone may attach the same policy. Another principal's event says nothing about what the writer did.
+  for (const { rec, ours, same } of fenceWrites(call, events, since))
+    if (ours && same && (call.aws_request_id === undefined || rec.requestID === call.aws_request_id))
+      return "confirmed";
+  return "missing";
+}
+
+/** How many of those writes another principal made: a count to log, never a deviation, since anyone can cause one. */
+export function fenceOutsideWrites(call: Obj, events: readonly FenceTrailEvent[], since = 0): number {
+  return [...fenceWrites(call, events, since)].filter((w) => !w.ours).length;
 }

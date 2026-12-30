@@ -46,6 +46,8 @@ export const VENDORS: ReadonlySet<string> = new Set([
   "coreos.com",
   "traefik.io",
   "istio.io",
+  "linkerd.io",
+  "datadoghq.com",
   "sigstore.dev",
   // the in-toto Statement type URI the release provenance carries
   "in-toto.io",
@@ -57,6 +59,10 @@ export const VENDORS: ReadonlySet<string> = new Set([
   "openssh.com",
   // the declared source of the ASN prefix table: PDDL-licensed, read only by tools/build-asn.ts
   "iptoasn.com",
+  // the shared token issuers AWS documents a tenant claim for, matched in role trusts (src/rules/core/V-009.ts)
+  "vercel.com",
+  "pulumi.com",
+  "sandboxes.cloud",
   // source hosting: the installer parses these, and refuses the ones that are not GitHub
   "github.com",
   "githubusercontent.com",
@@ -119,6 +125,16 @@ export const VENDORS: ReadonlySet<string> = new Set([
   "cloudflareaccess.com",
   "cloudflare-dns.com",
   "letsencrypt.org",
+  // the OIDC issuers whose shared-host trust the live rules read (src/lane/rules/lr-policy.ts)
+  "buildkite.com",
+  "codefresh.io",
+  "datachain.ai",
+  "pulumi.com",
+  "sandboxes.cloud",
+  "scalr.io",
+  "shisho.dev",
+  "upbound.io",
+  "vercel.com",
   // standards and published data
   "iana.org",
   "publicsuffix.org",

@@ -3,13 +3,11 @@ import { estate, foldNow, K2, K1 as KD1 } from "../../testing/defend-authority.j
 import { ALICE, BOB, consoleHarness, HIGH, VIEWER } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { RAIL } from "../html.js";
-import { screenText } from "../words/plain.js";
 import { RANK_WORDS } from "../words/posture.js";
 import { FOOTPRINT_CARD_WORDS, ORDERS_CARD_WORDS } from "../words/proactive.js";
 import { ordersCard } from "./defend.js";
 import { NIGHT_WATCH_START } from "./defend-orders.js";
 import { footprintCard } from "./install.js";
-import { topRisks } from "./now.js";
 
 // Defend needs a Defend licence in the kernel: the test key stands in for the shipped list.
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
@@ -40,7 +38,8 @@ describe("every rail page reaches Footprint and Standing orders in two hops", ()
       keeperOf: (identity) => (identity.email === ALICE ? KD1 : identity.email === BOB && b !== null ? K2 : null),
       outcomes: new SignOutcomes(),
     };
-    const drawn = RAIL;
+    // The menu shows Install below Settings on every page, so it is a first step from each of them too.
+    const drawn = [...RAIL, { href: "/install" }];
     for (const who of [ALICE, VIEWER]) {
       const hop1 = new Map<string, string[]>();
       for (const r of drawn) {
@@ -158,43 +157,7 @@ describe("the standing orders card on Defend", () => {
   });
 });
 
-describe("top risks on Home", () => {
-  it("keeps ranked problems in order, links to them, and omits informational findings", () => {
-    const mk = (rank: number, word = "high") => ({
-      story_id: `p/${rank}`,
-      rank,
-      sentence: [`Risk ${rank}`],
-      severity: { word },
-    });
-    const html = topRisks({ posture: [mk(4), mk(2), mk(0, "info"), mk(1), mk(3)] } as never);
-    expect(html).toContain("Top risks");
-    expect(html).toContain('href="/posture#p-1"');
-    expect(html).not.toMatch(/Risk [04]/);
-    expect(html.indexOf("Risk 1")).toBeLessThan(html.indexOf("Risk 2"));
-    expect(html).toContain("Risk 3");
-    const empty = topRisks({ posture: [] });
-    expect(empty).toMatch(/<section[^>]* hidden>/);
-    expect(empty).not.toContain("home-risks");
-  });
-
-  it("names what the list counts and tells two lines with the same words apart", () => {
-    const mk = (rank: number, resource: string) => ({
-      story_id: `p/${rank}`,
-      rank,
-      sentence: ["EC2 instance has a public address"],
-      why: ["The finding for ", { estate: resource }, " is open."],
-      severity: { word: "high" },
-    });
-    const html = topRisks({ posture: [mk(1, "web-a"), mk(2, "web-b")] } as never);
-    const items = [...html.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) => item ?? "");
-    expect(items).toHaveLength(2);
-    expect(items[0]).toMatch(/<span class="muted">· .*web-a.* · rank 1<\/span>/);
-    expect(items[1]).toMatch(/<span class="muted">· .*web-b.* · rank 2<\/span>/);
-    expect(screenText(html)).toContain(RANK_WORDS.home_ranked);
-    const single = topRisks({ posture: [mk(1, "web-a")] } as never);
-    expect(single).not.toContain("rank 1");
-  });
-
+describe("what Risks leaves out", () => {
   it("uses singular and plural exclusion sentences for theme and historical counts", () => {
     expect(RANK_WORDS.missing_theme(1)).toBe(
       "Excluded 1 open finding outside the ranked risk themes. It remains on Findings.",

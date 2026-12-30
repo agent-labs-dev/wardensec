@@ -29,6 +29,7 @@ import { ACTS_FILE, CatalogueHosting } from "./catalogue.js";
 import { APPROVE_PLAN_LABEL, withSourceProfile } from "./command-lines.js";
 import type { LocalRelease } from "./gate-client.js";
 import type { JournalIo } from "./journal.js";
+import { laterAnswer } from "./zone-answer.js";
 
 export const Hosting = z.enum(["eks", "ecs"]);
 export const DEFAULT_HOSTING = "ecs";
@@ -70,7 +71,13 @@ export function parseEcsAnswersDraft(
   expert: boolean,
 ):
   | { readonly ok: true; readonly data: EcsAnswers }
-  | { readonly ok: false; readonly usage?: true; readonly lines: readonly string[] } {
+  // `incomplete` is the draft itself, carried out only when nothing in it is wrong and a question is still unanswered.
+  | {
+      readonly ok: false;
+      readonly usage?: true;
+      readonly lines: readonly string[];
+      readonly incomplete?: Readonly<Record<string, unknown>>;
+    } {
   // A key given as a flag and with --set, with two values, is refused as on EKS, never decided by order.
   const conflict = setConflict(Object.entries(answers), sets);
   if (conflict !== null) return { ok: false, usage: true, lines: [conflict] };
@@ -78,14 +85,16 @@ export function parseEcsAnswersDraft(
   if (!expert && overrides.some((key) => needsExpert(key))) {
     return { ok: false, usage: true, lines: ["Defaults require --expert. Nothing was written."] };
   }
-  const draft: Record<string, unknown> = { ...heldRaw, ...answers, v: HOSTING_ANSWERS_VERSION, hosting: "ecs" };
+  const typed: Record<string, unknown> = { ...answers };
   for (const { key, value } of sets) {
     if (key === "v" || key === "hosting") {
       return { ok: false, lines: ["Hosting changes require a separate Warden data directory. Nothing was written."] };
     }
-    Object.assign(draft, { [key]: value });
+    Object.assign(typed, { [key]: laterAnswer(key, typed[key], value) });
   }
-  for (const key of overrides) {
+  const draft: Record<string, unknown> = { ...heldRaw, ...typed, v: HOSTING_ANSWERS_VERSION, hosting: "ecs" };
+  // Once per key, however often it was typed: a second pass would drop a second trailing dot.
+  for (const key of new Set(overrides)) {
     if (typeof draft[key] === "string") draft[key] = normalizeAnswer(key, draft[key]);
   }
   const validated = EcsAnswers.safeParse(draft);
@@ -116,7 +125,10 @@ export function parseEcsAnswersDraft(
     }
   }
   lines.push("Nothing was written.");
-  return { ok: false, lines };
+  const incomplete = validated.error.issues.every(
+    ({ path: [key] }) => typeof key === "string" && !Object.hasOwn(draft, key),
+  );
+  return { ok: false, lines, ...(incomplete ? { incomplete: draft } : {}) };
 }
 const EksAnswers = EksAnswersV2.extend({ v: z.literal(HOSTING_ANSWERS_VERSION), hosting: z.literal("eks") });
 const OldEksAnswers = EksAnswers.omit({ watchScope: true });

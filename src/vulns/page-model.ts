@@ -15,6 +15,7 @@ import type {
 import type { AdvisoriesFetchMode } from "../model/config.js";
 import type { KnowledgeRecord } from "../model/knowledge.js";
 import type { Facts } from "./facts.js";
+import { osReleasesCovered } from "./match/distro-release.js";
 import { type NewTodayRow, newToday } from "./newtoday.js";
 import type { OpenState } from "./open.js";
 import { BANDS, type Band, rank } from "./rank.js";
@@ -36,6 +37,8 @@ export interface PageInput {
   findings?: ReadonlyMap<VulnItem["match"], string | null>;
   accepted?: readonly AcceptedRow[];
   exceptions_unread?: boolean;
+  /** The match was made by a check after the scan (run/first-match.ts), so no finding is filed for it yet. */
+  first_match?: boolean;
   /** The scan's check sentence for each unit by card id. */
   checks?: ReadonlyMap<string, string>;
 }
@@ -87,7 +90,8 @@ function whyOf(u: FixUnit): WhyFact[] {
   else if (f.exploited === "wild") out.push({ kind: "wild" });
   if (f.malicious === "artefact") out.push({ kind: "malicious_artefact" });
   if (f.exploited === "public") out.push({ kind: "public_exploit" });
-  if (f.exposure === "internet") out.push({ kind: "internet", via: "" });
+  if (f.exposure === "internet")
+    out.push({ kind: "internet", via: "", ...(f.exposure_reason === undefined ? {} : { version_unread: true }) });
   if (f.exposure === "unknown") out.push({ kind: "exposure_unknown", reason: f.exposure_reason ?? "graph_incomplete" });
   return out.slice(0, 3);
 }
@@ -95,7 +99,7 @@ function whyOf(u: FixUnit): WhyFact[] {
 function unitView(
   u: FixUnit,
   items: ReadonlyMap<VulnItem["match"], VulnItem>,
-  findings: PageInput["findings"],
+  { findings, first_match }: PageInput,
   checks: ReadonlyMap<string, string> | undefined,
 ): VulnUnitView {
   const resources = new Set(u.matches.map((m) => m.match.resource));
@@ -107,6 +111,7 @@ function unitView(
     name: m.match.resource,
     confidence: m.match.confidence,
     finding: findings?.get(m.match),
+    ...(first_match === true ? { finding_next_scan: true as const } : {}),
   }));
   return {
     id: hash8(u.key),
@@ -206,7 +211,14 @@ function longTailRow(i: VulnItem, band: Band, accounts: ReadonlyMap<string, Inve
   };
 }
 
-function runsOf(receipts: readonly VulnReceipt[]): EcosystemRow[] {
+/** Whether the feed publishes the release of every OS package list the hosts sent. A receipt does not name a release. */
+function hostListsCovered(doc: VulnInventoryDoc | null): boolean {
+  if (doc === null) return false;
+  const listed = doc.inventory.flatMap((r) => r.packages).filter((p) => p.kind === "package");
+  return osReleasesCovered(listed.filter((p) => p.source === "ssm"));
+}
+
+function runsOf(receipts: readonly VulnReceipt[], osCovered: boolean): EcosystemRow[] {
   const by = new Map<string, { ecosystem: string; source: string; read: number; total: number }>();
   for (const r of receipts) {
     for (const [eco, n] of Object.entries(r.resources_with_list)) {
@@ -220,7 +232,7 @@ function runsOf(receipts: readonly VulnReceipt[]): EcosystemRow[] {
   }
   return [...by.values()]
     .sort((a, b) => (a.ecosystem + a.source < b.ecosystem + b.source ? -1 : 1))
-    .map((r) => ({ ...r, total: Math.max(r.total, r.read), authoritative: r.source === "ssm" }));
+    .map((r) => ({ ...r, total: Math.max(r.total, r.read), authoritative: r.source === "ssm" && osCovered }));
 }
 
 function enableOf(receipts: readonly VulnReceipt[]): EnableRow[] {
@@ -279,7 +291,7 @@ export function vulnPageModel(i: PageInput): VulnPageModel {
   const items = new Map(i.view.view.items.map((it) => [it.match, it]));
   const accounts = inventoryAccounts(i.inventory);
   const r = rankedUnits(i.view.view.items, i.open);
-  const units = r.units.map((u) => unitView(u, items, i.findings, i.checks));
+  const units = r.units.map((u) => unitView(u, items, i, i.checks));
   const long_tail = r.long_tail.map((it) => longTailRow(it, "long_tail", accounts));
   const receipts = i.inventory?.receipts?.receipts ?? [];
   const resources = i.inventory?.inventory.length ?? 0;
@@ -303,7 +315,7 @@ export function vulnPageModel(i: PageInput): VulnPageModel {
     long_tail,
     accepted: i.accepted ?? [],
     exceptions_unread: i.exceptions_unread ?? i.accepted === undefined,
-    runs: runsOf(receipts),
+    runs: runsOf(receipts, hostListsCovered(i.inventory)),
     enable: enableOf(receipts),
   };
 }

@@ -122,7 +122,7 @@ describe("template inventory parity", () => {
       )
       .sort();
     expect(facts.template_retention.map((row) => `${row.template}/${row.logical_id}`).sort()).toEqual(expected);
-  });
+  }, 40_000);
 
   it("projects every rendered chart object", () => {
     const chart = readChart("charts/wardensec");

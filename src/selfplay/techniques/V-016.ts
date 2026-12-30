@@ -39,7 +39,13 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-016", title: "Revoked credential or identity used successfully after its revocation" }],
+      expect: [
+        {
+          rule: "V-016",
+          title: "Revoked credential or identity used successfully after its revocation",
+          min: "critical",
+        },
+      ],
     },
   ],
 };

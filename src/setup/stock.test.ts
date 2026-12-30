@@ -4,7 +4,7 @@ import { AwsCallError } from "../install/aws-call.js";
 import { releaseObjectKey } from "../install/contract.js";
 import { codeRecordKey, parseStock, releaseCodeKey, stockKey } from "../release/stock.js";
 import { recordingAws, sha256, verifiedWith } from "./__fixtures__/verified.js";
-import { stockManifestText, stockObjects } from "./stock.js";
+import { stockIndexOffer, stockManifestText, stockObjects } from "./stock.js";
 
 // Bytes hashed before put; 412 with equal checksum is reuse; different checksum stops with
 // exit 65; signatures, roots and index stocked with the manifest.
@@ -246,5 +246,85 @@ describe("a stock manifest carrying the index history", () => {
     const stock = parseStock(enc(stockManifestText(lines)));
     expect(stock?.indexes.size).toBe(64);
     expect(stock?.sigs["index.txt"]).toHaveLength(192);
+  });
+});
+
+describe("an index offered after the release was stocked", () => {
+  const offer = {
+    releaseJson: input.releaseJson,
+    indexes: [{ serial: 8, bytes: enc("index 8") }],
+    sigs: [...input.sigs, { file: "index.txt" as const, kid: "rel-a", bytes: enc("index sig a") }],
+  };
+  const rootSig = { file: "root" as const, kid: "root-a", bytes: enc("root sig a") };
+  async function offered(over: Partial<Parameters<typeof stockIndexOffer>[1]>) {
+    const bodies = new Map<string, Uint8Array>();
+    const aws = recordingAws({
+      "s3:PutObject": (i) => {
+        bodies.set(String(i.Key), i.Body as Uint8Array);
+        return { VersionId: "v1" };
+      },
+    });
+    await stockIndexOffer({ aws, account: ACCOUNT, bucket: BUCKET }, { ...offer, ...over });
+    const [key, bytes] = [...bodies].find(([k]) => k.startsWith("stock/index/")) ?? [];
+    return { key, stock: parseStock(bytes ?? enc("")), bodies };
+  }
+
+  it("carries each root after root 1 with its signatures, so the gate can prove who signed the index", async () => {
+    const roots = [{ serial: 2, bytes: enc("root 2") }];
+    const { stock, bodies } = await offered({ roots, sigs: [...offer.sigs, rootSig] });
+    expect(stock?.roots).toEqual(new Map([[2, sha256(enc("root 2"))]]));
+    expect(stock?.sigs).toEqual({
+      "release.txt": [],
+      "index.txt": [sha256(enc("index sig a"))],
+      root: [sha256(rootSig.bytes)],
+    });
+    expect(bodies.has(releaseObjectKey(sha256(enc("root 2"))))).toBe(true);
+    expect(bodies.has(releaseObjectKey(sha256(rootSig.bytes)))).toBe(true);
+  });
+
+  it("is the same object as before while the release carries no newer root", async () => {
+    const plain = await offered({});
+    expect((await offered({ roots: [] })).key).toBe(plain.key);
+    expect(plain.stock?.roots.size).toBe(0);
+  });
+
+  it("refuses an offer whose only signatures are over roots", async () => {
+    await expect(offered({ roots: [{ serial: 2, bytes: enc("root 2") }], sigs: [rootSig] })).rejects.toThrow(
+      "no bounded signed index chain",
+    );
+  });
+
+  // The parser reads at most eight digits, and a stock manifest is written once: a serial past that must stop first.
+  it("takes the largest serial the gate can read back", async () => {
+    const top = 99_999_999;
+    const { stock } = await offered({
+      roots: [{ serial: top, bytes: enc("root") }],
+      indexes: [{ serial: top, bytes: enc("index") }],
+      sigs: [...offer.sigs, rootSig],
+    });
+    expect([[...(stock?.roots.keys() ?? [])], [...(stock?.indexes.keys() ?? [])]]).toEqual([[top], [top]]);
+  });
+
+  it.each([100_000_000, 0, -1, 1.5, Number.NaN])("refuses serial %s before anything is put", async (serial) => {
+    const at = [{ serial, bytes: enc("x") }];
+    for (const [over, why] of [
+      [{ indexes: [...offer.indexes, ...at] }, "index serial"],
+      [{ roots: at, sigs: [...offer.sigs, rootSig] }, "root serial"],
+    ] as const) {
+      const aws = recordingAws({ "s3:PutObject": () => ({ VersionId: "v1" }) });
+      await expect(stockIndexOffer({ aws, account: ACCOUNT, bucket: BUCKET }, { ...offer, ...over })).rejects.toThrow(
+        why,
+      );
+      expect(aws.calls).toEqual([]);
+    }
+    for (const [over, detail] of [
+      [{ indexes: at }, "index serial"],
+      [{ roots: at }, "root serial"],
+    ] as const) {
+      const aws = fakeS3();
+      const out = await stockObjects(deps(aws), { ...input, ...over });
+      expect(out).toMatchObject({ ok: false, code: "RELEASE_STOCK_INPUT", detail });
+      expect(aws.calls).toEqual([]);
+    }
   });
 });

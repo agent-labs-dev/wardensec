@@ -126,8 +126,11 @@ export interface CfnPort {
   ): Promise<void>;
   /** The change set's ExecutionStatus (AVAILABLE, EXECUTE_IN_PROGRESS, EXECUTE_COMPLETE, ...), or "gone" when it does not exist. */
   executionOf(changeSetArn: string): Promise<string>;
-  /** DeleteChangeSet by ARN. A change set that is already gone is not an error. */
-  deleteChangeSet(changeSetArn: string): Promise<void>;
+  /**
+   * DeleteChangeSet of one change set on its exact stack. A deploy window binds every stack write to the stack the
+   * request names, so the stack's ARN is never left out. A change set that is already gone is not an error.
+   */
+  deleteChangeSet(changeSetArn: string, stackId: string): Promise<void>;
 }
 
 export interface Clock {
@@ -169,6 +172,8 @@ export interface CfnPlanResult {
   readonly change_set_arn: string | null;
   /** The change set's name; its last 32 hex are the nonce the gate drew for it. Null when nothing was created. */
   readonly change_set_name: string | null;
+  /** The ARN of the stack that holds the change set. Internal evidence only, present once the change set was made. */
+  readonly stack_id?: string;
   readonly template: { readonly file: string; readonly raw_sha256: string; readonly matched: "raw" | "canon" | null };
   readonly changes_sha256: string | null;
   readonly changes: readonly ChangeLine[];
@@ -400,9 +405,7 @@ export async function planStack(
             ? { accepted: { arn: page.held.changeSetId, stackId } }
             : null;
         } catch (error) {
-          const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
-          if (code === "ChangeSetNotFound" || code === "ChangeSetNotFoundException")
-            return { notPresent: true as const };
+          if (changeSetGone(error)) return { notPresent: true as const };
           throw error;
         }
       },
@@ -545,25 +548,42 @@ export function narrowBootstrapPlan(result: CfnPlanResult, noCluster: boolean): 
 /** What became of a change set the gate was asked to drop. */
 export type Discarded = "deleted" | "executed" | "gone" | "foreign";
 
+const changeSetGone = (error: unknown): boolean => {
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
+  return code === "ChangeSetNotFound" || code === "ChangeSetNotFoundException";
+};
+
 /**
  * Deletes a change set the gate made and read and will not execute: a preview, or a plan whose apply is refused. Only
  * the gate's own (its prefix, its nonce, named by its ARN) is ever deleted, and never one CloudFormation has taken to
- * execute: an executed change set is the stack's record of the operation and stays.
+ * execute: an executed change set is the stack's record of the operation and stays. The delete names the stack too:
+ * `stackId` when the caller's plan holds it, otherwise the stack the change set's own description reports.
  */
 export async function discardChangeSet(
   port: CfnPort,
   arn: string,
   name: string,
   caller?: "applier",
+  stackId?: string,
 ): Promise<Discarded> {
   if (!(caller === "applier" ? isApplierChangeSet(arn, name) : isGateChangeSet(arn, name))) return "foreign";
   const state = await port.executionOf(arn);
   if (state === "gone") return "gone";
   if (state.startsWith("EXECUTE_")) return "executed";
+  let stack = stackId;
+  if (stack === undefined) {
+    try {
+      stack = (await port.describeChangeSet(arn, null)).held.stackId;
+    } catch (error) {
+      if (changeSetGone(error)) return "gone";
+      throw error;
+    }
+  }
+  const on = stack;
   await guardedCloudFormationSend({
     operation: "DeleteChangeSet",
     target: arn,
-    send: () => port.deleteChangeSet(arn),
+    send: () => port.deleteChangeSet(arn, on),
     read: async () => ((await port.executionOf(arn)) === "gone" ? { accepted: undefined } : null),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
@@ -601,6 +621,7 @@ async function inspectChangeSet(
   const refuse = (refusals: readonly CfnRefusal[], a: string | null = null): CfnPlanResult => ({
     change_set_arn: a,
     change_set_name: name,
+    stack_id: own.stackId,
     template,
     changes_sha256: null,
     changes: [],
@@ -656,6 +677,7 @@ async function inspectChangeSet(
     return {
       change_set_arn: arn,
       change_set_name: name,
+      stack_id: own.stackId,
       template,
       changes_sha256: sha256Hex(canonicalJson([])),
       changes: [],
@@ -821,6 +843,7 @@ async function inspectChangeSet(
   return {
     change_set_arn: arn,
     change_set_name: name,
+    stack_id: own.stackId,
     template: { ...template, matched },
     changes_sha256: sha256Hex(canonicalJson(changesJson)),
     changes,

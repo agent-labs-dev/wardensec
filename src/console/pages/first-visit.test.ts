@@ -16,6 +16,7 @@ import {
 } from "../__fixtures__/demo-install.js";
 import { demoUlid } from "../__fixtures__/demo-plans.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
+import { everySection } from "../__fixtures__/settings-pages.js";
 import { NOW } from "../__fixtures__/signing.js";
 import { unit as matrixUnit, model as matrixVulns } from "../__fixtures__/vulns.js";
 import { FIRST_RUN_FAILED_READ_WORDS } from "../first-scan.js";
@@ -247,7 +248,7 @@ it("keeps independent reads when a first-run page loses one display source", { t
       if (finding === undefined) throw new Error("missing matrix finding");
       const board = {
         ...sample,
-        findings: [{ ...finding, title: "Amber storage finding" }],
+        findings: [{ ...finding, title: "The Amber storage finding" }],
         run: { ...sample.run, state: "COMPLETE", finished: "2026-09-12T09:56:00Z", instance_id: stored.instance_id },
         ...(state === "setup" ? { setup_open_since: "2026-09-12T09:03:00Z" } : {}),
       };
@@ -275,7 +276,7 @@ it("keeps independent reads when a first-run page loses one display source", { t
               fid: "f/2222222222",
               severity: "medium" as const,
               state: "NEW" as const,
-              title: "Clove change-check finding",
+              title: "The Clove change-check finding",
               first_seen: "2026-09-12T09:58:00Z",
               last_seen: "2026-09-12T09:59:00Z",
             },
@@ -403,11 +404,15 @@ it("keeps independent reads when a first-run page loses one display source", { t
     }
     const sample = dashboardInput();
     const firstFinding = sample.findings[0];
+    // A row names the thing and says what is wrong with it, and does not repeat the title of the check.
+    const earlierName = "rosemary-archived";
     const earlierFinding =
-      firstFinding === undefined ? undefined : { ...firstFinding, title: "Rosemary archived finding" };
+      firstFinding === undefined
+        ? undefined
+        : { ...firstFinding, resources: [{ type: "AWS::S3::Bucket", handle: "h9", name: earlierName }] };
     if (state === "historical") {
       if (earlierFinding === undefined) throw new Error("missing historical finding fixture");
-      planted.set("state.recoverBoard", [earlierFinding.title, dateTimeWords(Date.parse(sample.run.finished))]);
+      planted.set("state.recoverBoard", [earlierName, dateTimeWords(Date.parse(sample.run.finished))]);
       await stored.putBytes(
         stateKeys.dashboardCurrent(stored.scope),
         Buffer.from(
@@ -441,7 +446,7 @@ it("keeps independent reads when a first-run page loses one display source", { t
       if (finding === undefined) throw new Error("missing recorded finding fixture");
       const board = {
         ...completedBoard,
-        findings: [{ ...finding, title: "Marjoram recorded finding" }, ...completedBoard.findings.slice(1)],
+        findings: [{ ...finding, title: "The Marjoram recorded finding" }, ...completedBoard.findings.slice(1)],
       };
       deps.store.dashboard = () => Promise.resolve(board);
       planted.set("store.dashboard", ["Marjoram recorded finding", dateTimeWords(Date.parse(board.run.finished))]);
@@ -490,8 +495,8 @@ it("keeps independent reads when a first-run page loses one display source", { t
       const original = text(baseline.body.toString());
       if (state === "running" && path === "/overview")
         expect(original).toContain("first full scan has been running since 09:54 UTC");
-      if (state === "historical") expect(original).toContain(earlierFinding?.title);
-      const currentHealthy = baseline.body.toString().includes(" data-rail-healthy");
+      if (state === "historical") expect(original).toContain(earlierName);
+      const currentHealthy = baseline.body.toString().includes('data-shell-state="working"');
       const sources = [...reads.called].sort();
       const visible = new Map<string, string[]>();
       for (const [source, words] of reads.evidence) {
@@ -512,6 +517,12 @@ it("keeps independent reads when a first-run page loses one display source", { t
         reads.failOn(name, timedOut ? "TimeoutError" : "AccessDenied");
         if (timedOut) timeoutCells++;
         const response = await get(url);
+        if (name === "store.earlierChangeBoards" && !reads.failed.has(name)) {
+          // A change check never changes once it ended, so what an earlier page read of it stands: the same number.
+          const needs = (html: string) => /data-needs-you="(\d+)"/.exec(html)?.[1];
+          expect(needs(response.body.toString()), `${path} ${name}`).toBe(needs(baseline.body.toString()));
+          continue;
+        }
         cells++;
         coverage.add(name);
         const cell = `${state} ${path} ${name}`;
@@ -592,7 +603,7 @@ it("keeps independent reads when a first-run page loses one display source", { t
         if (
           state === "historical" &&
           name === "store.dashboard" &&
-          (!display.includes(earlierFinding?.title ?? "") ||
+          (!display.includes(earlierName) ||
             !display.includes(
               `Showing the earlier board from the scan that ended at ${dateTimeWords(Date.parse(sample.run.finished))}`,
             ))
@@ -603,7 +614,7 @@ it("keeps independent reads when a first-run page loses one display source", { t
           failures.push(`${cell}: missing health retry`);
         }
         if (name === "store.dashboard" || name === "state.recoverBoard") {
-          if ((display.match(/scan board read failed/gi) ?? []).length !== 1) {
+          if ((display.match(/scan results read failed/gi) ?? []).length !== 1) {
             failures.push(`${cell}: duplicate board notice`);
           }
           if (datedBoard && !mainText.includes(`As of ${boardTime}:`))
@@ -620,10 +631,12 @@ it("keeps independent reads when a first-run page loses one display source", { t
           if (display.includes("Nothing expires within 30 days"))
             failures.push(`${cell}: unknown licence treated as no expiry`);
         }
-        if (name === "health" && html.includes('data-home-quiet="yes"')) {
-          failures.push(`${cell}: failed verdict made Home quiet`);
-        }
-        if (name === "health" && html.includes(" data-rail-healthy")) {
+        // The last state may stand in for a failed read only with the time it was read.
+        if (
+          name === "health" &&
+          html.includes('data-shell-state="working"') &&
+          !/read at \d\d:\d\d UTC/.test(display)
+        ) {
           failures.push(`${cell}: earlier verdict marked current`);
         }
         if (name === "health" && currentHealthy && !display.includes(healthTime)) {
@@ -687,7 +700,7 @@ describe("viewer regressions for retained board and licence reads", () => {
     const page = await get("viewer", path);
     expect(page.status).toBe(200);
     const main = page.body.slice(page.body.indexOf("<main"), page.body.indexOf("</main>"));
-    const previous = main.match(/<section aria-label="Earlier scan board">.*?<\/section>/s)?.[0] ?? "";
+    const previous = main.match(/<section aria-label="Earlier scan results">.*?<\/section>/s)?.[0] ?? "";
     expect(text(previous)).toContain(`As of ${dateTimeWords(Date.parse(finished))}: 1 open finding`);
     expect(previous).toContain("<table data-earlier-board>");
     expect(text(previous)).toContain(title);
@@ -699,7 +712,7 @@ describe("viewer regressions for retained board and licence reads", () => {
     const { current, title } = await earlierBoard("/");
     expect(text(current)).not.toContain("Setup is still open.");
     expect(text(current)).not.toContain(title);
-    expect(text(current)).toContain("Scan board read failed.");
+    expect(text(current)).toContain("Scan results read failed.");
   });
 
   it("names Overview’s unread licence without declaring an empty expiry window", async () => {
@@ -725,7 +738,7 @@ describe("viewer regressions for retained board and licence reads", () => {
     expect(text(current)).not.toContain("0 critical, 1 high");
     expect(current).toContain('<td data-label="Open">27 critical, 38 high</td>');
     expect(text(current)).not.toContain(title);
-    expect(text(current)).toContain("Scan board read failed.");
+    expect(text(current)).toContain("Scan results read failed.");
   });
 });
 
@@ -788,7 +801,7 @@ describe("viewer-facing read notices", () => {
     expect(main).toContain("13 Sep 2026, 06:00 UTC");
     expect(main).toContain("22 Sep 2026");
     for (const sentence of FIRST_RUN_SENTENCES) expect(main).not.toContain(sentence);
-    expect((main.match(/scan board read failed/gi) ?? []).length).toBe(1);
+    expect((main.match(/scan results read failed/gi) ?? []).length).toBe(1);
   });
 
   it("treats a denied run list as unknown while software awaits its first scan", async () => {
@@ -840,10 +853,9 @@ describe("the console right after the first signature (empty install)", () => {
     const home = (await get("alice", "/")).body;
     expect(home).toContain("Warden has not read your accounts yet.");
     expect(home).toContain("Until its first full scan finishes, it cannot tell you whether anything is happening.");
-    // One line of facts, with the next scan in it, and one primary action: Open Install, beside a plain link to Runs.
+    // One line of facts, with the next scan in it, and one primary action: Runs, where the scan shows.
     expect(text(home)).toContain("No scan has run on this install yet · The next scheduled scan starts at");
-    expect(home).toContain('<a class="button primary" href="/install">Open System</a>');
-    expect(home).toContain('<a class="quiet-link" href="/runs">Runs</a>');
+    expect(home).toContain('<a class="button primary" href="/runs">Open Runs</a>');
     expect(home.match(/class="button primary"/g)?.length).toBe(1);
     // Nothing repeats the hero: no Overview card, and the status chip is neutral, not an unknown to look at.
     expect(home).not.toContain("<h2>Overview</h2>");
@@ -852,7 +864,7 @@ describe("the console right after the first signature (empty install)", () => {
     expect((await get("alice", "/chat")).status).toBe(200);
     expect(home).not.toContain('<a href="/chat">Full chat</a>');
     // One calm band, not an alarm: no role="alert", no "Not watching", no second "Agent not running" block.
-    expect(home).toContain("Waiting for the first scan");
+    expect(home).toContain("Waiting for your first scan.");
     expect(home).not.toContain('role="alert"');
     expect(home).not.toContain("Nothing below claims quiet");
     expect(home).not.toContain('class="band-word">Agent not running');
@@ -867,11 +879,12 @@ describe("the console right after the first signature (empty install)", () => {
     expect(NOT_RUNNING_WORDS).not.toMatch(/No scan has finished|no scan/i);
   });
 
-  it("gives the rail of a new install its own line, not the words of a failed read", async () => {
+  it("says at the foot of a new install that Warden is starting, not the words of a failed read", async () => {
     const { get } = await visit();
     for (const url of ["/", "/settings", "/runs"]) {
       const body = (await get("alice", url)).body;
-      expect(text(body), url).toMatch(/No scans yet · next full scan \d/);
+      expect(text(body), url).toContain("Warden: starting");
+      if (url !== "/settings") expect(text(body), url).toMatch(/Next full scan \d/);
       expect(text(body), url).not.toContain("Health not read.");
     }
     const needs = text((await get("alice", "/needs")).body);
@@ -888,7 +901,7 @@ describe("the console right after the first signature (empty install)", () => {
 
   it("shows the gate and the checks as a real fresh install does", async () => {
     const { get } = await visit();
-    const settings = text((await get("alice", "/settings")).body);
+    const settings = text((await everySection({ get: get }, "alice")).body);
     expect(settings).not.toContain("waiting for the install service");
     expect(settings).not.toContain("cannot run checks");
     const install = text((await get("alice", "/install")).body);
@@ -899,30 +912,30 @@ describe("the console right after the first signature (empty install)", () => {
   it("does not call an empty install a failed read", async () => {
     const { get } = await visit();
     const needs = text((await get("alice", "/needs")).body);
-    expect(needs).toContain("No scan has written findings yet");
-    expect(needs).not.toContain("could not read the findings");
+    expect(needs).toContain("Critical problems appear here when the first full scan has finished.");
+    expect(needs).not.toMatch(/could not read the findings|Nothing needs you/);
     expect(text((await get("alice", "/assurance")).body)).toContain("Warden has no setup record to show.");
     expect(text((await get("alice", "/vulnerabilities/where")).body)).toContain(
       "No scan has written the inventory yet",
     );
-    expect(text((await get("alice", "/install")).body)).toContain("No health verdict has been recorded.");
+    expect(text((await get("alice", "/install")).body)).toContain("No health result has been recorded.");
   });
 
   it("links a reader to nothing that answers Approvers only", async () => {
     const { get } = await visit();
-    expect((await get("alice", "/settings")).body).toContain('href="/passkeys"');
-    expect((await get("viewer", "/settings")).body).not.toContain('href="/passkeys"');
+    expect((await everySection({ get: get }, "alice")).body).toContain('href="/passkeys"');
+    expect((await everySection({ get: get }, "viewer")).body).not.toContain('href="/passkeys"');
   });
 
   it("Watch only says nothing about what Defend holds", async () => {
     const watch = await visit(false);
-    expect(text((await watch.get("alice", "/settings")).body)).not.toContain("What Defend holds now could not be read");
+    expect(text((await everySection(watch, "alice")).body)).not.toContain("What Defend holds now could not be read");
   });
 
   it("with Defend on, a new install holds nothing; it does not say the holds could not be read", async () => {
     const defend = await visit(true);
     for (const who of ["alice", "viewer"] as const) {
-      const settings = text((await defend.get(who, "/settings")).body);
+      const settings = text((await everySection(defend, who)).body);
       expect(settings, who).toContain("Defend holds nothing right now.");
       expect(settings, who).not.toContain("could not be read");
     }
@@ -946,7 +959,8 @@ describe("the console right after the first signature (empty install)", () => {
     const { c } = await visit();
     const page = await c.serve({
       method: "GET",
-      url: "/settings",
+      // Settings opens as an index now; this form stands on its People page.
+      url: "/settings?tab=people",
       headers: { cookie: "wardensec_local_as=alice" },
       body: "",
     });
@@ -996,14 +1010,13 @@ describe("the console right after the first signature (empty install)", () => {
 describe("a failed read is not a first scan", () => {
   const boom = () => Promise.reject(new Error("S3 denied"));
 
-  it("Needs you keeps a critical row when the findings could not be read", async () => {
+  it("Needs you says that the findings could not be read, and never that nothing needs you", async () => {
     const { c, get } = await visit();
     c.harness.deps.store.dashboard = boom;
     const body = (await get("alice", "/needs")).body;
-    expect(text(body)).toContain("Scan board read failed.");
+    expect(text(body)).toContain("Scan results read failed.");
     expect(body).toContain('href="/needs">Retry this page</a>');
-    expect(body).toContain('class="need critical"');
-    expect(text(body)).not.toContain("No scan has written findings yet");
+    expect(text(body)).not.toMatch(/No full scan has finished yet|Nothing needs you/);
   });
 
   it("Assurance says could not read for a throw and for an object that is not the shape", async () => {
@@ -1022,11 +1035,11 @@ describe("a failed read is not a first scan", () => {
     for (const read of [boom, () => Promise.resolve({ full: "nope" } as never)]) {
       c.harness.deps.health = read;
       const install = text((await get("alice", "/install")).body);
-      expect(install).toContain("Health verdict read failed.");
+      expect(install).toContain("Health result read failed.");
       expect(install).toContain("Retry health");
       expect(install).not.toContain("The first scan writes one");
       const rail = text((await get("alice", "/")).body);
-      expect(rail).toContain("Health verdict read failed.");
+      expect(rail).toContain("Health result read failed.");
       expect(rail).not.toContain("No scans yet");
     }
   });
@@ -1043,7 +1056,7 @@ describe("a failed read is not a first scan", () => {
       });
     await get("viewer", "/");
     c.harness.deps.health = () => Promise.resolve({ full: "invalid" } as never);
-    const page = await get("viewer", "/settings");
+    const page = await everySection({ get: get }, "viewer");
     expect(page.status).toBe(200);
     expect(text(page.body)).toContain("Last attempt at 12 Sep 2026, 10:00 UTC");
     expect(text(page.body)).toContain("Last confirmed verdict: healthy at 12 Sep 2026, 09:00 UTC");
@@ -1071,14 +1084,13 @@ describe("a failed read is not a first scan", () => {
     const { c, get } = await visit();
     c.harness.deps.store.state.listRuns = () => Promise.resolve([{ run_id: "01J9Q7000000000000000000A1" }] as never);
     const home = await get("alice", "/");
-    expect(home.body).toContain('role="alert"');
-    expect(text(home.body)).toContain("1 scan ran; none read every account.");
-    expect(text(home.body)).not.toContain("A new install waits for its first scheduled scan");
-    expect(text(home.body)).not.toContain("No scans yet");
+    expect(home.body).toContain('data-warden-state="not-watching"');
+    expect(text(home.body)).toContain("The last full scan did not finish");
+    expect(text(home.body)).not.toMatch(/Warden is starting|No problems|No critical problems/);
     // and a run list that could not be read is said, not mistaken for a first scan
     c.harness.deps.store.state.listRuns = boom;
     const unread = text((await get("alice", "/")).body);
     expect(unread).toContain("The run list read failed at");
-    expect(unread).not.toContain("A new install waits for its first scheduled scan");
+    expect(unread).not.toMatch(/Warden is starting|Your first scan is running/);
   });
 });

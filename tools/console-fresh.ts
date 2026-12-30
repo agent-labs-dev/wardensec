@@ -38,6 +38,7 @@ import { recordsChat } from "../src/console/code-chat.js";
 import { askMeasure, wireAuthority } from "../src/console/command.js";
 import { defendReport, stateReports } from "../src/console/defend-first-due.js";
 import { liveSourceOf } from "../src/console/live-source.js";
+import { RunbookBook } from "../src/console/pages/runbook.js";
 import { defendChosenNotRun } from "../src/console/pages/settings/defend.js";
 import { consoleReaders, signedChangesSince } from "../src/console/readers.js";
 import { ruleWizardReads } from "../src/console/rule-reads.js";
@@ -80,6 +81,7 @@ import { boardFor } from "../src/state/__fixtures__/fakes.js";
 import { canonicalJson } from "../src/state/chain.js";
 import type { StateStore } from "../src/state/s3.js";
 import { probeKey } from "../src/verifier/tick.js";
+import { buildRunbooks } from "./build-runbooks.js";
 import {
   AS_COOKIE,
   DEMO_DEFEND_CLASSES,
@@ -111,9 +113,9 @@ import {
 // (answers as an install that has finished its guided steps), the advisory fetch and its status, the rule wizard's
 // reads, the measure ask, and the readers' intervals, Witness flag and signed-change count from the console's fold.
 // What is NOT the deployed wiring, and why: the sign-in and the passkey are fixtures (console-local.ts says what is
-// fake); there is no AWS time (the node's clock stands in, as a console whose STS answer failed would); the build's
-// runbooks (dist/runbooks.json) and the release's vendor rule packs are not in a source tree, so the console says
-// "not in this build" for the first and lists no packs for the second. WARDEN_FRESH_DEFEND=1 turns Defend on in the
+// fake); there is no AWS time (the node's clock stands in, as a console whose STS answer failed would); the
+// runbooks are built from runbooks/ at the start, as a build writes dist/runbooks.json; the release's vendor rule packs
+// are not in a source tree, so the console lists none. WARDEN_FRESH_DEFEND=1 turns Defend on in the
 // first signature; otherwise the install is Watch only.
 
 const DEFAULT_PORT = 8788;
@@ -764,6 +766,8 @@ export async function freshConsole(opts: FreshOptions = {}): Promise<LocalConsol
   h.deps.vulns = vulnRead.vulns;
   h.deps.vulnsState = vulnRead.vulnsState;
   h.deps.vulnDetail = vulnDetailReader(state, now);
+  const runbooks = RunbookBook.parse(buildRunbooks(fileURLToPath(new URL("../runbooks", import.meta.url))));
+  h.deps.runbooks = () => runbooks;
   h.deps.selfVulns = selfVulnsReader(state);
   // the checks function, as an install that has finished its guided steps; the advisory fetch before its first fetch.
   h.deps.checks = (check) => Promise.resolve(demoCheck(check, now(), variant.hosting === "ecs"));

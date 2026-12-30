@@ -6,7 +6,6 @@
 import "../authority/kernel/intrinsics.js";
 import "../obs/boot.js";
 import { createHash } from "node:crypto";
-import { canon } from "../authority/kernel/canon.js";
 import { defendConfig } from "../authority/kernel/defend-on.js";
 import { type ObsLine, obsLine } from "../obs/line.js";
 import { HISTORY_MAX_BYTES } from "../rules/clauses/creation-history.js";
@@ -30,7 +29,7 @@ import { PLAN_WAKE_BUDGET_MS, planWake } from "./plan/rebuild-wake.js";
 import * as awsIo from "./ports.js";
 import { reconcile } from "./reconcile.js";
 import { sweepCreatorHistory } from "./standing/creator-history.js";
-import type { OrderAlarm } from "./standing/firing.js";
+import { type OrderAlarm, storeSlots } from "./standing/firing.js";
 import { readStandingInventory, type StandingInventory, UNREAD_INVENTORY } from "./standing/inventory.js";
 import { foldCreators } from "./standing/night-baseline.js";
 import * as night from "./standing/step.js";
@@ -39,8 +38,10 @@ import * as act from "./steps-acts.js";
 import { type HoldMemo, holdSteps, newHoldMemo } from "./steps-hold.js";
 import { newPlanActMemo, type PlanActMemo, planActSteps } from "./steps-plan-acts.js";
 import { addressFacts, type PlanStepPorts, planSteps, scheduledPlans, sweepReads } from "./steps-plans.js";
+import { SLOTS_PREFIX } from "./store/slots.js";
 import { BUILT_STEPS, chainSteps, type Step, type StepOutcome, type Steps, type SweepContext, wake } from "./sweep.js";
 import { type HealthPorts, newProbeMemo, type ProbeMemo, sweepAndTick, type TickedResult } from "./tick.js";
+import { discardBatch, gapStep, pageDiscards, pageUndoneInGap } from "./upgrade-gap.js";
 
 // Live as long as the warm process: the hour whose write probe this process already proved, and the last clean fold
 // and Defend ledger it read (a cold start only costs one full read).
@@ -134,7 +135,8 @@ export function verifierWake(w: VerifierWiring): Promise<TickedResult> {
         },
         () => facts.config?.settings.wardensec_node_groups,
       ),
-      standingScope: async () => nightScope(facts, w.now(), await inventory()),
+      // Puts back and finishes what an order already did, which a pause leaves standing.
+      standingScope: async () => nightScope(facts, w.now(), await inventory(), false),
     };
     const first = { env: read.env, ports: core, memo: w.foldMemo, now: w.now, log: w.log };
     const { shared, ...single } = act.actSteps(ap, facts, w.actMemo);
@@ -166,7 +168,7 @@ export function verifierWake(w: VerifierWiring): Promise<TickedResult> {
           ...awsIo.followReads(read.env, aws, w.now),
           async instance(planId, target, timeLeft) {
             if (!facts.config || identityProtected(target, new Set(protectedPins(facts.authority)))) return null;
-            followReads ??= sweepReads(planning, facts.config, () => !facts.tampered && timeLeft());
+            followReads ??= sweepReads(planning, facts.config, () => !facts.tampered && timeLeft(), facts.authority);
             return (await followReads.observe(planId, "aws.ec2.instance.isolate", target))?.observed ?? null;
           },
         },
@@ -174,6 +176,7 @@ export function verifierWake(w: VerifierWiring): Promise<TickedResult> {
         lookup: () => Promise.resolve("unread" as const),
         now: w.now,
         log: w.log,
+        closing: w.actMemo.closing,
       }),
       shared,
       facts,
@@ -185,7 +188,9 @@ export function verifierWake(w: VerifierWiring): Promise<TickedResult> {
     };
     // The hold check (re-assertion) and the CloudTrail confirmations, over the act steps' one ledger.
     const hp = { shared, iam_region: awsIo.iamRegionOf(awsIo.partitionOf(read.env)), now: w.now, log: w.log };
-    const held = holdSteps({ ...hp, memo: w.holdMemo ?? newHoldMemo() }, facts);
+    const gap = { store: core.store, pager: ap.pager, now: w.now };
+    const undoneInGap = (items: readonly string[]) => pageUndoneInGap(gap, facts, items);
+    const held = holdSteps({ ...hp, memo: w.holdMemo ?? newHoldMemo(), undoneInGap }, facts);
     // Step 9, the night watch orders in force, over the order queues, the intake's objects and the act ledger.
     const d = { env: read.env, aws, facts, now: w.now, log: w.log, inventory };
     // The orders function folds the authority ledger again before each judgement (its fold step, built below).
@@ -198,7 +203,11 @@ export function verifierWake(w: VerifierWiring): Promise<TickedResult> {
             shared: () => act.actSteps(ap, facts, w.actMemo).shared,
             refold: (c) => refold(c),
           })
-        : sweepStandingStep({ ...d, shared, sleep: w.sleep ?? awsIo.timerSleep });
+        : chainSteps(
+            gapStep(gap, facts),
+            sweepStandingStep({ ...d, shared, sleep: w.sleep ?? awsIo.timerSleep }),
+            pageDiscards(gap),
+          );
     // Step 11, the response plans the console asked for and the scanner proposed, over the same store.
     const plans = planSteps(
       {
@@ -242,16 +251,15 @@ export function verifierWake(w: VerifierWiring): Promise<TickedResult> {
   return sweepAndTick({ env: () => raw, steps, now: w.now, log: w.log, health, memo: w.memo });
 }
 
-const SLOT_TEXT = canon({ v: 1, kind: "slot" });
-
 /**
  * What the follow clause reads from the fold this sweep served: Defend's accounts, the signed crown-jewel accounts and
- * the live caps. Null while Defend is off, disabled or paused: no clause then admits anything.
+ * the live caps. Null while Defend is off, disabled or paused: no clause then admits anything. `paused` reads them under
+ * a pause, for the caller that starts nothing.
  */
-export function followFacts(facts: coreSteps.SweepFacts): FollowFacts | null {
+export function followFacts(facts: coreSteps.SweepFacts, paused = false): FollowFacts | null {
   const a = facts.authority;
   const cfg = facts.served === null ? null : defendConfig(facts.served);
-  if (a === null || cfg === null || a.enablement.state !== "enabled" || a.enablement.paused) return null;
+  if (a === null || cfg === null || a.enablement.state !== "enabled" || (a.enablement.paused && !paused)) return null;
   const jewels = cfg.settings.crown_jewel_accounts;
   return {
     estate_accounts: new Set(cfg.scope.accounts),
@@ -272,7 +280,8 @@ function followParts(
   const over =
     (part: "follow" | "confirm"): Step =>
     async (ctx) => {
-      const s = await shared.open();
+      // Between a release's adoption and its stack step nothing new is admitted: the events wait for the new verifier.
+      const s = part === "follow" && facts.build === null ? null : await shared.open();
       if (s === null) return "ok";
       const sweep: FollowSweep = {
         ledger: s.ledger,
@@ -281,7 +290,10 @@ function followParts(
         entries: () => act.entriesNow(s),
         revertCtx: (c) => shared.revertCtx(s, c),
       };
-      await f[part](sweep, ctx, followFacts(facts));
+      // A pause, signed or the verifier's own, admits no firing: its events are judged once Defend is resumed.
+      const paused = s.ledger.state.paused !== null || facts.authority?.enablement.paused === true;
+      if (part === "follow") await f.follow(sweep, ctx, followFacts(facts, paused), paused);
+      else await f.confirm(sweep, ctx, followFacts(facts));
       return s.ledger.stopped ? "failed" : "ok";
     };
   return { act_requests: over("follow"), confirmations: over("confirm") };
@@ -290,20 +302,32 @@ function followParts(
 /**
  * What step 9 reads from the fold this sweep served: the standing orders in force, Defend's scope and protected
  * ids, and the judge facts the verifier itself can vouch for. Null only while no fold was served: no queue is then read,
- * and its age pages. Defend unconfigured, not enabled or paused, or the identity class off: no order is in force.
+ * and its age pages. Defend unconfigured, not enabled or being removed, or the identity class off: no order is in
+ * force. A pause, signed or the verifier's own, moves them to `halted`: no new firing. With `firing` false the orders
+ * are read for a firing made before the pause, which recovery may finish and hold (reconcile.ts `startsBarred`).
  */
 export function nightScope(
   facts: coreSteps.SweepFacts,
   nowMs: number,
   inventory?: StandingInventory | null,
+  firing = true,
 ): night.NightScope | null {
   const a = facts.authority;
   const state = facts.served;
   if (a === null || state === null) return null;
   const cfg = defendConfig(state);
+  // A signed removal pauses Defend with no pause alarm (authority.ts `defendOf`).
+  const removing = a.enablement.paused && !a.alarms.includes("DEFEND_PAUSED");
   // ordersInForce has none while the fold carries no Defend configuration.
-  const judging = a.enablement.state === "enabled" && !a.enablement.paused && a.action_classes.includes("identity");
+  const judging = a.enablement.state === "enabled" && !removing && a.action_classes.includes("identity");
   const t = Math.floor(nowMs / 1000) * 1000;
+  const live = (judging ? ordersInForce(state, { early: t, late: t }) : []).map((o) => ({
+    order: o.order,
+    order_hash: o.body_sha256,
+    effective_at: o.effective_at,
+    reviewed_at: orderReviewedAt(o),
+  }));
+  const halted = firing && (a.enablement.paused || (facts.ledger?.paused ?? null) !== null);
   const jewels = cfg?.settings.crown_jewel_accounts;
   const raised = cfg?.settings.raise_class;
   const verified =
@@ -321,12 +345,8 @@ export function nightScope(
     history_scope_since: cfg === null ? null : historyScopeSince(state, cfg, nowMs),
     protected_ids: protectedPins(a),
     // Night watch and managed orders both: step 9 judges each by its own subtype's evaluator.
-    orders: (judging ? ordersInForce(state, { early: t, late: t }) : []).map((o) => ({
-      order: o.order,
-      order_hash: o.body_sha256,
-      effective_at: o.effective_at,
-      reviewed_at: orderReviewedAt(o),
-    })),
+    orders: halted ? [] : live,
+    halted: halted ? live : [],
     judge: {
       crown_jewel_accounts: Array.isArray(jewels) ? jewels.filter((x): x is string => typeof x === "string") : [],
       ...(verified?.judge ?? UNREAD_INVENTORY),
@@ -357,11 +377,14 @@ async function nightPorts(d: {
   const scope = nightScope(d.facts, d.now());
   // No order in force: the ledger is not opened, but both queues still drain, each event deleted unjudged. The rules
   // route whether or not an order exists, and an event left to the queue's one-hour retention would page orders-stalled.
-  const idle = scope === null || scope.orders.length === 0;
+  const judging = scope !== null && scope.orders.length > 0;
+  const idle = !judging && !scope?.halted?.length;
   const s = idle ? null : await d.shared.open();
   if (!idle && s === null) return null;
   const store = awsIo.corePorts(d.env, d.aws, d.now).store;
-  const inventory = idle ? null : await d.inventory();
+  const inventory = judging ? await d.inventory() : null;
+  const batch = discardBatch(d.now());
+  const slotsHeld = [...(d.facts.listing ?? [])].filter((k) => k.startsWith(SLOTS_PREFIX)).length;
   const partition = awsIo.partitionOf(d.env);
   const pager = intakeIo.snsPager(d.aws.sns, d.env.WD_PAGER_TOPIC);
   // One act after another: the ledger is one chain, so its appends never race.
@@ -372,6 +395,7 @@ async function nightPorts(d: {
       now: d.now,
       mayStartEffect: d.ctx.mayStartEffect,
       allowFiring: sweep.allowFiring,
+      startsBarred: sweep.startsBarred,
     };
     for (const e of entries) {
       if (actBodyOf(e) === null) continue;
@@ -405,7 +429,7 @@ async function nightPorts(d: {
       : {}),
     lane: intakeIo.s3LaneReader(d.aws.s3, d.env.WD_STATE_BUCKET, store.root),
     iam: awsIo.iamLastUse(d.env, d.aws, d.now),
-    slots: { putIfAbsent: async (k: string) => (await store.putOnce(k, SLOT_TEXT)) === "written" },
+    slots: storeSlots(store, batch, slotsHeld),
     append: (draft) => (s === null ? Promise.reject(new RangeError("no ledger")) : s.ledger.append(draft)),
     ledgerStopped: () => s?.ledger.stopped ?? false,
     entriesFor: (id) => Promise.resolve(named(id)),
@@ -424,7 +448,13 @@ async function nightPorts(d: {
           },
     fired: s === null ? null : (f) => executeFiring(s, f.entries),
     recover: s === null ? null : (e) => executeFiring(s, [e]),
-    alarm: (code) => alertNight(pager, code, d.log),
+    alarm: async (code, count) => {
+      // The count seals this drain for immediate paging. Without it the pager checks the indexed events
+      // after the drain's timeout, when no further discard can join the batch.
+      if (code !== "DEFEND_PAUSED") return alertNight(pager, code, d.log);
+      const kept = await store.putOnce(`${batch}${count}.json`, "{}").catch(() => false);
+      if (!kept) d.log.warn("defend.night.alarm", { outcome: "failed", code });
+    },
     defend_role_arns: (scope?.defend_accounts ?? []).map((a) => `arn:${partition}:iam::${a}:role/${awsIo.ACT_ROLE}`),
     all_firings_per_hour: d.facts.authority?.limits.all_firings_per_hour ?? 0,
     limits: d.facts.authority?.limits ?? DEFAULT_LIMITS,
@@ -436,7 +466,7 @@ async function nightPorts(d: {
 
 /** How far into its wake the orders function reads the named order queue; the effect cutoff (60 s) comes after. */
 export const ORDERS_POLL_MS = 50_000;
-/** The orders function folds the authority ledger again before a judgement at most this often (a cancel's reach). */
+/** Within one batch, the orders function folds the authority ledger again at most this often (a cancel's reach). */
 export const REFOLD_EVERY_MS = 2_000;
 /** A message it takes stays hidden for its whole timeout, so the sweep never judges one it may still be judging. */
 export const ORDERS_HIDDEN_S = 120;
@@ -478,7 +508,6 @@ function ordersStep(
   };
   return async (ctx) => {
     let out: StepOutcome = "ok";
-    let folded = d.now();
     const left = () => ORDERS_POLL_MS - ctx.elapsed();
     for (let empty = Math.ceil(ORDERS_POLL_MS / 8_000); empty > 0 && left() > 0 && ctx.mayStartEffect(); ) {
       if ((nightScope(d.facts, d.now())?.orders.length ?? 0) === 0) break;
@@ -487,10 +516,14 @@ function ordersStep(
         empty--;
         continue;
       }
+      // The poll may have waited eight seconds, so each batch starts on a fold of its own; a failed one is tried again.
+      let folded = -Infinity;
       const refresh = async (): Promise<boolean> => {
-        if (d.now() - folded < REFOLD_EVERY_MS) return true;
-        folded = d.now();
-        return (await d.refold(ctx).catch(() => "failed")) === "ok";
+        const at = d.now();
+        if (at - folded < REFOLD_EVERY_MS) return true;
+        const ok = (await d.refold(ctx).catch(() => "failed")) === "ok";
+        if (ok) folded = at;
+        return ok;
       };
       // Each batch is judged on the listing as it now stands, so caps count what concurrent wakes already wrote.
       await refreshListing(d);
@@ -619,14 +652,14 @@ function sweepStandingStep(
 }
 
 /** The closed alarms a drain raised beside its pages: one fixed ALERT per code per sweep, never a name. */
-const ALARM_WORDS: Readonly<Record<OrderAlarm, string | null>> = {
+const ALARM_WORDS: Readonly<Record<Exclude<OrderAlarm, "DEFEND_PAUSED">, string | null>> = {
   // A held firing is paged from the act mail cursor.
   DEFEND_ORDER_HELD: null,
   DEFEND_IDENTITY_SPOOFED: "A call claimed to be Defend's own and was not. Night watch judged it as anyone's.",
   DEFEND_WITNESS_CAPPED: "Night watch reached its evidence limit before it could verify a fan-out.",
 };
 
-async function alertNight(pager: PagerTopic, code: OrderAlarm, log: ObsLine): Promise<void> {
+async function alertNight(pager: PagerTopic, code: keyof typeof ALARM_WORDS, log: ObsLine): Promise<void> {
   const words = ALARM_WORDS[code];
   if (words === null) return;
   const sent = await publishMail(pager, { subject: `Warden ALERT ${code}`, text: `ALERT\n${words}\n${code}` });

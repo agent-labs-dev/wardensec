@@ -1,6 +1,7 @@
 import type { AdoptionView } from "../../authority/kernel/fold.js";
 import { releaseCommand } from "../../release/command.js";
 import { STORES } from "../../release/text.js";
+import { inEffectOrder } from "../adoption-order.js";
 import { unread } from "../adoption-proof.js";
 import type { GateCode } from "../api.js";
 import { type LoadInput, type LoadResult, loadRelease, type ReleaseStore } from "../release-load.js";
@@ -129,26 +130,24 @@ export function judgeUpgrade<F extends FloorFacts>(target: F, binding: F): reado
   return Object.freeze(issues);
 }
 
-/** An adoption the gate may count: distribution's form, genesis's own, or the authority form once effective. */
-export function countable(a: AdoptionView): boolean {
-  return a.release_seq !== null || (a.body_sha256 === null && a.seq === 0) || a.lane === "effective";
-}
-
 export type BindingResult<F extends FloorFacts> =
   | {
       readonly ok: true;
       /** The adoption that binds, and its release's facts; null when no effective adoption counts. */
       readonly binding: { readonly adoption: AdoptionView; readonly facts: F } | null;
+      /** The other release that bound before it, and the approval that took over: one release can be approved again. */
+      readonly replaced: { readonly facts: F; readonly by: AdoptionView } | null;
       /** Effective adoptions the gate treats as void, each with why. */
       readonly void: readonly { readonly adoption: AdoptionView; readonly issues: readonly GateIssue[] }[];
     }
   | { readonly ok: false; readonly refusals: readonly GateIssue[]; readonly proof: ReturnType<typeof unread> };
 
 /**
- * The adoption that binds: walk the effective adoptions the gate counts, in ledger order. Missing verified facts stop the walk. The first
+ * The adoption that binds: walk the effective adoptions the gate counts in the order the fold applied them, which is the
+ * order it lists them in, so it ends at the release the fold names. Missing verified facts stop the walk. The first
  * binds (genesis adopts its own release); each later one binds only when `judgeRollback` and `judgeUpgrade` pass it
- * against the one that binds before it, with its own `below_floor`. The index minimum is the current index's question, asked of the
- * plan's target, not of history.
+ * against the one that binds before it, with its own `below_floor`. The index minimum is the current index's question,
+ * asked of the plan's target, not of history.
  */
 export function bindingAdoption<F extends FloorFacts>(
   adoptions: readonly AdoptionView[],
@@ -156,9 +155,9 @@ export function bindingAdoption<F extends FloorFacts>(
   facts: (release_sha256: string) => F | null,
 ): BindingResult<F> {
   let binding: { adoption: AdoptionView; facts: F } | null = null;
+  let replaced: { facts: F; by: AdoptionView } | null = null;
   const voided: { adoption: AdoptionView; issues: readonly GateIssue[] }[] = [];
-  for (const a of adoptions) {
-    if (a.lane !== "effective" || !countable(a)) continue;
+  for (const a of inEffectOrder(adoptions)) {
     const f = vouched(a.release_sha256) ? facts(a.release_sha256) : null;
     if (f === null) {
       return {
@@ -180,10 +179,11 @@ export function bindingAdoption<F extends FloorFacts>(
         voided.push({ adoption: a, issues });
         continue;
       }
+      if (binding.adoption.release_sha256 !== a.release_sha256) replaced = { facts: binding.facts, by: a };
     }
     binding = { adoption: a, facts: f };
   }
-  return Object.freeze({ ok: true, binding, void: Object.freeze(voided) });
+  return Object.freeze({ ok: true, binding, replaced, void: Object.freeze(voided) });
 }
 
 /** What a plan does to the running release; only a move asks freshness. */

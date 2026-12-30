@@ -13,6 +13,7 @@ import {
   SCOPE,
   systemPod,
 } from "./__fixtures__/cluster.js";
+import { K8sByteBudgetError, type K8sResponse, MAX_RESPONSE_BYTES } from "./client.js";
 import { collectK8s, isContentBearingPath, type K8sCollectorOptions, K8sItem } from "./index.js";
 
 async function run(overrides: Partial<K8sCollectorOptions> = {}, transport = referenceCluster()) {
@@ -23,6 +24,7 @@ async function run(overrides: Partial<K8sCollectorOptions> = {}, transport = ref
     scope: SCOPE,
     security_relevant_crd_groups: ["cert-manager.io"],
     now: () => new Date("2026-09-08T06:00:00Z"),
+    clock: { sleep: () => Promise.resolve() },
     emit: (i) => items.push(i),
     ...overrides,
   });
@@ -410,11 +412,241 @@ describe("collectK8s degraded paths", () => {
     });
   });
 
+  it("counts the requests of a list, of discovery and of metrics that ended without an answer", async () => {
+    for (const path of ["/api/v1/pods", "/apis", "/metrics"]) {
+      const t = referenceCluster();
+      const real = t.get.bind(t);
+      let asked = 0;
+      let all = 0;
+      t.get = (p, query, opts) => {
+        all += 1;
+        if (p !== path) return real(p, query, opts);
+        asked += 1;
+        opts?.onDispatch?.();
+        if (asked === 1) return Promise.resolve({ status: 429, bytes: 0, sha256: "0".repeat(64), body: undefined });
+        return Promise.reject(new Error("socket hang up"));
+      };
+      const { receipt } = (await run({}, t)).result;
+      expect(asked, path).toBe(2);
+      expect(receipt.api_calls, path).toBe(all);
+    }
+  });
+
   it("is PARTIAL(ByteBudget) when responses exceed bytes_per_collector", async () => {
     const t = referenceCluster();
     t.padding = 1 << 20;
     const { result } = await run({ budget: { bytes: 1 << 21 } }, t);
     expect(result.receipt).toMatchObject({ status: "PARTIAL", reason: "ByteBudget" });
+  });
+
+  it("large ConfigMaps never cost the run its RBAC, network policy or admission reads", async () => {
+    const big = Array.from({ length: 12 }, (_, i) => ({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: meta(`dashboards-${i}`, "payments"),
+      data: { "board.json": "x ".repeat(128 * 1024) },
+    }));
+    const small = await run();
+    const t = referenceCluster().set("/api/v1/configmaps", big);
+    const { result, items } = await run({ budget: { bytes: 1 << 20, page_limit: 2 } }, t);
+    // Only the ConfigMap list stops at the budget, and the receipt says so.
+    expect(result.stats.filter((s) => s.capped !== undefined).map((s) => [s.api, s.capped])).toEqual([
+      ["k8s:core/v1/configmaps", "ByteBudget"],
+    ]);
+    expect(result.receipt).toMatchObject({ status: "PARTIAL", reason: "ByteBudget" });
+    const others = (all: K8sItem[]) =>
+      all
+        .filter((i) => i.api !== "k8s:core/v1/configmaps")
+        .map((i) => i.stable_id)
+        .sort();
+    expect(others(items)).toEqual(others(small.items));
+  });
+
+  it("counts the bytes of a page dropped for its size against the budget and on the receipt", async () => {
+    const t = referenceCluster();
+    const real = t.get.bind(t);
+    const path = "/api/v1/configmaps";
+    let refused = 0;
+    t.get = (at, query, opts) => {
+      if (at !== path || refused > 0) return real(at, query, opts);
+      refused = opts?.maxBytes ?? 0;
+      return Promise.reject(new K8sByteBudgetError(at));
+    };
+    const budget = { bytes: 1 << 30 };
+    const listed = async (from: typeof t) =>
+      (await run({ budget }, from)).result.stats.find((s) => s.api === "k8s:core/v1/configmaps");
+    const whole = await listed(referenceCluster());
+    const retried = await listed(t);
+    expect(refused).toBe(MAX_RESPONSE_BYTES);
+    expect(retried).toMatchObject({ exhausted: true, bytes: (whole?.bytes ?? 0) + refused });
+  });
+
+  const CONFIG_MAPS = "k8s:core/v1/configmaps";
+  /** The ConfigMap list alone on 50,000 bytes and pages of two, its nth request answered by `answer` when it does. */
+  async function configMapsOn(answer: (nth: number, cap: number) => K8sResponse | undefined) {
+    const t = referenceCluster();
+    const real = t.get.bind(t);
+    const caps: number[] = [];
+    let consumed = 0;
+    t.get = async (at, query, opts) => {
+      if (at !== "/api/v1/configmaps") return await real(at, query, opts);
+      const cap = opts?.maxBytes ?? Number.POSITIVE_INFINITY;
+      caps.push(cap);
+      const res = answer(caps.length, cap) ?? (await real(at, query, opts));
+      consumed += Math.min(res.bytes, cap);
+      if (res.bytes > cap) throw new K8sByteBudgetError(at);
+      return res;
+    };
+    const { result, items } = await run({ budget: { bytes: 50_000, page_limit: 2 } }, t);
+    const stats = result.stats.find((s) => s.api === CONFIG_MAPS);
+    return { result, stats, caps, consumed, emitted: items.filter((i) => i.api === CONFIG_MAPS).length };
+  }
+  const answered = (status: number, bytes: number, body: unknown = undefined): K8sResponse => ({
+    status,
+    bytes,
+    sha256: "0".repeat(64),
+    body,
+  });
+
+  it("charges a refused answer it asks for again, so the list ends at its budget and the receipt says so", async () => {
+    const { result, stats, caps, consumed } = await configMapsOn((n) => (n === 1 ? answered(503, 49_998) : undefined));
+    expect(caps).toEqual([50_000, 2]);
+    expect(consumed).toBe(50_000);
+    expect(stats).toMatchObject({ bytes: 50_000, api_calls: 2, exhausted: false, capped: "ByteBudget" });
+    expect(result.receipt).toMatchObject({ status: "PARTIAL", reason: "ByteBudget", next_token_exhausted: false });
+  });
+
+  it("keeps the pages and items already read when a later page is refused for its size", async () => {
+    const { result, stats, caps, emitted } = await configMapsOn((n, cap) =>
+      n === 2 ? answered(200, cap + 1) : undefined,
+    );
+    expect(emitted).toBe(2);
+    expect(stats).toMatchObject({ pages: 1, items: 2, bytes: 50_000, capped: "ByteBudget" });
+    expect(caps).toHaveLength(2);
+    expect(result.receipt).toMatchObject({ status: "PARTIAL", reason: "ByteBudget" });
+  });
+
+  it.each([
+    ["/api/v1/configmaps", CONFIG_MAPS],
+    ["/apis", "k8s:apis"],
+  ])("is PARTIAL(ReadFailed) when %s answers 200 without its list", async (path, api) => {
+    const t = referenceCluster();
+    const real = t.get.bind(t);
+    t.get = (at, query, opts) => (at === path ? Promise.resolve(answered(200, 2, {})) : real(at, query, opts));
+    const { result } = await run({}, t);
+    expect(result.stats.find((s) => s.api === api)).toMatchObject({ items: 0, exhausted: false, capped: "ApiError" });
+    expect(result.receipt).toMatchObject({ status: "PARTIAL", reason: "ReadFailed", next_token_exhausted: false });
+    expect(result.receipt.errors).toContainEqual({ api, code: "MalformedList", count: 1 });
+  });
+
+  it("counts the bytes of a refused discovery or metrics answer asked for again", async () => {
+    const whole = (await run()).result;
+    for (const [path, api] of [
+      ["/apis", "k8s:apis"],
+      ["/metrics", "k8s:metrics"],
+    ] as const) {
+      const t = referenceCluster();
+      const real = t.get.bind(t);
+      let asked = 0;
+      t.get = (at, query, opts) => {
+        if (at === path) asked += 1;
+        return at === path && asked === 1 ? Promise.resolve(answered(503, 1_000)) : real(at, query, opts);
+      };
+      const bytesOf = (r: typeof whole) => r.stats.find((s) => s.api === api)?.bytes ?? 0;
+      expect(bytesOf((await run({}, t)).result), path).toBe(bytesOf(whole) + 1_000);
+    }
+  });
+
+  it("lists ConfigMaps on a budget of their own, whatever the other lists spent", async () => {
+    const t = referenceCluster();
+    const spentBy = async (budget: number) => (await run({ budget: { bytes: budget } }, t)).result;
+    const whole = await spentBy(1 << 30);
+    const isConfigMaps = (s: { api: string }) => s.api === "k8s:core/v1/configmaps";
+    const others = whole.stats.filter((s) => !isConfigMaps(s)).reduce((n, s) => n + s.bytes, 0);
+    expect(whole.stats.find(isConfigMaps)?.bytes).toBeGreaterThan(0);
+    // Exactly what the other lists need, so nothing is left over for the ConfigMaps.
+    const tight = await spentBy(others);
+    expect(tight.stats.filter((s) => s.capped !== undefined)).toEqual([]);
+    expect(tight.receipt.status).toBe("OK");
+  });
+
+  it.each([0.5, 1])("keeps the lists read side by side within %s of the bytes they need", async (share) => {
+    const whole = (await run({ budget: { bytes: 1 << 30 } })).result;
+    const needed = whole.stats.filter((s) => s.api !== CONFIG_MAPS).reduce((n, s) => n + s.bytes, 0);
+    const bytes = Math.floor(needed * share);
+    const t = referenceCluster();
+    const real = t.get.bind(t);
+    let out = 0;
+    let taken = 0;
+    let most = 0;
+    t.get = async (at, query, opts) => {
+      if (at === "/api/v1/configmaps") return await real(at, query, opts);
+      const cap = opts?.maxBytes ?? Number.POSITIVE_INFINITY;
+      out += cap;
+      most = Math.max(most, taken + out);
+      await new Promise((resolve) => setImmediate(resolve));
+      const res = await real(at, query, opts);
+      out -= cap;
+      taken += Math.min(res.bytes, cap);
+      if (res.bytes > cap) throw new K8sByteBudgetError(at);
+      return res;
+    };
+    const { result } = await run({ budget: { bytes } }, t);
+    expect(most).toBeLessThanOrEqual(bytes);
+    expect(taken).toBe(bytes);
+    expect(result.receipt.status).toBe(share === 1 ? "OK" : "PARTIAL");
+  });
+
+  it("stays OK through one passing refusal of every read", async () => {
+    const t = referenceCluster();
+    const real = t.get.bind(t);
+    const met = new Set<string>();
+    t.get = (path, query, opts) => {
+      if (met.has(path)) return real(path, query, opts);
+      met.add(path);
+      return Promise.resolve({ status: 503, bytes: 0, sha256: "0".repeat(64), body: undefined });
+    };
+    const { result } = await run({}, t);
+    expect(met).toContain("/apis");
+    expect(met).toContain("/metrics");
+    expect(result.receipt).toMatchObject({ status: "OK", errors: [] });
+  });
+
+  it("keeps a CronJob whose schedule is over the string cap, its host access included", async () => {
+    const schedule = `${"0,".repeat(1_000)}0 * * * *`;
+    const t = referenceCluster().set("/apis/batch/v1/cronjobs", [
+      {
+        metadata: meta("nightly", "payments"),
+        spec: {
+          schedule,
+          jobTemplate: {
+            spec: {
+              template: {
+                spec: { hostPID: true, containers: [{ name: "c", securityContext: { privileged: true } }] },
+              },
+            },
+          },
+        },
+      },
+    ]);
+    const { result, items } = await run({}, t);
+    const cron = items.find((i) => i.stable_id === "reference-cluster/CronJob/payments/nightly");
+    expect(cron?.untrusted["material.schedule"]).toBe(schedule.slice(0, 1_024));
+    expect(cron?.material.template).toMatchObject({ host_pid: true });
+    expect(result.receipt.status).toBe("OK");
+  });
+
+  it("names a refused item to the run and never on the receipt", async () => {
+    const name = `payroll-${"x".repeat(600)}`;
+    const t = referenceCluster().set("/api/v1/serviceaccounts", [{ metadata: meta(name, "payments") }]);
+    const { result } = await run({}, t);
+    const stats = result.stats.find((s) => s.api === "k8s:core/v1/serviceaccounts");
+    expect(stats).toMatchObject({
+      dropped: 1,
+      dropped_ids: [`reference-cluster/ServiceAccount/payments/${name}`],
+    });
+    expect(result.receipt).toMatchObject({ status: "PARTIAL", reason: "FieldPolicy" });
+    expect(JSON.stringify(result.receipt)).not.toContain("payroll");
   });
 
   it("is PARTIAL(Timeout) when the wall budget is gone", async () => {
@@ -454,6 +686,31 @@ describe("collectK8s degraded paths", () => {
     expect(result.self.vap).toBeUndefined();
     expect(result.stats.find((s) => s.api.endsWith("validatingadmissionpolicies"))?.absent).toBe(true);
   });
+
+  it.each([false, true])(
+    "reads a 404 after a first page as a list cut short, never as absence (items: %s)",
+    async (one) => {
+      const path = "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies";
+      const t = referenceCluster();
+      const real = t.get.bind(t);
+      const policy = (t.collections.get(path) ?? [])[0];
+      expect(policy).toBeDefined();
+      t.get = async (p, query, opts) => {
+        if (p !== path) return await real(p, query, opts);
+        if (query?.continue !== undefined)
+          return { status: 404, bytes: 2, sha256: "0".repeat(64), body: { reason: "NotFound" } };
+        const body = { metadata: { continue: "c1" }, items: one ? [policy] : [] };
+        return { status: 200, bytes: 10, sha256: "0".repeat(64), body };
+      };
+      const { result } = await run({}, t);
+      const api = "k8s:admissionregistration.k8s.io/v1/validatingadmissionpolicies";
+      const stats = result.stats.find((s) => s.api === api);
+      expect(stats).toMatchObject({ exhausted: false, capped: "NotFound" });
+      expect(stats?.absent).not.toBe(true);
+      expect(result.receipt.status).toBe("PARTIAL");
+      expect(result.receipt.errors).toContainEqual(expect.objectContaining({ api, code: "NotFound" }));
+    },
+  );
 
   it("keeps a single extra kube-system pod enough for C5 and still counts nodes", async () => {
     const t = referenceCluster();

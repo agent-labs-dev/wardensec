@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { canon, parseCanonical } from "../authority/kernel/canon.js";
+import { CloudFormationOutcomeUnknown } from "./cfn-reconciliation.js";
 import {
   allWindowPolicies,
   assertSafeToDetachFuse,
@@ -34,6 +36,8 @@ import {
   WINDOW_SETTLE_MS,
   WINDOW_TAG_PREFIX,
   WindowDiagnostic,
+  WindowHeld,
+  type WindowHolder,
   WindowJournalHold,
   type WindowLease,
   type WindowPort,
@@ -42,7 +46,15 @@ import {
 } from "./deploy-window.js";
 import { CLOSE_SIGNED_HORIZON_MS } from "./window-close.js";
 import { signedCloseCredential } from "./window-close-authority.js";
-import { iamReservation, type SignedIamRequest, serialStackRequest, windowContext } from "./window-context.js";
+import {
+  amzDateMs,
+  iamReservation,
+  type SignedIamRequest,
+  STACK_SEND_WINDOW_MS,
+  type StackDeparture,
+  serialStackRequest,
+  windowContext,
+} from "./window-context.js";
 import {
   SERIAL_IAM_WINDOW_MS,
   SERIAL_SAMPLE_GAP_MS,
@@ -54,6 +66,7 @@ import {
   type WindowJournalBefore,
   type windowJournal,
 } from "./window-journal.js";
+import type { StackOutcome } from "./window-no-send.js";
 
 /** One forwarding point for all journaled policy detaches. */
 async function detachFromRole(port: WindowPort, arn: string, owner?: string) {
@@ -244,8 +257,14 @@ export interface SerialWindowAuthority {
   /** A new approved run may take only an idle released version. */
   readonly nextRun?: Pick<SerialBinding, "run" | "plan">;
   readonly blobs: SerialWindowBlobs;
-  /** Re-read approval, revocation, caller, initial admission and exact physical role binding. */
-  verify(binding: SerialBinding): Promise<{ issued: number; expires: number; credentialDigest?: string }>;
+  /**
+   * Re-read approval, revocation, caller, initial admission and exact physical role binding. `seen` is the head the
+   * caller has just read and will read again before it uses the answer, so the journal need not be read a third time.
+   */
+  verify(
+    binding: SerialBinding,
+    seen?: SerialHead,
+  ): Promise<{ issued: number; expires: number; credentialDigest?: string }>;
   /** Lambda can recheck the invocation at intermediate fences. Both transport boundaries still require verify. */
   readonly verifySession?: (
     head: SerialHead,
@@ -287,12 +306,8 @@ const windowLeaseExpiry = (tag: string | undefined) => Number(tag?.split(":", 1)
 const ownsClaim = (state: SerialRecord) => state.claims.every(({ state }) => state === "reconciled");
 
 function signedEpoch(value: unknown) {
-  const converted = typeof value === "string" && /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(value);
-  const at = converted
-    ? Date.parse(`${converted[1]}-${converted[2]}-${converted[3]}T${converted[4]}:${converted[5]}:${converted[6]}Z`)
-    : NaN;
-  if (!Number.isSafeInteger(at) || new Date(at).toISOString().replace(/[:-]|\.\d{3}/g, "") !== value)
-    throw serialHold("IAM transport did not provide a valid signed request date.");
+  const at = amzDateMs(value);
+  if (at === null) throw serialHold("IAM transport did not provide a valid signed request date.");
   return at;
 }
 
@@ -320,14 +335,15 @@ function requestObject(value: unknown): value is Readonly<Record<string, unknown
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const synchronousStackWrites = new Set([
+/** Writes CloudFormation finishes in its own reply: none of them starts a stack operation. */
+export const synchronousStackWrites: ReadonlySet<string> = new Set([
   "CreateChangeSet",
   "DeleteChangeSet",
   "SetStackPolicy",
   "UpdateTerminationProtection",
 ]);
 
-function decodeStackWrite(request: Uint8Array) {
+export function decodeStackWrite(request: Uint8Array) {
   const decoded = parseCanonical(Buffer.from(request).toString("utf8"));
   if (!decoded.ok || !requestObject(decoded.value)) return null;
   const { action, region, input } = decoded.value;
@@ -336,7 +352,7 @@ function decodeStackWrite(request: Uint8Array) {
     : null;
 }
 
-function bindsStackRequest(ref: OperationRef, request: Uint8Array) {
+export function bindsStackRequest(ref: OperationRef, request: Uint8Array) {
   const decoded = decodeStackWrite(request);
   if (!decoded) return false;
   const { action, region, input } = decoded;
@@ -363,48 +379,86 @@ function exactTags(actual: Readonly<Record<string, string>>, expected: Readonly<
   );
 }
 
+/**
+ * One check's own reads of the role. A write's check and the caller's `prepare` ask for the same facts: within one
+ * check each is read once, and nothing is carried from one check to the next.
+ */
+const checkFacts = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
+function oncePerCheck(raw: WindowPort): WindowPort {
+  const once = <T>(fact: string, read: () => Promise<T>): Promise<T> => {
+    const facts = checkFacts.getStore();
+    if (!facts) return read();
+    const held = facts.get(fact) as Promise<T> | undefined;
+    if (held) return held;
+    const reading = read();
+    facts.set(fact, reading);
+    // A failed read is not an answer. Whoever asks again reads again.
+    reading.catch(() => facts.delete(fact));
+    return reading;
+  };
+  return {
+    ...raw,
+    roleTags: () => once("tags", () => raw.roleTags()),
+    attachedPolicies: () => once("attached", () => raw.attachedPolicies()),
+    inlinePolicies: () => once("inline", () => raw.inlinePolicies()),
+    fuse: { ...raw.fuse, document: (arn) => once(`fuse ${arn}`, () => raw.fuse.document(arn)) },
+  };
+}
+
 /** Every write here uses the existing IAM port. Only a signed SDK transport can spend the v2 reservation. */
 export function serialJournalWindowPort(
-  raw: WindowPort,
+  source: WindowPort,
   journal: SerialWriterJournal,
   authority: SerialWindowAuthority,
 ) {
+  const raw = oncePerCheck(source);
   if (raw.roleGeneration !== "2")
     throw serialHold("The serial deployment journal requires the distinct v2 deploy role.");
   const sealed = !!authority.sealClose && authority.settlesInProcess === true;
   let head = authority.head;
-  let clockAnchor = {
-    time: journal.clock(head).upper,
+  // `wall` is the time of day before the server was asked. A machine that sleeps while the answer is on its way moves
+  // only that clock, so taking it any later would lose the sleep.
+  const anchor = (seen: SerialHead, wall: number) => ({
+    time: journal.clock(seen).upper,
     monotonic: performance.now(),
-  };
+    wall,
+  });
+  let clockAnchor = anchor(head, raw.now());
   const now = () => Math.floor(clockAnchor.time + performance.now() - clockAnchor.monotonic);
-  const setHead = (seen: SerialHead) => {
+  const wallNow = () => clockAnchor.time + raw.now() - clockAnchor.wall;
+  const setHead = (seen: SerialHead, asked: number) => {
     head = seen;
-    clockAnchor = {
-      time: journal.clock(seen).upper,
-      monotonic: performance.now(),
-    };
+    clockAnchor = anchor(seen, asked);
     return seen;
   };
   // A transition must name the head its own execution last confirmed. Never adopt a GET's successor.
   const refresh = async (expected: SerialHead) => {
+    const asked = raw.now();
     const fresh = await journal.current(expected);
     if (head.version !== expected.version) throw serialHold("The serial window advanced during its read.");
     if (fresh.state.owner !== authority.execution)
       throw serialHold("The serial deployment window belongs to a different execution.");
-    return setHead(fresh);
+    return setHead(fresh, asked);
   };
   const read = () => refresh(head);
   const move = async (patch: Partial<SerialRecord>, expected = head) => {
     if (head.version !== expected.version) throw serialHold("The serial window advanced before its conditional write.");
-    return setHead(await journal.replace(expected, { ...expected.state, ...patch }));
+    const asked = raw.now();
+    return setHead(await journal.replace(expected, { ...expected.state, ...patch }), asked);
   };
-  const save = async (value: object) => {
+  const evidence = (value: object) => {
     const bytes = Buffer.from(authority.sealClose ? canon(value) : JSON.stringify(value));
     const key = hash(bytes);
-    await authority.blobs.put(key, bytes);
-    if (!Buffer.from((await authority.blobs.get(key)) ?? []).equals(bytes))
-      throw serialHold("The local deployment request was not durably recorded.");
+    const store = async () => {
+      await authority.blobs.put(key, bytes);
+      if (!Buffer.from((await authority.blobs.get(key)) ?? []).equals(bytes))
+        throw serialHold("The local deployment request was not durably recorded.");
+    };
+    return [key, store] as const;
+  };
+  const save = async (value: object) => {
+    const [key, store] = evidence(value);
+    await store();
     return key;
   };
   const load = async <T>(key: string | null): Promise<T> => {
@@ -418,7 +472,9 @@ export function serialJournalWindowPort(
     // The authority's own evidence (the administrator's wardensec-base read) is read outside the window it governs:
     // a renewal's pending reservation would refuse it there and stop the window's own write.
     const credentials = await windowContext.exit(() =>
-      sessionOnly && authority.verifySession ? authority.verifySession(subject) : authority.verify(subject.state),
+      sessionOnly && authority.verifySession
+        ? authority.verifySession(subject)
+        : authority.verify(subject.state, subject),
     );
     const fresh = await refresh(subject);
     return { ...journal.clock(fresh), credentials, state: fresh.state };
@@ -495,43 +551,52 @@ export function serialJournalWindowPort(
       payload,
       expected: Object.fromEntries(keys.map((tag) => [tag, visible[tag] ?? null])),
     };
-    const key = await save(intent);
+    const [key, storeIntent] = evidence(intent);
     const id = prior?.id ?? randomUUID();
     if (prior && (prior.payload !== key || prior.action !== payload.action))
       throw serialHold("An earlier IAM reservation must be settled before another write.");
-    let checkedBeforeSigning = false;
-    const check = async () => {
-      await prepare?.();
-      const time = await checkLive(MARGIN_MS, recovery, true);
-      if (head.state.pending?.id !== id) throw serialHold("The IAM write no longer owns its reservation.");
-      const tags = await raw.roleTags();
-      const planned = (await manifest()).tags;
-      if (
-        keys.some(
-          (key) =>
-            (tags[key] ?? null) !== intent.expected[key] &&
-            (payload.action !== "tag" || tags[key] !== payload.tags[key]),
-        )
-      )
-        throw serialHold("A reserved deploy tag changed before the IAM send.");
-      if (payload.action === "tag" && Object.keys(payload.tags).some((tag) => !Object.hasOwn(tags, tag)))
-        capacity(tags, { ...planned, ...payload.tags }, time.lower, sealed);
-      if (payload.action === "attach") {
+    // The authority of the last complete check, whose credentials the signed request must carry.
+    let checked: Awaited<ReturnType<typeof checkLive>> | undefined;
+    const check = () =>
+      checkFacts.run(new Map(), async () => {
+        checked = undefined;
+        if (payload.action === "attach" && payload.arn !== fuse && !fuse)
+          throw serialHold("The serial deploy fuse is unreadable.");
+        const grant = payload.action === "attach" && payload.arn !== fuse ? fuse : undefined;
+        const [tags, { tags: planned }, , fuseRead] = await Promise.all([
+          raw.roleTags(),
+          manifest(),
+          prepare?.(),
+          grant &&
+            verifyAttachedFuseForGrant(port, grant, Math.ceil(lease.until / 1000)).then(
+              () => null,
+              (error: unknown) => ({ error }),
+            ),
+        ]);
+        // The reads may take long enough for the observed clock, lease or fence to change: this one comes after them.
+        const time = await checkLive(MARGIN_MS, recovery);
+        if (head.state.pending?.id !== id) throw serialHold("The IAM write no longer owns its reservation.");
         if (
-          !Object.entries(planned).every(([key, value]) => tags[key] === value) ||
-          !permitsWindowWrite(port, tags, "attach", payload.arn, lease.key, time.upper)
+          keys.some(
+            (key) =>
+              (tags[key] ?? null) !== intent.expected[key] &&
+              (payload.action !== "tag" || tags[key] !== payload.tags[key]),
+          )
         )
-          throw serialHold("The serial deployment lease or its exact policy record changed.");
-        if (payload.arn !== fuse) {
-          if (!fuse) throw serialHold("The serial deploy fuse is unreadable.");
-          await verifyAttachedFuseForGrant(port, fuse, Math.ceil(lease.until / 1000));
-          capacity(await raw.roleTags(), planned, time.lower, sealed);
+          throw serialHold("A reserved deploy tag changed before the IAM send.");
+        if (payload.action === "tag" && Object.keys(payload.tags).some((tag) => !Object.hasOwn(tags, tag)))
+          capacity(tags, { ...planned, ...payload.tags }, time.lower, sealed);
+        if (payload.action === "attach") {
+          if (
+            !Object.entries(planned).every(([key, value]) => tags[key] === value) ||
+            !permitsWindowWrite(port, tags, "attach", payload.arn, lease.key, time.upper)
+          )
+            throw serialHold("The serial deployment lease or its exact policy record changed.");
+          if (fuseRead) throw fuseRead.error;
+          if (grant) capacity(tags, planned, time.lower, sealed);
         }
-      }
-      // The page may take long enough for the observed clock, lease or fence to change.
-      await checkLive(MARGIN_MS, recovery);
-      checkedBeforeSigning = true;
-    };
+        checked = time;
+      });
     const visibleEffect = async () => {
       if (payload.action === "tag") return Object.entries(payload.tags).every(([tag, value]) => visible[tag] === value);
       if (payload.action === "untag") return payload.keys.every((tag) => !Object.hasOwn(visible, tag));
@@ -547,13 +612,10 @@ export function serialJournalWindowPort(
       throw serialHold("The IAM reservation exhausted its resends and requires fenced recovery.");
 
     const { lower } = await checkLive(MARGIN_MS, recovery, true);
-    if (!prior) {
-      await save({
-        id,
-        owner: head.state.owner,
-        epoch: head.state.epoch,
-        payload: key,
-      });
+    if (prior) await storeIntent();
+    else {
+      const { owner, epoch } = head.state;
+      await Promise.all([storeIntent(), save({ id, owner, epoch, payload: key })]);
       await move({
         pending: {
           id,
@@ -570,12 +632,16 @@ export function serialJournalWindowPort(
     const guard = Object.assign(check, {
       async signed(value: unknown, wire?: import("./window-context.js").SignedIamRequest) {
         const at = signedEpoch(value);
-        if (authority.sealClose) {
-          if (!checkedBeforeSigning) throw serialHold("The IAM attempt did not verify its reservation before signing.");
-          const { credentials } = await checkLive(MARGIN_MS, recovery, true);
-          if (credentials.credentialDigest && signedCloseCredential(wire?.headers) !== credentials.credentialDigest)
+        const authenticated = () => {
+          const digest = authority.sealClose && checked?.credentials.credentialDigest;
+          if (digest && signedCloseCredential(wire?.headers) !== digest)
             throw serialHold("The authenticated invoking credentials do not match the signed IAM attempt.");
+        };
+        if (!checked) {
+          if (authority.sealClose) throw serialHold("The IAM attempt did not verify its reservation before signing.");
+          await check();
         }
+        authenticated();
         const current = head.state.pending;
         if (!current || current.id !== id) throw serialHold("The signed write's reservation changed.");
         await move({
@@ -586,14 +652,14 @@ export function serialJournalWindowPort(
             lastSignedAmzDate: Math.max(current.lastSignedAmzDate ?? 0, at),
           },
         });
+        // The last complete check, after the signed time is journaled and immediately before the request leaves.
         await check();
+        authenticated();
         signed = true;
       },
     });
     try {
-      // Lambda's IAM port invokes the reservation immediately before signing. Its signed
-      // transport calls check again after journaling the attempt and before sending it.
-      if (!authority.verifySession) await check();
+      // The IAM transport runs the reservation's check immediately before signing, then `signed` before sending.
       await iamReservation.run(guard, () => {
         switch (payload.action) {
           case "tag":
@@ -679,8 +745,9 @@ export function serialJournalWindowPort(
     }
     await checkLive();
     if (from.state.phase !== "closing") await move({ phase: "closing", sample: null }, from);
+    const fuse = await knownFuse();
     for (const arn of await raw.attachedPolicies()) {
-      if (arn === (await knownFuse())) continue;
+      if (arn === fuse) continue;
       if (!lease.policies?.includes(arn)) throw serialHold("An unrecognized policy holds the serial deploy role.");
       await write({ action: "detach", arn }, async () => {
         const tags = await raw.roleTags();
@@ -692,9 +759,17 @@ export function serialJournalWindowPort(
     return saved;
   }
 
+  /** The head this process's latest dispatch moved from `granted` to `submitting`, while it may still be undone. */
+  let submitted: SerialHead | null = null;
   const control: SerialWindowControl = {
     now: async () => {
-      if (head.state.owner !== authority.execution) {
+      // An execution that has just finished an earlier approval's close owns the released journal under that approval.
+      const { nextRun } = authority;
+      const finishedAnother =
+        nextRun !== undefined &&
+        head.state.phase === "released" &&
+        (head.state.run !== nextRun.run || head.state.plan !== nextRun.plan);
+      if (head.state.owner !== authority.execution || finishedAnother) {
         let idle = await journal.current(head);
         if (
           authority.recoverExpired &&
@@ -702,10 +777,14 @@ export function serialJournalWindowPort(
           !idle.state.frozen &&
           !idle.state.baseUpdate
         ) {
-          const deadline = recoveryDeadline(idle);
+          const tags = await raw.roleTags();
+          // The role read can outlast the clock observation: judge the same revision by a read taken after it.
+          idle = await journal.current(idle);
+          const deadline = windowRecoverableAt(idle, tags);
           if (journal.clock(idle).lower < deadline)
-            throw serialHold(
+            throw new WindowHeld(
               `The previous deploy window is still held. Resume setup at or after ${new Date(deadline).toISOString()}.`,
+              windowHolder(idle, authority.nextRun, deadline),
             );
           idle = await journal.current(await authority.recoverExpired(idle));
           if (idle.state.phase !== "released" || !idle.state.final)
@@ -716,14 +795,19 @@ export function serialJournalWindowPort(
           (!boundAdmission && idle.state.phase !== "released") ||
           !serialJournalIdle(idle.state) ||
           idle.state.baseUpdate
-        )
-          throw serialHold("The serial deployment window belongs to a different execution.");
+        ) {
+          const message = "The serial deployment window belongs to a different execution.";
+          throw idle.state.lease || idle.state.pending
+            ? new WindowHeld(message, windowHolder(idle, authority.nextRun))
+            : serialHold(message);
+        }
         const binding = { ...idle.state, ...authority.nextRun, owner: authority.execution };
-        const credentials = await authority.verify(binding);
+        const credentials = await authority.verify(binding, idle);
         const { upper } = journal.clock(await journal.current(idle));
         if (upper + MARGIN_MS >= credentials.expires)
           throw serialHold("The sign-in cannot cover ownership of the released deploy window.");
-        setHead(await journal.replace(idle, binding));
+        const asked = raw.now();
+        setHead(await journal.replace(idle, binding), asked);
       }
       await reconcile();
       const before = head;
@@ -731,10 +815,11 @@ export function serialJournalWindowPort(
         const tags = await raw.roleTags();
         const keys = Object.keys(tags).filter((key) => key.startsWith(WINDOW_TAG_PREFIX));
         if (keys.length > 0 && keys.every(idleGhost)) {
-          const credentials = await authority.verify(before.state);
+          const credentials = await authority.verify(before.state, before);
           const time = journal.clock(await journal.current(before));
           if (time.upper + SERIAL_SAMPLE_GAP_MS + MARGIN_MS >= credentials.expires)
             throw serialHold("The sign-in cannot cover cleanup of a released deploy window.");
+          const asked = raw.now();
           setHead(
             await recoverSerialWindow(
               raw,
@@ -742,7 +827,7 @@ export function serialJournalWindowPort(
               {
                 execution: authority.execution,
                 verify: async (seen) => {
-                  const signIn = await authority.verify(seen.state);
+                  const signIn = await authority.verify(seen.state, seen);
                   const { upper } = journal.clock(await journal.current(seen));
                   if (signIn.issued !== credentials.issued || upper + MARGIN_MS >= signIn.expires)
                     throw serialHold("The sign-in changed while cleaning up a released deploy window.");
@@ -753,6 +838,7 @@ export function serialJournalWindowPort(
               },
               before,
             ),
+            asked,
           );
         }
       }
@@ -763,7 +849,7 @@ export function serialJournalWindowPort(
       const before = await read();
       if (!serialJournalIdle(before.state) || before.state.baseUpdate)
         throw serialHold("The serial deployment journal has already opened or is held.");
-      const credentials = await authority.verify(before.state);
+      const credentials = await authority.verify(before.state, before);
       const { lower, upper } = journal.clock(await journal.current(before));
       if (!(upper + MARGIN_MS < Math.min(lease.expires * 1000, credentials.expires)))
         throw serialHold("The sign-in cannot cover the first deploy-window write.");
@@ -833,14 +919,19 @@ export function serialJournalWindowPort(
         ],
       });
     },
-    async dispatch(lease: WindowLease) {
+    async dispatch(lease: WindowLease, departure?: StackDeparture) {
+      submitted = null;
       const request = serialStackRequest.getStore();
-      const { upper, credentials } = await checkLive();
       if (request === null) {
-        if (head.state.pending || head.state.phase !== "active")
+        // A read spends no grant and no approval: the journal still naming this live lease is all it needs.
+        const { state } = await read();
+        if (!state.lease || state.frozen || !(journal.clock(head).upper + MARGIN_MS < state.lease.until))
+          throw serialHold("The serial deployment window no longer has live authority.");
+        if (state.pending || state.phase !== "active")
           throw serialHold("An unresolved deploy window holds its CloudFormation reads.");
         return;
       }
+      const { upper, credentials } = await checkLive();
       if (request === undefined) throw serialHold("The CloudFormation transport did not identify the stack request.");
       const firstAttach = head.state.lease?.firstAttach;
       const deadline =
@@ -895,27 +986,47 @@ export function serialJournalWindowPort(
         throw serialHold("The stack request and operation marker differ.");
       if (!exactTags(await raw.roleTags(), (await manifest()).tags))
         throw serialHold("The exact markers changed before stack dispatch.");
-      if (claim.state === "granted") await move({ claims: [{ ...claim, state: "submitting" }] });
+      if (claim.state === "granted") submitted = await move({ claims: [{ ...claim, state: "submitting" }] });
       await checkLive();
+      // From the server's own time of the version recovery would find, which is what its wait counts from.
+      departure?.submitted(head.modified + STACK_SEND_WINDOW_MS);
+    },
+    async undispatch() {
+      const sent = submitted;
+      submitted = null;
+      const claim = sent?.state.claims[0];
+      if (!sent || claim?.state !== "submitting") return;
+      // The conditional write names the exact version this process moved: any later change leaves the claim as it is.
+      await move({ claims: [{ ...claim, state: "granted" }] }, sent);
     },
     ...(authority.sealClose
       ? {
           async acknowledgeDispatch() {
             const request = serialStackRequest.getStore();
             if (!request) return;
-            await checkLive();
-            const claim = head.state.claims[0];
-            if (claim?.state !== "submitting")
-              throw serialHold("The submitted stack operation lost its durable claim.");
             const operation = decodeStackWrite(request);
-            await move({
-              claims: [
-                {
-                  ...claim,
-                  state: operation && synchronousStackWrites.has(operation.action) ? "reconciled" : "accepted",
-                },
-              ],
-            });
+            try {
+              await checkLive();
+              const claim = head.state.claims[0];
+              if (claim?.state !== "submitting")
+                throw serialHold("The submitted stack operation lost its durable claim.");
+              await move({
+                claims: [
+                  {
+                    ...claim,
+                    state: operation && synchronousStackWrites.has(operation.action) ? "reconciled" : "accepted",
+                  },
+                ],
+              });
+            } catch (error) {
+              // AWS has the request. A window that cannot record it must never read as one that stopped it.
+              const target = operation?.input.StackName;
+              throw new CloudFormationOutcomeUnknown(
+                operation?.action ?? "request",
+                typeof target === "string" ? target : "this deploy window",
+                error,
+              );
+            }
           },
         }
       : {}),
@@ -1108,6 +1219,8 @@ export function serialJournalWindowPort(
   const port: WindowPort = {
     ...shared,
     now,
+    // The server's time as the time of day carries it on. `now` can stand still while the machine sleeps.
+    wallNow,
     serialWindow: control,
     async tagRole(tags, prepare) {
       checkTagValues(tags);
@@ -1153,11 +1266,37 @@ export function recoveryDeadline(head: SerialHead) {
   const last = Math.max(head.modified + 1000, head.state.pending?.at ?? 0);
   // A shorter inventory interval cannot retire a still-valid signed request.
   const signed = head.state.pending?.lastSignedAmzDate;
+  // A stack request is signed and sent within STACK_SEND_WINDOW_MS of the version that records it as submitting, or
+  // never. It can arrive until that signature expires.
+  const submitting = head.state.claims.some((claim) => claim.state === "submitting");
   return Math.max(
     head.state.lease?.until ?? 0,
     last + WINDOW_CLOSURE_SETTLEMENT_MS,
     signed == null ? 0 : signed + CLOSE_SIGNED_HORIZON_MS,
+    submitting ? head.modified + STACK_SEND_WINDOW_MS + CLOSE_SIGNED_HORIZON_MS + MARGIN_MS : 0,
   );
+}
+
+/**
+ * When recovery can act on this window. A renewal reaches the role's tag before the journal, so a writer that died
+ * between the two leaves a lease that ends later than its journal says.
+ */
+export function windowRecoverableAt(head: SerialHead, tags: Readonly<Record<string, string>>) {
+  const shown = head.state.lease ? windowLeaseExpiry(tags[head.state.lease.key]) : 0;
+  return Math.max(recoveryDeadline(head), Number.isSafeInteger(shown) ? shown : 0);
+}
+
+function windowHolder(
+  head: SerialHead,
+  run?: Pick<SerialBinding, "run" | "plan">,
+  untilMs = recoveryDeadline(head),
+): WindowHolder {
+  return {
+    opener: head.state.lease?.key.split(":")[2] ?? null,
+    plan: head.state.plan,
+    own: head.state.run === run?.run && head.state.plan === run.plan,
+    untilMs,
+  };
 }
 
 /** Lease tags are evidence of ownership only while the versioned journal can still have an owner. */
@@ -1173,10 +1312,16 @@ export interface SerialRecoveryAuthority {
   verifySigned?(head: SerialHead, request: SignedIamRequest | undefined): Promise<void>;
   /**
    * For a submitted claim, require exact terminal or definite no-send evidence from the recovery's own reads. `proven`
-   * receives each claim it proved terminal under its own token.
+   * receives each claim it settled and what settled it, which must be the same on both sides of the recovery's fence.
    */
-  terminal(head: SerialHead, tags: Readonly<Record<string, string>>, proven?: (claim: string) => void): Promise<void>;
+  terminal(
+    head: SerialHead,
+    tags: Readonly<Record<string, string>>,
+    proven?: (claim: string, outcome: StackOutcome) => void,
+  ): Promise<void>;
   receipt(head: SerialHead, first: SerialHead, second: SerialHead): Promise<string>;
+  /** Setup alone: attach the deny-only fuse when the abandoned window died before its own first attach. */
+  readonly attachFuse?: true;
   readonly sealEmpty?: (head: SerialHead, displaced: SerialHead, settledAfter: number) => Promise<SerialHead>;
 }
 
@@ -1202,8 +1347,8 @@ export async function recoverSerialWindow(
   const read = async (head: SerialHead) => {
     await authority.verify(head);
     const tags = await raw.roleTags();
-    const proven: string[] = [];
-    await authority.terminal(head, tags, (claim) => proven.push(claim));
+    const proven = new Map<string, StackOutcome>();
+    await authority.terminal(head, tags, (claim, outcome) => proven.set(claim, outcome));
     if (cleaningGhost && Object.keys(tags).some((key) => key.startsWith(WINDOW_TAG_PREFIX) && !idleGhost(key)))
       throw serialHold("The released role has other retained window markers.");
     for (const [key, value] of Object.entries(tags)) {
@@ -1242,23 +1387,30 @@ export async function recoverSerialWindow(
   );
   if (!exactTags(firstMarkers, secondMarkers))
     throw serialHold("The deploy role's markers changed between the recoverer's two reads.");
-  // Journaled before any detach or untag removes the evidence: only a claim both reads proved terminal under its own
-  // token, or one never dispatched, is reconciled.
+  // Two reads that settle one request differently saw it change between them: it was still on its way.
+  for (const { id } of fence.state.claims) {
+    const [before, after] = [opening.proven.get(id), fenced.proven.get(id)];
+    if (before !== after)
+      throw serialHold(
+        `The two recovery reads disagree about the stack request: first ${before ?? "nothing"}, then ${after ?? "nothing"}.`,
+      );
+  }
+  // Journaled before any detach or untag removes the evidence: only a claim both reads settled the same way, or one
+  // never dispatched, is reconciled.
   const reconciled = fence.state.claims.map((claim) =>
-    claim.state === "granted" || (opening.proven.includes(claim.id) && fenced.proven.includes(claim.id))
-      ? { ...claim, state: "reconciled" as const }
-      : claim,
+    claim.state === "granted" || fenced.proven.has(claim.id) ? { ...claim, state: "reconciled" as const } : claim,
   );
   if (reconciled.some((claim, i) => claim.state !== fence.state.claims[i]?.state)) {
     const checked = await current();
     fence = await journal.replace(checked, { ...checked.state, claims: reconciled });
   }
 
-  // Each destructive recovery write renews the recovery fence and publishes its own signed time before transport.
+  // Each recovery write renews the recovery fence and publishes its own signed time before transport.
   // The displaced reservation is retained in the predecessor; it cannot authorize a send from this fence.
-  const clean = async (action: "detach" | "untag", target: string, send: () => Promise<void>) => {
+  const clean = async (action: "attach" | "detach" | "untag", target: string, send: () => Promise<void>) => {
+    await authority.verify(await current());
+    // The authority's reads can outlast the clock observation: date the reservation by a read taken after them.
     const checked = await current();
-    await authority.verify(checked);
     const id = randomUUID();
     const pending = {
       id,
@@ -1322,10 +1474,16 @@ export async function recoverSerialWindow(
     await deploymentWindowHosting(raw),
     windowDeployRoleName(raw),
   );
-  const grants = await nonFuseAttachments(raw, await raw.attachedPolicies(), secondRead);
+  const attached = await raw.attachedPolicies();
+  const grants = await nonFuseAttachments(raw, attached, secondRead);
   if ((await raw.inlinePolicies()).length || grants.some((arn) => !scope.includes(arn)))
     throw serialHold("Unrecognized grants hold the recovery fence.");
   for (const arn of grants) await clean("detach", arn, () => detachFromRole(raw, arn));
+  // Every close proves the fuse is attached, and the install's first window can die before attaching it. The fuse only
+  // denies, so attaching it grants nothing.
+  const fuse = scope.find(isFusePolicy);
+  if (authority.attachFuse && fuse && !attached.some(isFusePolicy))
+    await clean("attach", fuse, () => raw.attachPolicy(fuse));
   const markers = Object.keys(secondMarkers);
   if (markers.length > 0) await clean("untag", JSON.stringify(secondMarkers), () => raw.untagRole(markers));
   const empty = async () => {

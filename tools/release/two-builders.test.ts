@@ -131,10 +131,10 @@ describe("assemble", () => {
     expect(derived.ok && derived.json.equals(json)).toBe(true);
     expect(m.manifest.builders.map((x) => x.digest_set_sha256)).toEqual([out.digestSetSha256, out.digestSetSha256]);
     expect(m.manifest.builders.map((x) => x.id)).toEqual(["ci", "ceremony-a"]);
-    expect(m.manifest.chart.version).toBe("0.1.0");
+    expect(m.manifest.chart.version).toBe("0.1.1");
     expect(m.manifest.files["wardensec-hub.yaml"]?.delivery).toEqual(["bucket"]);
     expect(m.manifest.files["wardensec-base.yaml"]?.delivery).toEqual(["inline"]);
-    expect(m.manifest.files["warden-0.1.0.tgz"]?.delivery).toEqual(["bucket", "registry"]);
+    expect(m.manifest.files["warden-0.1.1.tgz"]?.delivery).toEqual(["bucket", "registry"]);
     // Assembling the second tree gives the same bytes.
     assembleLegacy(b, facts, { ci: d, "ceremony-a": d }, root);
     expect(readFileSync(join(b, "release.txt")).equals(text)).toBe(true);

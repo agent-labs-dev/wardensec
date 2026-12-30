@@ -47,13 +47,31 @@ Never edit the delivery book: it is never trusted as evidence, and the next run'
 fixed withheld message went in its place), `target` (the target was refused by the URL or address rule), or `given_up`
 (24 hours of retries ran out). Nothing was dropped silently. High.
 
+A subject that starts with `case_alert.` is about Under attack and Blinded alerts. It names the destination, `email` or a
+channel id from the signed channel set, then what happened:
+
+| Subject ends in | What happened |
+|---|---|
+| `failed` | All 8 tries of an alert failed, the last of them in the last 24 hours. The earlier tries can be older. |
+| `refused` | The safety check held back an alert's details in the last 24 hours. Settings › Alerts says whether a fixed alert was accepted in its place. That alert carries the case reference and the Notice ID. When the check holds back those too, the email says only that a message was held back, and Slack gets nothing. With no acceptance recorded, treat the alert as not delivered. v0.1.0 kept no time for a refusal, so one it made is raised for 24 hours after its last scan. |
+| `waiting` | An alert has waited 3 hours or more. No address or signing key is staged for the channel, the scan could not read its record or prove that it is the only sender, or no scan ran. |
+
+`case_alert.record.full` means the alert record is out of room, by its size or by the number of alerts, cases or scans it
+lists. Emails go first: an alert to a Slack channel or webhook can be late, or be dropped once its email was accepted. The
+log line `push.notify.undelivered` with reason `CASE_ALERT_RECORD_FULL` counts the dropped ones.
+When many scans cannot be read in full, the newest of them lose their case lists first. An alert then goes without
+waiting for those scans, so it can come before the news of an earlier one.
+
 **Is it real.** Read the record's `delivery` block for `withheld` and `given_up`, and the run's log for `push.mail`
-and `push.slack`.
+and `push.slack`. For `case_alert.` subjects, open Settings › Alerts: it lists each alert, its tries and its outcome.
 
 **Decide.** `gate` means the outbound safety check (`neverPost`) blocked the report body. The report is in your console. Open
 it yourself and read it there. `target` and `given_up` follow `REPORT_UNDELIVERED`.
 
 **Fix.** Nothing in the environment for `gate`; report a repeat as a product defect with the code the withheld message
-named. For the others, fix the target as above.
+named. For the others, fix the target as above. For `waiting`, stage the channel's address, and for a signed webhook its
+signing key, or start a scan if none ran. For a signed webhook that `failed`, make its
+receiver answer 2xx to messages of type `wardensec.case`; any other answer is a failed try. For `case_alert.` subjects,
+read the case in the console now: its alert may have reached nobody.
 
-**It is over when** 24 hours pass with nothing withheld.
+**It is over when** 24 hours pass with nothing withheld, no case alert has waited 3 hours, and the alert record has room.

@@ -1,10 +1,9 @@
 import { FIRST_SIGNATURE_WORDS } from "../../authority/words/first-signature.js";
-import { SPARE_BUTTON } from "../../authority/words/keyclass.js";
 import { runRequestBodyHash } from "../../policy/run-requests.js";
 import { escHtml } from "../../render/dashboard.js";
 import type { RenewQueueSkipped } from "../authority/renew-queue.js";
 import { errorCard } from "../components.js";
-import { shell } from "../html.js";
+import { button, pageHeader, shell } from "../html.js";
 import { html } from "../http.js";
 import {
   type BodySection,
@@ -27,6 +26,7 @@ import { PASSKEY_WORDS } from "../words/passkeys.js";
 import { REVIEW_WORDS } from "../words/review.js";
 import { dateWords } from "../words/when.js";
 import { passkeyFingerprint } from "./keepers.js";
+import { checkChips } from "./plan.js";
 
 // The review page: what an operator reads before the signer asks for a passkey.
 
@@ -409,7 +409,6 @@ export function renderRecorded(ctx: RequestContext, r: RecordedInput): ConsoleRe
   // The check words are a code the keeper compares, not prose: monospace, which the plain-words reading skips.
   const status = r.firstSignature ? FIRST_SIGNATURE_WORDS.recorded(r.seq) : REVIEW_WORDS.recorded(r.seq);
   const label = r.firstSignature ? FIRST_SIGNATURE_WORDS.install : REVIEW_WORDS.recorded_words_label;
-  const spare = r.firstSignature ? `<p><a href="/settings#your-passkeys">${escHtml(SPARE_BUTTON)}</a></p>` : "";
   const receipt = (r.firstPasskeys ?? [])
     .map(
       ({ fingerprint, model }) =>
@@ -419,15 +418,38 @@ export function renderRecorded(ctx: RequestContext, r: RecordedInput): ConsoleRe
   const words = r.words === "" ? "" : ` ${escHtml(label)} <span class="mono">${escHtml(r.words)}</span>.`;
   const row =
     r.row === null ? "" : `<h2>${escHtml(REVIEW_WORDS.row_now)}</h2><div class="settings-body">${r.row}</div>`;
+  const back = r.firstSignature
+    ? `<a href="${escHtml(r.back.href)}">${escHtml(r.back.label)}</a>`
+    : button(r.back.href, r.back.label, "primary");
+  const record = `<p>${escHtml(status)}${words}</p>${receipt}${row}<p>${back}</p>`;
+  const title = r.firstSignature ? REVIEW_WORDS.first_title : REVIEW_WORDS.recorded_title;
   return html(
     200,
     shell({
-      title: REVIEW_WORDS.recorded_title,
+      title,
       nonce: ctx.nonce,
       instance: ctx.deps.config.config.instance_id,
       role: ctx.role,
       active: null,
-      body: `<div class="card"><h1>${escHtml(REVIEW_WORDS.recorded_title)}</h1><p>${escHtml(status)}${words}</p>${receipt}${row}<p><a href="${escHtml(r.back.href)}">${escHtml(r.back.label)}</a></p>${spare}</div>`,
+      // The last page of the setup: the state of the account is on Home, one button away.
+      ...(r.firstSignature ? { setupOnly: true } : {}),
+      body: r.firstSignature
+        ? firstSignatureBody(r.words, record)
+        : `<div class="card"><h1>${escHtml(title)}</h1>${record}</div>`,
     }),
   );
+}
+
+/** After the first signature: the way on, then the two things worth a minute today. The record is for who looks. */
+function firstSignatureBody(words: string, record: string): string {
+  const W = REVIEW_WORDS;
+  const card = (title: string, text: string, more: string): string =>
+    `<section class="card"><h2>${escHtml(title)}</h2><p>${escHtml(text)}</p>${more}</section>`;
+  return [
+    pageHeader(escHtml(W.first_title)),
+    `<p class="lede">${button("/", W.first_next, "primary")}</p>`,
+    card(W.spare_title, W.spare_why, `<p><a href="/settings#your-passkeys">${escHtml(W.spare_link)}</a></p>`),
+    words === "" ? "" : card(W.fake_title, W.fake_text, checkChips(words.split(" "))),
+    `<details class="fold"><summary>${escHtml(W.details_title)}</summary>${record}</details>`,
+  ].join("");
 }

@@ -130,17 +130,17 @@ describe("Needs a person on a new install", () => {
     expect(soon).toContain("The license expires in 12 days.");
   });
 
-  it("says Not due yet with when it is first due, distinct from Cannot tell", () => {
+  it("says Not due yet with when it is first due, distinct from Not checked", () => {
     const block = needsPerson(read());
     const row = block.slice(block.indexOf('data-check="alarms.pager"'));
     const li = row.slice(0, row.indexOf("</li>"));
     expect(li).toContain("Not due yet");
     expect(li).toContain(`First due <time datetime="${DUE}">`);
-    expect(li).not.toContain("Cannot tell");
+    expect(li).not.toContain("Not checked");
     // Without a known reason the same unknown check still cannot tell.
     const plain = needsPerson(read({ unanswered: [] }));
     const r2 = plain.slice(plain.indexOf('data-check="alarms.pager"'));
-    expect(r2.slice(0, r2.indexOf("</li>"))).toContain("Cannot tell");
+    expect(r2.slice(0, r2.indexOf("</li>"))).toContain("Not checked");
   });
 
   it("lists no check that nothing on this install feeds, and names those once under the list", () => {
@@ -148,7 +148,7 @@ describe("Needs a person on a new install", () => {
     for (const id of ["freshness.trail", "witness.checks", "obs.rollup", "obs.filters"]) {
       expect(block).not.toContain(`data-check="${id}"`);
     }
-    expect(block.match(/Cannot tell/g)).toHaveLength(1);
+    expect(block.match(/Not checked on this install/g)).toHaveLength(1);
     expect(text(block)).toContain("Not checked on this install: how fresh the trail is,");
   });
 });
@@ -186,7 +186,7 @@ describe("the tiles", () => {
     expect(tileRow(v)).toContain('class="tile tile-fail" href="/ledger"');
     expect(needsPerson(v)).toContain('href="/ledger#unknown-files"');
   });
-  it("carry their state as a class, a word and a colour; an input nothing feeds does not make a tile Cannot tell", () => {
+  it("carry their state as a class, a word and a colour; an input nothing feeds does not make a tile Not checked", () => {
     const row = tileRow(read());
     expect(/<a class="tile [^>]*data-state="(\w+)"[^>]*><span class="tile-name">Reads</.exec(row)?.[1]).toBe("ok");
     expect(row).toContain('class="tile tile-look" href="/settings#licence" data-state="look"');
@@ -371,7 +371,7 @@ describe("the words a row and the status line use", () => {
     };
     const alone = text(needsPerson(read({ paging: [setup], defend_setup: "deploying" })));
     expect(alone).toMatch(
-      /Defend is still being set up: when Warden read it at \d+ \w+ \d{4}, \d\d:\d\d UTC, its dead-man alarm wardensec-defend-deadman was in alarm/,
+      /Defend is still being set up: when Warden read it at \d+ \w+ \d{4}, \d\d:\d\d UTC, its alarm wardensec-defend-deadman was on/,
     );
     expect(alone).not.toContain("has not yet counted the first one");
     expect(alone).not.toContain("was firing");
@@ -441,21 +441,21 @@ describe("Approvals and settings with a row not read", () => {
     return text(html.slice(at, html.indexOf("</a>", at)));
   };
 
-  it("keeps Cannot tell and names the row on the tile and on its row", () => {
-    expect(authority(tileRow(unread))).toContain("Cannot tell");
+  it("keeps Not checked and names the row on the tile and on its row", () => {
+    expect(authority(tileRow(unread))).toContain("Not checked");
     expect(authority(tileRow(unread))).toContain(
       "The newest full scan could not read this setting, so it is not counted as held: Who can change Defend's code.",
     );
     const block = needsPerson(unread);
     const row = block.slice(block.indexOf('data-check="assurance.drift"'));
     const li = text(row.slice(0, row.indexOf("</li>")));
-    expect(li).toContain("Cannot tell");
+    expect(li).toContain("Not checked");
     expect(li).toContain(
       "The newest full scan could not read this setting, so it is not counted as held: Who can change Defend's code.",
     );
   });
 
-  it("names nothing when no row is named, and a tile that is not Cannot tell carries no such note", () => {
+  it("names nothing when no row is named, and a tile that is not Not checked carries no such note", () => {
     expect(authority(tileRow(read()))).not.toContain("not read:");
     const held = read({
       unread_rows: ["defend_code"],
@@ -482,7 +482,7 @@ describe("Approvals and settings beside the setting this release does not check"
 
   it("reads OK on the tile, has no row in Needs a person, and is named among what is not checked", () => {
     expect(authority(tileRow(v))).toContain("OK");
-    expect(authority(tileRow(v))).not.toContain("Cannot tell");
+    expect(authority(tileRow(v))).not.toContain("Not checked");
     expect(needsPerson(v)).not.toContain('data-check="assurance.drift"');
     expect(text(needsPerson(v))).toContain("Not checked on this install: how fresh the trail is,");
     expect(text(needsPerson(v))).toMatch(/and who can change Defend's code\.$|who can change Defend's code\./);
@@ -509,10 +509,10 @@ describe("Defend's sweep row", () => {
     expect(
       sweepRow({ defend_sweep: "young", unanswered: [{ id: "defend.sweep", kind: "not_due", due }] }, "unknown"),
     ).toContain(
-      "Defend's verifier has reported; Warden's newest read found no healthy sweep yet. Each change check reads it again; one that starts after",
+      "Defend's verifier has reported; Warden's newest read found no healthy check yet. Each change check reads it again; one that starts after",
     );
     expect(sweepRow({ defend_sweep: "late" }, "attention")).toContain(
-      "Defend's verifier has reported, and a check that started more than 15 minutes later still found no healthy sweep.",
+      "Defend's verifier has reported, and a check that started more than 15 minutes later still found no healthy check.",
     );
     expect(sweepRow({ defend_sweep: "window" }, "attention")).toContain("two hours to finish deploying have passed");
     const unknown = sweepRow({ defend_sweep: "unknown" }, "attention");

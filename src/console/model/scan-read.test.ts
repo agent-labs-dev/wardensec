@@ -3,17 +3,15 @@ import { DASH_ACCT_A, DASH_RUN_ID, dashboardHistory, dashboardInput } from "../.
 import { escHtml, sweepDashboardInput } from "../../render/dashboard.js";
 import { DashboardInput } from "../../render/dashboard-types.js";
 import { receiptDetail } from "../../render/layouts.js";
-import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { manifestStub } from "../pages/__fixtures__/console.js";
 import { utcWords } from "../pages/findings.js";
-import { stateSection } from "../pages/now.js";
 import { renderRun, renderRuns } from "../pages/runs.js";
 import { gapReceipt } from "../words/run-gaps.js";
 import { unreadReceipt, unreadSentences } from "../words/unread.js";
 import { sentenceText } from "./cases.js";
 import { scanReadCounts, scanReadOf, scanReadSentence } from "./scan-read.js";
 
-// One full scan's read, counted once and said in the same words on Now, Runs and the run's page (Install's Reads tile
+// One full scan's read, counted once and said in the same words on Runs and the run's page (Install's Reads tile
 // and Settings' Accounts line are held in their own tests): the reads it tried, without the scopes its plan left out,
 // the ones that did not complete, and where.
 
@@ -63,7 +61,7 @@ describe("one read model of the newest full scan", () => {
     expect(gapReceipt({ ...capped, reason: "WriteStreamQuiet" })).toBe(false);
   });
 
-  it("names a capped audit log and a trail read stopped at its budget, and counts both, on every page", async () => {
+  it("names a capped audit log and a trail read stopped at its budget, and counts both, on every page", () => {
     const b = board();
     const capped = {
       collector: "eks-audit",
@@ -110,10 +108,6 @@ describe("one read model of the newest full scan", () => {
       board: two,
     }).body;
     expect(runs).toContain(sentence);
-    // Now: the scope line, and the snapshot's own "cannot see" list from the same receipts.
-    const s = await new DemoScenario("quiet").snapshot();
-    const now = stateSection({ ...s, cases: [] }, Date.parse(s.at), undefined, two.run.finished, undefined, two);
-    expect(now).toContain(escHtml(counts));
     const seen = unreadSentences(two.coverage.receipts as never).map((x) => sentenceText(x));
     expect(seen.join(" ")).toContain("read only within its volume budget, set in Settings › Watching › Clusters");
     expect(seen).toHaveLength(2);
@@ -167,7 +161,7 @@ describe("one read model of the newest full scan", () => {
     expect(narrowed).toContain("set in Settings › Watching › Clusters");
   });
 
-  it("says where a read did not complete without the account's number on an install that watches one account", async () => {
+  it("says where a read did not complete without the account's number on an install that watches one account", () => {
     const b = board();
     const one: DashboardInput = {
       ...b,
@@ -218,10 +212,6 @@ describe("one read model of the newest full scan", () => {
     expect(gaps).toContain("CloudTrail event history in us-east-1: ");
     expect(gaps).toContain("EKS audit log in this account, cluster");
     expect(gaps).not.toContain(DASH_ACCT_A);
-    const s = await new DemoScenario("quiet").snapshot();
-    const now = stateSection({ ...s, cases: [] }, Date.parse(s.at), undefined, one.run.finished, undefined, one);
-    expect(now).toContain(escHtml(counts));
-    expect(now).not.toContain(DASH_ACCT_A);
     // With several accounts each is named by the name Settings shows, the number only where there is none.
     const several = scanReadCounts(
       scanReadOf({
@@ -251,7 +241,7 @@ describe("one read model of the newest full scan", () => {
     );
   });
 
-  it("is said in the same counts and words on Now, Runs, the run's page and Install", async () => {
+  it("is said in the same counts and words on Runs and the run's page", () => {
     const b = board();
     const r = scanReadOf(b);
     const sentence = escHtml(scanReadSentence(r, utcWords(b.run.started)));
@@ -277,26 +267,5 @@ describe("one read model of the newest full scan", () => {
     expect(runs).toContain(sentence);
     // Raw coverage codes stay in a fold.
     expect(runs.slice(0, runs.indexOf("<details"))).not.toMatch(/coverage: accounts/);
-    const s = await new DemoScenario("quiet").snapshot();
-    const now = stateSection({ ...s, cases: [] }, Date.parse(s.at), undefined, b.run.finished, undefined, b);
-    expect(now).toContain(escHtml(scanReadCounts(r)));
-    expect(now).not.toMatch(/across \d+ accounts?, \d+ regions?/);
-    // The gaps are said once: the snapshot that scan wrote names the same ones, so its "cannot see" line is not drawn;
-    // a newer check's snapshot keeps its own.
-    const gap = [["The event trail in us-east-1 (the read stopped at its budget)."]] as never;
-    const own = {
-      ...s,
-      cases: [],
-      version: `${b.run.run_id}.code`,
-      now: { ...s.now, scope: { ...s.now.scope, not_visible: gap } },
-    };
-    const ownHtml = stateSection(own, Date.parse(s.at), undefined, b.run.finished, undefined, b);
-    expect(ownHtml).not.toContain("Warden cannot see");
-    expect(ownHtml).not.toContain("Every source Warden reads is reporting");
-    const newer = { ...own, version: "01HAAAAAAAAAAAAAAAAAAAAAAA.code" };
-    // A newer check's gaps are named as that check's, by when it read.
-    const newerHtml = stateSection(newer, Date.parse(s.at), undefined, b.run.finished, undefined, b);
-    expect(newerHtml).toMatch(/The change check of [^<]* could not see: /);
-    expect(newerHtml).not.toContain("Warden cannot see");
   });
 });

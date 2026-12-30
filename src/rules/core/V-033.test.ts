@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../../model/index.js";
 import { normalisePolicyDocument } from "../../normalise/evidence.js";
-import { baseInput, healthyReceipts, receipt, resetCounters } from "../__fixtures__/estate.js";
-import { h, roleRecord } from "../__fixtures__/V-010.js";
+import { ACCOUNT, baseInput, healthyReceipts, receipt, resetCounters } from "../__fixtures__/estate.js";
+import { h, managedPolicyRecord, roleRecord } from "../__fixtures__/V-010.js";
 import {
   adminRole,
   BUILD_TRUST,
@@ -62,6 +62,28 @@ describe("the project checks", () => {
     expect(f.severity.assigned).toBe("high");
     expect(f.evidence).toHaveLength(2);
     expect(f.evidence.map((e) => e.fields)).toEqual([["material.serviceRole_h"], ["material.Arn_h"]]);
+  });
+
+  it("does not call a role an administrator when its boundary leaves it only named or one kind of resource", () => {
+    const policy = (Action: string | string[], Resource: string) => {
+      const parsed = normalisePolicyDocument(
+        JSON.stringify({ Statement: [{ Effect: "Allow", Action, Resource }] }),
+        "Policy",
+        h,
+      );
+      if (!parsed) throw new Error("policy expected");
+      return parsed.policy;
+    };
+    const cap = `arn:aws:iam::${ACCOUNT}:policy/cap`;
+    const role = roleRecord("build-role", { trust: BUILD_TRUST, inline: [policy("*", "*")], boundary: cap });
+    const filed = (Resource: string) =>
+      checks(
+        run(
+          v033Input([role, managedPolicyRecord(cap, policy(["s3:*", "iam:PassRole"], Resource)), projectRecord("api")]),
+        ).findings,
+      );
+    expect(filed(`arn:aws:iam::${ACCOUNT}:role/*`)).toEqual([]);
+    expect(filed("*")).toEqual(["role_admin"]);
   });
 
   it("keeps a build role high when a Deny or NotAction leaves broad IAM escalation", () => {

@@ -86,7 +86,7 @@ export const WINDOW_STATUS_ACTIONS = [
 
 /**
  * What `setup recover --window` may call: the window's record, the role's reads (a protocol-3 recovery also reads the
- * attached fuse's document), and its detaches and untags.
+ * attached fuse's document), its detaches and untags, and the attach of a fuse the window died before attaching.
  */
 export const RECOVER_WINDOW_ACTIONS = [
   ["s3", "GetObject"],
@@ -99,6 +99,7 @@ export const RECOVER_WINDOW_ACTIONS = [
   ["iam", "ListRoleTags"],
   ["iam", "ListAttachedRolePolicies"],
   ["iam", "ListRolePolicies"],
+  ["iam", "AttachRolePolicy"],
   ["iam", "DetachRolePolicy"],
   ["iam", "UntagRole"],
 ] as const;

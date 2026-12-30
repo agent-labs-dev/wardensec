@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { canon } from "../authority/kernel/canon.js";
 import { formatUtcSeconds } from "../authority/kernel/clock.js";
-import { defendOn } from "../authority/kernel/defend-on.js";
+import { defendOn, pauseStands } from "../authority/kernel/defend-on.js";
 import { fold } from "../authority/kernel/fold.js";
 import { A17_READBACK_TAG } from "../authority/kernel/genesiscarry.js";
 import type { Json } from "../authority/kernel/strictjson.js";
@@ -28,6 +28,7 @@ import {
 } from "../console/routes/defend.js";
 import { scanTarget } from "../defend/case-input.js";
 import { type ContainFacts, containOptions } from "../defend/contain.js";
+import { LATE_UNDO_WORDS } from "../defend/words.js";
 import { type Finding, findingIdFor, fingerprintFor } from "../model/finding.js";
 import { statePrefix } from "../model/manifest.js";
 import { ulid } from "../model/ulid.js";
@@ -57,7 +58,7 @@ import { planItem } from "./judge/plan.js";
 import { verifierWake } from "./main.js";
 import { type DefendTarget, readTarget } from "./parse.js";
 import { CONVERGE_FORWARD_MS } from "./reconcile.js";
-import { STUCK_AFTER_MS } from "./revert.js";
+import { STUCK_AFTER_MS, UNREAD_RETRY_MS } from "./revert.js";
 import { DENY_ALL, DENY_ALL_BOUNDARY } from "./session-policy.js";
 import { requestHours } from "./steps-acts.js";
 import { HEAD_KEY, verdictKey } from "./store.js";
@@ -393,6 +394,57 @@ describe("Signed references through the verifier wake", () => {
     await sweep(w, until + MIN, w.memos());
     expect(verifierText(w, verdictKey(hash))).toContain('"verdict":"accepted"');
     expect(w.fake.roles.get("ci-deployer")?.attached).toEqual([]);
+  });
+
+  // Turning Defend off asks for a pause and then for nothing held, so both ways a hold ends must work under one.
+  describe("under a standing pause", () => {
+    /** Pauses Defend and shows the verifier honours it: a newly signed action is refused as paused. */
+    async function pauseAt(a: Awaited<ReturnType<typeof live>>, at: number) {
+      const { w } = a;
+      publishAuthority(w, () => {
+        w.L.put("defend.pause", K1, { reason: "Before turning it off." }, { key: w.key, link: "anchor", lm: at });
+      });
+      w.L.t = at + MIN;
+      const signed = answeredApply(w, body(at + MIN, { cls: "critical" }));
+      const refused = file(w, canon(signed), a.k1, at + MIN);
+      await sweep(w, at + MIN + 1000, a.memos);
+      expect(verifierText(w, verdictKey(refused))).toContain('"why":"paused"');
+    }
+    const held = (w: VerifierWorld) =>
+      (JSON.parse(w.state.latest(ROOT + HEAD_KEY)?.body.toString("utf8") ?? "{}") as { active: Json[] }).active.length;
+
+    it("finishes an undo asked for, signed and run entirely inside it", async () => {
+      const a = await live(2, 5 * 3600);
+      const { w } = a;
+      await pauseAt(a, a.t + MIN);
+      expect(held(w)).toBe(1);
+      const r = await throughConsole(await console_(), w, a.memos, a, "revert", a.t + 4 * MIN);
+      const hash = file(w, r.c14n, a.k1, a.t + 5 * MIN);
+      await confirmAs(w, a.k2, JSON.parse(r.c14n) as Obj, hash, a.t + 5 * MIN + 10_000);
+      await sweep(w, a.t + 6 * MIN, a.memos);
+      await sweep(w, a.t + 7 * MIN, a.memos);
+      expect(verifierText(w, verdictKey(hash))).toContain('"verdict":"accepted"');
+      expect(w.fake.roles.get("ci-deployer")?.attached).toEqual([]);
+      expect(held(w)).toBe(0);
+    });
+
+    it("ends a hold at the end of its time box", async () => {
+      const a = await live(1, 3 * 3600);
+      const { w } = a;
+      await pauseAt(a, a.t + MIN);
+      const ends = Date.parse(String(entries(w).find((e) => e.kind === "accepted")?.expires_at));
+      w.L.t = ends - 5 * MIN;
+      await sweep(w, ends - 5 * MIN, w.memos());
+      expect(w.fake.roles.get("ci-deployer")?.attached).toEqual([DENY_ALL_ARN]);
+      expect(held(w)).toBe(1);
+      w.L.t = ends + MIN;
+      await sweep(w, ends + MIN, w.memos());
+      await sweep(w, ends + 2 * MIN, w.memos());
+      expect(pauseStands(fold(w.L.input(), w.L.now()), w.L.now())).toBe(true);
+      expect(entries(w).map((e) => e.kind)).toContain("reverted");
+      expect(w.fake.roles.get("ci-deployer")?.attached).toEqual([]);
+      expect(held(w)).toBe(0);
+    });
   });
 
   it("retries an accepted undo that could not record the first inverse, past the request's listing window", async () => {
@@ -1258,6 +1310,9 @@ describe("T-AUTH console consent and verifier receipts for single actions", () =
     } else {
       expect(action().find((e) => e.kind === "revert_held")?.call).toMatchObject({ outcome: "TargetIdentityUnread" });
       await sweep(w, end + STUCK_AFTER_MS, w.memos());
+      expect(action().at(-1)).toMatchObject({ kind: "revert_held", call: { outcome: "UndoUnread" } });
+      expect(w.published.filter((p) => p.message.includes(LATE_UNDO_WORDS.UndoUnread))).toHaveLength(1);
+      await sweep(w, end + STUCK_AFTER_MS + UNREAD_RETRY_MS, w.memos());
       expect(action().at(-1)).toMatchObject({
         kind: "revert_failed",
         call: { op: "detach_role_policy", outcome: "TargetIdentityUnread" },

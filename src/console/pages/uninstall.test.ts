@@ -273,7 +273,7 @@ describe("the Uninstall sections", () => {
     expect(other).toContain("names another release");
     expect(other).not.toContain(UNINSTALL_COMMAND);
     expect(html({ decommissions: read([decom("ended"), decom("waiting")]) })).toContain("The lock lasts 1 hour");
-    expect(html({ decommissions: unread })).toContain("could not read the ledger");
+    expect(html({ decommissions: unread })).toContain("could not read the signed record");
   });
 
   it("draws the progress in words, the report and the proof, and escapes every name", () => {
@@ -379,7 +379,7 @@ describe("the route", () => {
     expect(JSON.parse(fields).stack_targets).toHaveLength(32);
     const review = await h.post(ALICE, action, submitted);
     expect(review.status).toBe(200);
-    const { tab, body } = await openLedgerWarrant(review.body, L.instance, key, L.t + 7 * DAY);
+    const { tab, body } = await openLedgerWarrant(review.body, L.instance, key, L.t + MIN);
     const signedFields = Object.fromEntries(
       Object.entries(JSON.parse(body)).filter(([name]) => !(HEADER_FIELDS as readonly string[]).includes(name)),
     );

@@ -76,6 +76,7 @@ export type StandaloneVerdict =
 export declare function verifyWdproof(bytes: Uint8Array, atMs: number, subtle?: unknown): Promise<StandaloneVerdict>;
 export declare const SMALL_ORDER_Y: readonly bigint[];
 export declare function ed25519PointIsUsable(point: Uint8Array): boolean;
+export declare function validAssertionData(auth: Uint8Array): boolean;
 export declare function words(statement: unknown, domainBound?: boolean): string[];
 export declare function duration(seconds: number): string;
 export declare function report(verdict: StandaloneVerdict): string[];

@@ -10,9 +10,12 @@ export const OUTPUT = "src/footprint/install-policy-docs.generated.json";
 // parameters. Never include the deny fuse, whose rotation has its own time proof.
 export function policySource() {
   const entries: Record<string, unknown> = {};
+  let confirmKey: unknown;
   for (const t of TEMPLATES) {
     if (!["base", "boundaries", "base-deploy", "base-deploy-ecs"].includes(t.name)) continue;
     const template = parseTemplate(readTemplateText(t));
+    if (t.name === "boundaries")
+      confirmKey = ((template.Resources as CfnObject).ConfirmKey as CfnObject | undefined)?.Properties;
     for (const resource of Object.values(template.Resources as CfnObject) as CfnObject[]) {
       if (resource.Type !== "AWS::IAM::ManagedPolicy") continue;
       const p = resource.Properties as CfnObject;
@@ -32,7 +35,13 @@ export function policySource() {
       };
     }
   }
-  return `${JSON.stringify({ generatedBy: "tools/install-policy-docs.ts", policies: entries })}\n`;
+  if (!confirmKey) throw new Error("ConfirmKey");
+  const { KeyPolicy, KeySpec, KeyUsage } = confirmKey as CfnObject;
+  return `${JSON.stringify({
+    generatedBy: "tools/install-policy-docs.ts",
+    confirmKey: { KeyPolicy, KeySpec, KeyUsage },
+    policies: entries,
+  })}\n`;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -18,6 +18,7 @@ import {
 } from "../__fixtures__/V-010.js";
 import {
   accessKey,
+  awsManagedPolicy,
   customerPolicy,
   eksCluster,
   instanceProfile,
@@ -83,7 +84,7 @@ interface Probe {
 
 function removeRows(opts: ProbeOpts = {}): Probe {
   // Row 1: a condition-free role in a member account that can invoke a listed signing API, used once, on the day it
-  // was made. Its only principal is its own account's root, so no consumer class applies and its scope is complete.
+  // was made. Its only principal is its own account's root, and who in the account would assume it is unread.
   const apiAccess = customerPolicy(
     "signing-api-access",
     only(doc(statement(["execute-api:Invoke"], { resources: [resource(`${SIGNING_API}/*/*/*`)] }))),
@@ -335,6 +336,7 @@ function removeRows(opts: ProbeOpts = {}): Probe {
       ...emptied,
       serviceLinked,
       breakGlass,
+      awsManagedPolicy(ADMIN_ARN, only(WILDCARD_ADMIN_DOC)),
     ],
     policy: {
       signing_apis_h: opts.signingApiListed === false ? [] : signingApiRefs([SIGNING_API], resource),
@@ -357,9 +359,9 @@ function removeRows(opts: ProbeOpts = {}): Probe {
     {
       row: "1",
       anchor: invokerLocal,
-      check: "role_idle",
+      check: "role_idle_consumer_unknown",
       severity: "high",
-      facts: { privilege: "funds", org_role: "member", use_state: "idle", consumer_scope: "complete" },
+      facts: { privilege: "funds", org_role: "member", use_state: "idle", consumer_gap: "account_consumers_unread" },
     },
     {
       // Only Glue can assume it, and Glue has not in the tracking window: its own check, LOW raised to HIGH by the
@@ -465,14 +467,14 @@ function removeRows(opts: ProbeOpts = {}): Probe {
     {
       row: "break-glass",
       anchor: breakGlass,
-      check: "role_idle",
-      severity: "medium",
+      check: "role_management_access_idle",
+      severity: "low",
       facts: {
         privilege: "admin",
         org_role: "member",
         dormant_by_design: true,
         dormant_by_design_kind: "break_glass",
-        floor_without_allowlist: "high",
+        floor_without_allowlist: "medium",
       },
     },
   ];
@@ -529,15 +531,15 @@ describe("V-041 acceptance probe: an IAM cleanup's REMOVE rows", () => {
     ]);
   });
 
-  it("the break-glass entry lowers its role by exactly one, and removing the entry restores HIGH", () => {
+  it("the break-glass entry lowers its role by exactly one, and removing the entry restores MEDIUM", () => {
     const listed = removeRows();
     const unlisted = removeRows({ breakGlassListed: false });
     const [lowered] = anchoredOn(detect(listed.input), listed.breakGlass);
     const [plain] = anchoredOn(detect(unlisted.input), unlisted.breakGlass);
-    expect([lowered?.facts.check, lowered?.severity.assigned]).toEqual(["role_idle", "medium"]);
+    expect([lowered?.facts.check, lowered?.severity.assigned]).toEqual(["role_management_access_idle", "low"]);
     expect([plain?.facts.check, plain?.severity.assigned, plain?.facts.dormant_by_design]).toEqual([
-      "role_idle",
-      "high",
+      "role_management_access_idle",
+      "medium",
       undefined,
     ]);
   });
@@ -545,7 +547,11 @@ describe("V-041 acceptance probe: an IAM cleanup's REMOVE rows", () => {
   it("row 1 ranks funds only through the configured signing API: without the entry it reads MEDIUM", () => {
     const probe = removeRows({ signingApiListed: false });
     const [f] = anchoredOn(detect(probe.input), probe.invokerLocal);
-    expect([f?.facts.check, f?.facts.privilege, f?.severity.assigned]).toEqual(["role_idle", "scoped", "medium"]);
+    expect([f?.facts.check, f?.facts.privilege, f?.severity.assigned]).toEqual([
+      "role_idle_consumer_unknown",
+      "scoped",
+      "medium",
+    ]);
   });
 
   it("row 6's rotated keys are not idle until their 45th day", () => {

@@ -401,10 +401,10 @@ describe("v2 notifications at the gate", () => {
 describe("the withheld message", () => {
   it("is the fixed sentence with the bare code", () => {
     expect(withheldText(NOTIFICATION.run_id, ["SWEEP_HIT aws_access_key ×1", "MENTION @"])).toBe(
-      `Run ${NOTIFICATION.run_id} finished; the report was withheld by the delivery gate: SWEEP_HIT.`,
+      `Run ${NOTIFICATION.run_id} finished; the report was held back by Warden's safety check: SWEEP_HIT.`,
     );
     expect(withheldText(NOTIFICATION.run_id, ["G10:SIZE"])).toBe(
-      `Run ${NOTIFICATION.run_id} finished; the report was withheld by the delivery gate: G10:SIZE.`,
+      `Run ${NOTIFICATION.run_id} finished; the report was held back by Warden's safety check: G10:SIZE.`,
     );
   });
 
@@ -418,7 +418,9 @@ describe("the withheld message", () => {
     ]) {
       const s = withheldText(NOTIFICATION.run_id, codes);
       expect(s).not.toMatch(/evil|AKIA|channel/);
-      expect(s).toMatch(/^Run [0-9A-Z]{26} finished; the report was withheld by the delivery gate: [A-Z0-9_:]+\.$/);
+      expect(s).toMatch(
+        /^Run [0-9A-Z]{26} finished; the report was held back by Warden's safety check: [A-Z0-9_:]+\.$/,
+      );
     }
   });
 

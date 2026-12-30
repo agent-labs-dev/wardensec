@@ -15,6 +15,7 @@ import {
   type KeyedHash,
   KIND_COLLECTOR,
   listingWindow,
+  SELF_VOUCHING_KINDS,
   type Sha256Hex,
 } from "../model/index.js";
 import { ABSENT_HASH, canonicalHash, canonicalJson, leafPaths } from "../normalise/canonical.js";
@@ -361,7 +362,12 @@ export function diffEvidence(input: EvidenceDiffInput): EvidenceDiff {
   const baselineByEid = new Map<Eid, EvidenceRecord>();
   for (const r of input.baseline) {
     if (r.kind === "canary" || baselineByEid.has(r.eid)) continue;
-    if (baselineReceipts !== null && !receiptOk(baselineReceipts, recordScopeKey(r))) continue;
+    if (
+      baselineReceipts !== null &&
+      !SELF_VOUCHING_KINDS.has(r.kind) &&
+      !receiptOk(baselineReceipts, recordScopeKey(r))
+    )
+      continue;
     baselineByEid.set(r.eid, r);
   }
 
@@ -565,14 +571,27 @@ export function diffEvidence(input: EvidenceDiffInput): EvidenceDiff {
 
 // Attaches verdicts to this run's receipts and marks FAIL scopes SUSPECT_ZERO(MassGone).
 export function applyMassGone(receipts: readonly CollectorReceipt[], diff: EvidenceDiff): CollectorReceipt[] {
+  // Verdicts by collector, account and scope, in their own order. Nested maps, not one joined key: a verdict without a
+  // collector or a scope must match only a receipt without it.
+  const index = new Map<C4Result["collector"], Map<string, Map<string | undefined, ControlResult[]>>>();
+  for (const c of diff.c4) {
+    const accounts = index.get(c.collector) ?? new Map<string, Map<string | undefined, ControlResult[]>>();
+    index.set(c.collector, accounts);
+    const scopes = accounts.get(c.account) ?? new Map<string | undefined, ControlResult[]>();
+    accounts.set(c.account, scopes);
+    const scope = c.cluster ?? c.region;
+    const verdicts = scopes.get(scope);
+    if (verdicts === undefined) scopes.set(scope, [c.result]);
+    else verdicts.push(c.result);
+  }
   return receipts.map((r) => {
-    const mine = diff.c4.filter(
-      (c) =>
-        c.collector === r.collector && c.account === r.account && (c.cluster ?? c.region) === (r.cluster ?? r.region),
-    );
-    if (mine.length === 0) return r;
-    const failed = mine.some((c) => c.result.status === "FAIL");
-    const controls = [...r.controls, ...mine.map((c) => c.result)];
+    const mine = index
+      .get(r.collector)
+      ?.get(r.account)
+      ?.get(r.cluster ?? r.region);
+    if (mine === undefined) return r;
+    const failed = mine.some((c) => c.status === "FAIL");
+    const controls = [...r.controls, ...mine];
     if (!failed || r.status !== "OK") return { ...r, controls };
     return { ...r, status: "SUSPECT_ZERO", reason: "MassGone", controls };
   });

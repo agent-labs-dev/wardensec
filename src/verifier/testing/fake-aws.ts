@@ -159,6 +159,8 @@ export interface FakeAsg {
   instances: Map<string, string>;
   tags: Map<string, string>;
   replacementsLaunched: number;
+  /** Load balancers still drain: an instance sent to standby stays `EnteringStandby` until a test moves it on. */
+  draining?: boolean;
 }
 
 export interface FakeAwsOptions {
@@ -793,6 +795,8 @@ export class FakeAws {
       case "DescribeSecurityGroups": {
         auth([["*", {}]]);
         const ids = list(f, "GroupId");
+        // One id that names no group refuses the whole read.
+        for (const id of ids) if (!this.groups.has(id)) throw new Refusal(400, "InvalidGroup.NotFound");
         const filters = filtersOf(f);
         const items = [...this.groups.values()]
           .filter((g) => ids.length === 0 || ids.includes(g.id))
@@ -1027,7 +1031,7 @@ export class FakeAws {
         if (op === "EnterStandby") {
           const decrement = f.get("ShouldDecrementDesiredCapacity") === "true";
           if (decrement && a.desired - ids.length < a.min) throw new Refusal(400, "ValidationError");
-          for (const id of ids) a.instances.set(id, "Standby");
+          for (const id of ids) a.instances.set(id, a.draining === true ? "EnteringStandby" : "Standby");
           if (decrement) a.desired -= ids.length;
           else {
             // The group launches a replacement for each instance taken out of service.

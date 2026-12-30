@@ -12,17 +12,19 @@ export const SCAN_READ_WORDS = Object.freeze({
     ];
     return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   },
-  noAttempts: "recorded no attempted collector reads",
-  attempts: (made: string, tried: string): string => `completed ${made} of ${tried} attempted collector reads`,
+  noAttempts: "recorded no reads",
+  attempts: (made: string, tried: string): string => `completed ${made} of ${tried} reads`,
   blocked: (accounts: number, scopes: number): string =>
-    `AssumeRole AccessDenied in ${n(accounts, "account", "accounts")} blocked ${n(scopes, "planned scope", "planned scopes")}`,
+    `AWS refused Warden's read role in ${n(accounts, "account", "accounts")}, which blocked ${n(scopes, "service check", "service checks")}`,
   whole: (tried: string, where: string): string => `made all ${tried} of its reads in ${where}`,
   // A service the scan could not use in some Regions, beside the reads: the clause, then the scopes it left open.
   unreadWithScopes: (clause: string, scopes: string | null): string =>
     scopes === null ? clause : `${clause}, so ${scopes}`,
-  scopes: (completed: number, planned: number): string => `${completed} of ${planned} planned scopes completed`,
+  scopes: (completed: number, planned: number): string => `${completed} of ${planned} service checks completed`,
   unreadService: (names: string, regions: string, cause: "not_open" | "unresolved"): string =>
-    `Coverage incomplete · Review service availability by Region — ${names} was not read in ${regions}: ${cause === "unresolved" ? "AWS does not offer it there" : "the egress proxy refused its regional host"}`,
+    cause === "unresolved"
+      ? `AWS does not offer ${names} in ${regions}`
+      : `Coverage incomplete: the egress proxy refused the regional host of ${names} in ${regions}`,
   partly: (made: string, tried: string, where: string, failed: string, gaps: string): string =>
     `made ${made} of ${tried} reads in ${where}; ${failed} did not complete: ${gaps}`,
   concise: (made: string, tried: string, incomplete: string, accounts: number, regions: number): string =>
@@ -35,5 +37,5 @@ export const SCAN_READ_WORDS = Object.freeze({
   basis:
     "One read is one data source in one place: an account and Region, an account's global services, or one cluster. Reads the signed scope or the run's kind leaves out are counted apart, never as incomplete.",
   /** Install's Reads tile. */
-  tile: (made: string, tried: string): string => `${made} of ${tried} collector reads made`,
+  tile: (made: string, tried: string): string => `${made} of ${tried} reads made`,
 });

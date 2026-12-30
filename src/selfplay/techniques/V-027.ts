@@ -27,7 +27,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-027", title: "Bucket versioning suspended" }],
+      expect: [{ rule: "V-027", title: "Bucket versioning suspended", min: "high" }],
     },
   ],
 };

@@ -146,13 +146,13 @@ describe("an hourly read's finding on a record a five-minute check read", () => 
       // The finding keys, severities and facts, the cases and Defend's targets: pinned as the release's main line gives
       // them for these inputs. Naming a resource changes none of them.
       expect(keys).toEqual([
-        "V-002 5263cc6809dc4345bd66f1a24415119099554118741ac5bc24971c4f445e363a info be0c6523d80e",
-        "V-003 f316040c12ca146dd1cad19a36bf86b2a853208944a1107bc75f236fa561bb4e info 260710b63ed7",
-        "V-009 70507e0d726f09498a1bcaa0bd8e90f8e0fd03d1a4f0110fa3260fd50db4f1d2 high 4952a8ce05c0",
+        "V-002 5263cc6809dc4345bd66f1a24415119099554118741ac5bc24971c4f445e363a info 051f28f141fc",
+        "V-003 f316040c12ca146dd1cad19a36bf86b2a853208944a1107bc75f236fa561bb4e info 2af8dc1bd25e",
+        "V-009 70507e0d726f09498a1bcaa0bd8e90f8e0fd03d1a4f0110fa3260fd50db4f1d2 high 42b2ada3dccf",
         "V-009 d32fd6dc31ee5a7d31d47f878779522f265b3f5602b96f3892daaf79b2472ccf critical 777a07535b4b",
-        "V-012 79cedb8468cf188bc531dc7f415fbdb1dfaf78dc2ed576f5099a9c4206b13701 info 94b8a5d4bdea",
-        "V-017a c33187eac357fe3497c82438a24d051bfc4d6dff64e51315d52b3e3f0b24c8f1 info 8c20c6b9eecc",
-        "V-022 fa94d97bf14da778e3e69ae7dbcce662eaf1cdc7d5b815959eeb4d24611eafda info 2a8ae29bee2b",
+        "V-012 79cedb8468cf188bc531dc7f415fbdb1dfaf78dc2ed576f5099a9c4206b13701 info 59fb08cedca3",
+        "V-017a c33187eac357fe3497c82438a24d051bfc4d6dff64e51315d52b3e3f0b24c8f1 info 075706ea2b11",
+        "V-022 fa94d97bf14da778e3e69ae7dbcce662eaf1cdc7d5b815959eeb4d24611eafda info a29e38e72f66",
         "V-051 8259191d6e8f86ae95d6b673983cf8d8f44ab5a7eb6799eec5a6910a8addf60f medium bc1acf143058",
       ]);
       expect(cases).toEqual(["70507e0d726f09498a1bcaa0bd8e90f8e0fd03d1a4f0110fa3260fd50db4f1d2 f/8ZRrJVwGhW"]);

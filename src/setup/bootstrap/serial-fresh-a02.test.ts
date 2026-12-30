@@ -1066,6 +1066,7 @@ describe("fresh protocol-3 A02 after wardensec-base-deploy", () => {
               { credentials: { sessionToken: "session" }, sessionEnds: new Date(expires) },
               () => "removal-approval",
               () => undefined,
+              null,
             )
           : serialStoppedWindow(
               { aws: world.aws, window: raw, serialSession: { expires }, now: world.now } as unknown as StoppedDeps,

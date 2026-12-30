@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
-import { TransportError } from "../awslite/http.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ProxyRefusedError, TransportError } from "../awslite/http.js";
 import { ulid } from "../model/ulid.js";
+import { trailAttachmentFields, trailRead } from "../normalise/trail.js";
 import { runPreviewJob } from "../preview/job.js";
 import { instance, keyed as previewKeyed, rule } from "../rules/custom/__fixtures__/estate.js";
 import { FIELDS_SHA256 } from "../rules/custom/fields.js";
@@ -9,9 +11,11 @@ import { previewKey } from "../rules/custom/preview.js";
 import type { CaseRecord } from "../run/steps/cases.js";
 import { LANE, PRIORITY, type Store, world } from "./__fixtures__/worker.js";
 import { SeenIds } from "./drain.js";
+import type { TrailEvent } from "./event.js";
 import { EKS_LANE_TIMING, holderIdentity, LaneLease } from "./lease.js";
-import { parseReceipt, receiptKey } from "./receipt.js";
+import { cycleId, parseReceipt, receiptKey } from "./receipt.js";
 import { ACCT, type Ev, event, messageBody, T0, USER, uuid } from "./rules/__fixtures__/lane.js";
+import type { LaneTrailProof } from "./rules/lr-01.js";
 import { principalOf } from "./rules/lr-shared.js";
 import { type CustomRulesSource, laneCycle, runLane } from "./run.js";
 import { LaneWindow, windowKey } from "./window.js";
@@ -363,6 +367,95 @@ describe("the lane worker", () => {
     expect(lines(w.store, "events/")).toHaveLength(1);
   });
 
+  it("asks whose endpoint a call came through only when the history knows its address by the old name", async () => {
+    const seen = async (answer: () => Promise<boolean>, known: string) => {
+      const w = world();
+      const asked: string[] = [];
+      const ruleContext = {
+        ...w.d.ruleContext(),
+        networkBaseline: (_p: string, net: string) => (net === known ? ("seen" as const) : ("new" as const)),
+      };
+      const ownEndpoint = (id: string) => {
+        asked.push(id);
+        return answer();
+      };
+      await w.lease.tryAcquire();
+      const extra = { vpcEndpointId: "vpce-0123456789abcdef0" };
+      w.queues.send(LANE, messageBody({ name: "CreateTags", source: "ec2.amazonaws.com", at: T0, id: uuid(), extra }));
+      const { result } = await laneCycle({ ...w.d, ruleContext: () => ruleContext, ownEndpoint }, null);
+      return { asked: asked.length, hits: result.receipt.hits_by_rule["LR-12"] ?? 0 };
+    };
+    const own = "198.51.100.0/24";
+    expect(await seen(() => Promise.resolve(true), own)).toEqual({ asked: 1, hits: 0 });
+    expect(await seen(() => Promise.resolve(false), own)).toEqual({ asked: 1, hits: 1 });
+    expect(await seen(() => Promise.reject(new Error("throttled")), own)).toEqual({ asked: 1, hits: 1 });
+    expect(await seen(() => Promise.resolve(true), "203.0.113.0/24")).toEqual({ asked: 0, hits: 1 });
+  });
+
+  it("proves an additive trail change and places its endpoint on the same event", async () => {
+    const region = "us-east-1";
+    const name = `arn:aws:cloudtrail:${region}:${ACCT}:trail/audit`;
+    const cloudWatchLogsLogGroupArn = `arn:aws:logs:${region}:${ACCT}:log-group:audit:*`;
+    const cloudWatchLogsRoleArn = `arn:aws:iam::${ACCT}:role/Delivery`;
+    const readAt = (at: number, sent: Record<string, string> = {}) => {
+      const raw = {
+        TrailARN: name,
+        HomeRegion: region,
+        Status: { IsLogging: true },
+        S3BucketName: "bucket",
+        IsMultiRegionTrail: true,
+        IsOrganizationTrail: false,
+        LogFileValidationEnabled: true,
+        IncludeGlobalServiceEvents: true,
+        ...sent,
+      };
+      const read = trailRead(raw, ACCT, region, new Date(at).toISOString(), previewKeyed);
+      if (!read) throw new Error("the trail fixture does not read");
+      return read;
+    };
+    const before = readAt(T0 - 1000);
+    const after = readAt(T0 + 2000, {
+      CloudWatchLogsLogGroupArn: cloudWatchLogsLogGroupArn,
+      CloudWatchLogsRoleArn: cloudWatchLogsRoleArn,
+    });
+    const hits = async (proven: boolean, listed: boolean) => {
+      const w = world();
+      const ruleContext = {
+        ...w.d.ruleContext(),
+        networkBaseline: (_p: string, net: string) =>
+          net === "198.51.100.0/24" ? ("seen" as const) : ("new" as const),
+      };
+      const readTrail = (e: TrailEvent): Promise<LaneTrailProof | undefined> => {
+        const request = trailAttachmentFields(e.requestParameters?.structure(), previewKeyed);
+        request.trail_h = before.trail_h;
+        const proof = { before, after, time: e.eventTime ?? "" };
+        return Promise.resolve(proven ? { event: e, request, proof } : undefined);
+      };
+      await w.lease.tryAcquire();
+      w.queues.send(
+        LANE,
+        messageBody({
+          name: "UpdateTrail",
+          source: "cloudtrail.amazonaws.com",
+          rp: { name, cloudWatchLogsLogGroupArn, cloudWatchLogsRoleArn },
+          at: T0,
+          id: uuid(),
+          extra: { vpcEndpointId: "vpce-0123456789abcdef0" },
+        }),
+      );
+      const { result } = await laneCycle(
+        { ...w.d, ruleContext: () => ruleContext, readTrail, ownEndpoint: () => Promise.resolve(listed) },
+        null,
+      );
+      const by = result.receipt.hits_by_rule;
+      return [by["LR-01"] ?? 0, by["LR-12"] ?? 0];
+    };
+    expect(await hits(false, false)).toEqual([1, 1]);
+    expect(await hits(true, false)).toEqual([0, 1]);
+    expect(await hits(false, true)).toEqual([1, 0]);
+    expect(await hits(true, true)).toEqual([0, 0]);
+  });
+
   it("logs each event the priority queue delivered by its event id, and whether this copy was the one kept", async () => {
     const w = world();
     await w.lease.tryAcquire();
@@ -385,6 +478,25 @@ describe("the lane worker", () => {
     const out = await laneCycle(w.d, prev);
     expect(out.window).toBe("lost");
     expect(w.lines.some((l) => l.event === "lane.window.lost")).toBe(true);
+  });
+
+  it("starts a fresh window quietly when the bucket expired the named one, and loudly in every other case", async () => {
+    const day = 86_400_000;
+    const hub = readFileSync(new URL("../../infra/cloudformation/wardensec-hub.yaml", import.meta.url), "utf8");
+    expect(hub).toMatch(/Id: lane-window-expire,[^\n]*\n\s*ExpirationInDays: 30,/);
+    for (const [age, body, window] of [
+      [30 * day, null, "fresh"],
+      [90 * day, null, "fresh"],
+      [30 * day - 1000, null, "lost"],
+      [90 * day, "{}", "lost"],
+    ] as const) {
+      const w = world();
+      await w.lease.tryAcquire();
+      const prev = cycleId(T0 - age, "deadbeef");
+      if (body !== null) await w.store.putIfAbsent(windowKey(prev), Buffer.from(body));
+      expect((await laneCycle(w.d, prev)).window, `${age} ${body}`).toBe(window);
+      expect(w.lines.some((l) => l.event === "lane.window.lost")).toBe(window === "lost");
+    }
   });
 
   it("writes the plan request inside the cycle, before the cycle's receipt", async () => {
@@ -451,6 +563,43 @@ describe("the lane worker", () => {
     expect(out).toEqual({ exit: "stopped", cycles: 0 });
     expect(b.queues.receives).toBe(0);
     expect(b.lines.some((l) => l.event === "lane.lease.waiting")).toBe(true);
+  });
+
+  it("shows a sign of life before it waits for the lease, and stops it on every return", async () => {
+    const order: string[] = [];
+    const healthBeat = () => {
+      order.push("beat");
+      return () => {
+        order.push("beat stopped");
+      };
+    };
+    const a = world();
+    await a.lease.tryAcquire();
+    let sleeps = 0;
+    const waiting = world(
+      {
+        healthBeat,
+        timers: {
+          every: () => () => undefined,
+          sleep: () => {
+            order.push("waited");
+            sleeps++;
+            return Promise.resolve();
+          },
+        },
+        stopping: () => sleeps >= 2,
+      },
+      { api: a.api, store: a.store, clock: a.clock },
+    );
+    const lease = new LaneLease({ api: a.api, identity: holderIdentity("lane", "0000cafe"), clock: a.clock.read });
+    expect(await runLane({ ...waiting.d, lease })).toEqual({ exit: "stopped", cycles: 0 });
+    expect(order).toEqual(["beat", "waited", "waited", "beat stopped"]);
+
+    order.length = 0;
+    const broken = world({ healthBeat });
+    broken.lease.tryAcquire = () => Promise.reject(new Error("lease store down"));
+    await expect(runLane(broken.d)).rejects.toThrow("lease store down");
+    expect(order).toEqual(["beat", "beat stopped"]);
   });
 
   it("names its last cycle on the lease, so a restarted pod restores that window", async () => {
@@ -535,6 +684,159 @@ describe("the lane worker", () => {
 // customer event rules in the lane, through the production path (laneCycle -> drain -> rules -> receipt). They run
 // after the vendor rules, over a window of their own; the carried window is the vendor rules' and a ceiling's eviction
 // of it is loud.
+describe("a stop during a round of long polls", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const realTimers = {
+    every: (ms: number, f: () => void) => {
+      const t = setInterval(f, ms);
+      return () => clearInterval(t);
+    },
+    sleep: () => Promise.resolve(),
+  };
+  const receiptOf = (store: Store, id: string) => parseReceipt(String(store.objects.get(receiptKey(id))));
+
+  // A worker holding the lease whose lane polls stay open until the test answers them, `answer(n)` aside.
+  async function openPolls(
+    over: Parameters<typeof world>[0] = {},
+    answer: (n: number) => Promise<never[]> | null = () => null,
+  ) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const w = world({ timers: realTimers, ...over });
+    await w.lease.tryAcquire();
+    const fail: ((e: Error) => void)[] = [];
+    const real = w.queues.receiveMessage.bind(w.queues);
+    let n = 0;
+    w.queues.receiveMessage = (url, o) =>
+      url === PRIORITY
+        ? real(url, o)
+        : (answer(++n) ??
+          new Promise((_resolve, reject) => {
+            fail.push(reject);
+          }));
+    return { ...w, fail };
+  }
+
+  it("ends the cycle within 500 ms, with a receipt and no fault, though the polls answer later", async () => {
+    let stopping = false;
+    const w = await openPolls({ stopping: () => stopping });
+    let ended = false;
+    const cycle = laneCycle(w.d, null).finally(() => {
+      ended = true;
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(w.fail).toHaveLength(4);
+    expect(ended).toBe(false);
+    stopping = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ended).toBe(true);
+    const out = await cycle;
+    // The abandoned polls fail afterwards, as they do when the process closes their sockets.
+    for (const fail of w.fail) fail(new TransportError("network", "closed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(out.result.faults).toMatchObject({ receive: 0, startup: 0, receives: { lane: { calls: 4, failed: 0 } } });
+    expect(out.result.failure).toBeNull();
+    const receipt = receiptOf(w.store, out.cycleId);
+    expect(receipt).toMatchObject({ cycle_id: out.cycleId, received: 0, deleted: 0 });
+    expect(receipt?.refused_since).toBeUndefined();
+    expect(w.fail).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("still ends the cycle when the stop is seen only once", async () => {
+    let looks = 0;
+    const w = await openPolls({ stopping: () => looks > 0 && looks++ === 1 });
+    const cycle = laneCycle(w.d, null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    looks = 1;
+    await vi.advanceTimersByTimeAsync(250);
+    expect((await cycle).result.failure).toBeNull();
+    expect(w.fail).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("counts a poll that failed before the stop, and only that one", async () => {
+    let stopping = false;
+    const w = await openPolls({ stopping: () => stopping });
+    const cycle = laneCycle(w.d, null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    w.fail[0]?.(new TransportError("network", "closed"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    stopping = true;
+    await vi.advanceTimersByTimeAsync(250);
+    const out = await cycle;
+    for (const fail of w.fail) fail(new TransportError("network", "closed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(out.result.faults).toMatchObject({ receive: 1, receives: { lane: { calls: 4, failed: 1 } } });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not wait for open polls when memory pressure ends the cycle in the same round", async () => {
+    let calls = 0;
+    // The second lane poll finds the memory above the soft ceiling; the first is already open.
+    const w = await openPolls({ memory: () => (calls >= 1 ? 400 : 100) * 1_048_576 }, () => {
+      calls++;
+      return null;
+    });
+    w.queues.send(PRIORITY, messageBody(READ(uuid())));
+    const cycle = laneCycle(w.d, null);
+    await vi.advanceTimersByTimeAsync(250);
+    const out = await cycle;
+    expect(calls).toBe(1);
+    expect(out.result.receipt).toMatchObject({ received: 1, deleted: 1 });
+    expect(out.result.failure).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  const REFUSED_SINCE = T0 - 60_000;
+  const refusal = () => new ProxyRefusedError("sqs.us-east-1.amazonaws.com", 403, "EGRESS_ADDRESS_REFUSED", undefined);
+  it.each([
+    ["starts a run of refusals", "refused", null, "2026-10-20T08:00:00Z"],
+    ["carries a run of refusals on", "refused", REFUSED_SINCE, "2026-10-20T07:59:00Z"],
+    ["carries it through a cycle whose own fault was another", "closed", REFUSED_SINCE, "2026-10-20T07:59:00Z"],
+    ["starts none on another fault", "closed", null, undefined],
+    ["ends it once a receive got through", "empty", REFUSED_SINCE, undefined],
+  ] as const)("%s, in the receipt written and the one returned", async (_what, priority, refusedSince, expected) => {
+    let stopping = false;
+    const w = await openPolls({ stopping: () => stopping });
+    const open = w.queues.receiveMessage;
+    w.queues.receiveMessage = (url, o) => {
+      if (url !== PRIORITY || priority === "empty") return open(url, o);
+      return Promise.reject(priority === "refused" ? refusal() : new TransportError("network", "closed"));
+    };
+    const cycle = laneCycle(w.d, null, undefined, undefined, undefined, { startup: true, refusedSince });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(w.fail).toHaveLength(4);
+    stopping = true;
+    await vi.advanceTimersByTimeAsync(250);
+    const out = await cycle;
+    expect(out.result.receipt.refused_since).toBe(expected);
+    expect(receiptOf(w.store, out.cycleId)).toEqual(out.result.receipt);
+  });
+
+  it("carries a run of refusals through a cycle stopped before its first receive", async () => {
+    const w = world({ stopping: () => true });
+    await w.lease.tryAcquire();
+    const out = await laneCycle(w.d, null, undefined, undefined, undefined, {
+      startup: true,
+      refusedSince: REFUSED_SINCE,
+    });
+    expect(w.queues.receives).toBe(0);
+    expect(out.result.receipt.refused_since).toBe("2026-10-20T07:59:00Z");
+    expect(receiptOf(w.store, out.cycleId)).toEqual(out.result.receipt);
+  });
+
+  it("leaves no timer behind when the polls answer first", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const w = world({ timers: realTimers });
+    await w.lease.tryAcquire();
+    w.queues.send(LANE, messageBody(READ(uuid())));
+    const out = await laneCycle(w.d, null);
+    expect(out.result.receipt).toMatchObject({ received: 1, deleted: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("customer event rules in the lane worker", () => {
   const CALL = "iam.amazonaws.com|CreateAccessKey";
   const entry = (id: string, match: Record<string, unknown>) => {

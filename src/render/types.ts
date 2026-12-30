@@ -310,14 +310,14 @@ export function boardListed(f: Pick<Finding, "rule_id" | "severity">): boolean {
 //   - a use alert (a quarantine that did not hold, a declared identity that was used: `freshness_sensitive`), which is
 //     investigated before anything changes;
 //   - an UNOBSERVED form, which decides nothing;
-//   - an identity a live `dormant_by_design` entry lowered: the owner declared that it is kept on purpose, and a
-//     lapsed or misdated entry (which lowers nothing) stays removal work;
+//   - an identity a live `dormant_by_design` entry names, whether or not it lowered the severity: the owner declared
+//     that it is kept on purpose. One whose entry lapsed or is misdated stays removal work;
 //   - a credential inside R-17's 14-day watch (`credential_watch`), and the user a watched key leaves without one: a
 //     deleted key's secret cannot be put back, so the watch runs before the deletion reaches a prompt;
-//   - an identity inside R-16's quarantine watch (`quarantine_hold`): the owner has already neutralised it and
-//     dated its removal, and the runbook's whole point is that the watch runs before the delete. Once that date
-//     passes the hold is gone (`quarantine_overdue`) and the row is removal work again, which is when the prompt
-//     is the thing a reader wants.
+//   - an identity inside R-16's quarantine watch (`quarantine_watch`, and `quarantine_hold` where the watch also holds
+//     the severity): the owner has already neutralised it and dated its removal, and the runbook's whole point is that
+//     the watch runs before the delete. Once that date passes the watch is over (`quarantine_overdue`) and the row is
+//     removal work again, which is when the prompt is the thing a reader wants.
 export function boardRemovalWork(f: Pick<Finding, "rule_id" | "state" | "facts">): boolean {
   return BOARD_REMOVAL_RULES.has(f.rule_id) && removalPromptSafe(f);
 }
@@ -331,6 +331,7 @@ export function removalPromptSafe(f: Pick<Finding, "state" | "facts">): boolean 
     f.facts.freshness_sensitive !== true &&
     f.facts.dormant_by_design !== true &&
     f.facts.credential_watch !== true &&
+    f.facts.quarantine_watch !== true &&
     f.facts.quarantine_hold !== true
   );
 }

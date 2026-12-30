@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DashboardInput } from "../render/dashboard-types.js";
+import { dashboardHistory, dashboardInput, dashRunId } from "../render/__fixtures__/dashboard.js";
+import type { DashboardHistory, DashboardInput } from "../render/dashboard-types.js";
 import type { StateStore } from "../state/s3.js";
 import { consoleHarness } from "./__fixtures__/signing.js";
 import { ConsoleStore } from "./store.js";
@@ -219,5 +220,160 @@ describe("the console store", () => {
     expect(await store.hourly()).toEqual({ history, board: "unreadable" });
     log.getDashboardCurrent = () => Promise.resolve(null as never);
     expect(await store.hourly()).toEqual({ history, board: null });
+  });
+});
+
+describe("the earlier change checks' boards", () => {
+  const T0 = Date.parse("2026-09-12T10:00:00Z");
+  const MIN = 60_000;
+
+  async function checks(count: number, startedAt = (i: number) => T0 + (i + 1) * 1_000) {
+    const h = await consoleHarness();
+    const base = dashboardHistory().runs.at(-1) as DashboardHistory["runs"][number];
+    const run = (i: number) => ({
+      ...base,
+      state: "COMPLETE" as const,
+      run_id: dashRunId(100 + i),
+      started: new Date(startedAt(i)).toISOString(),
+    });
+    const runs = Array.from({ length: count }, (_, i) => run(i));
+    const stored = new Map<string, DashboardInput | null>();
+    const put = (id: string, finished: string, over: Partial<DashboardInput> = {}, started?: string) => {
+      const board = dashboardInput();
+      const run = { ...board.run, run_id: id, finished, ...(started === undefined ? {} : { started }) };
+      stored.set(id, { ...board, ...over, run });
+    };
+    let reads: string[] = [];
+    const log = {
+      getDashboardRunInput: (id: string) => {
+        reads.push(id);
+        const board = stored.get(id) ?? null;
+        return Promise.resolve(board === null ? null : structuredClone(board));
+      },
+    };
+    const clock = { now: T0 };
+    const state = { withProfile: () => log } as unknown as StateStore;
+    const store = new ConsoleStore(state, h.deps.config, () => new Date(clock.now), MIN);
+    const poll = async (after = T0) => {
+      reads = [];
+      const got = await store.earlierChangeBoards(new Date(after).toISOString(), {
+        history: { schema_version: 1, runs },
+        board: null,
+      });
+      return { ...got, reads };
+    };
+    return { runs, run, put, stored, clock, poll };
+  }
+
+  it("reads a board again until ten minutes after its run finished, then holds it", async () => {
+    const c = await checks(1);
+    const id = c.runs[0]?.run_id as string;
+    c.put(id, new Date(T0).toISOString());
+    c.clock.now = T0 + MIN;
+    expect((await c.poll()).reads).toEqual([id]);
+    c.clock.now = T0 + 10 * MIN;
+    const last = await c.poll();
+    expect(last.reads).toEqual([id]);
+    c.clock.now = T0 + 10 * MIN + 1;
+    // Inside the second that one read answers for, and past it: no read either way, and the same board object.
+    for (const later of [1, 1_001, 60 * MIN]) {
+      c.clock.now = T0 + 10 * MIN + later;
+      const held = await c.poll();
+      expect(held.reads).toEqual([]);
+      expect(held.incomplete).toBe(false);
+      expect(held.boards[0]).toBe(last.boards[0]);
+    }
+  });
+
+  it("keeps asking for a missing board, a partly read one and one with no readable finish", async () => {
+    const c = await checks(4);
+    const [missing, partial, undated, whole] = c.runs.map((r) => r.run_id) as [string, string, string, string];
+    const finished = new Date(T0).toISOString();
+    c.put(partial, finished, { extras_unread: true });
+    c.put(undated, "unknown");
+    c.put(whole, finished);
+    c.clock.now = T0 + 60 * MIN;
+    expect((await c.poll()).reads).toHaveLength(4);
+    c.clock.now += 1_000;
+    const again = await c.poll();
+    expect([...again.reads].sort()).toEqual([missing, partial, undated].sort());
+    expect(again.incomplete).toBe(true);
+    c.put(missing, finished);
+    c.put(partial, finished);
+    c.clock.now += 1_000;
+    const landed = await c.poll();
+    expect(landed.incomplete).toBe(false);
+    expect(landed.boards.map((b) => b.extras_unread)).toEqual([undefined, undefined, undefined, undefined]);
+    c.clock.now += 1_000;
+    expect((await c.poll()).reads).toEqual([undated]);
+  });
+
+  it.each([
+    ["a finish that is only a number", "0", "1999-12-31T00:00:00Z"],
+    ["a finish on a day the calendar lacks", "2026-02-30T00:00:00Z", "2026-02-28T00:00:00Z"],
+    ["a finish before its start", "2026-09-12T10:00:00Z", "2026-09-12T10:00:01Z"],
+    ["a finish before its start within the same millisecond", "2026-09-12T10:00:00.0001Z", "2026-09-12T10:00:00.0009Z"],
+    [
+      "a finish before its start with more than nine fractional digits",
+      "2026-09-12T10:00:00.0001000000Z",
+      "2026-09-12T10:00:00.0009Z",
+    ],
+    ["a finish in the future", "2026-09-12T12:00:00Z", "2026-09-12T10:00:00Z"],
+    ["a start that is only a number", "2026-09-12T10:00:00Z", "0"],
+    ["a start on a day the calendar lacks", "2026-09-12T10:00:00Z", "2026-02-30T00:00:00Z"],
+  ])("keeps asking for a board with %s, and holds it once its times are sound", async (_name, finished, started) => {
+    // Each time here parses to a number, so only a strict check tells it from a sound one.
+    expect(Number.isNaN(Date.parse(finished)) || Number.isNaN(Date.parse(started))).toBe(false);
+    const c = await checks(1);
+    const id = c.runs[0]?.run_id as string;
+    c.put(id, finished, {}, started);
+    c.clock.now = T0 + 60 * MIN;
+    for (let i = 0; i < 3; i++) {
+      expect((await c.poll()).reads).toEqual([id]);
+      c.clock.now += 1_000;
+    }
+    // A run that starts and finishes in the same instant is sound.
+    c.put(id, new Date(T0).toISOString(), {}, new Date(T0).toISOString());
+    expect((await c.poll()).reads).toEqual([id]);
+    c.clock.now += 1_000;
+    expect((await c.poll()).reads).toEqual([]);
+  });
+
+  it("asks again for a held board when the clock goes back to before it settled", async () => {
+    const c = await checks(1);
+    const id = c.runs[0]?.run_id as string;
+    c.put(id, new Date(T0).toISOString());
+    c.clock.now = T0 + 60 * MIN;
+    expect((await c.poll()).reads).toEqual([id]);
+    c.clock.now += 1_000;
+    expect((await c.poll()).reads).toEqual([]);
+    for (const back of [T0 + 10 * MIN, T0 + MIN, T0 - 60 * MIN]) {
+      c.clock.now = back;
+      expect((await c.poll()).reads).toEqual([id]);
+    }
+    c.clock.now = T0 + 60 * MIN;
+    expect((await c.poll()).reads).toEqual([]);
+  });
+
+  it("drops a run outside the listing when the hold is full, never a board still shown", async () => {
+    const c = await checks(256);
+    for (const r of c.runs) c.put(r.run_id, new Date(T0).toISOString());
+    c.clock.now = T0 + 60 * MIN;
+    let read = await c.poll();
+    while (read.reads.length > 0) {
+      c.clock.now += 1_000;
+      read = await c.poll();
+    }
+    expect(read.boards).toHaveLength(256);
+    // The next check pushes the oldest run out of the newest 256: one read, and every other board stays.
+    const added = c.run(256);
+    c.runs.push(added);
+    c.put(added.run_id, new Date(T0).toISOString());
+    c.clock.now += 1_000;
+    const next = await c.poll();
+    expect(next.reads).toEqual([added.run_id]);
+    expect(next.boards).toHaveLength(256);
+    c.clock.now += 1_000;
+    expect((await c.poll()).reads).toEqual([]);
   });
 });

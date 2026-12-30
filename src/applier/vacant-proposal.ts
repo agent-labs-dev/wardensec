@@ -5,6 +5,8 @@ import { type CreateChangeSetInput, isApplierChangeSet } from "../gate/apply/cfn
 import { observedProposal } from "../gate/create-origin.js";
 import { CloudFormationOutcomeUnknown, readCloudFormationOutcome } from "../install/cfn-reconciliation.js";
 import { type DeploymentIntent, deploymentIntentSha256 } from "../install/deployment-intent.js";
+import { canonicalJson } from "../release/canon.js";
+import type { FailedProposal, StackWriter } from "./stack.js";
 import { startingStateSha256 } from "./starting-state.js";
 
 export const proposalKey = (approval: string, intent: DeploymentIntent) =>
@@ -94,4 +96,120 @@ export function reconcileVacantChangeSet(
       return { accepted: { arn: proposal.changeSetId, stackId: live.stackId } };
     },
   });
+}
+
+type AcceptedProposal = Pick<FailedProposal, "arn" | "stackId">;
+
+/** Reads these text fields of a journal record. A field it does not hold takes its default. */
+function recordOf<K extends string>(
+  body: Buffer,
+  keys: readonly K[],
+  defaults: Readonly<Record<string, string>> = {},
+): Record<K, string> {
+  const parsed: unknown = JSON.parse(body.toString());
+  const held = new Map<string, unknown>(Object.entries({ ...defaults, ...(parsed as object | null) }));
+  const fields = keys.map((key) => [key, held.get(key)] as const);
+  if (!fields.every(([, value]) => typeof value === "string"))
+    throw new Error("The record of the vacant proposal could not be read.");
+  return Object.fromEntries(fields) as Record<K, string>;
+}
+
+/** The one CREATE proposal an approval has for a vacant stack, and the journal records that bind it. */
+export function vacantProposals(ports: {
+  readonly cfnIn: (
+    region: string,
+  ) => Pick<CloudFormationClient, "describeStacks" | "describeChangeSet" | "describeStackOperations">;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly read: (key: string, maxBytes?: number) => Promise<Buffer | null>;
+  readonly remember: (key: string, bytes: Uint8Array) => Promise<void>;
+}) {
+  const receiptOf = (key: string) => ports.read(key, 512 * 1024);
+  const acceptedKey = (key: string) => `${key}.accepted`;
+  const failedKey = (key: string) => `${key}.failed`;
+  async function acceptedOf(key: string): Promise<AcceptedProposal | undefined> {
+    const body = await ports.read(acceptedKey(key));
+    return body ? recordOf(body, ["arn", "stackId"]) : undefined;
+  }
+  /** A failure record counts only for the proposal its approval sent, on the stack that approval names. */
+  function boundFailure(
+    intent: DeploymentIntent,
+    name: string | undefined,
+    { arn, changeSetName, stackId, code }: Record<keyof FailedProposal, string>,
+  ): FailedProposal {
+    const root = `arn:aws:cloudformation:${intent.region}:${intent.account}`;
+    if (
+      changeSetName !== name ||
+      !arn.startsWith(`${root}:changeSet/`) ||
+      !isApplierChangeSet(arn, changeSetName) ||
+      !stackId.startsWith(`${root}:stack/${intent.target.name}/`) ||
+      (code !== "APPLIER_CHANGE_SET_FAILED" && code !== "APPLIER_CHANGE_SET_REFUSED")
+    )
+      throw new Error("The failed proposal does not match its receipt.");
+    return { arn, changeSetName, stackId, code };
+  }
+  return {
+    /** The signed start of a stack that exists only as this approval's own proposal. */
+    async startingState(intent: DeploymentIntent, approval: string) {
+      const vacant = vacantStart(intent);
+      if (!vacant) return null;
+      const key = proposalKey(approval, intent);
+      const name = vacantProposalName(await receiptOf(key));
+      if (!name) return null;
+      await reconcileVacantChangeSet(
+        ports.cfnIn(intent.region),
+        intent,
+        { StackName: intent.target.name, ChangeSetName: name, ClientToken: name },
+        ports.sleep,
+        await acceptedOf(key),
+      );
+      return vacant;
+    },
+    /** The proposal an earlier call recorded as failed before it deleted it. Without that record, absence is no proof. */
+    async failed(intent: DeploymentIntent, approval: string): Promise<FailedProposal | null> {
+      if (!vacantStart(intent)) return null;
+      const key = proposalKey(approval, intent);
+      const body = await ports.read(failedKey(key));
+      if (!body) return null;
+      return boundFailure(
+        intent,
+        vacantProposalName(await receiptOf(key)),
+        recordOf(body, ["arn", "changeSetName", "stackId", "code"], { code: "APPLIER_CHANGE_SET_FAILED" }),
+      );
+    },
+    /** The writer that sends the CREATE of a vacant stack once, and continues it on every later call. */
+    async writer(intent: DeploymentIntent, approval: string) {
+      if (!vacantStart(intent)) return null;
+      const key = proposalKey(approval, intent);
+      const previous = await receiptOf(key);
+      const priorName = vacantProposalName(previous);
+      const acknowledged = previous ? await acceptedOf(key) : undefined;
+      const recordAt = async (at: string, bytes: Buffer) => {
+        await ports.remember(at, bytes);
+        if (!(await ports.read(at, 512 * 1024))?.equals(bytes)) throw Error("vacant proposal changed");
+      };
+      const reconcile = (request: CreateChangeSetInput) =>
+        reconcileVacantChangeSet(ports.cfnIn(intent.region), intent, request, ports.sleep, acknowledged);
+      return (writer: StackWriter): StackWriter => ({
+        ...writer,
+        vacantCreate: {
+          reconcile,
+          async recordFailure(proposal) {
+            const failed = boundFailure(intent, vacantProposalName(await receiptOf(key)), proposal);
+            await recordAt(failedKey(key), Buffer.from(canonicalJson({ ...failed })));
+          },
+        },
+        proposalNonce: priorName ? Buffer.from(priorName.slice(-32), "hex") : undefined,
+        cfn: {
+          ...writer.cfn,
+          createChangeSet: vacantChangeSetWriter(
+            writer.cfn,
+            previous,
+            (receipt) => recordAt(key, receipt),
+            reconcile,
+            ({ arn, stackId }) => ports.remember(acceptedKey(key), Buffer.from(canonicalJson({ arn, stackId }))),
+          ),
+        },
+      });
+    },
+  };
 }

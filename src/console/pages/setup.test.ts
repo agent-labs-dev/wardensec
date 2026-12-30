@@ -182,8 +182,10 @@ describe("the setup banner", () => {
       if (path === "/") {
         // Home counts setup among what needs the person, and its line stays in sight under Needs you.
         const needs = /<section[^>]*id="needs"[^>]*>.*?<\/section>/s.exec(body)?.[0] ?? "";
-        expect(needs, path).toMatch(/data-key="setup".*?<a class="act" href="\/install">Continue setup<\/a>/s);
-        expect(needs.match(/data-key="setup"/g), path).toHaveLength(1);
+        expect(needs, path).toMatch(
+          /<li class="item need"><div class="what"><p>Setup is not finished\.<\/p><\/div><a class="act button" href="\/install">Continue setup<\/a><\/li>/,
+        );
+        expect(needs.match(/Setup is not finished/g), path).toHaveLength(1);
         expect(body, path).not.toContain(banner);
       } else {
         expect(body, path).toContain(banner);

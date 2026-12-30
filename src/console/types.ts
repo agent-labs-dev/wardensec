@@ -49,7 +49,7 @@ import type { PackView } from "./pages/rules.js";
 import type { PackUpdatesRead } from "./pages/rules-updates.js";
 import type { RunbookSource } from "./pages/runbook.js";
 import type { JournalEntry } from "./pages/settings/state.js";
-import type { StockedRead } from "./stocked-releases.js";
+import type { StockedReader } from "./stocked-releases.js";
 import type { ConsoleStore } from "./store.js";
 import type { ContainRead } from "./words/contain.js";
 import type { PreviewRefusal } from "./words/rules.js";
@@ -219,6 +219,8 @@ export interface ConsoleDeps {
   // data"; the page re-validates every record.
   observedDefend?: () => Promise<{ readonly kind: string; readonly words: string } | null>;
   installStackObservation?: () => Promise<InstallStackObservation | null>;
+  /** The console's own process runs as an ECS task, whatever its config says. */
+  ecsTask?: boolean;
   installAlarms?: () => Promise<AlarmRead>;
   installTopics?: () => Promise<TopicRead>;
   firstScanRead?: (runId: string) => Promise<import("./model/known-good-proposals.js").ProposalRead | null>;
@@ -452,8 +454,9 @@ export interface AuthorityConsoleDeps {
   // (amendment),: the keys behind the adopted release, their classes and custodies, verified from the image's built-in
   // root, for the Release page. Absent, or null, the page says it cannot show them.
   releaseTrust?(): Promise<ReleaseTrust | null>;
-  //  the loaded releases, verified; null when unread. Absent, Version offers none.
-  stocked?(adopted: string | null): Promise<StockedRead | null>;
+  //  the loaded releases, verified; null when unread. Absent, Version offers none. A page takes a read kept for some
+  //  minutes. A draft asks for a fresh one.
+  stocked?: StockedReader;
   // the adopted release's params.json by that release's hash, for Install › Parameters and its `install.params` draft.
   // Absent, or null, the list says it cannot be read and offers no Change.
   paramsManifest?(release_sha256: string): Promise<ParamsManifest | null>;

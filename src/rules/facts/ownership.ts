@@ -40,6 +40,8 @@ export type VerifiedOrgRole = "management" | "member" | "none";
 export interface OrgSet {
   readonly source: OrgSource;
   classify(id: string, local?: string): Membership;
+  /** Membership of an account known only by its keyed hash. "unknown" unless the directory was read whole. */
+  classifyHash(h: KeyedHash, local: string, keyed: (v: string) => KeyedHash): Membership;
   directoryObserved(local: string): boolean;
   managementOf(local: string): string | undefined;
   idOf(local: string): string | undefined;
@@ -83,6 +85,7 @@ interface OrgIndex {
   readonly standalone: (account: string) => boolean;
   readonly orgSourceOf: (id: string) => string | undefined;
   readonly includes: (source: string, id: string) => boolean;
+  readonly accountsOf: (source: string) => readonly string[];
   readonly directoryObserved: (local: string) => boolean;
 }
 
@@ -140,6 +143,10 @@ function buildOrgIndex(ctx: CtxData): OrgIndex {
   const sources = new Set([...receipts.map((r) => r.account), ...organizations.keys()]);
   const includes = (source: string, id: string) =>
     id === source || id === organizations.get(source)?.data.MasterAccountId || members.get(source)?.has(id) === true;
+  const accountsOf = (source: string): string[] => {
+    const management = organizations.get(source)?.data.MasterAccountId;
+    return [source, ...(management === undefined ? [] : [management]), ...(members.get(source) ?? [])];
+  };
   const orgSourceOf = (id: string): string | undefined => {
     if (sources.has(id)) return id;
     return [...sources].find((source) => includes(source, id));
@@ -163,7 +170,17 @@ function buildOrgIndex(ctx: CtxData): OrgIndex {
   };
 
   const source = standalone(hub) ? "scope" : directoryObserved(hub) ? "orgs" : "unobserved";
-  return { observedAt, source, organizations, memberObserved, standalone, orgSourceOf, includes, directoryObserved };
+  return {
+    observedAt,
+    source,
+    organizations,
+    memberObserved,
+    standalone,
+    orgSourceOf,
+    includes,
+    accountsOf,
+    directoryObserved,
+  };
 }
 
 export function buildOwnershipFacts(ctx: CtxData, recorder: FactRecorder): OwnershipFacts {
@@ -365,6 +382,22 @@ export function buildOwnershipFacts(ctx: CtxData, recorder: FactRecorder): Owner
 
   const trackedOrgSet = (): OrgSet => {
     const index = org();
+    // Every account a condition can be recognised as, by hash. One table per hasher and organization, shared by all the
+    // accounts of that organization: a table per account would hold the whole directory once for each of them.
+    const tables = new WeakMap<(v: string) => KeyedHash, Map<string | undefined, ReadonlyMap<KeyedHash, string>>>();
+    const accountsByHash = (source: string | undefined, keyed: (v: string) => KeyedHash) => {
+      const bySource = tables.get(keyed) ?? new Map<string | undefined, ReadonlyMap<KeyedHash, string>>();
+      tables.set(keyed, bySource);
+      let table = bySource.get(source);
+      if (table === undefined) {
+        const known = ctx.policy.allowlists.known_external_accounts.map((k) => k.id);
+        const ids = [...known, ...(source === undefined ? [] : index.accountsOf(source))];
+        table = new Map(ids.map((id) => [keyed(id), id]));
+        bySource.set(source, table);
+      }
+      return table;
+    };
+    const directoryObserved = (local: string) => orgDirectory(local).status === "verified";
     return {
       get source() {
         orgDirectory();
@@ -374,9 +407,15 @@ export function buildOwnershipFacts(ctx: CtxData, recorder: FactRecorder): Owner
         const res = accountMembership(id, local, { orgOnly: true });
         return res.status === "verified" ? res.value : "unknown";
       },
-      directoryObserved(local) {
-        return orgDirectory(local).status === "verified";
+      classifyHash(h, local, keyed) {
+        const source = index.orgSourceOf(local);
+        const id = accountsByHash(source, keyed).get(h);
+        if (id !== undefined) return this.classify(id, local);
+        // An organization's table holds each of its accounts. An account in none is known by its own id alone.
+        if (source === undefined && keyed(local) === h) return this.classify(local, local);
+        return directoryObserved(local) ? "external" : "unknown";
       },
+      directoryObserved,
       managementOf(local) {
         const res = managementAccount(local);
         return res.status === "verified" ? res.value : undefined;

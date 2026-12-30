@@ -1,5 +1,6 @@
 import type { EventRecord } from "../../model/event.js";
 import type { EvidenceKind, EvidenceRecord } from "../../model/evidence.js";
+import { type Cidr, inCidr, parseCidr } from "../../normalise/ipclass.js";
 import type { FieldDef, FieldTable } from "./fields.js";
 import { eventView, type RowView, recordView, type Val } from "./read.js";
 import type { RelationIndex } from "./relations.js";
@@ -8,7 +9,7 @@ import type { P, Wdc1Rule } from "./types.js";
 import { type PredicateScope, scopeOf, unionScope } from "./validate.js";
 
 // The WDC1 interpreter. Pure and total: no I/O, no clock but the run's, no dynamic code, no regex, no string operation
-// but equality.
+// but equality and, for networks, containment.
 
 export type KeyedHasher = (value: string) => string;
 
@@ -37,6 +38,7 @@ export type CP =
   | { readonly op: "all" | "any"; readonly kids: readonly CP[] }
   | { readonly op: "not"; readonly kid: CP }
   | { readonly op: "eq" | "ne" | "in"; readonly field: FieldDef; readonly lits: CLits }
+  | { readonly op: "inside"; readonly field: FieldDef; readonly inside: (v: Val) => boolean | undefined }
   | { readonly op: "exists"; readonly field: FieldDef }
   | { readonly op: "lt" | "le" | "gt" | "ge"; readonly field: FieldDef; readonly n: number }
   | { readonly op: "is"; readonly field: FieldDef; readonly refs: ReadonlySet<string> }
@@ -64,6 +66,37 @@ export interface CompileContext {
   readonly keyed: KeyedHasher;
   // The keyed identities a picked record answers to beyond its own stable id (its ARN hash), from the snapshot.
   readonly aliases?: (stableIdH: string) => readonly string[];
+  // The network behind a stored keyed hash, for a run that read it. Undefined: this run did not. A caller with no run
+  // behind it (a back-test, a fixture) passes none, and a hash is then inside only the network it is the hash of.
+  readonly networkOf?: (h: string) => Cidr | undefined;
+}
+
+/** Whether every address of `inner` is in `outer`. A bare address is a network of one. */
+function contains(outer: Cidr, inner: Cidr): boolean {
+  return inner.bits >= outer.bits && inCidr(inner, outer);
+}
+
+// Whether a stored network is inside any of the literals; undefined when only its hash is known and it is none of them.
+// Each distinct network is judged once, however many records carry it.
+function insideAny(lits: readonly string[], cx: CompileContext): (v: Val) => boolean | undefined {
+  const nets = lits.map((l) => {
+    const net = parseCidr(l);
+    if (net === null) throw new CompileError();
+    return net;
+  });
+  const same = new Set(lits.map((l) => cx.keyed(l)));
+  const known = new Map<string, boolean | undefined>();
+  const judge = (h: string | undefined, net: Cidr | null | undefined): boolean | undefined => {
+    if (h !== undefined && same.has(h)) return true;
+    if (net === undefined) return cx.networkOf === undefined ? false : undefined;
+    return net !== null && nets.some((n) => contains(n, net));
+  };
+  return (v) => {
+    const h = typeof v === "object" ? v.h : undefined;
+    const key = h ?? String(v);
+    if (!known.has(key)) known.set(key, judge(h, h === undefined ? parseCidr(key) : cx.networkOf?.(h)));
+    return known.get(key);
+  };
 }
 
 export function compilePredicate(p: P, scope: PredicateScope, cx: CompileContext): CP {
@@ -87,9 +120,7 @@ export function compilePredicate(p: P, scope: PredicateScope, cx: CompileContext
     return { op: "in", field: f, lits: litSet(p.in[1].map((l) => litOf(f, l, cx.keyed))) };
   }
   if ("cidr_in" in p) {
-    // Stored networks other than the any-address are keyed hashes, so membership is exact-network equality.
-    const f = fieldOf(p.cidr_in[0]);
-    return { op: "in", field: f, lits: litSet(p.cidr_in[1].map((l) => litOf(f, l, cx.keyed))) };
+    return { op: "inside", field: fieldOf(p.cidr_in[0]), inside: insideAny(p.cidr_in[1], cx) };
   }
   if ("account_in" in p) {
     const f = fieldOf(p.account_in[0]);
@@ -116,10 +147,16 @@ function hits(v: Val, lits: CLits): boolean {
 
 export interface Counter {
   visits: number;
+  // Networks met that this run holds only as a hash, so whether they are inside another is not known.
+  unplaced?: number;
 }
 
-/** Evaluate a compiled predicate on one record view; every node evaluated counts one visit, every value read one more. */
-export function evalP(p: CP, row: RowView, counter: Counter): boolean {
+/**
+ * Evaluate a compiled predicate on one record view; every node evaluated counts one visit, every value read one more.
+ * `unsure` is the answer a network this run cannot place gives, turned over under a `not`: false asks whether the
+ * predicate surely holds, true whether it may.
+ */
+export function evalP(p: CP, row: RowView, counter: Counter, unsure = false): boolean {
   counter.visits += 1;
   // Every atom reads its field's values once and looks each one up once.
   const read = (field: FieldDef): readonly Val[] | undefined => {
@@ -129,13 +166,13 @@ export function evalP(p: CP, row: RowView, counter: Counter): boolean {
   };
   switch (p.op) {
     case "all":
-      for (const k of p.kids) if (!evalP(k, row, counter)) return false;
+      for (const k of p.kids) if (!evalP(k, row, counter, unsure)) return false;
       return true;
     case "any":
-      for (const k of p.kids) if (evalP(k, row, counter)) return true;
+      for (const k of p.kids) if (evalP(k, row, counter, unsure)) return true;
       return false;
     case "not":
-      return !evalP(p.kid, row, counter);
+      return !evalP(p.kid, row, counter, !unsure);
     case "never":
       return false;
     case "exists":
@@ -144,6 +181,16 @@ export function evalP(p: CP, row: RowView, counter: Counter): boolean {
     case "in": {
       const vs = read(p.field);
       return vs?.some((v) => hits(v, p.lits)) === true;
+    }
+    case "inside": {
+      let unplaced = false;
+      for (const v of read(p.field) ?? []) {
+        const inside = p.inside(v);
+        if (inside === true) return true;
+        if (inside === undefined) unplaced = true;
+      }
+      if (unplaced) counter.unplaced = (counter.unplaced ?? 0) + 1;
+      return unplaced && unsure;
     }
     case "ne": {
       const vs = read(p.field);
@@ -226,14 +273,15 @@ export function evalAssetRecord(
   now: string,
   index: RelationIndex | undefined,
   counter: Counter,
+  unsure = false,
 ): boolean {
-  if (!evalP(rule.where, recordView(rec, now), counter)) return false;
+  if (!evalP(rule.where, recordView(rec, now), counter, unsure)) return false;
   if (rule.join === undefined) return true;
   counter.visits += 1;
   const targets = index?.targets(rec) ?? [];
   let found = false;
   for (const t of targets) {
-    if (evalP(rule.join.where, recordView(t, now), counter)) {
+    if (evalP(rule.join.where, recordView(t, now), counter, rule.join.mode === "any" ? unsure : !unsure)) {
       found = true;
       break;
     }

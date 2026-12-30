@@ -1,10 +1,15 @@
-import { a17ReadbackRecord } from "../../authority/kernel/genesiscarry.js";
+import { a17ReadbackRecord, type CarriedDefend } from "../../authority/kernel/genesiscarry.js";
 import type { Keeper } from "../../authority/kernel/keepers.js";
-import { type DefendConfig, type DefendStatus, signedDeployAssumers } from "../../authority/kernel/kinds/defend.js";
+import {
+  type DefendConfig,
+  type DefendStatus,
+  initialDefendProtected,
+  signedDeployAssumers,
+} from "../../authority/kernel/kinds/defend.js";
 import { type Channel, confirmationAddress } from "../../authority/kernel/kinds/witness-channels.js";
 import { clusterScopeRefusal } from "../../defend/cluster-scope.js";
 import type { DeriveRefusal } from "../effective.js";
-import { fenceWriterEnvironmentIssue } from "../fence-writer-environment.js";
+import { fenceWriterEnvironmentIssue, MAX_PROTECTED, protectedWithoutRoom } from "../fence-writer-environment.js";
 
 // Defend after a signed `defend.enable` (-8, 2.4): what the bell deploys once the kernel's one Defend reading says a
 // record turned Defend on, and what it turns off when a `defend.disable` takes effect.
@@ -17,8 +22,9 @@ import { fenceWriterEnvironmentIssue } from "../fence-writer-environment.js";
 //     DefendEnabled "yes", BlockSets from `defend.settings.block_sets` and ProtectedPrincipals from the break-glass
 //     identities, the signed deploy assumers and the protected identities in effect, each as its exact ARN (member
 //     accounts are the StackSet's,: defend-targets.ts). A keeper protects an identity by its unique id; the gate
-//     resolves each one through its own IAM read, and refuses (GATE_PARAM_NOT_READ) when one does not resolve, so a
-//     protected identity is never dropped from the fence writer's own refusal;
+//     resolves each one through its own IAM read, and refuses (GATE_PARAM_NOT_READ) when one does not resolve, so
+//     Defend is never first turned on with a protected identity missing from the fence writer's own refusal. The
+//     refusal carries what stands without it, for a Defend that is already on (reconcile.ts);
 //   - wardensec-defend-cluster for every cluster in the effective Defend scope that is in the hub account (in its own
 //     Region) but is not the resident cluster: the resident cluster's access entry is the cluster
 //     stack's own, so a second stack for it would fail on the duplicate access entry;
@@ -50,8 +56,7 @@ export const MEMBER_DEFEND_STACK_NAME = "wardensec-member-defend";
 export const CLUSTER_STACK_NAME = "wardensec-cluster";
 export const DEFEND_CLUSTER_PREFIX = "wardensec-defend-cluster-";
 
-/** The ProtectedPrincipals list wardensec-member-defend.yaml accepts (src/install/values.ts). */
-export const MAX_PROTECTED = 64;
+export { MAX_PROTECTED };
 
 const IAM_ARN = /^arn:aws(-[a-z]+)*:iam::[0-9]{12}:(role|user)\/[A-Za-z0-9_+=,.@/-]{1,512}$/;
 const CLUSTER_ARN =
@@ -126,6 +131,27 @@ export interface DefendDeployInput {
   readonly first_keeper?: string | null;
 }
 
+/** The member-defend values that keep the signed identities out of the fence writer's reach. */
+export interface WriterProtection {
+  readonly BlockSets: "yes" | "no";
+  readonly ProtectedPrincipals: string;
+}
+
+/** Why the fence writer's list was not derived, and what a Defend that is already on may go by. */
+export interface ProtectionRefusal extends DeriveRefusal {
+  /** The list is longer than the stack holds: a shorter signed list clears it. */
+  readonly oversized?: true;
+  /** The signed identities a complete IAM read of the hub account does not hold. Absent when the read failed. */
+  readonly unresolved?: readonly string[];
+  /** The values without them, or null when no protected identity is left to verify. */
+  readonly verified?: WriterProtection | null;
+}
+
+/** A refusal to derive Defend's deployment; `standing` is the deployment without the `unresolved` identities. */
+export interface DefendRefusal extends Omit<ProtectionRefusal, "verified"> {
+  readonly standing?: DefendDeploy;
+}
+
 const notRead = (detail: string): DeriveRefusal => ({ refusal: "GATE_PARAM_NOT_READ", detail });
 
 /** Keep the signed break-glass identities, deploy assumers and protected identities out of the fence writer's reach. */
@@ -134,21 +160,38 @@ export function defendWriterProtection(
   principalArns: ReadonlyMap<string, string> | null,
   installerArn: string,
   hasMembers = false,
-): { BlockSets: "yes" | "no"; ProtectedPrincipals: string } | DeriveRefusal {
+): WriterProtection | ProtectionRefusal {
   const named = [...config.breakglass, ...(signedDeployAssumers(config) ?? [])];
   const wanted = named.map(({ arn }) => arn);
+  const unresolved: string[] = [];
+  const unusable: string[] = [];
   for (const id of config.protected) {
     if (IAM_ARN.test(id)) {
       wanted.push(id);
       continue;
     }
     const arn = principalArns?.get(id);
-    if (arn === undefined || !IAM_ARN.test(arn)) {
-      return notRead(
-        "not read: the ARN of a protected identity, so the session cutoff writer cannot be told to spare it",
-      );
-    }
-    wanted.push(arn);
+    if (arn === undefined) unresolved.push(id);
+    else if (!IAM_ARN.test(arn)) unusable.push(id);
+    else wanted.push(arn);
+  }
+  // The account holds this identity, so leaving it out would expose it: nothing is offered without it.
+  if (unusable.length > 0) {
+    return notRead(
+      `protected identity ${unusable.join(", ")} is in this account, but the session cutoff writer cannot take its ARN, so it cannot be told to spare it`,
+    );
+  }
+  if (unresolved.length > 0) {
+    const refusal = notRead(
+      `not read: the ARN of protected identity ${unresolved.join(", ")}, so the session cutoff writer cannot be told to spare it`,
+    );
+    if (principalArns === null) return refusal;
+    if (wanted.length === 0) return { ...refusal, unresolved, verified: null };
+    const resolved = config.protected.filter((id) => !unresolved.includes(id));
+    const rest = defendWriterProtection({ ...config, protected: resolved }, principalArns, installerArn, hasMembers);
+    if (!("refusal" in rest)) return { ...refusal, unresolved, verified: rest };
+    if (rest.unresolved === undefined) return rest;
+    return { ...refusal, unresolved: [...unresolved, ...rest.unresolved], verified: null };
   }
   if (!wanted.every((a) => IAM_ARN.test(a))) {
     return { refusal: "GATE_TEMPLATE_SHAPE", detail: "a protected principal is not a role or user ARN" };
@@ -165,11 +208,12 @@ export function defendWriterProtection(
     return {
       refusal: "GATE_TEMPLATE_SHAPE",
       detail: `the member-defend stack has room for ${MAX_PROTECTED} protected principals`,
+      oversized: true,
     };
   }
   const protectedPrincipals = protectedArns.join(",");
   const sizeIssue = fenceWriterEnvironmentIssue(protectedPrincipals, hasMembers);
-  if (sizeIssue !== null) return { refusal: "GATE_TEMPLATE_SHAPE", detail: sizeIssue };
+  if (sizeIssue !== null) return { refusal: "GATE_TEMPLATE_SHAPE", detail: sizeIssue, oversized: true };
   // A previously signed ARN may have been removed or reused. At least one protected principal must still resolve
   // from the hub's IAM inventory. Where a signed entry includes a unique ID, an ARN match alone is insufficient.
   const namedArns = new Set(named.map(({ arn }) => arn));
@@ -177,7 +221,10 @@ export function defendWriterProtection(
     !named.some(({ arn, unique_id }) => principalArns?.get(unique_id) === arn) &&
     !protectedArns.some((arn) => !namedArns.has(arn) && liveArns.has(arn))
   ) {
-    return notRead("Defend could not verify a protected IAM principal in this installation");
+    const unverified = "Defend could not verify a protected IAM principal in this installation";
+    return principalArns === null
+      ? notRead(`${unverified}: its IAM roles and users could not be read`)
+      : { ...notRead(unverified), unresolved: protectedArns, verified: null };
   }
   return {
     BlockSets: config.settings.block_sets === true ? "yes" : "no",
@@ -185,8 +232,42 @@ export function defendWriterProtection(
   };
 }
 
+/** The writer's values for a Turn on, and the signed identities they leave out: whoever signs is told each one. */
+export interface ReenableProtection {
+  readonly values: WriterProtection;
+  readonly omitted: readonly string[];
+}
+
+/**
+ * The writer's values for a Defend that was on before: an identity since deleted, or one in a member account, does not
+ * keep it from being turned on again while another protected identity is verified. A first enable refuses instead.
+ */
+export function protectionForReenable(
+  protection: WriterProtection | ProtectionRefusal,
+  wasOn: boolean,
+): ReenableProtection | ProtectionRefusal {
+  if (!("refusal" in protection)) return { values: protection, omitted: [] };
+  const { verified, unresolved = [] } = protection;
+  return wasOn && verified ? { values: verified, omitted: unresolved } : protection;
+}
+
+/** Why a choice's protected list cannot be deployed, naming each identity without room; null when all fit. */
+export function protectedListFull(choice: CarriedDefend, hub: string): string | null {
+  const { breakglass, other } = choice.settings;
+  const over = protectedWithoutRoom(
+    {
+      named: [...breakglass, ...(signedDeployAssumers({ settings: other }) ?? [])],
+      ids: initialDefendProtected(other),
+    },
+    choice.scope.accounts.some((account) => account !== hub),
+  );
+  return over.length === 0
+    ? null
+    : `The protected list signed before Defend was turned off holds more than the stack takes (${MAX_PROTECTED} identities, 4,096 bytes). Turning Defend on would lose: ${over.join(", ")}. Take identities off the list under Settings, Defend, Turn on.`;
+}
+
 /** What the bell deploys for Defend in this fold, a refusal when it cannot derive it, or null when nothing. */
-export function defendDeploy(i: DefendDeployInput): DefendDeploy | DeriveRefusal | null {
+export function defendDeploy(i: DefendDeployInput): DefendDeploy | DefendRefusal | null {
   const on = i.defend.on;
   const off = on === null && i.defend.off_by !== null;
   if (on !== null && on.source === "record" && on.by === null) return null;
@@ -250,13 +331,16 @@ export function defendDeploy(i: DefendDeployInput): DefendDeploy | DeriveRefusal
     };
   }
 
-  const protectedParams = defendWriterProtection(
+  const protection = defendWriterProtection(
     on,
     i.principal_arns,
     `arn:aws:iam::${hub}:role/Wardensec-Installer`,
     on.scope.accounts.some((account) => account !== hub),
   );
-  if ("refusal" in protectedParams) return protectedParams;
+  const refused = "refusal" in protection ? protection : null;
+  if (refused !== null && refused.unresolved === undefined) return refused;
+  // With no protected identity left to verify, the stack keeps the list and block sets it was last given.
+  const protectedParams = "refusal" in protection ? (protection.verified ?? {}) : protection;
 
   const stacks: DefendStackPlan[] = [
     {
@@ -352,7 +436,7 @@ export function defendDeploy(i: DefendDeployInput): DefendDeploy | DeriveRefusal
   const alarmProved = i.channels.some(
     (c) => c.kind === "email" && c.role === "alarm" && i.channel_addresses.has(c.channel_id),
   );
-  return {
+  const deploy: DefendDeploy = {
     enabled: "yes",
     record_sha256: by,
     applied_id: appliedId,
@@ -364,6 +448,9 @@ export function defendDeploy(i: DefendDeployInput): DefendDeploy | DeriveRefusal
     elsewhere,
     pager: first === undefined || firstChannel?.kind !== "email" ? null : { plan: first, subscribe: !alarmProved },
   };
+  if (refused === null) return deploy;
+  const { refusal, detail, unresolved = [] } = refused;
+  return { refusal, detail, unresolved, standing: deploy };
 }
 
 const byId = (a: { keeper_id: string }, b: { keeper_id: string }) =>

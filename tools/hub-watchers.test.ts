@@ -220,8 +220,88 @@ it.each(["ecs", "eks"])(
       ).toBe(true);
     const other = { logGroupIdentifier: `${arn}-other:*` };
     expect(matchesEvent(pattern, record("logs", "PutLogGroupDeletionProtection", other, ADMIN))).toBe(false);
+
+    // Any key can make a denied or throttled call without end, so none of those may send mail. Only a caller with the
+    // right to delete the group is stopped by its protection, and that attempt still pages.
+    const refused = (eventName: string, rp: Record<string, unknown>, errorCode: string) => {
+      const e = record("logs", eventName, rp, ADMIN);
+      return matchesEvent(pattern, { ...e, detail: { ...e.detail, errorCode } });
+    };
+    for (const code of [
+      "AccessDenied",
+      "AccessDeniedException",
+      "Client.AccessDenied",
+      "ThrottlingException",
+      "TooManyRequestsException",
+      "LimitExceededException",
+      "ResourceNotFoundException",
+      "ServiceUnavailableException",
+    ]) {
+      expect(refused("DeleteLogGroup", { logGroupName: name }, code), code).toBe(false);
+      for (const logGroupIdentifier of [name, arn, `${arn}:*`])
+        expect(refused("PutLogGroupDeletionProtection", { logGroupIdentifier }, code), code).toBe(false);
+    }
+    // AWS answers InvalidParameterException when the group's protection stops the deletion.
+    for (const code of ["InvalidParameterException", "OperationAbortedException", "ValidationException"])
+      expect(refused("DeleteLogGroup", { logGroupName: name }, code), code).toBe(true);
+    expect(refused("PutLogGroupDeletionProtection", { logGroupIdentifier: name }, "ValidationException")).toBe(false);
   },
 );
+
+// One watcher per hub setting: endpoints the hub made, endpoints it was given, and the reused S3 gateway endpoint.
+it("reports a changed or deleted endpoint in every shape CloudTrail can write", () => {
+  const made = "vpce-0a1b2c3d4e5f60701";
+  const given = "vpce-0a1b2c3d4e5f60702";
+  const s3 = "vpce-0a1b2c3d4e5f60703";
+  const matches = (id: string, creates: boolean, e: Ev) => {
+    const rule = normalise(propsOf(HUB_T, id), {
+      ...hubMap,
+      refs: {
+        ...hubMap.refs,
+        ...Object.fromEntries(
+          Object.entries(HUB_T.Resources as Record<string, CfnObject>)
+            .filter(([, r]) => r.Type === "AWS::EC2::VPCEndpoint")
+            .map(([endpoint]) => [endpoint, endpoint === "StsEndpoint" ? made : `vpce-${endpoint}`]),
+        ),
+        ReuseEndpointIds: [given],
+        ReuseS3EndpointId: s3,
+      },
+      conditions: { CreateEndpoints: creates, CreateS3Endpoint: creates, CreateGlobalEndpoints: creates },
+    }) as CfnObject;
+    return matchesEvent(rule.EventPattern as EventPattern, e);
+  };
+  const other = "vpce-0ffffffffffffffff";
+  const changed = (id: string) => [
+    record("ec2", "ModifyVpcEndpoint", { vpcEndpointId: id }, ADMIN),
+    record("ec2", "ModifyVpcEndpoint", { ModifyVpcEndpointRequest: { VpcEndpointId: id, ResetPolicy: true } }, ADMIN),
+  ];
+  const deleted = (id: string) =>
+    [
+      id,
+      [other, id],
+      { content: id, tag: 1 },
+      [
+        { content: other, tag: 1 },
+        { content: id, tag: 2 },
+      ],
+    ].map((ids) => record("ec2", "DeleteVpcEndpoints", { DeleteVpcEndpointsRequest: { VpcEndpointId: ids } }, ADMIN));
+  for (const [rule, id, creates, calls] of [
+    ["EndpointWatcherRule", made, true, changed],
+    ["EndpointWatcherRule", given, false, changed],
+    ["EndpointDeletionWatcherRule", made, true, deleted],
+    ["EndpointDeletionWatcherRule", given, false, deleted],
+    ["ReusedS3EndpointNoticeRule", s3, false, (of: string) => [...changed(of), ...deleted(of)]],
+  ] as const) {
+    for (const e of calls(id)) {
+      const said = `${rule} ${JSON.stringify(e.detail.requestParameters)}`;
+      expect(matches(rule, creates, e), said).toBe(true);
+      expect(matches(rule, creates, { ...e, detail: { ...e.detail, errorCode: "Client.UnauthorizedOperation" } })).toBe(
+        false,
+      );
+    }
+    for (const e of calls(other)) expect(matches(rule, creates, e), rule).toBe(false);
+  }
+});
 
 function record(
   source: string,
@@ -310,7 +390,7 @@ function onePage(got: string[], caller: Who, call: string, sentence: string, ...
 
 // ---- the StackSet watcher ----
 
-describe("wardensec-watch-stacksets pages on every StackSet call in the hub account but the gate's", () => {
+describe("wardensec-watch-stacksets pages on every StackSet call AWS accepts in the hub account but the gate's", () => {
   it("is on the trail bus, pinned to the hub account, with one target and one transformer", () => {
     const r = byName(HUB_RULES, "wardensec-watch-stacksets");
     expect(r.props.EventBusName).toBe("wardensec-trail");
@@ -352,6 +432,15 @@ describe("wardensec-watch-stacksets pages on every StackSet call in the hub acco
         SS_SENTENCE,
         "payments-baseline",
       );
+    }
+  });
+
+  it("sends no mail for a refused call, because any key can make as many of them as it likes", () => {
+    for (const call of STACKSET_CALLS) {
+      const e = stackSetCall(call, "wardensec-member", user("alice")) as { detail: Record<string, unknown> };
+      expect(pages("wardensec-watch-stacksets", e), call).toHaveLength(1);
+      const refused = { ...e, detail: { ...e.detail, errorCode: "AccessDenied" } };
+      expect(pages("wardensec-watch-stacksets", refused), call).toEqual([]);
     }
   });
 
@@ -606,8 +695,9 @@ describe("wardensec-watch-stack-calls pages at the call on a wardensec- stack by
       STACK_SENTENCE,
       "wardensec-defend-cluster-x",
     );
-    // The installer role may make no stack write (wardensec-base.yaml DenyStackWrites): an attempt still pages. The
-    // approved setup's bootstrap deployment and applier sessions are the install's own work, silent as the gate's are.
+    // The installer role may make no stack write (wardensec-base.yaml DenyStackWrites). A call of its that AWS accepts
+    // means that this deny is gone, so it pages. The approved setup's bootstrap deployment and applier sessions are the
+    // install's own work, silent as the gate's are.
     onePage(pages(W, create("wardensec-x", INSTALLER)), INSTALLER, "CreateStack", STACK_SENTENCE, "wardensec-x");
     for (const setup of ["Wardensec-BootstrapDeployment", "Wardensec-Applier"])
       expect(pages(W, create("wardensec-x", assumed(setup))), setup).toEqual([]);

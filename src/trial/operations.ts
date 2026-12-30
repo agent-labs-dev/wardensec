@@ -241,6 +241,25 @@ export const TRY_READ_ACTIONS = freeze([
   { id: "pq.cloudfront.vpc-origin", phase: "inventory", action: "GetVpcOrigin" },
 ] as const);
 
+/** The AWS actions a scan can make, as shown before and after it. The scan starts its broker with no MFA read. */
+export function scanActions(cloudFront: boolean): string {
+  const rows = TRY_READ_ACTIONS.filter(
+    ({ id, phase }) => phase !== "mfa" && (cloudFront || !id.startsWith("pq.cloudfront.")),
+  );
+  return [...new Set(rows.map(({ action }) => action))].join(", ");
+}
+
+/**
+ * The IAM actions behind the inventory reads of each service that denied one. A denied listing stops the reads after
+ * it, so naming only the denied read would leave the next run short of the rest.
+ */
+export function deniedPermissions(denied: readonly string[]): string[] {
+  const service = (id: string) => byId.get(id)?.authority;
+  const services = new Set(denied.map(service));
+  const rows = TRY_READ_ACTIONS.filter(({ id, phase }) => phase === "inventory" && services.has(service(id)));
+  return [...new Set(rows.map(({ id, action }) => `${service(id)}:${action}`))];
+}
+
 export function assertTrialOperations(operations: readonly Operation[]): void {
   if (operations.length !== TRY_READ_ACTIONS.length) throw new Error("TRIAL_OPERATION_SET");
   TRY_READ_ACTIONS.forEach(({ id, phase, action }, index) => {

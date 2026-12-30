@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Json } from "../authority/kernel/strictjson.js";
+import { AwsError } from "../awslite/http.js";
+import { iamClient } from "../awslite/svc/iam.js";
 import { FENCE_RECOVERY_TAG, FENCE_TAG } from "./actions/fence.js";
 import type { Hand } from "./hands/common.js";
+import { iamHand } from "./hands/iam.js";
+import { ACT12_MARK } from "./judge/plan.js";
 import { executeAccepted } from "./reconcile.js";
+import { revertNow } from "./revert.js";
 import { ACT_START, actLedger } from "./testing/__fixtures__/act-ledger.js";
+import { FakeAws } from "./testing/fake-aws.js";
 import {
   CONFIRM_AFTER_MS,
   CONFIRMS_PER_SWEEP,
@@ -292,6 +298,30 @@ describe("judging one call's events", () => {
     expect(judgeCall(failed, [refused, ev("iam", "DetachRolePolicy", { policyArn: DENY_ALL })])).toBe("deviation");
   });
 
+  it("a hold-tag retry on the key is not a deviation", () => {
+    const id = "AKIAEXAMPLEEXAMPLE01";
+    const key = applied(callOf("deactivate_access_key", { AccessKeyId: id, Status: "Inactive" }));
+    const p = { userName: "ci", accessKeyId: id, status: "Inactive" };
+    const denied = ev("iam", "UpdateAccessKey", p, { errorCode: "AccessDenied" });
+    const done = ev("iam", "UpdateAccessKey", p);
+    expect(judgeCall(key, [denied, done])).toBe("confirmed");
+    expect(judgeCall(key, [denied])).toBe("missing");
+    // CloudTrail may leave a denied call's parameters out.
+    const bare = ev("iam", "UpdateAccessKey", p, { errorCode: "AccessDenied", requestParameters: null });
+    expect(judgeCall(key, [bare, done])).toBe("confirmed");
+    // A write that landed on Active, another error and another identity stay deviations.
+    const on = ev("iam", "UpdateAccessKey", { ...p, status: "Active" });
+    expect(judgeCall(key, [denied, on])).toBe("deviation");
+    expect(judgeCall(key, [done, ev("iam", "UpdateAccessKey", p, { errorCode: "NoSuchEntity" })])).toBe("deviation");
+    const other = { userIdentity: { sessionContext: { sourceIdentity: "wd-defend-ffff" } } };
+    expect(judgeCall(key, [done, ev("iam", "UpdateAccessKey", p, { errorCode: "AccessDenied", ...other })])).toBe(
+      "deviation",
+    );
+    // The way back on has no such retry.
+    const back = applied(callOf("reactivate_access_key", { AccessKeyId: id }));
+    expect(judgeCall(back, [denied])).toBe("deviation");
+  });
+
   it("checks each residual exactly: key and status, boundary from the recorded prior, tags with act12", () => {
     const key = applied(callOf("deactivate_access_key", { AccessKeyId: "AKIAEXAMPLEEXAMPLE01", Status: "Inactive" }));
     const upd = (status: string, id = "AKIAEXAMPLEEXAMPLE01") =>
@@ -348,6 +378,24 @@ describe("judging one call's events", () => {
     const back = applied(callOf("restore_eni_groups", { Key: "wardensec:isolated" }, opts), prior);
     expect(judgeCall(back, [swap([WEB])])).toBe("confirmed");
     expect(judgeCall(back, [swap([ISO])])).toBe("deviation");
+  });
+
+  it("interfaces: a restore without a deleted group is held to the list its own intent recorded", () => {
+    const LEGACY = "sg-0cccccccccccccccc";
+    const opts = { arn: INSTANCE_ARN, region: "eu-west-1", mode: "revert" };
+    const prior = {
+      IsolationGroupId: ISO,
+      Enis: [{ NetworkInterfaceId: ENI, Groups: [WEB] }],
+      MissingGroups: [LEGACY],
+    };
+    const back = applied(callOf("restore_eni_groups", { Key: "wardensec:isolated" }, opts), prior);
+    const swap = (groups: string[]) =>
+      ev("ec2", "ModifyNetworkInterfaceAttribute", {
+        networkInterfaceId: ENI,
+        groupSet: { items: groups.map((groupId) => ({ groupId })) },
+      });
+    expect(judgeCall(back, [swap([WEB])])).toBe("confirmed");
+    expect(judgeCall(back, [swap([WEB, LEGACY])])).toBe("deviation");
   });
 
   it("an interface move shows one write per interface the intent recorded, or it is not confirmed", () => {
@@ -599,6 +647,84 @@ describe("the sweep step", () => {
     expect((await s.L.open()).state.paused).toEqual({ by: "deviation" });
     expect((await confirm(await s.ctx(), s.L.entries() as never)).looked_up).toBe(0);
   });
+
+  it("a key change denied once while its hold tag settles stays off, and Defend is not paused", async () => {
+    const id = "AKIAEXAMPLEEXAMPLE01";
+    const arn = `arn:aws:iam::${ACCOUNT}:user/ci`;
+    const fake = new FakeAws({ account: ACCOUNT, authorise: () => "allow" });
+    const user = fake.addUser("ci", { keys: { [id]: "Active" } });
+    const api = iamClient({
+      region: fake.region,
+      credentials: fake.credentialsFor({ name: "act", principal: ROLE_ARN }),
+      transport: fake.transport,
+    });
+    const tried: (string | null)[] = [];
+    const lagging = {
+      ...api,
+      updateAccessKey: (...a: Parameters<typeof api.updateAccessKey>) => {
+        tried.push(tried.length === 0 ? "AccessDenied" : null);
+        return tried.length === 1
+          ? Promise.reject(new AwsError("iam", "UpdateAccessKey", "denied", 403, "AccessDenied", null))
+          : api.updateAccessKey(...a);
+      },
+    };
+    const bound = { account: ACCOUNT, region: "global", resource_arn: arn };
+    const L = await actLedger(
+      [
+        { i: 0, op: "tag_user", ...bound, params: { Key: "wardensec-key-held", Value: ACT12_MARK } },
+        { i: 1, op: "deactivate_access_key", ...bound, params: { AccessKeyId: id, Status: "Inactive" } },
+      ],
+      (clock) => iamHand({ reader: api, writer: () => lagging, ...clock }),
+      { inverse_rule: "reactivate_if_ours", session: session() },
+    );
+    const rctx = {
+      ledger: await L.open(),
+      hands: L.hands,
+      now: L.clock.now,
+      mayStartEffect: () => true,
+      renewalPending: () => Promise.resolve(false),
+      foreignWrites: () => Promise.resolve("none" as const),
+    };
+    await executeAccepted(rctx, L.accepted);
+    expect([tried, user.keys.get(id)]).toEqual([["AccessDenied", null], "Inactive"]);
+
+    // The trail as the acts' keys left it: the tag, then the key change denied once and done once.
+    const identity = `wd-defend-${L.act_hash.slice(0, 32)}`;
+    const keyOf = (op: string) => {
+      const e = L.entries().find((x) => x.kind === "applied" && (x.call as Obj).op === op);
+      return String(((e?.call as Obj | undefined)?.session as Obj | undefined)?.access_key_id);
+    };
+    const seen = (key: string, name: string, params: Obj, more: Obj = {}): TrailEvent => ({
+      ...ev("iam", name, params, { userIdentity: { sessionContext: { sourceIdentity: identity } }, ...more }),
+      accessKeyId: key,
+    });
+    const change = { userName: "ci", accessKeyId: id, status: "Inactive" };
+    const events = [
+      seen(keyOf("tag_user"), "TagUser", {
+        userName: "ci",
+        tags: [{ key: "wardensec-key-held", value: L.act_hash.slice(0, 12) }],
+      }),
+      ...tried.map((errorCode) =>
+        seen(keyOf("deactivate_access_key"), "UpdateAccessKey", change, errorCode === null ? {} : { errorCode }),
+      ),
+    ];
+    L.clock.set(DUE + 60_000);
+    const entries = L.entries() as never;
+    const r = await confirm(
+      {
+        ledger: rctx.ledger,
+        now: L.clock.now,
+        iam_region: "us-east-1",
+        lookup: () => Promise.resolve({ outcome: "read", events }),
+        revert: (h) => revertNow(rctx, entries, h),
+      },
+      entries,
+    );
+    expect(r).toMatchObject({ confirmed: 2, deviation: 0 });
+    expect(user.keys.get(id)).toBe("Inactive");
+    expect((await L.open()).state.paused).toBeNull();
+  });
+
   // Drills are the producers of dry-run sessions, so their keys are looked up too. A drill's key that
   // wrote without DryRunOperation is DEFEND_UNLEDGERED_WRITE, through the sweep, not only through judgeCall.
   it("looks up a drill's dry-run key and calls its real write an unledgered write", async () => {

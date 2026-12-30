@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { calibrateAll } from "../../calibrate/severity.js";
-import { Exposure, type Finding, type JsonValue, sevRank } from "../../model/index.js";
+import { type EvidenceRecord, Exposure, type Finding, type JsonValue, sevRank } from "../../model/index.js";
 import { keyedHasher, seededRng } from "../../normalise/__fixtures__/ctx.js";
-import { normaliseEvidence } from "../../normalise/evidence.js";
+import { normaliseEvidence, normalisePolicyDocument } from "../../normalise/evidence.js";
 import { HandleTable } from "../../normalise/handles.js";
 import { copyFor } from "../../render/templates.js";
 import { ACCOUNT, NOW, OTHER_ACCOUNT, RUN_ID } from "../__fixtures__/estate.js";
@@ -13,6 +13,7 @@ import {
   h,
   roleArn,
   rootArn,
+  SOURCE_ARN,
   sessionArn,
   userArn,
   v037Input,
@@ -26,18 +27,157 @@ import { TITLES, V037, WRITE_ACTIONS } from "./V-037.js";
 // keyed entries and their stored shape, never as clear text.
 type Statement = Record<string, JsonValue>;
 
-function run(input: RuleCtxInput): Finding[] {
+function every(input: RuleCtxInput): Finding[] {
   const ctx = buildRuleCtx(RuleCtxInput.parse(input));
   const result = runEngine([V037], ctx, "detect");
   expect(result.errors).toEqual([]);
   expect(result.rejected).toEqual([]);
-  return calibrateAll(result.findings, new Map(), ctx.run.packs).findings.filter(
-    (f) => f.facts.check === "origin_writable",
-  );
+  return calibrateAll(result.findings, new Map(), ctx.run.packs).findings;
 }
+const run = (input: RuleCtxInput) => every(input).filter((f) => f.facts.check === "origin_writable");
 
 const origins = (statements: Statement[]) =>
   run(v037Input([bucketRecord("site", { statements: [cdnStatement(), ...statements] })]));
+
+describe("a policy open to everyone behind RestrictPublicBuckets", () => {
+  const open: Statement = {
+    Effect: "Allow",
+    Principal: "*",
+    Action: ["s3:PutObject"],
+    Resource: ["arn:aws:s3:::site/*"],
+  };
+  const bucket = bucketRecord("site", { statements: [cdnStatement(), open] });
+  const block = (on: boolean) => ({ PublicAccessBlockConfiguration: { RestrictPublicBuckets: on } });
+  const accountBlock = (on: boolean, of = ACCOUNT): EvidenceRecord => ({
+    ...bucket,
+    eid: `${bucket.eid.slice(0, -4)}aaaa` as EvidenceRecord["eid"],
+    kind: "s3.account_pab",
+    source: { ...bucket.source, account: of },
+    material: block(on),
+  });
+
+  it("files nothing when the bucket or its account sets it", () => {
+    expect(run(v037Input([{ ...bucket, material: { ...bucket.material, ...block(true) } }]))).toEqual([]);
+    expect(run(v037Input([bucket, accountBlock(true)]))).toEqual([]);
+  });
+
+  it("files the write when neither does, and an outside account's in any case", () => {
+    expect(run(v037Input([bucket]))).toMatchObject([{ severity: { floor: "critical" } }]);
+    expect(run(v037Input([bucket, accountBlock(false)]))).toHaveLength(1);
+    const named = bucketRecord("site", { statements: [cdnStatement(), writeStatement({ account: OTHER_ACCOUNT })] });
+    expect(run(v037Input([named, accountBlock(true)]))).toHaveLength(1);
+  });
+
+  describe("a public read beside a write for a named outside account", () => {
+    const read = (over = {}): Statement => ({ ...open, Action: ["s3:GetObject"], ...over });
+    const scoped = cdnStatement([SOURCE_ARN]);
+    const outside = writeStatement({ account: OTHER_ACCOUNT });
+    const shared = (statements: Statement[], isPublic?: boolean): EvidenceRecord => {
+      const r = bucketRecord("site", { statements: [scoped, ...statements], isPublic: isPublic === true });
+      const { PolicyStatus: _status, ...unread } = r.material;
+      return isPublic === undefined ? { ...r, material: unread } : r;
+    };
+    const facts = (r: EvidenceRecord, ...rest: EvidenceRecord[]) => every(v037Input([r, ...rest])).map((f) => f.facts);
+    const written = expect.objectContaining({ check: "origin_writable", outside_account: true });
+
+    it("files neither, for the setting stops the whole public policy", () => {
+      const own = (r: EvidenceRecord) => ({ ...r, material: { ...r.material, ...block(true) } });
+      const policy = shared([read(), outside], true);
+      expect(facts(policy, accountBlock(true))).toEqual([]);
+      expect(facts(own(policy))).toEqual([]);
+      // The statements prove it where the policy's status was not read, and AWS's word does where they do not.
+      expect(facts(shared([read(), outside]), accountBlock(true))).toEqual([]);
+      const referer = read({ Condition: { StringLike: { "aws:Referer": "https://example.test/*" } } });
+      expect(facts(shared([referer, outside], true), accountBlock(true))).toEqual([]);
+    });
+
+    it("files both without the setting, and the write where the policy is not public", () => {
+      expect(facts(shared([read(), outside], true))).toEqual(
+        expect.arrayContaining([expect.objectContaining({ check: "origin_public" }), written]),
+      );
+      expect(facts(shared([read(), outside], true), accountBlock(true, OTHER_ACCOUNT))).toContainEqual(written);
+      for (const status of [false, undefined])
+        expect(facts(shared([outside], status), accountBlock(true))).toEqual([written]);
+      // A Deny can make AWS call the policy private, and then the setting stops nothing.
+      const refused = { ...read(), Effect: "Deny" };
+      expect(facts(shared([read(), refused, outside], false), accountBlock(true))).toEqual([written]);
+    });
+
+    // Behind a full block the status is not read, so the statements alone say whether the policy is public.
+    const unread = (...statements: Statement[]) => facts(shared([...statements, outside]), accountBlock(true));
+    const refuse = (over: Statement): Statement => ({ ...read(), Effect: "Deny", ...over });
+    const all = [site, `${site}/*`];
+
+    it.each<[string, Statement]>([
+      ["the same read", {}],
+      ["every read", { Action: ["s3:Get*"], Resource: all }],
+      ["all but an excepted role", { Principal: undefined as never, NotPrincipal: { AWS: roleArn(ACCOUNT) } }],
+      ["callers under a condition", { Condition: { StringNotEquals: { "aws:PrincipalOrgID": "o-example" } } }],
+      ["part of it", { Resource: [`${site}/private/*`] }],
+    ])("files the write where a Deny of %s may leave nothing public", (_name, over) => {
+      const { Principal, ...rest } = refuse(over);
+      expect(unread(read(), Principal === undefined ? rest : { ...rest, Principal })).toEqual([written]);
+    });
+
+    it("files the write where several Denies together take the public read back", () => {
+      const both = read({ Action: ["s3:GetObject", "s3:GetObjectVersion"] });
+      const denies = ["s3:GetObject", "s3:GetObjectVersion"].map((action) => refuse({ Action: [action] }));
+      expect(unread(both, ...denies)).toEqual([written]);
+      expect(unread(both, denies[0] as Statement)).toEqual([]);
+    });
+
+    it("takes a policy for public whatever action it opens, and whatever other action a Deny names", () => {
+      for (const [action, on] of [
+        ["s3:GetObjectVersionAcl", `${site}/*`],
+        ["s3:RestoreObject", `${site}/*`],
+        ["s3:GetBucketCORS", site],
+        ["s3:NewerThanTheList", site],
+      ] as const) {
+        const opened = read({ Action: [action], Resource: [on] });
+        expect(unread(opened), action).toEqual([]);
+        expect(unread(opened, refuse({})), action).toEqual([]);
+        expect(unread(opened, refuse({ Action: ["s3:PutObjectAcl", "s3:GetObject"] })), action).toEqual([]);
+        expect(unread(opened, { ...opened, Effect: "Deny" }), action).toEqual([written]);
+      }
+    });
+
+    it.each([
+      ["s3:GetObjectAnnot*", `${site}/*`],
+      ["s3:ListObjectVersionAnnot*", `${site}/*`],
+      ["s3:UpdateObjectEnc*", `${site}/*`],
+      ["s3:GetBucketAb*", site],
+      ["s3:UpdateBucketMetadata*", site],
+      ["s3:TagRes*", site],
+    ])("knows the action a pattern open to everyone stands for: %s", (pattern, on) => {
+      const opened = read({ Action: [pattern], Resource: [on] });
+      expect(unread(opened)).toEqual([]);
+      expect(unread(opened, refuse({}))).toEqual([]);
+      expect(unread(opened, refuse({ Action: [pattern], Resource: [on] }))).toEqual([written]);
+    });
+
+    it("files the write where a Deny on the bucket takes back a bucket read allowed on everything", () => {
+      for (const action of ["s3:GetBucketAb*", "s3:ListBucket", "s3:GetBucketPolicy", "s3:TagResource"])
+        for (const on of ["*", site]) {
+          const opened = read({ Action: [action], Resource: [on] });
+          expect(unread(opened, refuse({ Action: [action], Resource: [site] })), `${action} ${on}`).toEqual([written]);
+          // All but the bucket denied, or its objects alone, leaves it open.
+          const { Resource: _all, ...spared } = refuse({ Action: [action] });
+          expect(unread(opened, { ...spared, NotResource: [site] }), `${action} ${on}`).toEqual([]);
+          expect(unread(opened, refuse({ Action: [action] })), `${action} ${on}`).toEqual([]);
+        }
+    });
+
+    it.each<[string, Statement]>([
+      ["plain HTTP", { Action: ["s3:*"], Resource: all, Condition: { Bool: { "aws:SecureTransport": "false" } } }],
+      ["another action", { Action: ["s3:DeleteObject"] }],
+      ["one named account", { Principal: { AWS: rootArn(EXTERNAL_ACCOUNT) } }],
+      ["one object", { Resource: [`${site}/secret.txt`] }],
+      ["the bucket itself", { Resource: [site], Action: ["s3:*"] }],
+    ])("files nothing where a Deny of %s leaves the read public", (_name, over) => {
+      expect(unread(read(), refuse(over))).toEqual([]);
+    });
+  });
+});
 
 const account = { account: OTHER_ACCOUNT };
 const site = "arn:aws:s3:::site";
@@ -491,4 +631,71 @@ it("does not infer bucket-policy access from an object grant when all object wri
   const [row] = origins([allow, deny([`${site}/*`])]);
   expect(row?.exposure.external_principal).toBe(false);
   expect(row?.coverage_note).toBe("Every granted outside write is denied by the bucket policy.");
+});
+
+describe("a Deny the store could not keep whole", () => {
+  const write = literal("s3:PutObject");
+  const everyObject = `${site}/*`;
+  const judged = (statements: Statement[], kept: boolean) => {
+    const policy = normalisePolicyDocument({ Statement: [cdnStatement(), ...statements] }, "material.Policy", h);
+    if (policy === null) throw new Error("policy expected");
+    expect(policy.dropped.length === 0).toBe(kept);
+    const record = bucketRecord("site", { statements: [] });
+    return run(v037Input([{ ...record, material: { ...record.material, Policy: policy.policy as JsonValue } }]));
+  };
+  // An IAM tag key may hold a space, which a stored condition key may not.
+  const tagged = { StringNotEquals: { "aws:PrincipalTag/cost center": "web" } };
+  const partial: [string, Statement][] = [
+    ["a condition", deny([everyObject], { Condition: tagged })],
+    [
+      "one condition of two",
+      deny([everyObject], { Condition: { ...tagged, StringEquals: { "aws:PrincipalTag/a b": "c" } } }),
+    ],
+    [
+      "an excepted principal",
+      { ...deny([everyObject]), Principal: undefined, NotPrincipal: { AWS: ["", rootArn(EXTERNAL_ACCOUNT)] } } as never,
+    ],
+    [
+      "an excepted action",
+      { ...deny([everyObject]), Action: undefined, NotAction: ["s3:GetObject", "s3 Put"] } as never,
+    ],
+    ["an excepted resource", { ...deny([]), Resource: undefined, NotResource: ["arn:aws:s3:::other/*", ""] } as never],
+  ].map(([name, s]) => [name as string, JSON.parse(JSON.stringify(s)) as Statement]);
+
+  it.each(partial)("is not proof that the write is denied when it lost %s", (_name, lost) => {
+    for (const principal of ["*", write.Principal as JsonValue]) {
+      const [row] = judged([{ ...write, Principal: principal }, lost], false);
+      expect(row?.title).toBe(POSSIBLE);
+      expect(row?.facts).toMatchObject({ everyone: false, outside_account: false });
+      expect(row?.coverage_note).toMatch(/^Write may be possible/);
+    }
+  });
+
+  it.each(partial)("still files a grantee whose account is unknown when it lost %s", (_name, lost) => {
+    const [row] = judged([{ ...write, Principal: { AWS: "AIDAEXAMPLEUSERID0001" } }, lost], false);
+    expect(row?.facts).toMatchObject({ org_membership_observed: false });
+  });
+
+  it("is not proof when it names no resource at all", () => {
+    const { Resource: _resource, ...unscoped } = deny([everyObject]);
+    for (const principal of ["*", write.Principal as JsonValue]) {
+      const [row] = judged([{ ...write, Principal: principal }, unscoped as Statement], true);
+      expect(row?.title).toBe(POSSIBLE);
+      expect(row?.coverage_note).toMatch(/^Write may be possible/);
+    }
+  });
+
+  it("is not proof on a stored record that was never marked", () => {
+    const r = bucketRecord("site", { statements: [cdnStatement(), write, deny([everyObject])] });
+    const policy = structuredClone(r.material.Policy) as { Statement: Record<string, unknown>[] };
+    for (const s of policy.Statement)
+      if (s.Effect === "Deny") for (const k of ["Resource", "ResourceShape"]) delete s[k];
+    const [row] = run(v037Input([{ ...r, material: { ...r.material, Policy: policy as unknown as JsonValue } }]));
+    expect(row?.title).toBe(POSSIBLE);
+  });
+
+  it("is still proof when it was kept whole", () => {
+    const whole = deny([everyObject]);
+    expect(judged([{ ...write, Principal: { AWS: "AIDAEXAMPLEUSERID0001" } }, whole], true)).toEqual([]);
+  });
 });

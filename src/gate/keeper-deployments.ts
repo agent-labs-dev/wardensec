@@ -1,6 +1,6 @@
 import { readBody } from "../authority/kernel/body.js";
 import { canon } from "../authority/kernel/canon.js";
-import type { FoldInput, FoldState } from "../authority/kernel/fold.js";
+import type { AdoptionView, FoldInput, FoldState } from "../authority/kernel/fold.js";
 import { sha256 } from "../authority/kernel/intrinsics.js";
 import { type DefendDeploymentApproval, readDefendDeployment } from "../authority/kernel/kinds/defend-deployment.js";
 import { memberScopeRecord, readMemberDeploymentRef } from "../authority/kernel/kinds/member-deployment.js";
@@ -17,6 +17,7 @@ import type { DeploymentRequest } from "../install/deployment-request.js";
 import { type DeploymentReview, readDeploymentReview } from "../install/deployment-review.js";
 import { latestMemberScopeDecision } from "../install/member-deployment-scope.js";
 import { stackPolicyDeployment } from "../install/stack-policy-deployment.js";
+import { effectiveAdoptions } from "./release-return.js";
 
 /** Allow only the applier's fixed recovery copy and its UTC publication deadline through the deployment reply. */
 export function applierDeploymentDetail(code: string | null, detail: unknown): string | null {
@@ -105,7 +106,8 @@ export function keeperDeploymentRequests(state: FoldState, input: FoldInput, now
     }
     if (decision.kind === "policy.change") {
       if (now === undefined) continue;
-      const review = stackPolicyDeployment(state, decision, body.body, { early: now, late: now });
+      const at = Math.floor(now / 1000) * 1000;
+      const review = stackPolicyDeployment(state, decision, body.body, { early: at, late: at });
       if (review === null) continue;
       out.push(...reviewedRequests(review, decision.body_sha256));
       continue;
@@ -158,32 +160,83 @@ export function keeperChannelDeployment(state: FoldState, input: FoldInput) {
     : { channels, deployment, approval: decision.body_sha256 };
 }
 
-export function keeperReleaseDeployment(
-  state: FoldState,
-  input: FoldInput,
-): {
+interface ReleaseDeployment {
   readonly releaseSha256: string;
   readonly approvalSha256: string;
   readonly commitment: string;
-} | null {
-  if (state.status !== "folded" || state.degraded !== null || state.genesis === null) return null;
+}
+
+/** Reads the plan that an adoption names. Undefined: it names none. Null: the record does not hold. */
+function releasePlans(state: FoldState, input: FoldInput) {
+  return (body_sha256: string) => {
+    const decision = state.decisions.find((item) => item.kind === "release.adopt" && item.body_sha256 === body_sha256);
+    if (decision?.status !== "applied" || decision.seq === null || decision.notice_held === true) return null;
+    const record = walkObjects(input.hub, input.mailbox, input.capped).hub.find((item) => item.seq === decision.seq);
+    if (!record || state.chain.get(decision.seq) !== Buffer.from(sha256(record.raw)).toString("hex")) return null;
+    const body = readBody(record.record.body_c14n);
+    if (!body.ok) return null;
+    const commitment = body.body.deployment_intents_sha256;
+    if (commitment === undefined) return undefined;
+    return typeof commitment === "string" && /^[0-9a-f]{64}$/.test(commitment) ? commitment : null;
+  };
+}
+
+export interface EffectiveReleasePlan {
+  readonly releaseSha256: string;
+  readonly approvalSha256: string;
+  /** Null: the signed record that names the plan does not hold. */
+  readonly commitment: string | null;
+  readonly adoption: AdoptionView;
+}
+
+/** The signed plan of every effective adoption that names one, of any release, the newest first. */
+export function effectiveReleasePlans(state: FoldState, input: FoldInput): readonly EffectiveReleasePlan[] {
+  if (state.status !== "folded" || state.degraded !== null || state.genesis === null) return [];
+  const planOf = releasePlans(state, input);
+  return effectiveAdoptions(state)
+    .flatMap((adoption) => {
+      const { body_sha256: approvalSha256, release_sha256: releaseSha256 } = adoption;
+      const commitment = approvalSha256 === null ? undefined : planOf(approvalSha256);
+      return approvalSha256 === null || commitment === undefined
+        ? []
+        : [{ releaseSha256, approvalSha256, commitment, adoption }];
+    })
+    .reverse();
+}
+
+/** Every effective approval of the adopted release's current plan, the newest first. */
+export function keeperReleaseApprovals(state: FoldState, input: FoldInput): readonly ReleaseDeployment[] {
+  if (state.status !== "folded" || state.degraded !== null || state.genesis === null) return [];
   const releaseSha256 = state.trust.adopted?.release_sha256;
-  if (releaseSha256 === undefined) return null;
-  const latest = state.install_records.adoptions
-    .filter((item) => item.lane === "effective" && item.release_sha256 === releaseSha256)
-    .at(-1);
-  if (!latest || latest.body_sha256 === null) return null;
-  const decision = state.decisions.find(
-    (item) => item.kind === "release.adopt" && item.body_sha256 === latest.body_sha256,
-  );
-  if (decision?.status !== "applied" || decision.seq === null || decision.notice_held === true) return null;
-  const record = walkObjects(input.hub, input.mailbox, input.capped).hub.find((item) => item.seq === decision.seq);
-  if (!record || state.chain.get(decision.seq) !== Buffer.from(sha256(record.raw)).toString("hex")) return null;
-  const body = readBody(record.record.body_c14n);
-  const commitment = body.ok ? body.body.deployment_intents_sha256 : null;
-  return typeof commitment === "string" && /^[0-9a-f]{64}$/.test(commitment)
-    ? { releaseSha256, approvalSha256: latest.body_sha256, commitment }
-    : null;
+  if (releaseSha256 === undefined) return [];
+  const planOf = releasePlans(state, input);
+  // In the order the fold applied them, which decides the adopted release, whatever their places in the ledger.
+  const effective = effectiveAdoptions(state);
+  const approved: ReleaseDeployment[] = [];
+  // Another release or another plan ends the series.
+  for (let at = effective.map((item) => item.release_sha256).lastIndexOf(releaseSha256); at >= 0; at--) {
+    const item = effective[at];
+    if (item?.release_sha256 !== releaseSha256 || item.body_sha256 === null) break;
+    const commitment = planOf(item.body_sha256);
+    if (commitment === undefined) continue;
+    if (commitment === null || (approved[0] !== undefined && approved[0].commitment !== commitment)) break;
+    approved.push({ releaseSha256, approvalSha256: item.body_sha256, commitment });
+  }
+  return approved;
+}
+
+/**
+ * The approval that carries out the adopted release's plan. The newest approval of the plan is the only one that the
+ * applier accepts, so work that is not finished runs under it. A plan that `finished` under an earlier approval stays
+ * with that approval, which holds its receipts. A later adoption that names no plan moves no stack and replaces neither.
+ */
+export function keeperReleaseDeployment(
+  state: FoldState,
+  input: FoldInput,
+  finished: string | null = null,
+): ReleaseDeployment | null {
+  const approvals = keeperReleaseApprovals(state, input);
+  return approvals.find(({ approvalSha256 }) => approvalSha256 === finished) ?? approvals[0] ?? null;
 }
 
 /** Load only the latest effective member scope's signed plan. The store is a transport. */
@@ -222,6 +275,8 @@ export interface SignedDefendStage {
   readonly fields: Readonly<Record<string, import("../authority/kernel/strictjson.js").Json>>;
   readonly deployment: DefendDeploymentApproval;
   readonly status: "pending" | "locked" | "applied";
+  /** An adoption, a return included, took effect after the signature. Never sent. */
+  readonly historical: boolean;
 }
 
 /** Only a keeper's accepted ledger record supplies either Defend deployment phase. */
@@ -233,6 +288,7 @@ export function keeperDefendStages(
   if (state.status !== "folded" || state.degraded !== null || state.genesis === null) return [];
   const chain = new Map(walkObjects(input.hub, input.mailbox, input.capped).hub.map((record) => [record.seq, record]));
   const stages: SignedDefendStage[] = [];
+  const adoptions = effectiveAdoptions(state).filter(({ body_sha256 }) => body_sha256 !== null);
   const disabled = state.decisions.filter((d) => d.kind === "defend.disable" && d.status === "applied").at(-1);
   for (const decision of state.decisions) {
     if (
@@ -247,17 +303,18 @@ export function keeperDefendStages(
     if (!record || state.chain.get(decision.seq) !== Buffer.from(sha256(record.raw)).toString("hex")) continue;
     const read = readBody(record.record.body_c14n);
     const deployment = read.ok ? readDefendDeployment(read.body.defend_deployment) : null;
-    if (
-      !read.ok ||
-      !deployment ||
-      (!readHistorical && deployment.release_sha256 !== state.trust.adopted?.release_sha256)
-    )
-      continue;
+    if (!read.ok || !deployment) continue;
+    const { seq, lm } = decision;
+    const historical =
+      deployment.release_sha256 !== state.trust.adopted?.release_sha256 ||
+      adoptions.some((a) => a.seq === null || a.seq > seq || (a.effective_at ?? 0) > lm);
+    if (historical && !readHistorical) continue;
     stages.push({
       approvalSha256: decision.body_sha256,
       fields: read.body,
       status: decision.status,
       deployment,
+      historical,
     });
   }
   return stages;

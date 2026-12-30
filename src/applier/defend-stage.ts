@@ -142,12 +142,20 @@ export function permitsDefendStackTransition(
   before: StartingState,
   intent: DeploymentIntent,
   stage: DefendDeploymentApproval | undefined,
+  /** The name of the verified release that the approval names. */
+  release?: string,
 ): boolean {
   if (intent.target.name !== STACK_NAMES.defend) return true;
+  // The network can be older than the adopted release. Its functions must carry the name of the release they come from.
+  const renamed = (key: string) => key === "Release" && release !== undefined && intent.parameters[key] === release;
   if (before.stack_id === null) return stage?.stage === "prepare" && stage.retained_stack_id === undefined;
   if (stage?.retained_stack_id !== undefined) {
     if (before.stack_id !== stage.retained_stack_id) return false;
-    if (stage.stage === "prepare") return canon(before.parameters) === canon(intent.parameters);
+    if (stage.stage === "prepare")
+      // A newer template can declare more parameters for a network that has no functions yet. No held value may change.
+      return before.parameters.DeploymentStage === "prepare"
+        ? Object.entries(before.parameters).every(([key, value]) => intent.parameters[key] === value)
+        : canon(before.parameters) === canon(intent.parameters);
     if (before.parameters.DeploymentStage === "active") {
       const approved = new Set(["DefendAccounts", "VerifierSignedKey", "VerifierSignedVersion", "VerifierCodeSha256"]);
       return (
@@ -155,7 +163,8 @@ export function permitsDefendStackTransition(
         Object.keys(before.parameters).length === Object.keys(intent.parameters).length &&
         Object.entries(before.parameters).every(
           ([key, value]) =>
-            Object.hasOwn(intent.parameters, key) && (approved.has(key) || intent.parameters[key] === value),
+            Object.hasOwn(intent.parameters, key) &&
+            (approved.has(key) || renamed(key) || intent.parameters[key] === value),
         )
       );
     }
@@ -164,11 +173,29 @@ export function permitsDefendStackTransition(
     const code = new Set(["DeploymentStage", "VerifierSignedKey", "VerifierSignedVersion", "VerifierCodeSha256"]);
     return (
       stage?.stage === "activate" &&
-      Object.entries(before.parameters).every(([key, value]) => code.has(key) || intent.parameters[key] === value)
+      Object.entries(before.parameters).every(
+        ([key, value]) => code.has(key) || renamed(key) || intent.parameters[key] === value,
+      )
     );
   }
   return stage === undefined && intent.parameters.DeploymentStage === "active";
 }
+
+export type PrepareStage = Extract<DefendDeploymentApproval, { stage: "prepare" }>;
+
+/**
+ * A first approval that keeps an earlier network. A newer template can change only the functions, which this stage does
+ * not have yet. CloudFormation then has nothing to change, and the stack keeps the earlier template until the second
+ * approval turns Defend on.
+ */
+export const keepsPreparedNetwork = (
+  held: StartingState,
+  stage: DefendDeploymentApproval | undefined,
+): stage is PrepareStage =>
+  stage?.stage === "prepare" &&
+  stage.retained_stack_id !== undefined &&
+  held.stack_id === stage.retained_stack_id &&
+  held.parameters.DeploymentStage === "prepare";
 
 /** Only the executing window supplies this binding. Never use an older matching event underneath a newer operation. */
 export interface DefendUpdate {

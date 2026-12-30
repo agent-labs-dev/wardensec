@@ -753,6 +753,186 @@ describe("warden base-update", () => {
     },
   );
 
+  describe("the applier archive this release brings", () => {
+    const template = shippedTemplate(readFileSync("infra/cloudformation/wardensec-applier.yaml"));
+    const zip = enc("verified applier of the next release");
+    const hash = createHash("sha256").update(zip).digest("hex");
+    const key = `code/${hash}`;
+
+    /** An install on an earlier archive, with its base and applier already on one hosting. */
+    async function earlierApplier(hosting: "ecs" | "eks" = "eks") {
+      const ecs = hosting === "ecs";
+      const base = ecs
+        ? enc(Buffer.from(BROKEN).toString().replace("Parameters:\n", "Parameters:\n  Hosting: {Type: String}\n"))
+        : BROKEN;
+      const fixture = ecs ? releaseOf(base, DEPLOY_N) : N;
+      const e = await installedByN(ecs, fixture);
+      if (ecs) expect(e.stacks.get("wardensec-base")?.parameters.Hosting).toBe("ecs");
+      e.stacks.set("wardensec-applier", {
+        status: "CREATE_COMPLETE",
+        parameters: {
+          InstallId: "abcd2345",
+          DeploymentCustodianArn: ADMIN,
+          OrgId: "",
+          Hosting: hosting,
+          ApplierZipSha256: "1".repeat(64),
+          ApplierZipVersion: "old",
+          ApplierReserveConcurrency: "no",
+        },
+        outputs: { DeploymentArtifactBucketName: `wardensec-templates-${ESTATE_ACCOUNT}-us-east-1-abcd2345` },
+        template: template.toString("utf8"),
+      });
+      const release = verifiedWith({
+        "wardensec-base.yaml": { bytes: base, delivery: ["inline"] },
+        "wardensec-base-deploy.yaml": { bytes: DEPLOY_N, delivery: ["inline"] },
+        "wardensec-base-deploy-ecs.yaml": { bytes: DEPLOY_N, delivery: ["inline"] },
+        "wardensec-base-sign-in.yaml": { bytes: enc("Resources: {}\n"), delivery: ["inline"] },
+        "wardensec-boundaries.yaml": { bytes: enc("Resources: {}\n"), delivery: ["inline"] },
+        "wardensec-gate.yaml": { bytes: GATE, delivery: ["bucket"] },
+        "wardensec-gate.zip": { bytes: ZIP },
+        "wardensec-applier.yaml": { bytes: template, delivery: ["inline"] },
+        "wardensec-applier.zip": { bytes: zip },
+      });
+      const shown: string[] = [];
+      let second = 0;
+      const run = (
+        input: { apply: boolean; planSha256?: string },
+        o: { aws?: AwsCaller; archive?: Uint8Array | null } = {},
+      ) =>
+        runBaseUpdate(
+          {
+            ...deps(e),
+            aws: o.aws ?? e.aws,
+            now: () => ESTATE_NOW + 1000 * second++,
+            showTarget: (line) => void shown.push(line),
+          },
+          {
+            release,
+            read: (name) =>
+              name === "wardensec-applier.yaml"
+                ? template
+                : name === "wardensec-applier.zip"
+                  ? o.archive === undefined
+                    ? zip
+                    : o.archive
+                  : fixture.read(name),
+            ...input,
+          },
+        );
+      const since = e.aws.calls.length;
+      const sent = (action: string) => e.aws.calls.slice(since).filter((c) => c.action === action);
+      return { e, run, shown, sent, applier: () => e.stacks.get("wardensec-applier")?.parameters };
+    }
+    const stored = `Stored the verified applier archive ${hash}. No stack has changed.`;
+
+    it.each(["eks", "ecs"] as const)("uploads a missing archive once and applies it (%s)", async (hosting) => {
+      const { e, run, shown, sent, applier } = await earlierApplier(hosting);
+      const out = await run({ apply: true });
+      expect(out, JSON.stringify(out)).toMatchObject({ state: "done" });
+      expect(sent("PutObject").map((c) => c.input)).toEqual([
+        expect.objectContaining({
+          Bucket: `wardensec-templates-${ESTATE_ACCOUNT}-us-east-1-abcd2345`,
+          Key: key,
+          IfNoneMatch: "*",
+          ExpectedBucketOwner: ESTATE_ACCOUNT,
+          ChecksumSHA256: Buffer.from(hash, "hex").toString("base64"),
+        }),
+      ]);
+      const version = e.deploymentArtifacts.get(key)?.version;
+      expect(version).toMatch(/^v/);
+      expect(applier()).toMatchObject({ Hosting: hosting, ApplierZipSha256: hash, ApplierZipVersion: version });
+      expect(shown.filter((line) => line === stored)).toHaveLength(1);
+    });
+
+    it("uploads for --plan, so --plan-sha applies that same plan", async () => {
+      const { e, run, shown, sent, applier } = await earlierApplier();
+      const plan = await run({ apply: false });
+      if (plan.state !== "planned") throw new Error(JSON.stringify(plan));
+      expect(plan.steps).toContainEqual(expect.objectContaining({ stack: "wardensec-applier", state: "planned" }));
+      expect(sent("PutObject")).toHaveLength(1);
+      expect(sent("ExecuteChangeSet")).toEqual([]);
+      expect(applier()?.ApplierZipVersion).toBe("old");
+      const out = await run({ apply: true, planSha256: plan.planSha256 });
+      expect(out, JSON.stringify(out)).toMatchObject({ state: "done" });
+      expect(sent("PutObject")).toHaveLength(1);
+      expect(shown.filter((line) => line === stored)).toHaveLength(1);
+      expect(applier()).toMatchObject({
+        ApplierZipSha256: hash,
+        ApplierZipVersion: e.deploymentArtifacts.get(key)?.version,
+      });
+    });
+
+    it.each([
+      ["--plan", false, enc("other bytes")],
+      ["apply", true, enc("other bytes")],
+      ["apply without the file", true, null],
+    ] as const)("uploads nothing when the archive is not the release's (%s)", async (_mode, apply, archive) => {
+      const { run, sent } = await earlierApplier();
+      expect(await run({ apply }, { archive })).toMatchObject({
+        state: "refused",
+        code: "BASE_UPDATE_TEMPLATE_REFUSED",
+        detail: "The deployment applier archive differs from the verified release.",
+      });
+      expect(sent("PutObject")).toEqual([]);
+      expect(sent("CreateChangeSet")).toEqual([]);
+    });
+
+    it.each([false, true])("uploads nothing when the archive read is denied (apply: %s)", async (apply) => {
+      const { e, run, sent } = await earlierApplier();
+      const aws = around(e, (action, _input, next) => {
+        if (action === "HeadObject") throw new AwsCallError("s3", "HeadObject", "Forbidden", 403);
+        return next();
+      });
+      expect(await run({ apply }, { aws })).toMatchObject({ state: "refused", code: "BASE_UPDATE_TEMPLATE_REFUSED" });
+      expect(sent("PutObject")).toEqual([]);
+      expect(sent("CreateChangeSet")).toEqual([]);
+    });
+
+    it.each([false, true])("names a refused upload's cause and the custodian (apply: %s)", async (apply) => {
+      const { e, run, shown, sent, applier } = await earlierApplier();
+      const aws = around(e, (action, _input, next) => {
+        if (action === "PutObject") throw new AwsCallError("s3", "PutObject", "AccessDenied", 403);
+        return next();
+      });
+      const out = await run({ apply }, { aws });
+      expect(out, JSON.stringify(out)).toMatchObject({ state: "refused", code: "BASE_UPDATE_FAILED" });
+      const said = baseUpdateLines(out).join("\n");
+      expect(said).toContain("(AccessDenied)");
+      expect(said).toContain(`deployment custodian ${ADMIN}`);
+      expect(said).toContain("No stack has changed.");
+      expect(shown).not.toContain(stored);
+      expect(sent("CreateChangeSet")).toEqual([]);
+      expect(applier()?.ApplierZipVersion).toBe("old");
+    });
+
+    it("refuses an archive that appears during the upload with other bytes", async () => {
+      const { e, run, sent } = await earlierApplier();
+      const aws = around(e, (action, _input, next) => {
+        if (action === "PutObject")
+          e.deploymentArtifacts.set(key, { bytes: enc("other"), checksum: "other", version: "v9", sse: "AES256" });
+        return next();
+      });
+      const out = await run({ apply: true }, { aws });
+      expect(out, JSON.stringify(out)).toMatchObject({
+        state: "refused",
+        code: "BASE_UPDATE_FAILED",
+        detail: expect.stringContaining("(RELEASE_OBJECT_TAMPERED)"),
+      });
+      expect(sent("CreateChangeSet")).toEqual([]);
+    });
+
+    it("uploads nothing when upgrade already stored the archive", async () => {
+      const { e, run, shown, sent, applier } = await earlierApplier();
+      const checksum = Buffer.from(hash, "hex").toString("base64");
+      e.deploymentArtifacts.set(key, { bytes: zip, checksum, version: "from-upgrade", sse: "AES256" });
+      const out = await run({ apply: true });
+      expect(out, JSON.stringify(out)).toMatchObject({ state: "done" });
+      expect(sent("PutObject")).toEqual([]);
+      expect(shown).not.toContain(stored);
+      expect(applier()).toMatchObject({ ApplierZipSha256: hash, ApplierZipVersion: "from-upgrade" });
+    });
+  });
+
   // An install made before the applier's grants were split from its boundary: the administrator update adds the two
   // grant policies and modifies the boundary and role in place, and nothing else may ride along.
   it.each(["layout", "foreign add", "reader", "rename", "replace", "unreadable"] as const)(

@@ -28,6 +28,9 @@
 //              (`defend/slots/drafts/`), so a decision whose entries were only partly written is finished, not lost.
 //              A firing is handed on (`fired`: the act engine executes its acts) only after its entries are written.
 //              The act mail cursor reads those entries and the outcomes the hands record.
+//   pause under any pause no event is judged: one an order watches for is recorded as discarded before its message is
+//              deleted, so no later delivery of it acts, and the drain reports how many it recorded. One a firing
+//              claimed before the pause is settled as below, and never acted on.
 //   retry a kept message comes back to a spent event slot (`already_claimed`): the event's manifest decides.
 //              Every draft it holds that the ledger lacks is appended, then the event is settled (a `standing_fired`
 //              goes to `recover`). With no manifest, nothing was written after the claim: the event is written as
@@ -38,7 +41,6 @@
 
 import { createHash } from "node:crypto";
 import { canon, parseCanonical } from "../../authority/kernel/canon.js";
-import type { SlotStore } from "../../authority/kernel/caps.js";
 import { type AwsInstant, fromLastModified } from "../../authority/kernel/clock.js";
 import { NIGHT_WATCH_BOUNDS, type StandingOrder } from "../../authority/kernel/kinds/order.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
@@ -61,7 +63,16 @@ import type { InstallFacts } from "./caller-clauses.js";
 import type { CallerHistoryRead } from "./caller-history.js";
 import { runClause } from "./clauses.js";
 import { derive, type Target } from "./derive.js";
-import { type Delivered, type HoldReason, type JudgeFacts, ledgerTime, type OrderAlarm } from "./firing.js";
+import {
+  type Delivered,
+  DISCARDED,
+  eventSlotKey,
+  type FiringSlots,
+  type HoldReason,
+  type JudgeFacts,
+  ledgerTime,
+  type OrderAlarm,
+} from "./firing.js";
 import {
   decisionSha256,
   defendTargetOf,
@@ -118,6 +129,8 @@ export interface NightScope {
   readonly history_scope_since?: number | null;
   readonly protected_ids: readonly string[];
   readonly orders: readonly LiveNightOrder[];
+  /** The orders a pause stops, signed or the verifier's own: they judge nothing, and `orders` is then empty. */
+  readonly halted?: readonly LiveNightOrder[];
   readonly judge: JudgeFacts;
   readonly install?: InstallFacts | null;
   /**
@@ -150,7 +163,7 @@ export interface NightStepPorts {
   readonly callerHistory?: CallerHistoryRead;
   readonly lane: LaneReader;
   readonly iam: IamLastUse;
-  readonly slots: SlotStore;
+  readonly slots: FiringSlots;
   readonly append: (draft: EntryDraft) => Promise<AppendResult>;
   /** Whether the ledger behind `append` has stopped (a lost race): a kept message is then a race, not a refusal. */
   readonly ledgerStopped?: () => boolean;
@@ -170,7 +183,8 @@ export interface NightStepPorts {
   readonly fired: ((f: NightFiring) => Promise<void>) | null;
   /** A written `standing_fired` whose firing may not have been handed on. A throw keeps the message. */
   readonly recover: ((entry: DefendEntry) => Promise<void>) | null;
-  readonly alarm: (code: OrderAlarm) => void | Promise<void>;
+  /** Raised once per code per drain; `count` is how many triggers this drain recorded as discarded. */
+  readonly alarm: (code: OrderAlarm, count: number) => void | Promise<void>;
   readonly defend_role_arns: readonly string[];
   readonly all_firings_per_hour: number;
   /** The signed limits in effect: a managed order's hourly row and the account's standing-order live row. */
@@ -181,8 +195,9 @@ export interface NightStepPorts {
   /** The orders function's pause: with it, a trigger the index cannot answer yet is judged again (REWAIT_*) first. */
   readonly sleep?: (ms: number) => Promise<void>;
   /**
-   * The orders function's fresh reading of the authority ledger before each judgement, so a cancel or a pause signed
-   * while it waits stops it at once; false when the ledger could not be read (nothing more is judged).
+   * The orders function's fresh reading of the authority ledger before each message is replayed, judged or discarded,
+   * so a cancel or a pause signed while it waits stops it at once; false when the ledger could not be read (the message
+   * is kept).
    */
   readonly refresh?: () => Promise<boolean>;
 }
@@ -220,6 +235,8 @@ export interface NightReport {
   held: number;
   rehearsed: number;
   ignored: number;
+  /** Triggers this drain was the first to record as discarded under a pause. */
+  discarded: number;
   /** Messages kept for the index to rewitness their trigger. */
   waiting: number;
   /** Messages kept because an entry was not written or a firing was not handed on. */
@@ -307,7 +324,7 @@ function records(e: DefendEntry, d: EntryDraft): boolean {
 }
 
 const CLAIMING = new Set(["standing_fired", "held_firing"]);
-const CLOSED_SLOTS: SlotStore = { putIfAbsent: () => Promise.resolve(false) };
+const CLOSED_SLOTS: FiringSlots = { putIfAbsent: () => Promise.resolve(false), claimant: () => Promise.resolve("") };
 const UNREAD = new Set(["index_unread", "bodies_unread", "trigger_absent"]);
 
 /** The targets the offspring binders name, for IAM's last-use reads. */
@@ -487,6 +504,18 @@ async function managedReads(
   };
 }
 
+/** Whether an order could act on the event: in its scope, and a call its template names or, for night watch, a mint. */
+function watches(s: NightScope, { order }: LiveNightOrder, raw: unknown): boolean {
+  const account = String(own(raw, "recipientAccountId"));
+  const { accounts, regions } = order.scope;
+  if (![s.defend_accounts, accounts].every((x) => x.includes(account))) return false;
+  if (!regions.includes(String(own(raw, "awsRegion")))) return false;
+  if (order.subtype === "night_watch")
+    return Object.hasOwn(OFFSPRING_BINDERS, String(own(raw, "eventName"))) && own(raw, "errorCode") == null;
+  const tpl = orderTemplate(order);
+  return tpl !== null && listed(tpl.template, raw);
+}
+
 type Kept = "decided" | "keep" | "wait";
 
 /** One accepted message: rewitness, judge under every order, record, hand on. */
@@ -519,16 +548,7 @@ async function judgeOne(
     const tpl = o.order.subtype === "managed" ? orderTemplate(o.order) : null;
     const key = tpl === null ? null : `${tpl.template.id}@${tpl.template.version}`;
     // A template whose events do not name this call can never match it: its index reads would only make it wait.
-    if (
-      o.order.subtype !== "managed" ||
-      tpl === null ||
-      key === null ||
-      !listed(tpl.template, trigger.raw) ||
-      !s.defend_accounts.includes(account) ||
-      !o.order.scope.accounts.includes(account) ||
-      !o.order.scope.regions.includes(region)
-    )
-      continue;
+    if (tpl === null || key === null || !watches(s, o, trigger.raw)) continue;
     const useHistory = usesEventHistory(tpl.template);
     if (useHistory) historyOrders.add(o.order_hash);
     if (reads.has(key)) continue;
@@ -628,7 +648,8 @@ async function judgeOne(
       }
       const settled = await settle(p, s, o, trigger);
       if (settled === "keep") return "keep";
-      recorded = true;
+      // An order that held this event before claims nothing now, so it cannot answer for whoever did claim it.
+      recorded = !held;
       if (settled === "held") {
         r.held += 1;
         alarms.add("DEFEND_ORDER_HELD");
@@ -652,7 +673,8 @@ async function judgeOne(
     }
     const written: DefendEntry[] = [];
     const drafts = draftsOf(d, evidence);
-    const claimed = d.outcome !== "rehearse" && d.slots.length > 0;
+    // A hold that claimed no event leaves it to the orders after this one, whatever budget it spent.
+    const claimed = d.slots.includes(eventSlotKey(id));
     if (claimed) {
       const put = await p.drafts.put(id, drafts).catch(() => null);
       // Not written now: the next delivery finds the event claimed and settles it from whatever manifest holds.
@@ -704,14 +726,27 @@ async function settle(
   trigger: Delivered,
 ): Promise<"settled" | "held" | "keep"> {
   const id = String(own(trigger.raw, "eventID") ?? "");
+  let order = o.order_hash;
   try {
     const manifest = await p.drafts.get(id);
     if (manifest !== null) return finish(p, manifest, s, trigger);
     const entries = await p.entriesFor(id);
     if (entries === null) return "keep";
-    const prior = entries.filter((e) => CLAIMING.has(e.kind as string));
+    const claim = (await p.slots.claimant?.(eventSlotKey(id))) ?? "";
+    if (claim === DISCARDED) return "settled";
+    const [by, on] = claim.split(".");
+    // Claimed as another trigger's offspring: that firing's manifest records it, whenever its own message returns.
+    if (on && on !== id && (await p.drafts.get(on))?.some((x) => own(x.event, "event_id") === id)) return "settled";
+    if (by && s.orders.some((x) => x.order_hash === by)) order = by;
+    // Another order's hold claimed nothing, so it does not account for the claim, unless it is the one filed here for a
+    // claiming order out of force. A slot that names no claimant is answered for by any entry.
+    const prior = entries.filter(
+      (e) =>
+        e.kind === "standing_fired" ||
+        (e.kind === "held_firing" && (!by || e.order === by || (order !== by && e.hold === "store_failed"))),
+    );
     for (const e of prior) {
-      if (e.kind !== "standing_fired") continue;
+      if (e.kind !== "standing_fired" || s.halted?.length) continue;
       if (e.firing !== undefined && !(await allowDraftHistory(p, s, trigger, e))) return "keep";
       await p.recover?.(e);
     }
@@ -721,7 +756,7 @@ async function settle(
   }
   const a = await p.append({
     kind: "held_firing",
-    order: o.order_hash,
+    order,
     delivery: trigger.delivery,
     event: {
       account: String(own(trigger.raw, "recipientAccountId")),
@@ -747,16 +782,17 @@ function allowDraftHistory(p: NightStepPorts, s: NightScope, trigger: Delivered,
   });
 }
 
-/** A claimed event's manifest, finished for its original trigger. */
+/** A claimed event's manifest, finished for its original trigger; under a pause, held and never acted on. */
 async function finish(
   p: NightStepPorts,
   manifest: readonly EntryDraft[],
   s: NightScope,
   trigger: Delivered,
 ): Promise<"settled" | "held" | "keep"> {
+  const halted = (s.halted?.length ?? 0) > 0;
   try {
     for (const draft of manifest) {
-      if (draft.kind !== "standing_fired" || draft.firing === undefined) continue;
+      if (draft.kind !== "standing_fired" || draft.firing === undefined || halted) continue;
       if (!(await allowDraftHistory(p, s, trigger, draft))) return "keep";
     }
     const fired: DefendEntry[] = [];
@@ -779,8 +815,11 @@ async function finish(
         event: draft.event,
         hold: "budget",
       };
+      const unfired: EntryDraft = { ...budget, hold: "store_failed" };
       const order = s.orders.find((o) => o.order_hash === draft.order)?.order;
-      let entry = have.find((e) => records(e, draft) || (draft.kind === "standing_fired" && records(e, budget)));
+      let entry = have.find(
+        (e) => records(e, draft) || (draft.kind === "standing_fired" && (records(e, budget) || records(e, unfired))),
+      );
       const items = itemsOf(draft);
       if (entry === undefined) {
         const full =
@@ -795,7 +834,7 @@ async function finish(
                   p.act?.orders?.() ?? [],
                   p.limits,
                 ) < 1)));
-        const a = await p.append(full ? budget : draft);
+        const a = await p.append(halted && draft.kind === "standing_fired" ? unfired : full ? budget : draft);
         if (!a.ok) return "keep";
         entry = a.entry;
       }
@@ -804,11 +843,48 @@ async function finish(
         for (const h of items) liveNow.add(h);
       }
     }
-    for (const e of fired) await p.recover?.(e);
+    if (!halted) for (const e of fired) await p.recover?.(e);
     return fired.length > 0 ? "settled" : "held";
   } catch {
     return "keep";
   }
+}
+
+/**
+ * An event that arrives under a pause. None is judged: one an order watches for is recorded as discarded, and counted
+ * by the call that wrote the record, once it reads back that no claim landed first (`unsure` when it cannot). One whose
+ * slot could not be filled stays on its queue, already counted, to be filled on its next delivery. One a firing claimed
+ * before the pause, whose entries were lost, is recorded held with its page, never dropped.
+ */
+async function unjudged(
+  p: NightStepPorts,
+  s: NightScope,
+  orders: readonly LiveNightOrder[],
+  trigger: Delivered,
+  r: NightReport,
+): Promise<"settled" | "held" | "keep" | "discarded" | "unsure"> {
+  const slot = eventSlotKey(String(own(trigger.raw, "eventID") ?? ""));
+  let begun = false;
+  let wrote = false;
+  try {
+    let by = await p.slots.claimant?.(slot);
+    if (by === null) {
+      if (!orders.some((o) => watches(s, o, trigger.raw))) return "settled";
+      begun = true;
+      wrote = (await p.slots.discard?.(slot)) === true;
+      by = await p.slots.claimant?.(slot);
+    }
+    if (by == null) return "keep";
+    if (by === DISCARDED) {
+      if (wrote) r.discarded += 1;
+      if ((await p.slots.fill?.(slot)) === false) return "keep";
+      return wrote ? "discarded" : "settled";
+    }
+  } catch {
+    return begun ? "unsure" : "keep";
+  }
+  // A claim that landed first stands, and is settled as one.
+  return settle(p, { ...s, orders }, orders[0] as LiveNightOrder, trigger);
 }
 
 /** One sweep's drain of the order queues under the night watch orders in force. */
@@ -819,6 +895,7 @@ export async function drainNight(given: NightStepPorts, mayStartEffect: () => bo
     held: 0,
     rehearsed: 0,
     ignored: 0,
+    discarded: 0,
     waiting: 0,
     failed: 0,
     append_failed: {},
@@ -836,70 +913,101 @@ export async function drainNight(given: NightStepPorts, mayStartEffect: () => bo
   };
   const alarms = new Set<OrderAlarm>();
   const s = p.scope();
-  const regions = [...new Set((s?.orders ?? []).flatMap((o) => o.order.scope.regions))];
+  const halted = (s?.halted?.length ?? 0) > 0;
+  const regions = [...new Set([...(s?.orders ?? []), ...(s?.halted ?? [])].flatMap((o) => o.order.scope.regions))];
   const seen = new Set<string>();
   // No order in force: nothing could judge these, now or later (an order judges only events after it took effect), so
   // they are deleted unread, ten to a call, and past the judging cap while the sweep has time (`discard`): a large
   // estate's routed writes never age into a page while no order exists, and the steps after this one keep their time.
-  const idle = s?.orders.length === 0;
-  for (const queue of p.queues) {
-    while (s !== null && mayStartEffect() && (r.received < MAX_MESSAGES_PER_SWEEP || (idle && p.discard()))) {
-      const batch = await queue.receive(idle ? 10 : Math.min(10, MAX_MESSAGES_PER_SWEEP - r.received));
-      if (batch.length === 0) break;
-      if (idle) {
-        r.received += batch.length;
-        r.ignored += batch.length;
-        await queue.delete(batch.map((m) => m.receiptHandle));
-        continue;
+  const idle = s?.orders.length === 0 && !halted;
+  // Under a pause they are read as freely: each is discarded, or is a firing's own lost record.
+  const free = idle || halted;
+  // Whether every discard this drain began is known to be its own or a claim's; if not, the index counts them later.
+  let exact = true;
+  const failures = () => Object.values(r.append_failed).reduce((n, x) => n + (x ?? 0), 0);
+  /** One accepted message: discarded or settled under a pause, else finished from its manifest or judged. */
+  const dispose = async (trigger: Delivered, id: string, snapshots: LiveUseSnapshots): Promise<Kept> => {
+    // Read before anything of this event is replayed or judged: the wait for it may have outlasted the last reading.
+    const now = p.refresh === undefined ? s : (await p.refresh()) ? p.scope() : null;
+    if (now === null || !mayStartEffect()) return "keep";
+    let got: Awaited<ReturnType<typeof unjudged>>;
+    if (now.halted?.length) {
+      got = await unjudged(p, now, now.halted, trigger, r);
+      if (got === "settled") r.ignored += 1;
+      if (got === "unsure") {
+        exact = false;
+        return "keep";
       }
-      for (const m of batch.slice(0, MAX_MESSAGES_PER_SWEEP - r.received)) {
-        r.received += 1;
-        const a = acceptMessage(m.body, { defend_accounts: s.defend_accounts, regions });
-        if (!a.ok || seen.has(a.event.event_id)) {
-          if (!a.ok) r.refused[a.refusal] = (r.refused[a.refusal] ?? 0) + 1;
-          await queue.delete([m.receiptHandle]);
+    } else {
+      const known = Promise.all([p.drafts.get(id), p.slots.claimant?.(eventSlotKey(id))]);
+      const [replay, by] = await known.catch(() => [undefined, undefined] as const);
+      if (replay === undefined) return "keep";
+      if (by === DISCARDED) {
+        if ((await p.slots.fill?.(eventSlotKey(id))) === false) return "keep";
+        r.ignored += 1;
+        return "decided";
+      }
+      if (replay === null) return judgeOne(p, now, trigger, r, alarms, mayStartEffect, snapshots);
+      got = await finish(p, replay, now, trigger);
+    }
+    if (got === "held") {
+      r.held += 1;
+      alarms.add("DEFEND_ORDER_HELD");
+    }
+    return got === "keep" ? "keep" : "decided";
+  };
+  try {
+    for (const queue of p.queues) {
+      while (s !== null && mayStartEffect() && (r.received < MAX_MESSAGES_PER_SWEEP || (free && p.discard()))) {
+        const batch = await queue.receive(free ? 10 : Math.min(10, MAX_MESSAGES_PER_SWEEP - r.received));
+        if (batch.length === 0) break;
+        if (idle) {
+          r.received += batch.length;
+          r.ignored += batch.length;
+          await queue.delete(batch.map((m) => m.receiptHandle));
           continue;
         }
-        seen.add(a.event.event_id);
-        if (!mayStartEffect()) {
-          r.failed += 1;
-          continue;
-        }
-        const snapshots: LiveUseSnapshots = new Map();
-        const failsBefore = Object.values(r.append_failed).reduce((n, x) => n + (x ?? 0), 0);
-        const judge = async (): Promise<Kept> => {
-          const now = p.refresh === undefined ? s : (await p.refresh()) ? p.scope() : null;
-          return now === null ? "keep" : judgeOne(p, now, a.delivered, r, alarms, mayStartEffect, snapshots);
-        };
-        const replay = await p.drafts.get(a.event.event_id).catch(() => undefined);
-        const settled = replay == null ? replay : await finish(p, replay, s, a.delivered);
-        if (settled === "held") {
-          r.held += 1;
-          alarms.add("DEFEND_ORDER_HELD");
-        }
-        let k = settled === null ? await judge() : settled === undefined || settled === "keep" ? "keep" : "decided";
-        for (
-          let n = REWAIT_FOR_MS / REWAIT_EVERY_MS;
-          k === "wait" && p.sleep !== undefined && n > 0 && mayStartEffect();
-          n--
-        ) {
-          await p.sleep(REWAIT_EVERY_MS);
-          k = await judge();
-        }
-        if (k === "wait") r.waiting += 1;
-        else if (k === "keep") {
-          r.failed += 1;
-          // A hand stopped by the ledger (its intent lost the race) keeps the message for the same closed reason.
-          const failsNow = Object.values(r.append_failed).reduce((n, x) => n + (x ?? 0), 0);
-          if (failsNow === failsBefore && p.ledgerStopped?.() === true) {
-            r.append_failed.stopped = (r.append_failed.stopped ?? 0) + 1;
+        for (const m of free ? batch : batch.slice(0, MAX_MESSAGES_PER_SWEEP - r.received)) {
+          r.received += 1;
+          const a = acceptMessage(m.body, { defend_accounts: s.defend_accounts, regions });
+          if (!a.ok || seen.has(a.event.event_id)) {
+            if (!a.ok) r.refused[a.refusal] = (r.refused[a.refusal] ?? 0) + 1;
+            await queue.delete([m.receiptHandle]);
+            continue;
           }
-        } else await queue.delete([m.receiptHandle]);
+          seen.add(a.event.event_id);
+          if (!mayStartEffect()) {
+            r.failed += 1;
+            continue;
+          }
+          const snapshots: LiveUseSnapshots = new Map();
+          const failsBefore = failures();
+          let k = await dispose(a.delivered, a.event.event_id, snapshots);
+          for (
+            let n = REWAIT_FOR_MS / REWAIT_EVERY_MS;
+            k === "wait" && p.sleep !== undefined && n > 0 && mayStartEffect();
+            n--
+          ) {
+            await p.sleep(REWAIT_EVERY_MS);
+            k = await dispose(a.delivered, a.event.event_id, snapshots);
+          }
+          if (k === "wait") r.waiting += 1;
+          else if (k === "keep") {
+            r.failed += 1;
+            // A hand stopped by the ledger (its intent lost the race) keeps the message for the same closed reason.
+            if (failures() === failsBefore && p.ledgerStopped?.() === true) {
+              r.append_failed.stopped = (r.append_failed.stopped ?? 0) + 1;
+            }
+          } else await queue.delete([m.receiptHandle]);
+        }
       }
     }
+  } finally {
+    // What this drain already recorded is reported even when a later queue call throws.
+    if (r.discarded > 0 && exact) alarms.add("DEFEND_PAUSED");
+    r.alarms = [...alarms].sort();
+    for (const code of r.alarms) await p.alarm(code, r.discarded);
   }
-  r.alarms = [...alarms].sort();
-  for (const code of r.alarms) await p.alarm(code);
   return r;
 }
 

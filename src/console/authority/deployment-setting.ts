@@ -17,6 +17,7 @@ import {
   proxyRegions,
   WATCH_GLOBAL_REGION,
 } from "../../install/stack-policy-deployment.js";
+import { upgradedParameters } from "../../install/upgraded-stack.js";
 import { type Json, parseTemplateStrict } from "../../release/canon.js";
 import { type CfnObject, evaluateConditions } from "../../release/cfn-values.js";
 import { fileMatches } from "../../release/files.js";
@@ -27,7 +28,16 @@ function object(raw: Json | undefined): CfnObject {
 }
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-type SettingScope = { readonly account: string; readonly region: string; readonly installId: string };
+type SettingScope = {
+  readonly account: string;
+  readonly region: string;
+  readonly installId: string;
+  /**
+   * The console runs the adopted release. It is in the last stack of an upgrade, so the upgrade has finished every other
+   * stack, also one that CloudFormation left on its earlier template because nothing in it changed.
+   */
+  readonly upgraded?: boolean;
+};
 
 function isDeployServiceRole(account: string, arn: string | null | undefined): boolean {
   const legacy = `arn:aws:iam::${account}:role/Wardensec-Deploy`;
@@ -135,9 +145,17 @@ export function planLiveDeployment(
       !isPinnedS3Version(live.get("GateZipVersion"))
     )
       return null;
-  } else if ((stackKey === "hub" || stackKey === "edge") && live.get("Release") !== release.text.release) return null;
-  // The applier independently verifies that CloudFormation holds this exact release template.
-  const before = { stack_id: stack.stackId, template_sha256: expected.sha256, parameters: Object.fromEntries(live) };
+  } else if (
+    (stackKey === "hub" || (stackKey === "edge" && scope.upgraded !== true)) &&
+    live.get("Release") !== release.text.release
+  )
+    return null;
+  // The applier independently verifies that the stack holds this exact release template, or that its own upgrade found
+  // no difference between this state and the earlier template that the stack kept.
+  const held = Object.fromEntries(live);
+  const signed = scope.upgraded === true ? upgradedParameters(template, held, release.text.release) : held;
+  if (signed === null) return null;
+  const before = { stack_id: stack.stackId, template_sha256: expected.sha256, parameters: signed };
   const parameters = { ...before.parameters };
   if (!edit(parameters)) return null;
   const code: Record<string, string> = {};

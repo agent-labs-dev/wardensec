@@ -134,6 +134,10 @@ export function quietEstate(): EvidenceRecord[] {
     ownerUser("rotating"),
     ownedKey("rot-old", { user: "rotating", createdDaysAgo: 40, usedDaysAgo: 1 }),
     ownedKey("rot-new", { user: "rotating", createdDaysAgo: 35, usedDaysAgo: 1 }),
+    // The first day of a rotation: the old key still in use beside the one made to replace it.
+    ownerUser("replacing"),
+    ownedKey("repl-old", { user: "replacing", createdDaysAgo: 90, usedDaysAgo: 1 }),
+    ownedKey("repl-new", { user: "replacing", createdDaysAgo: 1, usedDaysAgo: 0 }),
     // An Inactive key, an undated user answer and a key whose user was not returned: no verdict.
     ownerUser("retired", { ownerTagged: false }),
     ownedKey("retired-key", { user: "retired", status: "Inactive", createdDaysAgo: 900 }),
@@ -189,7 +193,7 @@ export const V035_FIXTURES: readonly NamedFixture[] = [
   {
     path: "fixtures/rules/V-035/neg/owned-rotating-inactive-and-unjoined.json",
     fixture: {
-      name: "owned keys, a rotation overlap, an Inactive key, undated and unjoined records, and a stale second key",
+      name: "owned keys, two rotation overlaps, an Inactive key, undated and unjoined records, and a stale second key",
       rule_id: RULE_ID,
       kind: "negative",
       input: v035Input(quietEstate()),

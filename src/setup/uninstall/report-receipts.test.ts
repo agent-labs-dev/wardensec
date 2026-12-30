@@ -99,7 +99,8 @@ describe("removal handover, reconciliation, receipts and reporting", () => {
         call: (service, action, input, output) => {
           const ok = (v: unknown) => Promise.resolve(output.parse(v));
           if (service === "cloudformation" && action === "DescribeStacks") {
-            const name = String(input.StackName);
+            const asked = String(input.StackName);
+            const name = asked.startsWith("arn:") ? asked.split("/")[1] : asked;
             return ok({
               Stacks: [
                 {

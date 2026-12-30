@@ -62,7 +62,8 @@ describe("Needs you parity across Home, /needs, and /live.json", () => {
     expect(needsRes.status).toBe(200);
     expect(liveRes.status).toBe(200);
 
-    const homeCount = Number(/data-count="needs_you">(\d+)</.exec(homeRes.body)?.[1] ?? "-1");
+    // The state line on Home carries the number that the menu shows (html.ts fillChrome).
+    const homeCount = Number(/data-needs-you="(\d+)"/.exec(homeRes.body)?.[1] ?? "-1");
     const needsHeadingCount = Number(
       /<h1>Needs you\s*<span[^>]*data-count="needs_you"[^>]*>(\d+)</.exec(needsRes.body)?.[1] ?? "-1",
     );
@@ -73,12 +74,11 @@ describe("Needs you parity across Home, /needs, and /live.json", () => {
 
     const homeNeeds = /<section[^>]*id="needs"[\s\S]*?<\/section>/.exec(homeRes.body)?.[0] ?? "";
     const homeKeys = [...homeNeeds.matchAll(/data-key="([^"]+)"/g)].map((m) => m[1] ?? "");
-    const needsActions =
-      /<section class="card" aria-label="Actions">[\s\S]*?<\/section>/.exec(needsRes.body)?.[0] ?? "";
+    const needsActions = /<section[^>]*id="waiting"[\s\S]*?<\/section>/.exec(needsRes.body)?.[0] ?? "";
     const needsKeys = [...needsActions.matchAll(/data-key="([^"]+)"/g)].map((m) => m[1] ?? "");
 
     // Home and /needs render the exact same items in the exact same urgency order (Now -> Today -> This week).
-    expect(homeKeys).toEqual(["n/now-item", "health", "pager", "n/today-item", "n/week-item"]);
+    expect(homeKeys).toEqual(["n/now-item", "n/today-item", "n/week-item"]);
     expect(needsKeys).toEqual(homeKeys);
     expect(homeCount).toBe(homeKeys.length);
     expect(needsHeadingCount).toBe(homeCount);
@@ -93,13 +93,9 @@ describe("Needs you parity across Home, /needs, and /live.json", () => {
       ["/needs", needsRes.body],
     ] as const) {
       const nowPos = body.indexOf('data-key="n/now-item"');
-      const healthPos = body.indexOf('data-key="health"');
-      const pagerPos = body.indexOf('data-key="pager"');
       const todayPos = body.indexOf('data-key="n/today-item"');
       const weekPos = body.indexOf('data-key="n/week-item"');
-      expect(nowPos, `${label} now before health`).toBeLessThan(healthPos);
-      expect(healthPos, `${label} Now (health) before Today (pager)`).toBeLessThan(pagerPos);
-      expect(pagerPos, `${label} Today (pager) before Today (item)`).toBeLessThan(todayPos);
+      expect(nowPos, `${label} Now before Today`).toBeLessThan(todayPos);
       expect(todayPos, `${label} Today before This week`).toBeLessThan(weekPos);
     }
 

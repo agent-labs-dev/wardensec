@@ -11,7 +11,7 @@
   "trace_id": "00000000000000000000000000000008",
   "scheduled_for": "2026-10-01T02:59:00.000Z",
   "started": "2026-09-08T06:00:00.000Z",
-  "sealed_at": "2026-09-08T06:02:01.400Z",
+  "sealed_at": "2026-09-08T06:02:02.900Z",
   "aws_now_skew_ms": -12,
   "boot_delay_ms": 2000,
   "log_level_override": false,
@@ -51,7 +51,7 @@
       "step": "collect_aws",
       "span_id": "370c613d91820559",
       "start_ms": 0,
-      "duration_ms": 121400,
+      "duration_ms": 122900,
       "wall_ms": 900000,
       "outcome": "ok",
       "heap_peak_mb": 105,
@@ -60,7 +60,7 @@
     {
       "step": "collect_k8s",
       "span_id": "63bc0902542fbad3",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 45000,
       "outcome": "ok",
@@ -70,7 +70,7 @@
     {
       "step": "vulns",
       "span_id": "074b47c658294dbf",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 150000,
       "outcome": "ok",
@@ -80,7 +80,7 @@
     {
       "step": "normalise",
       "span_id": "57bedf9b31d15ddf",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 15000,
       "outcome": "ok",
@@ -97,7 +97,7 @@
     {
       "step": "diff",
       "span_id": "073d5f1567244848",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 5000,
       "outcome": "ok",
@@ -107,14 +107,14 @@
     {
       "step": "graph",
       "span_id": "289dc841e1d191c8",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 30000,
       "outcome": "ok",
       "ops": [
         {
           "budget": "graph_ops",
-          "used": 11524,
+          "used": 15665,
           "limit": 50000000
         },
         {
@@ -129,7 +129,7 @@
     {
       "step": "rules",
       "span_id": "fc2f628ba6eebe59",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 20000,
       "outcome": "ok",
@@ -139,7 +139,7 @@
     {
       "step": "investigate",
       "span_id": "1ba30d8366b4f436",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 180000,
       "outcome": "ok",
@@ -156,7 +156,7 @@
     {
       "step": "late_meta",
       "span_id": "edf41e58c1360176",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 5000,
       "outcome": "ok",
@@ -166,7 +166,7 @@
     {
       "step": "learn",
       "span_id": "d5acb6d58c590282",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 30000,
       "outcome": "ok",
@@ -176,7 +176,7 @@
     {
       "step": "cases",
       "span_id": "5df586e9cf0de8ec",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 30000,
       "outcome": "ok",
@@ -186,7 +186,7 @@
     {
       "step": "render",
       "span_id": "28200f2de6be17c7",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 20000,
       "outcome": "ok",
@@ -196,7 +196,7 @@
     {
       "step": "persist_post",
       "span_id": "1905d827a35cdec8",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 68000,
       "outcome": "ok",
@@ -206,7 +206,7 @@
     {
       "step": "agents",
       "span_id": "7470dd6aeca53663",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": 405000,
       "outcome": "ok",
@@ -216,7 +216,7 @@
     {
       "step": "exit",
       "span_id": "ddf9939ddea3de45",
-      "start_ms": 121400,
+      "start_ms": 122900,
       "duration_ms": 0,
       "wall_ms": null,
       "outcome": "ok",
@@ -244,10 +244,10 @@
       "STARVED": 0,
       "EXCLUDED": 0
     },
-    "api_calls": 4266,
-    "bytes": 673477,
-    "pages": 4260,
-    "items": 507,
+    "api_calls": 4335,
+    "bytes": 684030,
+    "pages": 4329,
+    "items": 508,
     "pages_skipped": 0,
     "inflight_at_wall": 0,
     "unvisited": 0,
@@ -260,7 +260,7 @@
       },
       {
         "service": "cloudtrail:lookup",
-        "waited_ms": 95000,
+        "waited_ms": 96500,
         "throttles": 0,
         "min_rate_hits": 0
       },
@@ -379,10 +379,10 @@
           "STARVED": 0,
           "EXCLUDED": 0
         },
-        "duration_ms_sum": 1431000,
-        "duration_ms_max": 95000,
-        "api_calls": 2896,
-        "bytes": 541076,
+        "duration_ms_sum": 1456500,
+        "duration_ms_max": 96500,
+        "api_calls": 2947,
+        "bytes": 550375,
         "errors": {
           "throttle": 0,
           "access_denied": 0,
@@ -437,10 +437,10 @@
           "STARVED": 0,
           "EXCLUDED": 0
         },
-        "duration_ms_sum": 4500,
-        "duration_ms_max": 4500,
-        "api_calls": 11,
-        "bytes": 2487,
+        "duration_ms_sum": 5500,
+        "duration_ms_max": 5500,
+        "api_calls": 12,
+        "bytes": 3528,
         "errors": {
           "throttle": 0,
           "access_denied": 0,
@@ -642,8 +642,8 @@
         },
         "duration_ms_sum": 0,
         "duration_ms_max": 0,
-        "api_calls": 34,
-        "bytes": 374,
+        "api_calls": 51,
+        "bytes": 561,
         "errors": {
           "throttle": 0,
           "access_denied": 0,
@@ -1136,7 +1136,7 @@
         "duration_ms_sum": 6000,
         "duration_ms_max": 6000,
         "api_calls": 14,
-        "bytes": 2706,
+        "bytes": 2732,
         "errors": {
           "throttle": 0,
           "access_denied": 0,
@@ -1754,9 +1754,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 95000,
+        "duration_ms": 96500,
         "status": "OK",
-        "api_calls": 192
+        "api_calls": 195
       },
       {
         "account": "123456789012",
@@ -1764,9 +1764,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1774,9 +1774,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1784,9 +1784,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1794,9 +1794,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1804,9 +1804,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1814,9 +1814,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1824,9 +1824,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1834,9 +1834,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1844,9 +1844,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1854,9 +1854,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1864,9 +1864,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1874,9 +1874,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1884,9 +1884,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1894,9 +1894,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1904,9 +1904,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1914,9 +1914,9 @@
         "cluster": null,
         "collector": "cloudtrail-events",
         "start_ms": 26400,
-        "duration_ms": 83500,
+        "duration_ms": 85000,
         "status": "OK",
-        "api_calls": 169
+        "api_calls": 172
       },
       {
         "account": "123456789012",
@@ -1964,9 +1964,9 @@
         "cluster": null,
         "collector": "s3",
         "start_ms": 26400,
-        "duration_ms": 4500,
+        "duration_ms": 5500,
         "status": "OK",
-        "api_calls": 11
+        "api_calls": 12
       },
       {
         "account": "123456789012",

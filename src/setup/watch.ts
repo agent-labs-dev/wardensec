@@ -88,6 +88,37 @@ export async function failedExecution(aws: AwsCaller, ref: OperationRef, status:
   );
 }
 
+/**
+ * The request token of the update AWS put back on this exact stack, or null when its events do not show one. Only
+ * rollback work may follow that update, so an administrator who finished a stuck rollback does not change whose it was.
+ */
+export async function rolledBackUpdateToken(aws: AwsCaller, stackId: string, region: string): Promise<string | null> {
+  const { StackEvents } = await callAllListed(
+    aws,
+    "cloudformation",
+    "DescribeStackEvents",
+    { StackName: stackId },
+    ExecutionEvents,
+    "StackEvents",
+    { region, maxPages: 10 },
+  );
+  if (StackEvents.some((e) => e.StackId !== stackId)) return null;
+  const roots = StackEvents.filter((e) => e.ResourceType === STACK_RESOURCE && e.PhysicalResourceId === stackId);
+  const start = roots.findIndex((e) => !e.ResourceStatus.startsWith("UPDATE_ROLLBACK_"));
+  return start > 0 && roots[start]?.ResourceStatus === "UPDATE_IN_PROGRESS"
+    ? (roots[start].ClientRequestToken ?? null)
+    : null;
+}
+
+/** What a person runs when CloudFormation could not finish putting a stack back. Such a stack is never deleted. */
+export function stuckRollbackLines(stackId: string, region: string): string[] {
+  return [
+    "Do not delete this stack. Fix the cause its events name, then let CloudFormation finish the rollback:",
+    `  aws cloudformation continue-update-rollback --stack-name ${stackId} --region ${region}`,
+    "When the stack is UPDATE_ROLLBACK_COMPLETE, run the same setup command again.",
+  ];
+}
+
 // A CloudFormation status is terminal when it is not in progress.
 export function inProgress(status: string): boolean {
   return status.endsWith("_IN_PROGRESS");

@@ -101,7 +101,8 @@ class Fakes {
             this.calls.push(`DescribeStacks ${region} ${name ?? "-"}`);
             const hit = this.stacks.get(`${region} ${name ?? ""}`);
             if (hit instanceof Error) return Promise.reject(hit);
-            return Promise.resolve({ items: hit === undefined ? [] : [{ stackStatus: hit }], next: null });
+            if (hit === undefined) return Promise.reject(cfnError("ValidationError"));
+            return Promise.resolve({ items: [{ stackStatus: hit }], next: null });
           },
           describeStackEvents: (name: string, token: string | null) => {
             this.calls.push(`DescribeStackEvents ${region} ${name} ${token ?? "-"}`);
@@ -404,6 +405,13 @@ describe("the gate's deploy-window port", () => {
     });
     await expect(port.stackStatus(ref)).rejects.toThrow("unread");
     await expect(port.stackOperation(ref)).rejects.toThrow("unread");
+  });
+
+  it("never reads a stack answer without its one stack as absence", async () => {
+    const deps = new Fakes().deps();
+    const cfn = { ...deps.cfnIn("eu-west-1"), describeStacks: () => Promise.resolve({ items: [], next: null }) };
+    const port = gateWindowPort({ ...deps, cfnIn: () => cfn });
+    await expect(port.stackStatus({ region: "eu-west-1", stack: "wardensec-edge" })).rejects.toThrow("unread");
   });
 
   it("leaves a marked stack it could not read unread: refused, throttled or failing is an error, never absent", async () => {

@@ -13,6 +13,7 @@ import {
   type WindowPort,
 } from "./deploy-window.js";
 import {
+  callerCloseWindowJournal,
   callerFuseLock,
   callerSerialWindowJournal,
   readSerialWindowEstate,
@@ -99,6 +100,110 @@ it.each(["Timeout", "AccessDenied"])("bounds fresh clock reads after an S3 %s", 
     callerSerialWindowJournal(aws, ACCOUNT, "abcd2345", REGION).readVersion("original"),
   ).rejects.toMatchObject({ code });
   expect(attempts).toBe(code === "Timeout" ? 3 : 1);
+});
+
+// Live: one HTTP 500 on a deploy-window write stopped a 93-minute install and left its lease for 20 minutes.
+describe("a passing S3 fault on the deploy window's objects", () => {
+  type Fault = "refused" | "landed" | "landed then replaced" | "landed, unread";
+  const fault = new AwsCallError("s3", "PutObject", "InternalError", 500);
+  /** A versioned store that enforces the conditions S3 does, and answers the first `count` writes with a fault. */
+  function bucket(kind: Fault, count = 1, error: Error = fault) {
+    const objects = new Map<string, { body: Buffer; etag: string; version: string }>();
+    const puts: { key: string; condition: unknown }[] = [];
+    let versions = 0;
+    let unread = false;
+    const store = (key: string, body: Buffer) => {
+      const version = `v${++versions}`;
+      objects.set(key, { body, etag: `"${version}"`, version });
+      return { ETag: `"${version}"`, VersionId: version };
+    };
+    const aws: AwsCaller = {
+      call(service, action, input, output, opts) {
+        const key = String(input.Key);
+        expect(input.ExpectedBucketOwner).toBe(ACCOUNT);
+        expect(opts).toMatchObject({ singleAttempt: true });
+        const held = objects.get(key);
+        if (action === "GetObject") {
+          if (unread) return Promise.reject(new AwsCallError(service, action, "AccessDenied", 403));
+          if (!held) return Promise.reject(new AwsCallError(service, action, "NoSuchKey", 404));
+          return Promise.resolve(
+            output.parse({
+              Body: { transformToByteArray: () => Promise.resolve(held.body) },
+              ContentLength: held.body.length,
+              ETag: held.etag,
+              VersionId: held.version,
+              LastModified: new Date(),
+            }),
+          );
+        }
+        puts.push({ key, condition: input.IfMatch ?? input.IfNoneMatch });
+        if (input.IfNoneMatch === "*" ? held : held?.etag !== input.IfMatch)
+          return Promise.reject(new AwsCallError(service, action, "PreconditionFailed", 412));
+        const body = Buffer.from(input.Body as Uint8Array);
+        if (puts.length <= count) {
+          if (kind !== "refused") store(key, body);
+          if (kind === "landed then replaced") store(key, Buffer.from("another writer"));
+          if (kind === "landed, unread") unread = true;
+          return Promise.reject(error);
+        }
+        return Promise.resolve(output.parse(store(key, body)));
+      },
+    };
+    return { lock: callerFuseLock(aws, ACCOUNT, "abcd2345", REGION), aws, puts, objects, store };
+  }
+  const KEY = "fuse-lock/eks.json";
+
+  it.each(["refused", "landed"] as const)(
+    "repeats the same conditional write once when the first was %s",
+    async (kind) => {
+      const b = bucket(kind);
+      const written = await b.lock.putIfAbsent("eks", "ours");
+      expect(written).toEqual({ ok: true, etag: b.objects.get(KEY)?.etag });
+      expect(b.puts).toEqual([
+        { key: KEY, condition: "*" },
+        { key: KEY, condition: "*" },
+      ]);
+      // One object, one version: nothing was written twice.
+      expect(b.objects.get(KEY)).toMatchObject({ body: Buffer.from("ours"), version: "v1" });
+    },
+  );
+
+  it("never repeats without the version this writer read, and never claims another writer's object", async () => {
+    const b = bucket("landed then replaced");
+    b.store(KEY, Buffer.from("before"));
+    await expect(b.lock.putIfMatch("eks", "ours", '"v1"')).resolves.toEqual({ ok: false });
+    expect(b.puts.map((p) => p.condition)).toEqual(['"v1"', '"v1"']);
+    expect(b.objects.get(KEY)?.body.toString()).toBe("another writer");
+  });
+
+  it("reports the fault itself when the object cannot be read back to settle it", async () => {
+    await expect(bucket("landed, unread").lock.putIfAbsent("eks", "ours")).rejects.toBe(fault);
+  });
+
+  it("stops after four attempts at a lasting fault, and at once on a refusal", async () => {
+    const lasting = bucket("refused", Number.POSITIVE_INFINITY);
+    await expect(lasting.lock.putIfAbsent("eks", "ours")).rejects.toBe(fault);
+    expect(lasting.puts).toHaveLength(4);
+    const denied = new AwsCallError("s3", "PutObject", "AccessDenied", 403);
+    const refused = bucket("refused", Number.POSITIVE_INFINITY, denied);
+    await expect(refused.lock.putIfAbsent("eks", "ours")).rejects.toBe(denied);
+    expect(refused.puts).toHaveLength(1);
+  });
+
+  it("saves the window's evidence through a fault on its write and on its read", async () => {
+    const b = bucket("refused");
+    let reads = 0;
+    const aws: AwsCaller = {
+      call: (service, action, ...rest) =>
+        action === "GetObject" && ++reads === 1
+          ? Promise.reject(new AwsCallError(service, action, "InternalError", 500))
+          : b.aws.call(service, action, ...rest),
+    };
+    const { blobs } = callerCloseWindowJournal(aws, ACCOUNT, "abcd2345", REGION);
+    const digest = await blobs.save(Buffer.from("evidence"));
+    expect((await blobs.get(digest)).toString()).toBe("evidence");
+    expect(b.puts).toHaveLength(2);
+  });
 });
 
 function lockedPort(w: WindowWorld, aws: AwsCaller): WindowPort {

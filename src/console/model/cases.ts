@@ -16,6 +16,7 @@ import {
   TRANCHES,
 } from "../../verifier/plan/records.js";
 import { failureCopy } from "../words/failure-copy.js";
+import { withoutStoredDecoys } from "./decoy-case.js";
 
 // The console's view model (section 3, 4.1, 4.2, A1.5, A3.1 to A3.3): what the incident-first pages draw, under the
 // shared names.
@@ -956,7 +957,7 @@ export interface ChatResponder {
 
 export const RANKED_FINDING_IDS_MAX = 5000;
 
-export const LIVE_SNAPSHOT_READ_MAX_BYTES = 8 * 1024 * 1024;
+export { LIVE_SNAPSHOT_READ_MAX_BYTES } from "../../model/live-snapshot.js";
 
 // The scheduled post-quantum readiness report as the console holds it. At rest it lives in its own sibling object
 // (reach-storage.ts), never inside the stored snapshot, whose shape previous readers already accept.
@@ -1077,11 +1078,18 @@ export type LiveSnapshot = z.infer<typeof LiveSnapshot>;
 
 export type SnapshotRead = { ok: true; value: LiveSnapshot } | { ok: false; path: string };
 
+/** The snapshot for a reader that shows it as it stands: what an older release named in a case about a decoy is left out. */
+export function readSnapshot(v: unknown): SnapshotRead {
+  const read = readStoredSnapshot(v);
+  return read.ok ? { ok: true, value: withoutStoredDecoys(read.value) } : read;
+}
+
 /**
  * The seam: a snapshot is read strictly, its plans' hashes recomputed, its cross-references resolved. The first fault
- * answers its path by field names, never a value.
+ * answers its path by field names, never a value. For a writer, which stores the record again, and for a page that asks
+ * who called first (decoy-callers.ts namedCases).
  */
-export function readSnapshot(v: unknown): SnapshotRead {
+export function readStoredSnapshot(v: unknown): SnapshotRead {
   const r = LiveSnapshot.safeParse(v);
   if (!r.success) return { ok: false, path: r.error.issues[0]?.path.join(".") ?? "" };
   const s = r.data;

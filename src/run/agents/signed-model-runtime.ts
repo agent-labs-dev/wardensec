@@ -33,7 +33,7 @@ export interface ModelInvocation {
   readonly runId: string;
   readonly choice: ChoiceRef;
   readonly purpose: Purpose;
-  readonly attempt: 1 | 2;
+  readonly attempt: number;
   readonly selectedId: string;
   readonly profileArn: string | null;
   readonly sourceRegion: string;
@@ -68,6 +68,11 @@ export class LanePaused extends AgentCallError {
   }
 }
 
+// Bedrock answers 429 without running the call, so a throttled call may be made again. The waits double from 1 to 2
+// seconds up to 4 to 8, jittered so that lanes throttled together do not return together.
+const THROTTLE_TRIES = { probe: 3, investigation: 4 } as const;
+const throttleWaitMs = (attempt: number, random: number): number => 1000 * 2 ** (attempt - 1) * (1 + random);
+
 const unused = { input: 0, output: 0, microusd: 0 };
 type Delivery = { sent: boolean; reply?: ConverseReply };
 
@@ -90,6 +95,8 @@ interface SignedLaneRuntime {
   readonly runId: string;
   readonly record: (event: ModelInvocation) => Promise<void>;
   readonly pause: (reason: LanePause) => void;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly random?: () => number;
 }
 
 export function signedLaneClient(input: SignedLaneRuntime): BedrockRuntimeClient & { probe(): Promise<void> } {
@@ -99,6 +106,8 @@ export function signedLaneClient(input: SignedLaneRuntime): BedrockRuntimeClient
   const measurement: ModelInvocation["measurement"] = {
     kind: modelLabel(ref.lane, target) === "Measured by Warden" ? "warden-measured" : "customer-unmeasured",
   };
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const random = input.random ?? Math.random;
   let work = 0;
   let paused: LanePause | null = null;
 
@@ -112,7 +121,7 @@ export function signedLaneClient(input: SignedLaneRuntime): BedrockRuntimeClient
     request: ConverseInput,
     purpose: Purpose,
     key: number,
-    attempt: 1 | 2,
+    attempt: number,
     at: number,
     maximumInput: number,
     delivery: Delivery,
@@ -253,14 +262,29 @@ export function signedLaneClient(input: SignedLaneRuntime): BedrockRuntimeClient
         if (!claimed) await state.settle(day, hold, unused);
       }
       if (!claimed) return pause("pending");
-      await attempt(request, "probe", 0, 1, at, maximum, delivery);
+      for (let n = 1; ; n++) {
+        try {
+          await attempt(request, "probe", 0, n, at, maximum, delivery);
+          break;
+        } catch (error) {
+          if (stateOf(error) !== "throttled") throw error;
+          if (n < THROTTLE_TRIES.probe) await sleep(throttleWaitMs(n, random()));
+          // The claim stays pending, as nothing was learned about the model: it expires, and a later scan asks again.
+          else return pause("transient", true);
+          // The throttled attempt gave back its hold.
+          const again = await state.reserve(day, caps, hold);
+          if (again !== null) return pause(again, true);
+        }
+      }
     } catch (error) {
       if (!claimed) throw error;
+      if (paused !== null) throw error;
       if (error instanceof LanePaused && error.reason === "pending") return pause("pending");
       const status =
         error instanceof LanePaused && (error.reason === "invalid-schema" || error.reason === "budget")
           ? error.reason
           : stateOf(error);
+      // Only throttled attempts are retried above, so this is a definite refusal or an outcome that is not known.
       const terminal = status === "throttled" ? "unknown" : status;
       await state.finishProbe(at, terminal);
       return pause(error instanceof LanePaused ? error.reason : terminal);
@@ -304,7 +328,7 @@ export function signedLaneClient(input: SignedLaneRuntime): BedrockRuntimeClient
           throw new AgentCallError("AGENT_PROVIDER_ERROR", "PayloadTooLarge", null, 0);
         await probe();
         const key = ++work;
-        for (const n of [1, 2] as const) {
+        for (let n = 1; ; n++) {
           const at = now();
           try {
             return await attempt(sized, "investigation", key, n, at, caps.maxIn, delivery);
@@ -314,13 +338,16 @@ export function signedLaneClient(input: SignedLaneRuntime): BedrockRuntimeClient
               return pause("transient", delivery.sent);
             }
             const status = error instanceof LanePaused ? error.reason : stateOf(error);
-            if (status === "throttled" && n === 1) continue;
-            if (status === "throttled") await state.pauseDay(utcLaneDay(at), status);
+            if (stateOf(error) === "throttled") {
+              // Still throttled after the last wait: the lane rests for this run, and the next run tries it again.
+              if (n >= THROTTLE_TRIES.investigation) return pause("transient", delivery.sent);
+              await sleep(throttleWaitMs(n, random()));
+              continue;
+            }
             if (status === "denied") await state.pauseRevision(status);
             return pause(status === "unknown" && !(error instanceof LanePaused) ? "transient" : status, delivery.sent);
           }
         }
-        return pause("transient", delivery.sent);
       } catch (error) {
         if (error instanceof AgentCallError) throw error;
         return pause("transient", delivery.sent);

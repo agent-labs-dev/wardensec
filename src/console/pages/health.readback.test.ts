@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { buildRunbooks } from "../../../tools/build-runbooks.js";
-import { summarizeRegionalCoverage } from "../../install/regional-audit.js";
 import { cycleId, isoSeconds, ReceiptTally, serialiseReceipt } from "../../lane/receipt.js";
 import { baseDraft, healthVerdict, iso, T0 } from "../../obs/__fixtures__/telemetry.js";
 import { buildTelemetry, type HealthVerdict } from "../../obs/telemetry.js";
@@ -11,10 +10,8 @@ import { dashboardInput } from "../../render/__fixtures__/dashboard.js";
 import { VerdictReadError } from "../../state/verdict-read.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
-import type { LiveAudit } from "../model/live-audit.js";
 import type { ConsoleHealthRead } from "../types.js";
-import { HEALTH_UNREAD_WORDS, OBSERVED_WORDS, OWN_LIMIT_WORDS } from "../words/install.js";
-import { auditMeasuresHtml } from "../words/live-audit.js";
+import { HEALTH_UNREAD_WORDS, OWN_LIMIT_WORDS } from "../words/install.js";
 import { dumpViolations } from "../words/plain.js";
 import {
   afterNeeds,
@@ -34,7 +31,7 @@ import {
 } from "./health.js";
 import { groupClusterEndpoints } from "./health-readback.js";
 import { type InstallView, installBody } from "./install.js";
-import { featureTable, liveHead } from "./now.js";
+import { featureTable } from "./now.js";
 import { LANE_HEALTH_HREF, laneCoverageHtml } from "./rules.js";
 import { markdownHtml } from "./runbook.js";
 
@@ -235,13 +232,11 @@ describe("each row says where its answer is", () => {
     h.deps.health = async () => read();
     const page = (await h.get(ALICE, "/install")).body;
     const needsHref = /<a href="#needs">([^<]*)<\/a>/.exec(page)?.[1] ?? "";
-    expect(needsHref).toBe("Self checks · 3 open · 1 Cannot tell · 2 Look");
+    expect(needsHref).toBe("3 health checks need attention");
     expect(page).toContain("Could not reach the EKS API endpoint of remote-eks.");
     h.deps.store.dashboard = async () => ({ ...base, coverage: { ...base.coverage, cluster_rows: [] } });
     const without = (await h.get(ALICE, "/install")).body;
-    expect(/<a href="#needs">([^<]*)<\/a>/.exec(without)?.[1] ?? "").toBe(
-      "Self checks · 2 open · 1 Cannot tell · 1 Look",
-    );
+    expect(/<a href="#needs">([^<]*)<\/a>/.exec(without)?.[1] ?? "").toBe("2 health checks need attention");
   });
 
   it("keeps critical starvation beside an expiring license in Needs a person, headline, verdict line and Self checks tile", () => {
@@ -427,7 +422,7 @@ describe("the tiles name their check, state, source and destination", () => {
 
   it("counts the Reads tile in collector reads and names the cell unit and scan seal time in its detail", () => {
     const row = tileRow(read(), "pass", { made: 9, tried: 10, finished: iso(T0) }, false, null, null, NOW);
-    expect(tileOf(row, "Reads")).toContain("9 of 10 collector reads made");
+    expect(tileOf(row, "Reads")).toContain("9 of 10 reads made");
     const run = buildTelemetry(baseDraft(), { scopeSize: 50 });
     const detail = readsBlock(validDetail({ runs: [run], self: null }));
     expect(detail).toContain("data-reads-basis");
@@ -490,52 +485,19 @@ describe("the live-event reader, the scan and the install each name their measur
     return serialiseReceipt(t.finish(ended));
   }
 
-  it("shows the newest event, the reader's cycle and its queue wait together, and keeps Last AWS event when behind", () => {
-    const ended = iso(NOW - 30_000);
-    const audit: LiveAudit = {
-      now: NOW,
-      receipts: [{ ended } as never],
-      newestEvent: iso(NOW - 60_000),
-      oldestAgeS: 4,
-      ready: true,
-      scopeRead: true,
-      scopes: [],
-      regionalSummary: summarizeRegionalCoverage([]),
-    };
-    const head = liveHead({} as never, NOW, false, undefined, null, audit);
-    expect(head).toContain("Last AWS event");
-    expect(head).toContain(`<span>Reader cycle <time datetime="${ended}"`);
-    expect(head).toContain("<span>Queue wait 4 s</span>");
-    expect(auditMeasuresHtml({ ...audit, receipts: [] })).toEqual([]);
-    const behind = liveHead({} as never, NOW, false, undefined, null, { ...audit, oldestAgeS: 685, ready: false });
-    expect(behind).toContain("Last AWS event");
-    expect(behind).toContain(`<span>Reader cycle <time datetime="${ended}"`);
-    expect(behind).toContain("<span>Queue wait 11 min (behind)</span>");
-  });
-
-  it("carries the same reader audit in the header on /cases and keeps Last AWS event on / when behind", async () => {
+  it("puts no measure of the reader in the head of any page, also when the reader is behind", async () => {
     const h = await consoleHarness();
     h.deps.live = new DemoScenario("quiet");
     const nowMs = h.clock.now.getTime();
-    h.deps.laneHealth = async () => ({ now_ms: nowMs, receipts: [laneReceipt(nowMs, 4)], latency: [] });
-    const liveHeadOf = (body: string) =>
-      /<span class="livehead[^"]*" data-livehead>[\s\S]*?<time class="clock" data-clock>[^<]*<\/time><\/span>/.exec(
-        body,
-      )?.[0] ?? "";
-    for (const path of ["/cases", "/posture", "/agents"]) {
-      const body = (await h.get(ALICE, path)).body;
-      const head = liveHeadOf(body);
-      expect(head, path).toContain("Last AWS event");
-      expect(head, path).toContain("Reader cycle");
-      expect(head, path).toContain("Queue wait 4 s");
+    for (const ageS of [4, 685]) {
+      h.deps.laneHealth = async () => ({ now_ms: nowMs, receipts: [laneReceipt(nowMs, ageS)], latency: [] });
+      for (const path of ["/", "/cases", "/posture", "/agents"]) {
+        const { body } = await h.get(ALICE, path);
+        const head = /<header[\s\S]*?<\/header>/.exec(body)?.[0] ?? "";
+        expect(head, `${path} ${ageS}`).toContain("data-clock");
+        expect(head, `${path} ${ageS}`).not.toMatch(/AWS event|Reader cycle|Queue wait|Health/);
+      }
     }
-    // Behind on Home: Last AWS event stays visible and queue wait is labelled plainly in minutes.
-    h.deps.laneHealth = async () => ({ now_ms: nowMs, receipts: [laneReceipt(nowMs, 685)], latency: [] });
-    const homeBody = (await h.get(ALICE, "/")).body;
-    const homeHead = liveHeadOf(homeBody);
-    expect(homeHead).toContain("Last AWS event");
-    expect(homeHead).toContain("Reader cycle");
-    expect(homeHead).toContain("Queue wait 11 min (behind)");
   });
 
   it("names the scope of the account watch and of the install's own checks in the rail", () => {
@@ -549,7 +511,7 @@ describe("the live-event reader, the scan and the install each name their measur
 });
 
 describe("Rules, Install and the feature list point at the record they answer from", () => {
-  it("opens the live-event reader's health record from a live rule's coverage, and keeps #alarms, #lane and #integrity visible without scripts", async () => {
+  it("opens the live-event reader's health record from a live rule's coverage, one fold deep", async () => {
     expect(LANE_HEALTH_HREF).toBe("/install/reference/health#lane");
     const cell = laneCoverageHtml({ audit: { missing: [] } } as never);
     expect(cell).toContain(`href="${LANE_HEALTH_HREF}"`);
@@ -562,13 +524,10 @@ describe("Rules, Install and the feature list point at the record they answer fr
     });
     const res = await h.get(ALICE, "/install/reference/health");
     expect(res.status).toBe(200);
-    // Targets land outside any closed <details> fold so they are visible on arrival without scripts.
-    expect(res.body).toContain('<div class="health-detail" id="health-detail">');
-    expect(res.body).not.toContain('<details class="card health-detail"');
-    const detailPart = res.body.slice(res.body.indexOf('id="health-detail"'));
-    for (const id of ["integrity", "alarms", "lane"]) {
-      expect(detailPart, id).toContain(`id="${id}"`);
-    }
+    // A link to a part opens the fold around it (client.ts), and no part hides in a second fold.
+    const support = /<details class="fold support" id="support">([\s\S]*?)<\/details>/.exec(res.body)?.[1] ?? "";
+    for (const id of ["health-detail", "integrity", "alarms", "lane"]) expect(support, id).toContain(`id="${id}"`);
+    expect(support).toContain("Threshold &gt;= 1");
     expect(dumpViolations(res.body).filter((v) => v.kind === "nested_disclosure")).toEqual([]);
   });
 
@@ -624,14 +583,14 @@ describe("Rules, Install and the feature list point at the record they answer fr
 });
 
 describe("Install's first health action", () => {
-  it("comes before Defend context, the tiles, the live-event reader and the delivery evidence", async () => {
+  it("comes before the tiles and the delivery evidence, in the one support fold after Install's own lines", async () => {
     const h = await consoleHarness();
     const body = (await h.get(ALICE, "/install")).body;
     const needs = body.indexOf('<section class="card" id="needs">');
     expect(needs).toBeGreaterThan(-1);
-    expect(needs).toBeLessThan(body.indexOf(OBSERVED_WORDS.defend_unread));
+    expect(needs).toBeGreaterThan(body.indexOf('<details class="fold support" id="support">'));
+    expect(needs).toBeGreaterThan(body.indexOf("<summary>Live-event reader</summary>"));
     expect(needs).toBeLessThan(body.indexOf('class="tile-row"'));
-    expect(needs).toBeLessThan(body.indexOf("<summary>Live-event reader</summary>"));
   });
 });
 
@@ -652,14 +611,14 @@ it.each(HEALTH_TILES)("matches the worst linked body row on the $id tile", (tile
   expect(tileOf(tileRow(v), tile.label)).toContain('class="tile-state">Failing');
 });
 
-it.each(HEALTH_TILES)("preserves Look and Cannot tell in the $id tile and linked rows", (tile) => {
+it.each(HEALTH_TILES)("preserves Look and Not checked in the $id tile and linked rows", (tile) => {
   const v = read({ defend_on: true });
   const check = tile.checks[0];
   if (!check) throw new Error("unbound tile");
   const code = tile.id === "release" ? ("IMAGE_UNVERIFIED" as const) : null;
   for (const [kind, word] of [
     ["look", "Look"],
-    ["unknown", "Cannot tell"],
+    ["unknown", "Not checked"],
   ] as const) {
     const rows = [{ check, kind, text: "Observed check.", act: null, since: null, due: null, code }];
     const body = needsPerson(v, false, [], [], null, null, null, rows);
@@ -684,7 +643,7 @@ it.each(HEALTH_TILES)("selects the worst of mixed grades in either order on $id"
     due: null,
   }));
   for (const rows of [mixed, [...mixed].reverse(), mixed.slice(0, 2), mixed.slice(0, 2).reverse()]) {
-    const expected = rows.length === 3 ? "Failing" : "Cannot tell";
+    const expected = rows.length === 3 ? "Failing" : "Not checked";
     expect(needsPerson(v, false, [], [], null, null, null, rows)).toContain(`class="need-status">${expected}`);
     expect(tileOf(tileRow(v, null, null, false, null, null, undefined, false, null, rows), tile.label)).toContain(
       `class="tile-state">${expected}`,

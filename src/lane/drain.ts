@@ -3,6 +3,7 @@ import { optionalWrite, type WriteOutcome } from "../state/optional-details.js";
 
 import { createHmac } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { parseStrict } from "../authority/kernel/strictjson.js";
 import { AwsError, ProxyRefusedError, safeErrorCode, TransportError } from "../awslite/http.js";
 import { JsonError } from "../awslite/json.js";
 import { ProtocolInputError } from "../awslite/protocol.js";
@@ -26,6 +27,7 @@ import {
   type EcrImageEvent,
   parseEcrImageAction,
 } from "../collectors/aws/ecr-events.js";
+import { mentionsUncarriedCategory, uncarriedCategory } from "../model/lane-forward.js";
 import {
   countedHitsKey,
   type LaneCountedHit,
@@ -248,6 +250,23 @@ export interface CycleResult {
   readonly failure: CycleFailure | null;
   // ECR Image Action events: the one detail type the forwarders send that is not CloudTrail's.
   readonly ecr: readonly EcrImageEvent[];
+  // Data events deleted unread: counted here for the log, stored nowhere.
+  readonly dataEvents: number;
+}
+
+const field = (v: unknown, key: string): unknown =>
+  typeof v === "object" && v !== null && !Array.isArray(v) && Object.hasOwn(v, key)
+    ? (v as Record<string, unknown>)[key]
+    : undefined;
+
+/**
+ * Whether a message is a CloudTrail data event. The hub's rules leave these out; one still arrives from a queue filled
+ * before the rules were updated, or from a hub stack that is behind this release.
+ */
+function isDataEvent(body: string): boolean {
+  if (!mentionsUncarriedCategory(body)) return false;
+  const parsed = parseStrict(body);
+  return parsed.ok && uncarriedCategory(field(field(parsed.value, "detail"), "eventCategory"));
 }
 
 // An ECR push or delete as the member forwarder sends it, or null when the message is not one (a CloudTrail event that
@@ -377,6 +396,7 @@ export async function runCycle(input: CycleInput): Promise<CycleResult> {
   const findings: LaneFinding[] = [];
   const ecr: EcrImageEvent[] = [];
   const priority: PriorityArrival[] = [];
+  let dataEvents = 0;
   const faults: LaneFaults = {
     receive: 0,
     receives: { priority: { calls: 0, failed: 0 }, lane: { calls: 0, failed: 0 } },
@@ -440,6 +460,7 @@ export async function runCycle(input: CycleInput): Promise<CycleResult> {
     const ecrAccepted: EcrImageEvent[] = [];
     const seenAgain: TrailEvent[] = [];
     const pending: { finding: Omit<LaneFinding, "fetch">; fetch: FetchRequest | null }[] = [];
+    const deletable: QueueMessage[] = [];
 
     function reject(m: QueueMessage, reason: RejectReason, h: RejectHint | null): void {
       rejects.push({
@@ -483,6 +504,13 @@ export async function runCycle(input: CycleInput): Promise<CycleResult> {
     }
 
     for (const m of msgs) {
+      // Before anything that could store it, a reject included: any write here to the state bucket is itself a data
+      // event on a trail that records them, and would come back as the next message.
+      if (isDataEvent(m.body)) {
+        dataEvents++;
+        deletable.push(m);
+        continue;
+      }
       const image = laneEcrEvent(m.body, scope);
       if (image !== null) {
         if (image.ok) {
@@ -596,7 +624,6 @@ export async function runCycle(input: CycleInput): Promise<CycleResult> {
           `lane/ecr/${name}`,
           imageAdmissions.map((item) => item.archive_line),
         )));
-    const deletable: QueueMessage[] = [];
     if (ecrOk) {
       for (const item of ecrKept) {
         ending.push({
@@ -935,7 +962,7 @@ export async function runCycle(input: CycleInput): Promise<CycleResult> {
   }
   const stage = CYCLE_FAILURE_STAGES.find((k) => faults[k] > 0);
   const failure: CycleFailure | null = stage === undefined ? null : { stage, error: thrown[stage] ?? null };
-  return { receipt, priority, hits, findings, faults, failure, ecr };
+  return { receipt, priority, hits, findings, faults, failure, ecr, dataEvents };
 }
 
 // The state bucket as the lane's store: write-once puts and nothing else.

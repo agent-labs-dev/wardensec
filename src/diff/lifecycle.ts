@@ -16,8 +16,10 @@ import {
   type RuleId,
   type Sha256Hex,
   sha256Hex,
+  withoutChange,
 } from "../model/index.js";
 import { hasBlockedNodePortPath, isNodePortFinding, nodePortScopeIncomplete } from "../model/node-port.js";
+import { cappedChanges, SEVERITY_PATH, severityRise } from "../model/severity-rise.js";
 import { canonicalHash, leafPaths } from "../normalise/canonical.js";
 import { detectorAbsentRegions } from "../rules/finding-checks.js";
 import { ON_PACE, PACED_RULES } from "../rules/shared/bursts.js";
@@ -53,6 +55,8 @@ export interface PlannedCell {
 export interface LifecycleObservation {
   failedRules?: ReadonlySet<RuleId>;
   unobserved?: ReadonlySet<Sha256Hex>;
+  // Rows whose rule is off or was edited since (rules/custom/effective.ts retiredRow): they leave the board.
+  retired?: ReadonlySet<Sha256Hex>;
   vulnCells?: readonly VulnCellView[];
   checkNeeds?: (f: Finding) => readonly RuleNeed[] | undefined;
 }
@@ -176,9 +180,6 @@ function scalar(v: unknown): v is string | number | boolean | null {
   return v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean";
 }
 
-// The most cited changes one finding carries.
-export const MAX_CITED_CHANGES = 50;
-
 // Cited-field changes for one finding, with from/to when both sides are trusted scalars.
 function citedChanges(f: Finding, diff: EvidenceDiff): FindingChange[] {
   const out: FindingChange[] = [];
@@ -207,6 +208,28 @@ function citedChanges(f: Finding, diff: EvidenceDiff): FindingChange[] {
     }
   }
   return out;
+}
+
+function toldRise(f: Finding, before: Finding | undefined): Finding {
+  if (f.state !== "PERSISTING" && f.state !== "CHANGED") return f;
+  const rise = severityRise(f, before);
+  const cited = f.change ?? [];
+  if (rise === undefined || cited.some((c) => c.path === SEVERITY_PATH)) return f;
+  return { ...f, state: "CHANGED", ...cappedChanges([rise, ...cited], f.change_elided) };
+}
+
+/**
+ * An open finding graded above what the board last held is CHANGED, never a silent PERSISTING. For findings the
+ * lifecycle took before calibration graded them; it tells its own meta findings. Only a row this run read is compared:
+ * one carried from the board has no new grounds for its grade.
+ */
+export function tellSeverityRises(
+  findings: readonly Finding[],
+  baseline: readonly Finding[],
+  now: IsoDateTime,
+): Finding[] {
+  const board = new Map(baseline.filter((b) => b.state !== "RESOLVED").map((b) => [b.fingerprint, b]));
+  return findings.map((f) => (f.last_seen === now ? toldRise(f, board.get(f.fingerprint)) : f));
 }
 
 // Every (collector, scope) a baseline finding depends on: the scopes of its cited evidence plus, when the rule's needs
@@ -428,7 +451,7 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
     const f = before === undefined ? read : retainRoleHistory(read, before);
     if (seen.has(f.fingerprint)) continue;
     seen.add(f.fingerprint);
-    const { change: _dropped, resolved_at: _resolvedAt, ...rest } = f;
+    const { resolved_at: _resolvedAt, ...rest } = withoutChange(f);
     // A board entry that was only ever a declared UNOBSERVED (never positively observed) is a coverage note under the
     // observed form's fingerprint, not an observation: the first positive observation is NEW, seen today.
     const observed = before !== undefined && before.facts.declared_unobserved !== true;
@@ -459,7 +482,7 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
     // A row judged on a call at or after the watch start, read by this run only as history (its read did not reach the
     // call), is held as the board has it (rules/invariants.ts carriedFromBoard).
     if (observed && before !== undefined && keepsJudged(before, f, input.watching_since)) {
-      const { change: _held, resolved_at: _was, ...held } = before;
+      const { resolved_at: _was, ...held } = withoutChange(before);
       counts.PERSISTING++;
       findings.push({ ...held, state: "PERSISTING" });
       continue;
@@ -589,16 +612,14 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
     }
     if (changes.length > 0) {
       counts.CHANGED++;
-      const elided = Math.max(0, changes.length - MAX_CITED_CHANGES);
-      findings.push({
-        ...base,
-        state: "CHANGED",
-        change: changes.slice(0, MAX_CITED_CHANGES),
-        ...(elided > 0 ? { change_elided: elided } : {}),
-      });
+      const out: Finding = { ...base, state: "CHANGED", ...cappedChanges(changes) };
+      findings.push(f.mode === "meta" ? toldRise(out, before) : out);
     } else {
-      counts.PERSISTING++;
-      findings.push({ ...base, state: "PERSISTING" });
+      // Meta findings arrive calibrated; the rest are compared once they are (tellSeverityRises).
+      const open: Finding = { ...base, state: "PERSISTING" };
+      const out = f.mode === "meta" ? toldRise(open, before) : open;
+      counts[out.state === "CHANGED" ? "CHANGED" : "PERSISTING"]++;
+      findings.push(out);
     }
   }
 
@@ -607,6 +628,10 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
   for (const b of standing.values()) {
     if (seen.has(b.fingerprint)) continue;
     seen.add(b.fingerprint);
+    if (input.retired?.has(b.fingerprint)) {
+      closed_by_window.push(b);
+      continue;
+    }
     // A confirmed account-wide absence replaces the old per-Region row without claiming it was fixed.
     if (
       isGuardDutyAbsence(b) &&
@@ -616,7 +641,7 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
       continue;
     if (input.carry === true) {
       // NEW on the board it came from is not new here: carried, it persists (no second notice).
-      const { change: _carried, ...held } = b;
+      const held = withoutChange(b);
       if (b.state === "UNOBSERVED") {
         counts.UNOBSERVED++;
         findings.push(held);
@@ -628,13 +653,13 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
     }
     const role = holdRoleHistory(b, input.role_history_from);
     if (role !== undefined) {
-      const { change: _held, ...held } = role;
+      const held = withoutChange(role);
       counts.UNOBSERVED++;
       findings.push({ ...held, state: "UNOBSERVED" });
       continue;
     }
     if (input.failedRules?.has(b.rule_id) || input.unobserved?.has(b.fingerprint)) {
-      const { change: _change, suppression: _suppression, resolved_at: _resolved, ...held } = b;
+      const { suppression: _suppression, resolved_at: _resolved, ...held } = withoutChange(b);
       counts.UNOBSERVED++;
       // A declared coverage note has no positive observation to age while the check is unavailable.
       const age_days = b.facts.declared_unobserved === true ? b.age_days : ageDays(now, b.first_seen);
@@ -642,7 +667,7 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
       continue;
     }
     if (b.mode === "log" && input.window_to !== undefined && Date.parse(b.last_seen) > Date.parse(input.window_to)) {
-      const { change: _held, ...held } = b;
+      const held = withoutChange(b);
       counts.PERSISTING++;
       findings.push({ ...held, state: "PERSISTING" });
       continue;
@@ -651,7 +676,7 @@ export function computeLifecycle(input: LifecycleInput): LifecycleOutput {
       closed_by_window.push(b);
       continue;
     }
-    const { change: _dropped, ...rest } = b;
+    const rest = withoutChange(b);
     // A coverage note that was never an observation has nothing to resolve: when the read returns and the check does
     // not fire, the note leaves the board in silence — no RESOLVED line for a defect nobody had, and no resolved
     // history for a later real finding to REOPEN from.

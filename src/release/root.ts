@@ -165,6 +165,9 @@ export function posInt(s: string | undefined): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+/** The highest index serial a reset may name: the launcher reads a serial of at most nine digits. */
+const MAX_RESET_SERIAL = 999_999_999;
+
 /**
  * The lines of a text record: ASCII, LF only, one space between fields, no tab, no trailing space, exactly one LF at
  * the end, at most 64 KiB.
@@ -510,7 +513,7 @@ export function parseRoot(bytes: Uint8Array): { ok: true; root: RootRecord } | F
   if (lines[i]?.startsWith("reset ")) {
     const f = next();
     const n = posInt(f[1]);
-    if (f.length !== 3 || n === null || !HEX64.test(f[2] as string)) return bad;
+    if (f.length !== 3 || n === null || n > MAX_RESET_SERIAL || !HEX64.test(f[2] as string)) return bad;
     reset = { serial: n, sha256: f[2] as string };
   }
   if (lines[i++] !== "end" || i !== lines.length) return bad;

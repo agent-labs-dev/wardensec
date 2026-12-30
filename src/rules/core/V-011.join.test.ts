@@ -124,6 +124,29 @@ describe("V-011 over the real collector pages and normaliser", () => {
     expect(evaluate(fn(doc(ifExists)))).toHaveLength(1);
   });
 
+  it("files a function whose URL anyone may call through an alias, beside the function's own closed policy", () => {
+    const spec = RESOURCE_POLICY_KINDS.lambda;
+    const own = { ...partner, Principal: { AWS: `arn:aws:iam::${ACCOUNT}:root` } };
+    const open = {
+      Effect: "Allow",
+      Principal: "*",
+      Action: "lambda:InvokeFunctionUrl",
+      Resource: `${FN_ARN}:live`,
+      Condition: { StringEquals: { "lambda:FunctionUrlAuthType": "NONE" } },
+    };
+    const pages = [
+      page("lambda", spec.list, { Resources: [{ Arn: FN_ARN, Name: "export" }] }),
+      page("lambda", spec.policy, { Arn: FN_ARN, Policy: doc(own) }),
+    ];
+    expect(evaluate(throughJoin("lambda", pages))).toEqual([]);
+    const alias = page("lambda", spec.policy, { Arn: FN_ARN, Alias: "live", Policy: doc(open) });
+    const findings = evaluate(throughJoin("lambda", [...pages, alias]));
+    expect(findings.map((f) => f.facts)).toEqual([
+      expect.objectContaining({ check: "lambda_policy", auth_type: "NONE", public_statements: 1 }),
+    ]);
+    expect(findings[0]?.exposure.internet).toBe(true);
+  });
+
   it("reads a perimeter Deny through the normaliser as the idiom it is", () => {
     const deny = {
       Effect: "Deny",

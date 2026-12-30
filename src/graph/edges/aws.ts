@@ -17,6 +17,7 @@ import {
   type EdgeBasis,
   type EdgeKind,
   edgeIdOf,
+  edgeLimit,
   type GraphEdge,
   type GraphNode,
   type NodeId,
@@ -42,9 +43,6 @@ export const MODELLED = [
   "backup_vault_policy",
   "secretsmanager_policy",
 ] as const;
-
-// Leave room for the other graph builders and the search index in the scanner heap.
-const MAX_EDGES = 250_000;
 
 export interface AwsEdgeInput {
   evidence: readonly EvidenceRecord[];
@@ -344,7 +342,7 @@ class Builder {
     readonly input: AwsEdgeInput,
     readonly c: Collected,
   ) {
-    this.limit = input.maxEdges !== undefined && input.maxEdges < MAX_EDGES ? input.maxEdges : MAX_EDGES;
+    this.limit = edgeLimit(input.maxEdges);
   }
 
   get halted(): boolean {

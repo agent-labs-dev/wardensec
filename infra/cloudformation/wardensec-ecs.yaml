@@ -100,7 +100,7 @@ Metadata:
           note: The small footprint runs with 0.25 vCPU and 0.5 GB.
         - line: the rule preview worker
           condition: WorkloadOn
-          unit: Fargate task with 0.5 vCPU and 1 GB
+          unit: Fargate task with 0.5 vCPU and 2 GB
           count: 1
           charge: fixed
           note: Both footprints run one worker that reads stored history for queued previews.
@@ -1218,6 +1218,7 @@ Resources:
           PortMappings:
             - ContainerPort: 8080
               Protocol: tcp
+          StopTimeout: 110
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -1248,12 +1249,8 @@ Resources:
           - 2
       EnableExecuteCommand: false
       DeploymentConfiguration:
-        MinimumHealthyPercent:
-          Fn::If:
-            - SmallFootprint
-            - 0
-            - 50
-        MaximumPercent: 100
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
         DeploymentCircuitBreaker:
           Enable: true
           Rollback: true
@@ -1510,6 +1507,17 @@ Resources:
           PortMappings:
             - ContainerPort: 3128
               Protocol: tcp
+          HealthCheck:
+            Command:
+              - CMD
+              - /nodejs/bin/node
+              - --max-old-space-size=32
+              - -e
+              - const s=require("node:net").connect(3128,"127.0.0.1",()=>process.exit(0));s.on("error",()=>process.exit(1));setTimeout(()=>process.exit(1),3000)
+            Interval: 30
+            Timeout: 10
+            Retries: 3
+            StartPeriod: 60
           StopTimeout: 30
           LogConfiguration:
             LogDriver: awslogs
@@ -1541,12 +1549,8 @@ Resources:
           - 2
       EnableExecuteCommand: false
       DeploymentConfiguration:
-        MinimumHealthyPercent:
-          Fn::If:
-            - SmallFootprint
-            - 0
-            - 50
-        MaximumPercent: 100
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
         DeploymentCircuitBreaker:
           Enable: true
           Rollback: true
@@ -1666,6 +1670,17 @@ Resources:
             - SourceVolume: tmp
               ContainerPath: /tmp
               ReadOnly: false
+          HealthCheck:
+            Command:
+              - CMD
+              - /nodejs/bin/node
+              - --max-old-space-size=32
+              - -e
+              - process.exit(Date.now()-require("node:fs").statSync("/tmp/warden-health").mtimeMs<180000?0:1)
+            Interval: 30
+            Timeout: 10
+            Retries: 3
+            StartPeriod: 60
           StopTimeout: 60
           LogConfiguration:
             LogDriver: awslogs
@@ -1730,7 +1745,7 @@ Resources:
         - FARGATE
       NetworkMode: awsvpc
       Cpu: "512"
-      Memory: "1024"
+      Memory: "2048"
       RuntimePlatform:
         OperatingSystemFamily: LINUX
         CpuArchitecture: X86_64
@@ -1758,7 +1773,7 @@ Resources:
             - --allow-fs-write=/tmp
             - --disallow-code-generation-from-strings
             - --use-env-proxy
-            - --max-old-space-size=384
+            - --max-old-space-size=768
             - /app/dist/main.js
             - preview
             - --watch
@@ -1796,6 +1811,17 @@ Resources:
             - SourceVolume: tmp
               ContainerPath: /tmp
               ReadOnly: false
+          HealthCheck:
+            Command:
+              - CMD
+              - /nodejs/bin/node
+              - --max-old-space-size=32
+              - -e
+              - process.exit(Date.now()-require("node:fs").statSync("/tmp/warden-health").mtimeMs<180000?0:1)
+            Interval: 30
+            Timeout: 10
+            Retries: 3
+            StartPeriod: 60
           StopTimeout: 60
           LogConfiguration:
             LogDriver: awslogs

@@ -7,6 +7,7 @@ import { createObsLogger } from "../../log.js";
 import type { RunId } from "../../model/index.js";
 import { GENESIS_CHAIN_HASH, manifestWithReadObservations, SnapshotManifest, stateKeys } from "../../model/manifest.js";
 import { ReceiptObservations } from "../../model/receipt.js";
+import { CaseNoticeOutbox } from "../../notify/case-outbox-shapes.js";
 import { SELF_CODES } from "../../rules/selfcodes/index.js";
 import { INSTANCE, ledgerFor, manifestFor, RUN_A, RUN_B } from "../../state/__fixtures__/fakes.js";
 import { canonicalJson } from "../../state/chain.js";
@@ -208,6 +209,41 @@ describe("end to end: a far-future stream planted in the ledger is reported, not
     expect(bytes).toHaveBeenCalledWith(book, undefined, expect.any(AbortSignal));
     expect(manifest).toHaveBeenCalledWith(prior, expect.any(AbortSignal));
   });
+
+  it("raises a case alert that ran out of tries, and reads on past a record it cannot read", async () => {
+    const estate = makeOfflineEstate();
+    await run(estate, 1);
+    const key = stateKeys.caseNoticeOutbox(INSTANCE);
+    // An hour before the next daily run.
+    const at = new Date(estate.clock.now() + DAY_MS - 3_600_000).toISOString();
+    const row = {
+      id: "1".repeat(64),
+      source_run_id: RUN_A,
+      source_profile: "full",
+      case_id: "a".repeat(64),
+      case_sha256: "b".repeat(64),
+      kind: "under_attack",
+      since: at,
+      detected_at: at,
+      severity: "critical",
+      committed_at: at,
+      state: "failed",
+      attempt_at: at,
+      tries: Array.from({ length: 8 }, () => ({ at, outcome: "send_failed" })),
+    };
+    const outbox = { v: 1, rows: [row], checked: [], closed: [], discovery: "complete", cursors: {} };
+    estate.bucket.putJson(key, CaseNoticeOutbox.parse(outbox));
+    estate.clock.advance(DAY_MS);
+    const raised = (c: Composition) => c.signals.filter((s) => s.subject?.startsWith("case_alert."));
+    await run(estate, 2, (c) => {
+      expect(raised(c)).toEqual([
+        expect.objectContaining({ code: "REPORT_WITHHELD", subject: "case_alert.email.failed" }),
+      ]);
+    });
+    estate.bucket.objects.set(key, Buffer.from("{broken"));
+    estate.clock.advance(DAY_MS);
+    await run(estate, 3, (c) => expect(raised(c)).toEqual([]));
+  }, 60_000);
 
   it("records a refused baseline listing and proceeds to cloud collection", async () => {
     const estate = makeOfflineEstate();

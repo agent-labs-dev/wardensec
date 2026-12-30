@@ -123,7 +123,12 @@ export {
 // makes of the stacks A02 made (src/setup/uninstall/stopped.ts).
 export { initialDeploymentPlan, initialStackParameters } from "./bootstrap/initial-plan.js";
 export { eksPassRoleEvidence } from "./bootstrap/pass-role.js";
-export { deploymentReleaseReady, type Published, publishDeploymentRelease } from "./bootstrap/release-proof.js";
+export {
+  deploymentReleaseReady,
+  offerProtectedIndex,
+  type Published,
+  publishDeploymentRelease,
+} from "./bootstrap/release-proof.js";
 export { type Details, nodeAccessClient, sharedDetails } from "./bootstrap/shared-details.js";
 export { RECOVERABLE_SHELLS, standingShellLines } from "./bootstrap/stack-recover.js";
 

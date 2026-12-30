@@ -2,16 +2,10 @@ import type { Json } from "../../authority/kernel/strictjson.js";
 import { type ActState, actStateOf, type StateEntry } from "../../defend/act-state.js";
 import { displayWords } from "../../defend/display-words.js";
 import { DRILL_WORDS, drillSecondWords } from "../../defend/drill.js";
-import {
-  ACT_MAIL_WORDS,
-  earlyUndoWords,
-  RECOVERY_WARNING,
-  REFUSAL_WORDS,
-  STEP_UNKNOWN_WORDS,
-  STEP_WORDS,
-} from "../../defend/words.js";
+import { ACT_MAIL_WORDS, earlyUndoWords, REFUSAL_WORDS, STEP_UNKNOWN_WORDS, STEP_WORDS } from "../../defend/words.js";
 import { escHtml } from "../../render/dashboard.js";
 import type { RefusalCode } from "../../verifier/actions/table.js";
+import { actionAdminHtml } from "../plan/action-impact.js";
 import { clockDayWords } from "../words/blocks.js";
 import {
   ACT_STATE_WORDS,
@@ -103,7 +97,7 @@ function items(body: Obj): Obj[] {
 }
 
 function itemsHtml(body: Obj): string {
-  return `<ul class="list">${items(body)
+  return `<ul>${items(body)
     .map((it) => {
       const t = (it.target ?? {}) as Obj;
       const acct = t.cloud === "aws" ? ` <span class="muted">account ${escHtml(String(t.account ?? ""))}</span>` : "";
@@ -229,7 +223,7 @@ function heldCard(held: NonNullable<ActView["held"]>, nowMs: number): string {
 }
 
 function recoveryWarning(v: ActView): string {
-  return v.body.drill || v.body.intent === "revert" ? "" : `<p class="warn">${escHtml(RECOVERY_WARNING)}</p>`;
+  return v.body.drill || v.body.intent === "revert" ? "" : actionAdminHtml(items(v.body));
 }
 
 function secondReading(v: ActView, nowMs: number, confirm: ConfirmField | null): string {

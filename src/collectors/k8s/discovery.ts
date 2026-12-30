@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { K8sApiError, K8sByteBudgetError } from "./client.js";
-import type { RunCtx } from "./collect.js";
+import { getWithRetry, K8sApiError, K8sByteBudgetError } from "./client.js";
+import { type RunCtx, retryOf } from "./collect.js";
 import { countError, emptyStats, type ListStats } from "./types.js";
 
 // `/apis` discovery: every served API group against the groups the ClusterRole covers. Uncovered groups are
@@ -31,15 +31,13 @@ const NON_READABLE_BUILTINS: ReadonlySet<string> = new Set([
 ]);
 
 const ApiGroupList = z.looseObject({
-  groups: z
-    .array(
-      z.looseObject({
-        name: z.string(),
-        versions: z.array(z.looseObject({ version: z.string() })).optional(),
-        preferredVersion: z.looseObject({ version: z.string().optional() }).optional(),
-      }),
-    )
-    .default([]),
+  groups: z.array(
+    z.looseObject({
+      name: z.string(),
+      versions: z.array(z.looseObject({ version: z.string() })).optional(),
+      preferredVersion: z.looseObject({ version: z.string().optional() }).optional(),
+    }),
+  ),
 });
 
 export interface UnreadableGroup {
@@ -83,11 +81,8 @@ export async function collectDiscovery(
 ): Promise<DiscoveryOutcome> {
   const stats = emptyStats(DISCOVERY_API);
   try {
-    const res = await ctx.transport.get("/apis", undefined, { signal: ctx.signal });
-    stats.api_calls = 1;
-    stats.bytes = res.bytes;
+    const res = await getWithRetry(ctx.transport, "/apis", undefined, { signal: ctx.signal }, retryOf(ctx, stats));
     stats.pages = 1;
-    ctx.budget.charge(res.bytes);
     if (res.status === 401 || res.status === 403) {
       stats.capped = "AccessDenied";
       stats.exhausted = false;

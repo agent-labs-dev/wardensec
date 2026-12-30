@@ -195,6 +195,10 @@ function auditFailureTypes(examples: readonly string[] = []) {
       checkProperty(value.whenFalse);
     } else if (ts.isArrayLiteralExpression(value)) {
       for (const slot of value.elements) checkProperty(slot);
+    } else if (ts.isCallExpression(value) && types.getTypeAtLocation(value).getProperty("lead")) {
+      // A line about the state of Warden is a lead, a rest and a button (words/verdict.ts). Its lead is the notice.
+      const lead = value.arguments[0];
+      if (!lead || !typed(lead)) report(value);
     } else if (
       !types
         .getTypeAtLocation(value)
@@ -553,8 +557,17 @@ it("checks typed failure output across the full console program", () => {
     'import type {FailureCopy} from "./failure-copy.js";const text="No data because it stopped." as FailureCopy;export const w={state_unread:text}',
     'import type {FailureCopy} from "./failure-copy.js";declare const text:string;export const w={state_unread:text as FailureCopy}',
   );
+  const line = "type Line={lead:string;rest:string};declare function line(lead:string,rest:string):Line;";
+  samples.push(
+    `${line}export const w={state_unread:()=>line("Gone.","Retry.")}`,
+    `import {failureCopy} from "./failure-copy.js";${line}export const w={state_unread:()=>line("Gone.",failureCopy\`Retry.\`)}`,
+    `import {failureCopy} from "./failure-copy.js";${line}export const w={state_failed:()=>line(failureCopy\`Gone.\`,"Lost because it stopped.")}`,
+  );
   // A success branch may still return ordinary page text.
   const positive = samples.length;
+  samples.push(
+    `import {failureCopy} from "./failure-copy.js";${line}export const w={state_unread:()=>line(failureCopy\`Gone.\`,"Retry.")}`,
+  );
   samples.push(
     'import type {FailureCopy} from "./failure-copy.js";export const w={state_unread:"No data." as FailureCopy}',
   );

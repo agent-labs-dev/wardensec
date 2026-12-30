@@ -55,6 +55,7 @@ it("distinguishes a new suspected case from ordinary change-check mail", () => {
     "1 new suspected case. Open the Suspected section in Cases.",
     "Found by the Change check that finished 19 Oct 2026, 07:00 UTC.",
   ]);
+  expect(notice?.lines.at(-1)).toBe("Digest ID: 19 Oct 2026, 07:00:40 UTC, Change check. A repeat has the same ID.");
   expect(gateMail(framed(notice as NonNullable<typeof notice>), "notice", gate).ok).toBe(true);
 });
 
@@ -66,6 +67,7 @@ it("names the scan its counts run through and sends findings detail to Findings"
   );
   expect(d?.lines).toContain("Counts through the Full scan that finished 19 Oct 2026, 07:00 UTC.");
   expect(d?.lines.join(" ")).toContain(DIGEST_WORDS.findings_counts);
+  expect(d?.lines.at(-1)).toBe("Digest ID: 19 Oct 2026, 07:00:40 UTC, Full scan. A repeat has the same ID.");
   // Without findings the counts line about Findings is not added.
   const quiet = caseDigestDraft({ ...empty, plans_waiting: 1 }, { profile: "log", count: 0, finished });
   expect(quiet?.lines.join(" ")).toContain("Counts through the Change check that finished 19 Oct 2026, 07:00 UTC.");

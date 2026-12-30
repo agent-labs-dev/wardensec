@@ -10,18 +10,21 @@
 //   except list, held here too, so a listed name that resolves inward is not a way in);
 // - a host that does not resolve, an upstream that does not connect in time;
 // - more open connections than the ceiling.
-// One `egress.refused` line per refusal: its closed code and, where the client named one, the host as Untrusted (the
-// name is attacker-influenced: it is hashed, never written). Connections that became tunnels are counted by host
-// class and outcome, bytes by class and direction (catalogue wardensec.egress.connects and .bytes).
+// One `egress.refused` line a minute per distinct refusal: its closed code and, where the client named one, the host as
+// Untrusted (the name is attacker-influenced: it is hashed, never written). A host already on the allowlist that failed
+// to resolve or connect is named when it is an AWS service endpoint. Connections that became tunnels are counted by host
+// class and outcome, bytes by class and direction (catalogue wardensec.egress.connects and .bytes), and said in one
+// `egress.allowed` line a minute at most: the scanner opens up to one tunnel per AWS call, so a line each would grow the
+// bill with the estate and push the refusals off the screen. A customer's own host (a webhook) is never written.
 //
 // Bounded: open connections, head bytes, the wait for a head, the upstream connect, a tunnel's idle time and its whole
 // life. It terminates no TLS and injects no key, and it runs no resolver, broker port or metrics listener.
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, createConnection, createServer, isIP, type Server, type Socket } from "node:net";
-import { logId } from "../obs/fields.js";
+import { type LogId, logId } from "../obs/fields.js";
 import type { ObsLog } from "../obs/log.js";
-import { untrusted } from "../obs/untrusted.js";
+import { type Untrusted, untrusted } from "../obs/untrusted.js";
 import { EGRESS_UPSTREAM_PORT, type EgressConfig, HOST_CLASS, type HostClass } from "./config.js";
 import { EGRESS_REFUSAL_HEADER, EGRESS_REFUSALS, type EgressRefusal } from "./refusals.js";
 
@@ -172,7 +175,7 @@ export interface EgressProxyOptions {
   readonly upstreamPolicy?: "public-ipv4-failover";
   /** The upstream port, 443 unless a test dials a local listener. */
   readonly upstreamPort?: number;
-  /** The window refusals are counted over before one line says them (60 s). Tests shorten it. */
+  /** The window refusals and tunnels are counted over before a line says them (60 s). Tests shorten it. */
   readonly refusalWindowMs?: number;
 }
 
@@ -181,6 +184,8 @@ export interface EgressProxy {
   readonly counters: EgressCounters;
   /** Say the refusals counted so far now, as the window's end would. */
   flushRefusals(): void;
+  /** Say the tunnels counted so far now, as the window's end would. */
+  flushAllowed(): void;
   /** Open client connections now. */
   open(): number;
   /** Stop accepting; after `graceMs`, close every connection still open. */
@@ -195,6 +200,20 @@ const HEAD_END = Buffer.from("\r\n\r\n");
 /** The most distinct (code, host, client) counts held in one window; the rest are counted into `unlisted`. */
 export const REFUSAL_KEYS_MAX = 256;
 export const REFUSAL_WINDOW_MS = 60_000;
+/** The most distinct hosts counted in one window, and the busiest of them one line names. */
+export const ALLOWED_KEYS_MAX = 512;
+export const ALLOWED_HOSTS_LISTED = 10;
+
+// An AWS service's own endpoint: `<service>`, `<service>.<region>` or `api.<service>.<region>` under amazonaws.com. Any
+// other name there can carry text a customer chose (a bucket, a load balancer, an API id), so the suffix alone is not
+// enough.
+const AWS_SERVICE_HOST =
+  /^(?:[a-z0-9-]{2,40}|(?:api\.)?[a-z0-9-]{2,40}\.[a-z]{2}(?:-[a-z]+)+-[0-9])\.amazonaws\.com(?:\.cn)?$/;
+
+/** An allowlisted host as a log field: an AWS service endpoint by name, any other host as its hash. */
+export function allowedHostField(host: string): LogId<"aws_host"> | Untrusted {
+  return (AWS_SERVICE_HOST.test(host) ? logId("aws_host", host) : null) ?? untrusted(host);
+}
 
 /** The client's address as a plain IPv4 text (an IPv4-mapped IPv6 address unwrapped), or undefined. */
 export function clientAddress(raw: string | undefined): string | undefined {
@@ -216,15 +235,15 @@ export function createEgressProxy(o: EgressProxyOptions): EgressProxy {
   // the last minute from <client>". The host stays a keyed digest; the client is the pod's address as the kernel gave it.
   const refusedNow = new Map<
     string,
-    { code: EgressRefusal; host: string | undefined; client: string | undefined; n: number }
+    { code: EgressRefusal; host: string | undefined; listed: boolean; client: string | undefined; n: number }
   >();
   let unlisted = 0;
+  const windowS = Math.round((o.refusalWindowMs ?? REFUSAL_WINDOW_MS) / 1000);
   const flushRefusals = (): void => {
-    const windowS = Math.round((o.refusalWindowMs ?? REFUSAL_WINDOW_MS) / 1000);
     for (const r of refusedNow.values()) {
       o.log.warn("egress.refused", {
         code: r.code,
-        ...(r.host === undefined ? {} : { host: untrusted(r.host) }),
+        ...(r.host === undefined ? {} : { host: r.listed ? allowedHostField(r.host) : untrusted(r.host) }),
         client: r.client === undefined ? "none" : logId("ipv4", r.client),
         count: r.n,
         window_s: windowS,
@@ -234,16 +253,37 @@ export function createEgressProxy(o: EgressProxyOptions): EgressProxy {
     refusedNow.clear();
     unlisted = 0;
   };
-  const flushTimer = setInterval(flushRefusals, o.refusalWindowMs ?? REFUSAL_WINDOW_MS);
+
+  // Tunnels are counted per host and said once a window in one line, its busiest hosts first.
+  const allowedNow = new Map<string, { host: string; cls: HostClass; n: number }>();
+  let allowedTotal = 0;
+  const flushAllowed = (): void => {
+    if (allowedTotal === 0) return;
+    const busiest = [...allowedNow.values()].sort((a, b) => b.n - a.n).slice(0, ALLOWED_HOSTS_LISTED);
+    o.log.info("egress.allowed", {
+      count: allowedTotal,
+      window_s: windowS,
+      hosts: busiest.map((a) => ({ host: allowedHostField(a.host), class: a.cls, count: a.n })),
+      // tunnels to every other host, those past the key cap included
+      count_unlisted: allowedTotal - busiest.reduce((sum, a) => sum + a.n, 0),
+    });
+    allowedNow.clear();
+    allowedTotal = 0;
+  };
+  const flush = (): void => {
+    flushAllowed();
+    flushRefusals();
+  };
+  const flushTimer = setInterval(flush, o.refusalWindowMs ?? REFUSAL_WINDOW_MS);
   flushTimer.unref();
 
-  const refuse = (client: Socket, code: EgressRefusal, host?: string | undefined): void => {
+  const refuse = (client: Socket, code: EgressRefusal, host?: string | undefined, listed = false): void => {
     counters.refused += 1;
     const from = clientAddress(client.remoteAddress);
     const key = `${code}|${host ?? ""}|${from ?? ""}`;
     const seen = refusedNow.get(key);
     if (seen !== undefined) seen.n += 1;
-    else if (refusedNow.size < REFUSAL_KEYS_MAX) refusedNow.set(key, { code, host, client: from, n: 1 });
+    else if (refusedNow.size < REFUSAL_KEYS_MAX) refusedNow.set(key, { code, host, listed, client: from, n: 1 });
     else unlisted += 1;
     if (client.destroyed) return;
     const status = EGRESS_REFUSALS[code];
@@ -316,7 +356,7 @@ export function createEgressProxy(o: EgressProxyOptions): EgressProxy {
       if (!settle()) return;
       if (code !== "EGRESS_ADDRESS_REFUSED") counters.connects[cls].failed += 1;
       abandonUpstream();
-      refuse(client, code, host);
+      refuse(client, code, host, true);
     };
     // The client went away before the tunnel opened: nothing to answer, nothing to count.
     const onClientGone = (): void => {
@@ -377,12 +417,10 @@ export function createEgressProxy(o: EgressProxyOptions): EgressProxy {
         if (performance.now() >= expiresAt) return fail("EGRESS_UPSTREAM_FAILED");
         settle();
         up.removeListener("close", retry);
-        o.log.info("egress.allowed", {
-          event: "egress_allowed",
-          host: logId("aws_host", host),
-          port: EGRESS_UPSTREAM_PORT,
-          class: cls,
-        });
+        allowedTotal += 1;
+        const seen = allowedNow.get(host);
+        if (seen !== undefined) seen.n += 1;
+        else if (allowedNow.size < ALLOWED_KEYS_MAX) allowedNow.set(host, { host, cls, n: 1 });
         openTunnel(client, up, cls, early);
       });
 
@@ -481,19 +519,20 @@ export function createEgressProxy(o: EgressProxyOptions): EgressProxy {
     server,
     counters,
     flushRefusals,
+    flushAllowed,
     open: () => clients.size,
     close: (graceMs) =>
       new Promise<void>((resolveClose) => {
         clearInterval(flushTimer);
-        flushRefusals();
+        flush();
         const t = setTimeout(() => {
           for (const s of [...clients, ...upstreams]) s.destroy();
         }, graceMs);
         t.unref();
         server.close(() => {
           clearTimeout(t);
-          // Refusals counted in the grace window.
-          flushRefusals();
+          // Refusals and tunnels counted in the grace window.
+          flush();
           resolveClose();
         });
         if (clients.size === 0) clearTimeout(t);

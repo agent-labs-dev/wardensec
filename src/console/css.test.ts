@@ -21,13 +21,28 @@ const ALL = rules(`${CONSOLE_CSS}\n${PLAN_CSS}`);
 // The same rules with the comments that lead a rule taken off its selector, and the print and contrast :root kept apart.
 const BARE = ALL.map((r) => ({ selector: r.selector.replace(/\/\*[\s\S]*?\*\//g, "").trim(), body: r.body }));
 const rule = (sel: string) => BARE.find((r) => r.selector.split(",").some((x) => x.trim() === sel));
-it.each(["password", "date", "search"])("styles %s fields and their keyboard focus like text fields", (type) => {
-  const selector = `input[type=${type}]`;
-  expect(rule(selector)?.body).toBe(rule("input[type=text]")?.body);
-  expect(rule(`${selector}:focus-visible`)?.body).toContain("outline:2px solid var(--focus)");
-  if (type !== "search") {
-    expect(BARE.some((r) => r.selector.split(",").includes(selector) && r.body.includes("max-width:48ch"))).toBe(true);
-  }
+it.each(["password", "date", "datetime-local", "search"])(
+  "styles %s fields and their keyboard focus like text fields",
+  (type) => {
+    const selector = `input[type=${type}]`;
+    expect(rule(selector)?.body).toBe(rule("input[type=text]")?.body);
+    expect(rule(`${selector}:focus-visible`)?.body).toContain("outline:2px solid var(--focus)");
+    if (type !== "search") {
+      expect(BARE.some((r) => r.selector.split(",").includes(selector) && r.body.includes("max-width:48ch"))).toBe(
+        true,
+      );
+    }
+  },
+);
+
+it("sets a field's name apart from its help text, and keeps a refused field's edge in caution", () => {
+  expect(rule("label")?.body).toContain("font-weight:var(--w-semibold);color:var(--fg-1)");
+  expect(rule("label:has(input[type=checkbox])")?.body).toContain("font-weight:var(--w-regular)");
+  expect(rule("p.hint")?.body).toContain("color:var(--fg-3)");
+  expect(rule("main [aria-invalid=true]")?.body).toBe("border-color:var(--warn)");
+});
+it("sets the six check words in rows of three, as the signing page does", () => {
+  expect(rule("ol.check-words")?.body).toContain("display:grid;grid-template-columns:repeat(3,");
 });
 
 const ROOT = BARE.find((r) => r.selector === ":root" && r.body.includes("--wd-bg:#"));
@@ -114,8 +129,13 @@ describe("the Now state block's styles", () => {
     expect(rule(".attack-strip")?.body).toMatch(/border-left:6px solid var\(--attack-line\)/);
     expect(rule(".now-ember .band-eyebrow")?.body).toContain("color:var(--attack)");
     expect(rule(".case-bar.case-attack")?.body).toContain("background:var(--attack-fill)");
-    expect(rule("li.case-row.case-attack")?.body).toBe("border-color:var(--attack-line)");
-    expect(rule(".case-line.case-attack")?.body).toBe("border-top-color:var(--attack-line)");
+    // An attack in the list of cases has the attack's ground, as on Home, so it stands out from a critical problem.
+    expect(rule("li.case-row.case-attack")?.body).toBe("border-color:var(--attack-line);background:var(--attack-fill)");
+    // The plan's line and the head of the case were a thin line and no red at all. They are now the same band as Home's.
+    for (const band of [".case-line.case-attack", ".cc-headline.case-attack"]) {
+      expect(rule(band)?.body, band).toContain("border-left:6px solid var(--attack-line)");
+      expect(rule(band)?.body, band).toContain("background:var(--attack-fill)");
+    }
     expect(rule(".health-under-attack")?.body).toContain("color:var(--attack)");
     // Blinded is not an attack: it keeps a caution outline.
     expect(rule(".case-bar.case-blind")?.body).toBe("border-color:var(--wd-caution)");
@@ -192,7 +212,8 @@ describe("the Now state block's styles", () => {
 
   it("spends the action color on buttons and the focus ring only", () => {
     for (const u of spenders(/var\(--wd-(action|on-action|action-hover)\)/).filter(NOT_ROOT)) {
-      expect(/button|\.sign\b|:focus-visible/.test(u.sel), `action color on ${u.sel}`).toBe(true);
+      // The link to a plan's signature on Needs you is a sign button too (its address ends in /sign).
+      expect(/button|\.sign\b|\/sign"\]|:focus-visible/.test(u.sel), `action color on ${u.sel}`).toBe(true);
     }
     expect(rule("button.primary")?.body).toContain("background:var(--wd-action)");
     expect(rule("button.primary:hover")?.body).toContain("background:var(--wd-action-hover)");
@@ -200,12 +221,19 @@ describe("the Now state block's styles", () => {
     expect(rule(".now-ember .button.sign[data-coached]")?.body).toContain("outline:2px solid var(--wd-focus)");
   });
 
-  it("draws severity and needs-attention in caution, never red", () => {
+  it("draws needs-attention in caution, and critical in its own red mark that never fills a ground", () => {
     expect(rule(".health-failing")?.body).toContain("var(--wd-caution)");
     expect(rule(".health-unknown")?.body).toContain("var(--wd-caution)");
-    expect(rule(".tag.tag-critical")?.body).toContain("border-color:var(--wd-caution)");
+    expect(rule(".tag.tag-critical")?.body).toContain("border-color:var(--sev-critical)");
     expect(rule(".sev.sev-critical")?.body).toContain("border-color:var(--sev-critical)");
-    expect(ROOT?.body).toContain("--sev-critical:var(--wd-caution)");
+    expect(ROOT?.body).toContain("--sev-critical:var(--wd-critical)");
+    expect(ROOT?.body).toContain("--sev-high:var(--wd-caution)");
+    // The red of a critical problem is a bar, a word or an outline. Only an attack has a red ground.
+    for (const r of BARE)
+      if (/background(-color)?:[^;]*--(wd-critical|sev-critical)\b/.test(r.body)) expect(r.selector).toBe("never");
+    for (const r of BARE)
+      if (/background(-color)?:[^;]*--sev-mark-critical\b/.test(r.body))
+        for (const s of r.selector.split(",")) expect(s, s).toMatch(/::before$|\.rail$|\.sevbar|\bi$|rect|\.seg/);
     // One Critical tag reads the same inside an attack band as anywhere else on the page.
     const crit = BARE.filter(
       (r) => /\.(sev\.sev|tag\.tag)-critical\b/.test(r.selector) && /(^|;)(border-)?color:/.test(r.body),
@@ -217,7 +245,7 @@ describe("the Now state block's styles", () => {
       ]),
     );
     expect(CASE_CSS).not.toMatch(/\.case-(attack|blind)[^{]*\.sev/);
-    for (const r of crit) expect(r.body, r.selector).toMatch(/color:var\(--(sev-critical|wd-caution)\)/);
+    for (const r of crit) expect(r.body, r.selector).toMatch(/color:var\(--sev-critical\)/);
     for (const r of crit) expect(r.body, r.selector).not.toMatch(/var\(--(wd-)?attack/);
   });
 
@@ -313,12 +341,21 @@ describe("the console's layout at a phone and a wide screen", () => {
     expect(block("(max-width:640px)")).toContain("main table:not(.keep-grid) caption{display:block");
   });
 
+  it("stacks each setting on a phone under its own line, with 12 px of room above and below", () => {
+    const phone = block("(max-width:640px)");
+    const apart = "padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)";
+    expect(phone).toContain(`main table.setting-rows tbody tr{${apart}`);
+    const row = /main \.settings-index li\{([^}]*)\}/.exec(phone)?.[1] ?? "";
+    expect(row).toContain(apart);
+    expect(row).toContain("grid-template-columns:minmax(0,1fr)");
+  });
+
   it("keeps a Vulnerabilities row's own link on one line, in a cell only as wide as it", () => {
-    const link = rule('.vtbl td[data-label=""]')?.body ?? "";
-    expect(link).toContain("white-space:nowrap");
     // Only where the table is a table: a stacked cell is a block as wide as its row, never a 1% box.
-    expect(link).not.toContain("width:1%");
-    expect(block("(min-width:641px)")).toContain('.vtbl td[data-label=""]{width:1%}');
+    const wide = /\.vtbl td\[data-label=""\]\{([^}]*)\}/.exec(block("(min-width:641px)"))?.[1] ?? "";
+    expect(wide).toContain("white-space:nowrap");
+    expect(wide).toContain("width:1%");
+    expect(CONSOLE_CSS.split('.vtbl td[data-label=""]{')).toHaveLength(2);
   });
 
   it("puts a gap between a button and the link beside it, and wraps the link whole", () => {

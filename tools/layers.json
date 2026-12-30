@@ -59,6 +59,7 @@
       "src/vulns/aws-updates.ts",
       "src/vulns/knowledge.ts",
       "src/vulns/budget.ts",
+      "src/vulns/match/distro-paths.ts",
       "src/vulns/versions/",
       "src/obs/events.ts",
       "src/obs/untrusted.ts",
@@ -90,6 +91,8 @@
       "src/install/contract.ts",
       "src/install/deploy-window.ts",
       "src/install/deploy-window-fuse.ts",
+      "src/install/window-context.ts",
+      "src/install/window-failure.ts",
       "src/install/s3-path.ts",
       "src/correlate/",
       "src/vulns/view.ts",
@@ -377,6 +380,12 @@
       "from": "src/signer/page.ts",
       "to": "src/console/css.ts",
       "why": "The signer function shares the console's stylesheet and response headers, each a leaf module that imports nothing. To go: both leaves move below L3."
+    },
+    {
+      "rule": "layer",
+      "from": "src/signer/page.ts",
+      "to": "src/console/theme.ts",
+      "why": "The signer function shares the console's theme script and button, a leaf module that imports nothing. To go: the leaf moves below L3."
     },
     {
       "rule": "layer",

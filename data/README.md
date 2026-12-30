@@ -258,6 +258,66 @@ format and the exclusions; the gate refuses a copy whose digest differs (no narr
 | sha256 | `daeb990fae4d192d10cb815e3720b58527714d2adff4d61d82aae67a2f499ce6` |
 | words | 3055 |
 
+## os-source-names.txt.gz
+
+The source package each Debian, Ubuntu and Alpine binary package is built from, for every release the advisory feed
+covers (`src/vulns/match/distro-release.ts COVERED_DEB_APK`). Those distros publish advisories by source name
+(`openssl`) and a host lists binary names (`libssl3`), so the matcher looks a package up here before it asks the feed.
+Consumer: `src/vulns/match/source-names.ts`, which reads one release at a time on first use. `tools/copy-assets.ts`
+copies the file to `dist/data/` for the image. A missing, cut or malformed table fails closed: the scan stops rather
+than miss every library.
+
+Written by `tools/os-source-names.ts` from the distros' own package indexes: `main` and `universe` of each Ubuntu
+release with its updates and security pockets, `main` of each Debian release with its updates and security archive,
+and `main` and `community` of each Alpine branch, for amd64 (x86_64). The tool checks each index before it reads it:
+the archive keyring's signature on the release file and the SHA-256 that file states, or Alpine's signature under the key
+whose digest the tool holds. The file's own header names every index with its SHA-256.
+
+| Field | Value |
+|---|---|
+| written | 2026-12-24 |
+| sha256 | `11992b2aea6448c0f68f8ec81d4dcfe9f5d27e946aff7fb91dd99a98e2b16aa8` |
+| bytes | 703933 (5689946 decompressed) |
+| indexes | 58 |
+
+| Release | Names |
+|---|---|
+| alpine-3.20 | 16012 |
+| alpine-3.21 | 16842 |
+| alpine-3.22 | 17520 |
+| alpine-3.23 | 18378 |
+| alpine-3.24 | 19093 |
+| debian-12 | 39933 |
+| debian-13 | 44169 |
+| ubuntu-16.04 | 33090 |
+| ubuntu-18.04 | 35403 |
+| ubuntu-20.04 | 36096 |
+| ubuntu-22.04 | 39769 |
+| ubuntu-24.04 | 42597 |
+| ubuntu-25.10 | 45739 |
+| ubuntu-26.04 | 46463 |
+
+A line is `<release>,<release>`, the source and its binaries, separated by tabs. A binary has no line, and keeps its own
+name in a lookup, when:
+
+- it has its source's name;
+- the release builds it from more than one source;
+- its version is not its source's (`gcc` from `gcc-defaults`), so the version an advisory states would not compare;
+- its source is a kernel, which the feed identifies apart from packages.
+
+A package that only another architecture builds has no line either.
+
+`tools/os-source-names.test.ts` asserts both tables against the file.
+
+### Refresh
+
+Needs `gpgv`, `xz` and the archive keyrings (Ubuntu packages `ubuntu-keyring` and `debian-archive-keyring`).
+
+1. `npx tsx tools/os-source-names.ts` — writes the file and prints both tables. `--cache <dir>` keeps the downloads.
+2. Replace the two tables above with what it printed.
+3. `npm test`: the table, matcher and asset suites.
+4. One PR: the file and this section.
+
 
 ## advisories/
 

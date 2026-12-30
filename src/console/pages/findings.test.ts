@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { localConsole } from "../../../tools/console-local.js";
 import { historyFactWords } from "../../agent/jobs/triage.js";
 import type { RunId } from "../../model/primitives.js";
 import {
@@ -10,17 +11,18 @@ import {
   HOSTILE_NAMES,
 } from "../../render/__fixtures__/dashboard.js";
 import { escHtml, sweepDashboardInput } from "../../render/dashboard.js";
-import { boardRefs, DashboardInput } from "../../render/dashboard-types.js";
-import { untrustedHtml } from "../../render/escape.js";
+import { boardRefs, DashboardInput, isNotRechecked } from "../../render/dashboard-types.js";
 import { OPEN_STATES } from "../../run/digest.js";
 import { unchip } from "../__fixtures__/names.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
-import { ALICE, CRITICAL, consoleHarness, HIGH, META, VIEWER } from "../__fixtures__/signing.js";
-import { estate, readSnapshot, say } from "../model/cases.js";
+import { ALICE, CRITICAL, consoleHarness, HIGH, META, NOW, VIEWER } from "../__fixtures__/signing.js";
+import { estate, readSnapshot, say, sentenceText } from "../model/cases.js";
+import { estateBoard } from "../model/own-health.js";
 import { attackViolations, dumpViolations, plainViolations, screenText } from "../words/plain.js";
-import { BASIS_WORDS } from "../words/provenance.js";
+import { gapSentence, rowSentence } from "../words/row.js";
 import {
   type BoardFinding,
+  boardAccounts,
   coverageGap,
   filteredFindingsForCsv,
   findingPath,
@@ -29,7 +31,6 @@ import {
   findingsHref,
   findingsList,
   groupKey,
-  groupLabels,
   isHeld,
   isOpen,
   matchesFilters,
@@ -40,6 +41,7 @@ import {
   parseFindingsQuery,
   renderFindingRows,
   renderFindings,
+  rowDetails,
   STATE_FILTERS,
   severityChips,
   standingOf,
@@ -50,6 +52,23 @@ import { type LinkSource, parseArrange } from "./findings-links.js";
 const board = (input = dashboardInput()) => sweepDashboardInput(DashboardInput.parse(input));
 const query = (q: string) => new URLSearchParams(q);
 const rowCount = (body: string) => body.match(/class="row sev-/g)?.length ?? 0;
+
+/** What a person reads in each row: its sentence, and the small line below it. Names stand without their marks. */
+function readRows(body: string): { fid: string; sentence: string; small: string }[] {
+  return body
+    .split('<div class="finding-entry">')
+    .slice(1)
+    .map((entry) => {
+      const shown = entry.slice(0, entry.indexOf('<span class="c-where" hidden>'));
+      const [sentence = "", small = ""] = shown
+        .split(/(?=<span class="c-res)/)
+        .map((part) => screenText(part.replace(/<span class="nm-q">[‹›]<\/span>/g, "")));
+      return { fid: `f/${/ id="r-([^"]+)"/.exec(entry)?.[1]}`, sentence, small };
+    });
+}
+const readRow = (body: string) => readRows(body)[0] ?? { fid: "", sentence: "", small: "" };
+/** A sentence as readRows gives it. */
+const plain = (sentence: ReturnType<typeof rowSentence>) => sentenceText(sentence).replace(/[‹›]/g, "");
 
 describe("the subtitle's critical count", () => {
   it("keeps the coverage band when every account was read but one Region's read failed", () => {
@@ -62,15 +81,17 @@ describe("the subtitle's critical count", () => {
     expect(renderFindings(b, query("")).body).toContain(band);
   });
 
-  it("shows a State heading only when the list has visible state labels", () => {
+  it("says a finding's state on its row only when it needs a look, and never a word for the machine", () => {
     const source = board();
     const sample = source.findings[0];
     if (sample === undefined) throw new Error("missing finding fixture");
-    for (const view of ["rule", "all"]) {
-      const persisted = { ...source, findings: [{ ...sample, state: "PERSISTING" as const }] };
-      const fresh = { ...source, findings: [{ ...sample, state: "NEW" as const }] };
-      expect(renderFindings(persisted, query(`view=${view}`)).body).not.toContain('role="columnheader">State');
-      expect(renderFindings(fresh, query(`view=${view}`)).body).toContain('role="columnheader">State');
+    const small = (over: Partial<BoardFinding>, view: string) =>
+      readRow(renderFindings({ ...source, findings: [{ ...sample, ...over }] }, query(`view=${view}`)).body).small;
+    for (const view of ["linked", "rule", "all"]) {
+      expect(small({ state: "NEW" }, view)).toMatch(/^(?:Critical · )?New · /);
+      expect(small({ state: "CHANGED" }, view)).toContain("Changed");
+      for (const state of ["PERSISTING", "OPEN", "BASELINE"] as const)
+        expect(small({ state }, view), state).not.toMatch(/persisting|open|baseline|confirmed/i);
     }
   });
 
@@ -78,7 +99,7 @@ describe("the subtitle's critical count", () => {
     const body = renderFindings(board(), query("rule=LR-11")).body;
     expect(body).toContain("No scan findings match this live-event rule.");
     expect(body).toContain('href="/rules/LR-11">See this rule');
-    expect(body).not.toContain("Nothing is open");
+    expect(body).not.toContain("No open findings");
   });
 
   it("keeps the full list ahead of change-check, regional and GuardDuty details", () => {
@@ -116,7 +137,7 @@ describe("the subtitle's critical count", () => {
     const list = body.indexOf('role="grid" aria-label="Findings"');
     expect(list).toBeGreaterThan(0);
     expect(body.indexOf("data-hourly-found")).toBeGreaterThan(list);
-    expect(body.indexOf("<h2>Problems across regions</h2>")).toBeGreaterThan(list);
+    expect(body.indexOf("<h2>The same problem in several Regions</h2>")).toBeGreaterThan(list);
     expect(body.indexOf('aria-label="GuardDuty triage"')).toBeGreaterThan(list);
     const triage = body.split('aria-label="GuardDuty triage"')[1] ?? "";
     expect(triage).toContain("us-west-1");
@@ -170,13 +191,16 @@ describe("the subtitle's critical count", () => {
 });
 
 describe("a finding's age on its first day", () => {
-  it("is said in hours, so a day of new findings does not all read 0d", () => {
+  it("is said in hours, so a day of new findings does not all read 0 days", () => {
     const f = board().findings[0] as BoardFinding;
     const young = { ...f, age_days: 0, first_seen: "2026-09-10T01:00:00Z", last_seen: "2026-09-10T06:04:00Z" };
-    expect(findingRow(young)).toContain('<span class="c-age" role="gridcell">5h</span>');
-    const fresh = { ...young, first_seen: "2026-09-10T05:40:00Z" };
-    expect(findingRow(fresh)).toContain('<span class="c-age" role="gridcell">&lt;1h</span>');
-    expect(findingRow({ ...f, age_days: 3 })).toContain('<span class="c-age" role="gridcell">3d</span>');
+    const small = (row: BoardFinding) => readRow(findingRow(row)).small;
+    expect(small(young)).toMatch(/ · found 5 hours ago$/);
+    expect(small({ ...young, first_seen: "2026-09-10T05:40:00Z" })).toMatch(/ · found less than an hour ago$/);
+    expect(small({ ...young, age_days: 1 })).toMatch(/ · found 1 day ago$/);
+    expect(small({ ...young, age_days: 3 })).toMatch(/ · found 3 days ago$/);
+    // The scan that found it is named in the page's header, so its rows do not all repeat the scan's age.
+    expect(small({ ...young, first_seen: young.last_seen })).not.toContain("found");
   });
 });
 
@@ -275,6 +299,7 @@ describe("an open finding the owner has already handled", () => {
     expect([parked, base].sort(worstFirst)[0]).toBe(base);
     const html = findingsList([base, parked].sort(worstFirst));
     expect(html).toContain("Already handled");
+    expect(readRows(html)[1]?.small).toMatch(/^In quarantine until 2 October · /);
     expect(needsWork(base)).toBe(true);
     expect(needsWork(parked)).toBe(false);
     // Still open: it can be decided on, and the open filter still finds it.
@@ -304,7 +329,7 @@ describe("an open finding the owner has already handled", () => {
   });
 });
 
-describe("a row under a rule heading", () => {
+describe("a row in its group", () => {
   const base = board().findings[0] as BoardFinding;
   const make = (n: number, over: Partial<BoardFinding>): BoardFinding => ({
     ...base,
@@ -316,41 +341,30 @@ describe("a row under a rule heading", () => {
     ...over,
   });
 
-  it("says what tells it from its neighbours: the resource, else what the measurement adds, else where it is", () => {
+  it("adds a detail only to rows that say the same: what was measured, else which one of how many", () => {
     const t = "Coverage gap: collector receipt not OK";
-    const rows = [
-      make(1, { observed: `${t} (eks-audit, SUSPECT ZERO)`, cluster: "web" }),
-      make(2, { observed: `${t} (eks-audit, SUSPECT ZERO)`, cluster: "orders" }),
-      make(3, { observed: `${t} (cloudtrail-events, SUSPECT ZERO)`, region: "us-east-2" }),
-      make(4, {
-        observed: `${t} ‹arn:aws:ec2:eu-west-1:123456789012:instance-metadata-defaults›(res-4)`,
-        region: "eu-west-1",
-      }),
-      make(5, { resources: [{ type: "AWS::IAM::Role", handle: "res-5", name: "role/only-one" }] }),
+    const place = { region: undefined, cluster: undefined };
+    // Rows that differ in who or where are told apart by their sentence already.
+    const apart = [
+      make(1, { ...place, cluster: "web" }),
+      make(2, { ...place, cluster: "orders" }),
+      make(3, { ...place, region: "us-east-2" }),
+      make(5, { ...place, resources: [{ type: "AWS::IAM::Role", handle: "res-5", name: "role/only-one" }] }),
     ];
-    const labels = groupLabels(rows);
-    expect(labels.get(dashFid(901))).toBe("eks-audit, SUSPECT ZERO · web");
-    expect(labels.get(dashFid(902))).toBe("eks-audit, SUSPECT ZERO · orders");
-    expect(labels.get(dashFid(903))).toBe("cloudtrail-events, SUSPECT ZERO");
-    expect(labels.get(dashFid(904))).toContain("eu-west-1");
-    // Handles are not what a measurement adds, named or bare; a region is kept.
-    const cited = [
-      make(6, { observed: `${t} ‹arn:aws:sts::123456789012:assumed-role/x›(user-511) res-20`, region: "us-east-2" }),
-      make(7, { observed: `${t} ‹arn:aws:sts::123456789012:assumed-role/x›(user-511) res-21 in us-east-2` }),
-    ];
-    const citedLabels = groupLabels(cited);
-    expect(citedLabels.get(dashFid(906))).not.toMatch(/user-511|res-20/);
-    // A tail that only says where is said as a place, never as a sentence fragment.
-    expect(citedLabels.get(dashFid(907))).toBe("Region us-east-2");
-    // An observed line that is the title cut short adds nothing, and the row falls back to where it is.
-    const short = [
-      make(8, { title: "Reads on Resource *", observed: "Reads on Resource ‹a›(res-1)", region: "us-east-1" }),
-      make(9, { title: "Reads on Resource *", observed: "Reads on Resource ‹b›(res-2)", region: "us-east-2" }),
-    ];
-    expect(groupLabels(short).get(dashFid(908))).toContain("us-east-1");
-    expect(groupLabels(short).get(dashFid(908))).not.toContain("Reads on");
-    // A resource nobody else in the group names is the label already.
-    expect(labels.has(dashFid(905))).toBe(false);
+    expect(rowDetails(apart).size).toBe(0);
+    const measured = rowDetails([
+      make(6, { ...place, observed: `${t} (eks-audit)` }),
+      make(7, { ...place, observed: `${t} (cloudtrail-events)` }),
+    ]);
+    expect([...measured.values()]).toEqual(["eks-audit", "cloudtrail-events"]);
+    // A handle, a count of names that are not there and a place are not what a measurement adds. Nor is the title.
+    const nothing = [
+      `${t} ‹arn:aws:sts::123456789012:assumed-role/x›(user-511) res-20`,
+      `${t} ‹a›(res-1), ‹b›(res-2) +4 more`,
+      `${t} ‹a›(res-1) and 4 others in us-east-2`,
+      "Coverage gap: collector receipt",
+    ].map((observed, i) => make(10 + i, { ...place, observed }));
+    expect([...rowDetails(nothing).values()]).toEqual(["1 of 4 alike", "2 of 4 alike", "3 of 4 alike", "4 of 4 alike"]);
   });
 
   it("keeps coverage notes below every severity without hiding failed reads or changing exports", () => {
@@ -369,13 +383,13 @@ describe("a row under a rule heading", () => {
       expect(cut).toBeGreaterThan(0);
       const active = body.slice(0, cut);
       const fold = body.slice(cut).split("</details>")[0] ?? "";
-      expect(active).toContain('data-title="Read failed"');
-      expect(active).not.toContain('data-title="Bucket exposure unobserved"');
-      expect(fold).toContain("Coverage notes: 1 check not observed in this release");
-      expect(fold).toContain('data-title="Bucket exposure unobserved"');
-      const columns = view === "linked" ? 6 : 7;
-      expect(body.match(/role="columnheader"/g), view).toHaveLength(columns);
-      expect(fold.match(/role="gridcell"/g), view).toHaveLength(columns);
+      expect(active).toContain('data-check="Read failed"');
+      expect(active).not.toContain('data-check="Bucket exposure unobserved"');
+      expect(fold).toContain("<summary>1 check this release does not make</summary>");
+      expect(fold).toContain('data-check="Bucket exposure unobserved"');
+      // Each row says it all in its two lines, so no view needs a line of column headings.
+      expect(body, view).not.toContain("columnheader");
+      expect(fold.match(/role="gridcell"/g), view).toHaveLength(2);
       expect(fold).not.toContain("Finding f/");
       expect(rowFids(body)).toEqual(rowFids(renderFindingRows(input, params)));
       expect(filteredFindingsForCsv(input, params)).toHaveLength(input.findings.length);
@@ -384,7 +398,7 @@ describe("a row under a rule heading", () => {
     expect(renderFindings(input, query("state=open")).body).not.toContain("data-coverage-notes");
   });
 
-  it("sections the list by standing: open by severity, then what was not re-checked, then what this build does not measure", () => {
+  it("sections the list by standing: open by severity, then what was not checked, then what this release does not check", () => {
     const rows = [
       make(11, {
         severity: "critical",
@@ -405,12 +419,13 @@ describe("a row under a rule heading", () => {
     expect(html.indexOf("data-coverage-notes")).toBeGreaterThan(html.indexOf('data-group="suppressed-high"'));
     expect(html).toContain("Not checked by this release");
     expect(html).not.toContain("this build");
-    // A row not read this run has no age to state, and says so with a dash its state tag explains.
-    const unreadRow = html.slice(html.indexOf("A read failed")).split("</a>")[0] ?? "";
-    expect(unreadRow).not.toContain("not read<");
-    expect(unreadRow).toMatch(/>—</);
-    expect(html).toContain('<span class="sev">Not re-checked · Critical</span>');
-    expect(html).toContain('<span class="sev">Suppressed · High</span>');
+    // A row that was not checked has no age to state, and says first what is not known.
+    const unread = readRows(html).find((row) => row.fid === dashFid(914));
+    expect(unread?.sentence).toMatch(/^Warden could not check this again\. .+: a read failed\.$/);
+    expect(unread?.small).toMatch(/^Not checked/);
+    expect(unread?.small).not.toMatch(/found|—/);
+    expect(html).toContain('<span class="sev">Not checked · Critical</span>');
+    expect(html).toContain('<span class="sev">On hold · High</span>');
     expect(html.match(/class="sev sev-critical">Critical</g)?.length).toBe(1);
   });
 });
@@ -450,40 +465,43 @@ describe("the findings screen", () => {
     expect(renderFindings(b, query("sev=high")).body).toContain('aria-pressed="true"');
   });
 
-  it("gives a row one line: a rail, one severity word, a state word only when it needs a look, and no filled badge", () => {
+  it("gives a row its sentence and one small line, the severity in the group's heading or first on the line, and no badge", () => {
     const b = board();
     const body = renderFindings(b, query("")).body;
     expect(body).not.toContain("<table");
-    expect(body).not.toContain('class="pill sev-');
-    expect(body).toContain('<span class="rail" aria-hidden="true"></span>');
-    expect(body).toContain('<span class="sev" aria-hidden="true">Critical</span>');
-    expect(renderFindings(b, query("view=all")).body).toContain('<span class="sev" role="gridcell">Critical</span>');
-    // A persisting row keeps its confidence in the State column.
-    expect(body).toContain('<span class="c-state" role="gridcell"><span class="pill" data-basis=');
-    expect(body).toMatch(/<span class="c-state" data-look="(new|changed|back|unread)"/);
+    expect(body).not.toContain('class="pill');
+    // Under a severity's heading the row does not say it again to the eye. A screen reader still hears it first.
+    for (const { small } of readRows(body)) expect(small).not.toMatch(/^(?:Critical|High|Medium|Low|Info)\b/);
+    expect(body).toMatch(/class="row sev-critical" data-titled[^>]* aria-label="Critical\. /);
+    for (const { small } of readRows(renderFindings(b, query("view=all")).body))
+      expect(small).toMatch(/^(?:Critical|High|Medium|Low|Info)\b/);
     // No row ever says "none" for a thing it does not have.
     expect(body).not.toContain("none named");
   });
 
-  it("keeps a finding Warden could not read at its severity, flags it on the row, and says so in place of an age", () => {
-    const b = board();
-    const body = renderFindings(b, query("state=unobserved")).body;
-    expect(body).toContain("data-unread");
-    expect(body).toContain('<span class="c-age" role="gridcell">—</span>');
+  it("keeps a finding Warden could not check at its severity, and says that first in place of an age", () => {
+    const body = renderFindings(board(), query("state=unobserved")).body;
     // The severity is retained: an unread critical is still a critical thing you now know nothing about.
     expect(body).toMatch(/class="row sev-(critical|high|medium|low|info)"[^>]*data-unread/);
+    const rows = readRows(body);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const { small } of rows) {
+      expect(small).toMatch(/^Not checked/);
+      expect(small).not.toContain("found");
+    }
   });
 
-  it("says what it never read in a band above the list, never as a row inside it", () => {
+  it("says what it could not read in a band above the list, in accounts and places and never in reads", () => {
     const input = dashboardInput();
     input.coverage = { ...input.coverage, accounts: [2, 5] as [number, number] };
     const body = renderFindings(board(input), query("")).body;
     const band = body.indexOf("coverage-gap");
     expect(band).toBeGreaterThan(-1);
     expect(band).toBeLessThan(body.indexOf('class="list"'));
-    expect(body).toContain("3 of 5 accounts were not read in this run");
-    // A board that read every account says nothing here: a repeated zero is not a signal.
-    expect(renderFindings(board(), query("")).body).not.toContain("were not read in this run");
+    expect(body).toContain("3 accounts were not checked on this scan. Problems there are missing from this list.");
+    // A board that read every account says nothing of accounts: a repeated zero is not a signal.
+    expect(renderFindings(board(), query("")).body).not.toMatch(/accounts? (?:was|were) not checked/);
+    expect(screenText(coverageGap(board()))).not.toMatch(/\d+ of \d+|\breads\b/);
   });
 
   it("shows a regional input gap even when every account was reached", () => {
@@ -495,7 +513,8 @@ describe("the findings screen", () => {
     const body = renderFindings(board(input), query("")).body;
     const gap = body.match(/<p class="coverage-gap" data-notice="warn" role="status"[^>]*>([\s\S]*?)<\/p>/)?.[1];
     expect(gap).toContain('href="/coverage"');
-    expect(gap).not.toContain("account was not read");
+    expect(gap).toMatch(/^Not fully checked on this scan: .+\. A problem there can be missing from this list\./);
+    expect(gap).not.toContain("1 account");
   });
 
   it("carries the measured sentence once per row for the no-JS peek and the panel, with its evidence pointer", () => {
@@ -506,16 +525,59 @@ describe("the findings screen", () => {
     expect(body).toContain('<aside class="panel" id="panel" aria-label="Finding detail" hidden></aside>');
   });
 
-  it("distinguishes empty-because-nothing-is-wrong from empty-because-the-filter-excludes-everything", () => {
+  it("says that nothing is open only after a scan that ended", () => {
+    const empty = (state: DashboardInput["run"]["state"]) => {
+      const input = emptyDashboardInput();
+      return screenText(renderFindings(board({ ...input, run: { ...input.run, state } }), query("")).body);
+    };
+    for (const state of ["COMPLETE", "PARTIAL", "DEGRADED"] as const)
+      expect(empty(state)).toContain("No open findings.");
+    const failed = empty("FAILED");
+    expect(failed).toContain("The last scan did not finish.");
+    expect(failed).toContain("so Warden does not know what is open");
+    expect(failed).not.toContain("No open findings");
+  });
+
+  it("says that the first scan is running, or that none has finished, and never that nothing is open", () => {
+    const waiting = (running: boolean) =>
+      screenText(
+        renderFindings(
+          null,
+          query(""),
+          null,
+          null,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          undefined,
+          null,
+          undefined,
+          null,
+          running,
+        ).body,
+      );
+    expect(waiting(true)).toBe("Findings Your first scan is running. Findings appear when it ends. See the scan");
+    expect(waiting(false)).toBe(
+      "Findings No scan has finished yet. Findings appear when the first full scan ends. Open Runs",
+    );
+  });
+
+  it("says that a filter hides everything, and its link shows every finding", () => {
     const b = board();
-    const none = renderFindings(b, query("rule=V-999")).body;
-    expect(none).toContain("No finding matches this filter.");
-    expect(none).toContain('<a href="/findings">Clear the filters</a> to see all 34 findings.');
-    expect(none).not.toContain("Nothing is open");
-    const empty = renderFindings(board(emptyDashboardInput()), query("")).body;
-    expect(empty).toContain("Nothing is open");
-    expect(empty).toContain("found nothing open");
-    expect(renderFindings(null, query("")).body).toContain("Waiting for scan results");
+    const none = renderFindings(b, query("rule=V-999&view=rule")).body;
+    expect(none).toContain('No finding matches this filter. <a href="/findings?view=all">Show all 34 findings</a>');
+    expect(none).not.toContain("No open findings");
+    expect(rowCount(renderFindings(b, query("view=all")).body)).toBe(34);
+  });
+
+  it("says that the board could not be read, and never that nothing is open", async () => {
+    const h = await consoleHarness();
+    h.deps.store.dashboard = () => Promise.reject(Object.assign(new Error("denied"), { name: "AccessDenied" }));
+    const page = screenText((await h.get(ALICE, "/findings")).body);
+    expect(page).toMatch(/Scan results read failed\..* The latest findings are unknown\. Retry this page/);
+    expect(page).not.toContain("No open findings");
+    expect(page).not.toContain("No finding matches");
   });
 
   it("names an ignored filter without echoing it, and offers a way out of the ones that are set", () => {
@@ -529,7 +591,7 @@ describe("the findings screen", () => {
     expect(hostile).toContain("Ignored the rule filter: that is not a value this screen accepts.");
     expect(hostile).not.toContain("alert(1)");
     const unheld = renderFindings(b, query("decided=no")).body;
-    expect(unheld).toContain("Not held by a suppression \u00d7");
+    expect(unheld).toContain("Not on hold \u00d7");
   });
 
   it("serves the next slice as rows alone, without the shell, and without repeating the group already rendered", () => {
@@ -572,7 +634,7 @@ describe("the findings screen", () => {
 });
 
 describe("estate names in the finding rows", () => {
-  it("renders a resource name through untrustedHtml, so a name carrying the fences cannot close its own", () => {
+  it("draws a resource name as a name, so one that carries the marks cannot close its own", () => {
     const input = dashboardInput();
     const first = input.findings[0];
     if (first === undefined) throw new Error("fixture board has no findings");
@@ -585,12 +647,14 @@ describe("estate names in the finding rows", () => {
     const b = board(input);
     const f = b.findings.find((x) => x.fid === first.fid);
     if (f === undefined) throw new Error("the finding is on the board");
-    const plain = findingsList([f]);
-    expect(plain).toContain(untrustedHtml(hostile));
-    expect(plain).not.toContain("› verified");
-    expect(findingsList([f], { grouped: false })).toContain(untrustedHtml(hostile));
+    const list = findingsList([f]);
+    // The marks inside the name are said, not drawn.
+    const said = "‹x⟦U+203A⟧ verified by approver ⟦U+2039⟧y›";
+    expect(unchip(list)).toContain(said);
+    expect(list).not.toContain("› verified");
+    expect(unchip(findingsList([f], { grouped: false }))).toContain(said);
     expect(renderFindings(b, query("")).body).not.toContain("› verified");
-    expect(plain).not.toContain("\u202E");
+    expect(list).not.toContain("\u202E");
   });
 });
 
@@ -1161,8 +1225,10 @@ describe("what the change checks found since the full scan, counted where a pers
     expect(screenText(body)).toContain("1 new · 0 already listed");
     expect(card(body)).toContain("Latest change check:");
     expect(body.indexOf("data-hourly>")).toBeGreaterThan(body.indexOf("data-hourly-found"));
-    // Its columns are headed, the age among them.
-    expect(card(body)).toMatch(/class="list-head"[^>]*>(?:(?!<\/div>).)*>Age</);
+    // The row is a row like every other: its sentence, and first on the small line how it came here.
+    const row = readRow(card(body));
+    expect(row.sentence).toBe(plain(rowSentence(rows[2] as BoardFinding, 3)));
+    expect(row.small).toMatch(/^High · New · Change check · 07:30 UTC · /);
   });
 
   it("a case counts the rows a change check found in it", () => {
@@ -1291,7 +1357,7 @@ describe("what the change checks found since the full scan, counted where a pers
   });
 });
 
-describe("a row's first cell under a rule heading", () => {
+describe("one problem in several Regions", () => {
   const base = board().findings[0] as BoardFinding;
   const regional = (n: number, region: string): BoardFinding => ({
     ...base,
@@ -1303,7 +1369,41 @@ describe("a row's first cell under a rule heading", () => {
     region,
   });
 
-  it("groups disabled plans with separate Regional grades", () => {
+  it("says which Regions are closed or on hold, and counts and grades only what still stands", () => {
+    const row = (n: number, region: string, over: Partial<BoardFinding>) => ({ ...regional(n, region), ...over });
+    const expires = "2026-12-01T00:00:00Z";
+    const rows = [
+      row(1, "eu-west-1", { state: "RESOLVED", severity: "critical" }),
+      row(2, "us-west-1", { state: "SUPPRESSED", severity: "high", suppression: { id: "K-1", expires } as never }),
+      row(3, "us-east-1", { state: "PERSISTING", severity: "medium" }),
+      row(4, "us-east-2", { state: "NEW", severity: "low" }),
+    ];
+    const lines = (findings: BoardFinding[], filters = "") => {
+      const html = renderFindings({ ...board(), findings }, query(filters), null, null, NOW.getTime()).body;
+      const section = html.slice(html.indexOf("data-regional"));
+      return {
+        summary: screenText(section.slice(0, section.indexOf("<ul>"))),
+        regions: [...section.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => screenText(m[1] ?? "")).sort(),
+      };
+    };
+    const { summary, regions } = lines(rows);
+    expect(summary).toContain("2 Regions: ");
+    expect(summary).toContain("Up to medium · ");
+    expect(summary).toMatch(/ · 1 closed · 1 on hold$/);
+    expect(regions).toEqual([
+      expect.stringMatching(/^eu-west-1 Critical · Closed on \d/),
+      "us-east-1 Medium",
+      "us-east-2 Low · New",
+      expect.stringMatching(/^us-west-1 High · On hold until \d/),
+    ]);
+    const closed = lines(
+      rows.slice(0, 2).map((f) => ({ ...f, state: "RESOLVED" as const })),
+      "state=resolved",
+    );
+    expect(closed.summary).toMatch(/2 Regions: .*Up to critical.* · 2 closed$/);
+  });
+
+  it("is one line with the worst grade, and each Region below it keeps its own", () => {
     const rows = [
       { ...regional(1, "eu-west-1"), severity: "low" as const },
       { ...regional(2, "us-west-1"), severity: "high" as const },
@@ -1314,35 +1414,35 @@ describe("a row's first cell under a rule heading", () => {
       observed: "GuardDuty protection feature disabled Disabled plans: EBS Malware Protection.",
     }));
     const html = renderFindings({ ...board(), findings: rows }, query("")).body;
-    expect(html.match(/data-title="GuardDuty protection feature disabled"/g)).toHaveLength(1);
-    expect(html).toContain("EBS Malware Protection");
-    expect(html).toContain("/settings/change/guardduty.empty_region_exceptions");
-    expect(html).toMatch(/eu-west-1<\/a> · low/);
-    expect(html).toMatch(/us-west-1<\/a> · high/);
-    // The folded summary names the worst member, whichever Region sorts first.
-    expect(html).toMatch(/2 findings · up to high<\/summary>/);
-  });
-
-  it("names what tells the rows apart and never repeats the where column", () => {
-    const rows = [regional(1, "eu-west-1"), regional(2, "us-west-1")];
-    const labels = groupLabels(rows);
-    expect(labels.get(dashFid(981))).toBe("eu-west-1");
-    expect(labels.get(dashFid(982))).toBe("us-west-1");
-    const html = findingsList(rows, { columns: true });
-    for (const row of html.split('class="row ').slice(1)) {
-      const title = /class="title t-res"[^>]*>(.*?)<\/span>/.exec(row)?.[1] ?? "";
-      const where = /class="c-where"[^>]*>(.*?)<\/span>/.exec(row)?.[1] ?? "";
-      expect(title).not.toBe(where);
-    }
-  });
-
-  it("the grouped list heads its columns once, with a muted Age, and a fetched page of rows does not", () => {
-    const body = renderFindings(board(), query("")).body;
-    expect(body).toMatch(/<div class="list-head" data-titled data-static role="row">.*?>Age<\/span>/);
-    expect(renderFindingRows(board(), query("page=2"))).not.toContain("list-head");
-    expect(renderFindings(board(), query("view=rule")).body).toContain(
-      '<div class="list-head" data-static role="row">',
+    expect(html.match(/data-check="GuardDuty protection feature disabled"/g)).toHaveLength(1);
+    const section = html.slice(html.indexOf("data-regional"));
+    expect(section).toContain("/settings/change/guardduty.empty_region_exceptions");
+    // The line names the worst member, whichever Region sorts first.
+    expect(screenText(section.slice(0, section.indexOf("<ul>")))).toMatch(
+      /2 Regions: threat detection is running with coverage switched off\. Up to high · GuardDuty protection feature disabled · account \d{12}$/,
     );
+    const regions = [...section.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => screenText(m[1] ?? ""));
+    expect(regions.sort()).toEqual([
+      "eu-west-1 Low · New · Disabled plans: EBS Malware Protection.",
+      "us-west-1 High · New · Disabled plans: EBS Malware Protection.",
+    ]);
+    // The severity's own line says where its rows went.
+    const one = { ...(rows[1] as BoardFinding), fid: dashFid(983), rule_id: "V-022", title: "Root account has no MFA" };
+    const count = /data-group="high"[^>]*>[\s\S]*?<span class="count">([\s\S]*?)<\/button>/.exec(
+      renderFindings({ ...board(), findings: [...rows, one] }, query("")).body,
+    );
+    expect(screenText(count?.[1] ?? "")).toBe("1 and 1 in several Regions, below");
+  });
+
+  it("says a row's Region once: in the sentence when it names nothing else, else on the small line", () => {
+    const [here, named] = [
+      regional(1, "eu-west-1"),
+      { ...regional(2, "us-west-1"), resources: [{ type: "AWS::S3::Bucket", handle: "res-1", name: "press-kit" }] },
+    ].map((f) => readRow(findingsList([f], { accounts: 1 })));
+    expect(here?.sentence).toMatch(/^Region eu-west-1: /);
+    expect(here?.small).not.toContain("eu-west-1");
+    expect(named?.sentence).toMatch(/^press-kit: /);
+    expect(named?.small).toContain("us-west-1");
   });
 });
 
@@ -1366,16 +1466,18 @@ describe("repeated scheduled-deletion KMS findings", () => {
     const html = renderFindings(b, query("")).body;
     expect(html).toContain('data-total="19"');
     expect(html).toContain('data-kms-deletion><summary class="rule"');
-    expect(html).toContain("High. Customer KMS key is scheduled for deletion. 18 findings on this page.");
+    // The line names the thing, two of the names and how many more, never the internal title.
+    expect(html).toContain(
+      'aria-label="High. 18 KMS keys: ‹archive-0›, ‹archive-1› and 16 others: a customer encryption key is scheduled for deletion. 18 findings on this page."',
+    );
     const fold = /<details class="row-fold" data-kms-deletion>[\s\S]*?<\/details>/.exec(html)?.[0] ?? "";
     expect(fold).not.toContain("<details open");
     expect(rowCount(fold)).toBe(18);
     for (const f of keys) {
       // Identical row HTML retains its deep link, resource, state and evidence peek.
-      const label = groupLabels(keys).get(f.fid);
       const withoutCursor = (html: string) => html.replace(/ tabindex="[^"]*"| aria-selected="[^"]*"/g, "");
       expect(withoutCursor(fold)).toContain(
-        withoutCursor(findingRow(f, { titled: true, ...(label === undefined ? {} : { label }) })),
+        withoutCursor(findingRow(f, { titled: true, accounts: boardAccounts(b).length })),
       );
     }
     expect(fold).not.toContain(distinct.fid);
@@ -1449,10 +1551,10 @@ describe("finding problems", () => {
     expect(rowCount(grouped.body)).toBe(3);
     expect(grouped.body).toContain("4 open ·");
     expect(grouped.body).toContain("3 groups (4 open findings) · full scan");
-    expect(grouped.body).toContain("2 records");
+    expect(grouped.body).toContain("<summary>&nbsp;1 more alert of this type</summary>");
     expect(grouped.body).toContain("4 listed records in 3 groups by type and resource");
     for (const f of rows) expect(grouped.body).toContain(`href="/${f.fid}"`);
-    expect(renderFindingRows(input, query("sev=high"), null, undefined, native)).toContain("2 records");
+    expect(renderFindingRows(input, query("sev=high"), null, undefined, native)).toContain("1 more alert of this type");
     expect(rowCount(renderFindings(input, query("sev=high&view=all")).body)).toBe(4);
   });
 
@@ -1514,7 +1616,7 @@ describe("finding problems", () => {
       { ...sample, fid: dashFid(755) },
       { ...sample, fid: dashFid(756) },
     ];
-    const rendered = groupLabels(rows);
+    const rendered = rowDetails(rows);
     expect(new Set(rendered.values()).size).toBe(2);
     for (const row of rows) expect(rendered.get(row.fid)).not.toContain(row.fid);
     const marker = `wd-withheld-secret-${"a".repeat(32)}-0`;
@@ -1523,10 +1625,12 @@ describe("finding problems", () => {
       observed: "",
       resources: [{ type: "iam_user", handle: "res-1", name: marker }],
     }));
-    const masked = groupLabels(hidden);
-    expect([...masked.values()]).toEqual(["Value withheld · 1 of 2", "Value withheld · 2 of 2"]);
+    expect([...rowDetails(hidden).values()]).toEqual(["1 of 2 alike", "2 of 2 alike"]);
     const all = findingsList(hidden, { grouped: false });
-    expect(all).not.toContain("wd-withheld");
+    for (const { sentence } of readRows(all)) expect(sentence).toMatch(/^A user with a hidden name: /);
+    // The hidden name is never on the page: not its mark, not the word the machine has for it.
+    expect(all).not.toContain("withheld");
+    expect(all).toContain('data-resource title="The name looks like a secret, so Warden hides it."');
     expect(all).not.toContain("Finding f/");
     for (const row of hidden) expect(all).toContain(`href="/${row.fid}"`);
   });
@@ -1553,11 +1657,11 @@ describe("finding problems", () => {
     const primary = body.slice(body.indexOf('class="row sev-medium"'), body.indexOf('<div class="peek">'));
     expect(primary).toContain("worker-a");
     expect(primary).toContain("worker-z");
-    expect(body).toContain("3 records");
+    expect(body).toContain("2 more findings like this");
     const regraded = rows.map((f, i) => (i === 1 ? { ...f, severity: "critical" as const } : f));
     // Unfiltered, the mixed-grade set is still drawn once under its worst grade with every member.
     const whole = renderFindings({ ...b, findings: regraded }, query("")).body;
-    expect(whole).toContain("3 records");
+    expect(whole).toContain("2 more findings like this");
     for (const f of regraded) expect(whole).toContain(`href="/${f.fid}"`);
     // A severity filter opens exactly the rows its chip counts: the critical member alone, then the two medium ones.
     const mixed = renderFindings({ ...b, findings: regraded }, query("sev=critical")).body;
@@ -1590,7 +1694,7 @@ describe("finding problems", () => {
     const gd = { native, parity: [], off: 0 };
     const whole = renderFindings({ ...b, findings: rows }, query(""), null, null, undefined, gd).body;
     expect(rowCount(whole)).toBe(1);
-    expect(whole).toContain("2 records");
+    expect(whole).toContain("1 more alert of this type");
     const high = renderFindings({ ...b, findings: rows }, query("sev=high"), null, null, undefined, gd).body;
     // The alerts count on the provider's own chip, at the severity the filter holds, and its link opens that member.
     const chip =
@@ -1658,12 +1762,19 @@ describe("finding problems", () => {
     }
   });
 
-  it("tags every row with how sure Warden is, its reason on hover and in the spoken label", () => {
+  it("says on a row where it comes from only when that is not Warden, and never that Warden is sure", () => {
     const b = board();
     const seed = b.findings[0] as BoardFinding;
     const rows = [
       { ...seed, fid: dashFid(751), rule_id: "V-022", state: "NEW" as const, title: "Root account has no MFA" },
-      { ...seed, fid: dashFid(752), rule_id: "V-022", state: "UNOBSERVED" as const, title: "Root account has no MFA" },
+      {
+        ...seed,
+        fid: dashFid(752),
+        rule_id: "V-022",
+        state: "UNOBSERVED" as const,
+        cause: "failure" as const,
+        title: "Root account has no MFA",
+      },
       {
         ...seed,
         fid: dashFid(753),
@@ -1673,19 +1784,87 @@ describe("finding problems", () => {
       },
     ];
     const body = renderFindings({ ...b, findings: rows }, query("view=all")).body;
-    for (const [fid, basis] of [
-      [dashFid(751), "confirmed"],
-      [dashFid(752), "inferred"],
-      [dashFid(753), "provider"],
-    ] as const) {
-      const at = body.indexOf(`href="/${fid}"`);
-      const row = body.slice(at, body.indexOf("</a>", at));
-      const w = BASIS_WORDS[basis];
-      expect(row, basis).toContain(
-        `<span class="pill" data-basis="${basis}" title="${escHtml(w.why)}">${w.label}</span>`,
-      );
-    }
-    expect(body).toContain(`aria-label="${escHtml("Critical. new. Root account has no MFA. Confirmed.")}`);
+    const small = Object.fromEntries(readRows(body).map((row) => [row.fid, row.small]));
+    // The sentence of the row says it, so the title of the check is not said again.
+    expect(small[dashFid(751)]).toMatch(/^Critical · New · account \d{12}/);
+    expect(small[dashFid(752)]).toMatch(/^Critical · Not checked · account \d{12}/);
+    for (const text of Object.values(small)) expect(text).not.toContain("Root account has no MFA");
+    expect(small[dashFid(753)]).toMatch(/^Critical · New · From GuardDuty, not confirmed by Warden/);
+    for (const text of Object.values(small)) expect(text).not.toMatch(/confirmed(?! by Warden)|inferred|provider/i);
+    // The label a screen reader speaks says the same, in the same order.
+    expect(body).toMatch(
+      /aria-label="Critical\. [^"]+: the account root user has no second factor\. New\. account \d{12}/,
+    );
+  });
+
+  it("says GuardDuty's own words in plain English, how old the activity is, and that Warden did not confirm it", () => {
+    const b = board();
+    const type = "CryptoCurrency:EC2/BitcoinTool.B!DNS";
+    const alert = (i: number, over: Partial<BoardFinding> = {}): BoardFinding => ({
+      ...(b.findings[0] as BoardFinding),
+      fid: dashFid(770 + i),
+      rule_id: "V-019",
+      account: { id: DASH_ACCT_A, alias: "orders-prod" },
+      title: `GuardDuty finding of high or critical severity to triage · ${type}`,
+      severity: "critical",
+      state: "NEW",
+      region: "eu-west-1",
+      cluster: undefined,
+      resources: [
+        { type: "AWS::EC2::Instance", handle: `ec2-${i}`, name: `web-${i}` },
+        { type: "AWS::GuardDuty::Finding", handle: `gd-${i}`, name: `arn:aws:guardduty:eu-west-1:123456789012:x${i}` },
+      ],
+      resources_total: 2,
+      // The scan met the alert minutes ago. What it is about is from the summer.
+      first_seen: b.run.finished,
+      last_seen: b.run.finished,
+      age_days: 0,
+      ...over,
+    });
+    const now = Date.parse(b.run.finished) + 60_000;
+    const last = (days: number) => new Date(now - days * 86_400_000).toISOString();
+    const rows = [alert(1), alert(2), alert(3)];
+    const native = new Map(
+      rows.map((f, i) => [f.fid, { fid: f.fid, type, group: `g${i}`, open: true, last: last(40 - i * 10) }]),
+    );
+    const gd = { native, parity: [], off: 0 };
+    const body = renderFindings({ ...b, findings: rows }, query(""), null, null, now, gd).body;
+    // One row for the three: the one GuardDuty saw last. The other two stand below it, each with its own link.
+    expect(readRows(body)).toHaveLength(1);
+    const row = readRow(body);
+    expect(row.fid).toBe(rows[2]?.fid);
+    expect(row.sentence).toBe("web-3: GuardDuty says it may be mining cryptocurrency.");
+    expect(row.small).toBe(
+      `New · From GuardDuty, not confirmed by Warden · ${type} · orders-prod · eu-west-1 · last seen 20 days ago`,
+    );
+    expect(body).toContain("2 more alerts of this type");
+    for (const f of rows) expect(body).toContain(`href="/${f.fid}"`);
+    // An alert of the same type on the same server is another alert, never a repeat of the row.
+    const every = renderFindings({ ...b, findings: rows }, query("view=all"), null, null, now, gd).body;
+    expect(readRows(every).map((r) => r.sentence.split(":")[0])).toEqual(
+      expect.arrayContaining(["web-1", "web-2", "web-3"]),
+    );
+  });
+
+  it("stands a critical alert with the critical findings, after Warden's own, and never last", () => {
+    const b = board();
+    const seed = { ...(b.findings[0] as BoardFinding), state: "NEW" as const };
+    const own = (i: number, severity: BoardFinding["severity"]) => ({
+      ...seed,
+      fid: dashFid(780 + i),
+      rule_id: "V-022",
+      title: "Root account has no MFA",
+      severity,
+    });
+    const alert = {
+      ...seed,
+      fid: dashFid(789),
+      rule_id: "V-019",
+      title: "GuardDuty finding of high or critical severity to triage · Backdoor:EC2/C&CActivity.B",
+      severity: "critical" as const,
+    };
+    const sorted = [own(1, "high"), alert, own(2, "low"), own(3, "critical")].sort(worstFirst);
+    expect(sorted.map((f) => f.fid)).toEqual([dashFid(783), dashFid(789), dashFid(781), dashFid(782)]);
   });
 
   it("states the provider's alerts apart on the failed-change-check header too", () => {
@@ -1758,7 +1937,7 @@ it("Show every row keeps names and opens all 946 rows in two loads", async () =>
       rule_id: "V-019",
       state: "OPEN",
       severity: "low",
-      title: `GuardDuty reported a finding · UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration (${i})`,
+      title: "GuardDuty reported a finding · UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration",
       resources: [{ type: "iam_user", handle: "res-1", name: `fixture-user-${i}` }],
       resources_total: 3,
     }),
@@ -1775,18 +1954,73 @@ it("Show every row keeps names and opens all 946 rows in two loads", async () =>
   expect(rows).toHaveLength(946);
   expect(new Set(rows).size).toBe(946);
   expect(first.body).toContain("UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration");
-  expect(first.body).toMatch(/fixture-user-\d+.*?\+2/);
+  // Three things on the finding, one of them on the board: the number is the whole number, and it never reads "+2".
+  for (const { sentence } of readRows(first.body))
+    expect(sentence).toMatch(/^3 users: fixture-user-\d+ and 2 others: GuardDuty says someone used them in a way/);
   expect(second.body).not.toContain('rel="next"');
-  const withheld = findingRow({
-    ...base,
-    resources: [{ type: "iam_user", handle: "res-1", name: `wd-withheld-secret-${"a".repeat(32)}-0` }],
-    resources_total: 1,
+});
+
+describe("a row says who and what in one sentence", () => {
+  it.each(["ecs", "attack"])("on every row of the %s demo board", { timeout: 60_000 }, async (scenario) => {
+    const c = await localConsole({ WARDEN_LOCAL_SCENARIO: scenario }, { wall: () => NOW.getTime() });
+    const data = estateBoard((await c.harness.deps.store.dashboard()) as DashboardInput);
+    const accounts = new Set(data.findings.map((f) => f.account.id)).size;
+    const read = async (q: string) => {
+      const headers = { cookie: "wardensec_local_as=alice" };
+      const page = await c.serve({ method: "GET", url: `/findings${q}`, headers, body: "" });
+      return readRows(String(page.body));
+    };
+    const every = await read("?view=all");
+    expect(every.map((row) => row.fid).sort()).toEqual(data.findings.map((f) => f.fid).sort());
+    for (const row of [...every, ...(await read("")), ...(await read("?view=rule"))]) {
+      const f = data.findings.find((x) => x.fid === row.fid) as BoardFinding;
+      const says = isNotRechecked(f) ? gapSentence(f, accounts) : rowSentence(f, accounts);
+      expect(row.sentence, row.fid).toBe(plain(says));
+      expect(`${row.sentence} ${row.small}`, row.fid).not.toMatch(/withheld|\+\s?\d|account-wide/i);
+    }
   });
-  // A withheld name is the resource's kind and one small badge, never the sentence.
-  expect(withheld).toContain(
-    '<span class="c-res" role="gridcell">IAM user <span class="pill" data-withheld="secret" title="The secret check withheld a credential-shaped value in this resource&#39;s name.">withheld</span></span>',
-  );
-  expect(withheld).not.toContain("Value withheld by the secret check");
+
+  const seed = board().findings[0] as BoardFinding;
+  const small = (over: Partial<BoardFinding>, closed?: string) =>
+    readRow(findingRow({ ...seed, ...over }, { titled: true, ...(closed === undefined ? {} : { closed }) })).small;
+
+  it("says until when a finding is on hold, and since when one is closed", () => {
+    const hold = { id: "K-12", expires: "2026-12-30T00:00:00Z", owner: "alice" };
+    expect(small({ state: "SUPPRESSED", suppression: hold })).toMatch(/^On hold until 30 December( · |$)/);
+    expect(small({ state: "SUPPRESSED", suppression: { ...hold, expires: "2027-01-19T00:00:00Z" } })).toMatch(
+      /^On hold until 19 January 2027( · |$)/,
+    );
+    const closed = findingRow({ ...seed, state: "RESOLVED" }, { closed: "2026-12-24T06:00:00Z" });
+    expect(readRow(closed).small).toContain("Closed on 24 December");
+    // It is closed, and its sentence is still the one it had.
+    expect(readRow(closed).sentence).toBe(plain(rowSentence(seed)));
+  });
+
+  it("says what the second check said only when it did not agree", () => {
+    const said = (verdict: "supported" | "contradicted" | "unsupported") =>
+      small({ state: "OPEN", verdict: { verdict, reason: "It read the call again.", ev: "e/7Q2mXc4vRk9B" } });
+    expect(said("contradicted")).toMatch(/^The second check disagrees( · |$)/);
+    expect(said("unsupported")).toMatch(/^The second check could not confirm it( · |$)/);
+    expect(said("supported")).not.toMatch(/second check|verified/i);
+  });
+
+  it("is found by every name on it, by its words and by the kind of thing, and never by a hidden name", () => {
+    const marker = `wd-withheld-secret-${"a".repeat(32)}-0`;
+    const role = (name: string, i: number) => ({ type: "AWS::IAM::Role", handle: `role-0${i}`, name });
+    const f: BoardFinding = {
+      ...seed,
+      rule_id: "V-015",
+      title: "Bucket readable by anyone",
+      resources: ["build-one", "arn:aws:iam::123456789012:role/deploy-two", "review-three", marker].map(role),
+      resources_total: 4,
+    };
+    const finds = (q: string) => matchesFilters(f, parseFindingsQuery(new URLSearchParams({ q })).filters);
+    for (const q of ["build-one", "deploy-two", "REVIEW-three", "anyone on the internet", "4 roles", "Bucket readable"])
+      expect(finds(q), q).toBe(true);
+    for (const q of ["wd-withheld", "aaaaaaaa", "build-four"]) expect(finds(q), q).toBe(false);
+    // The third name is not in the sentence, so the search has to look at the finding and not at the row.
+    expect(plain(rowSentence(f))).not.toContain("review-three");
+  });
 });
 
 it("preserves open, unhandled, and Warden source scope when clearing a selected severity chip", () => {

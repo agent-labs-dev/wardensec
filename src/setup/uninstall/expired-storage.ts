@@ -73,7 +73,7 @@ export async function removeExpiredSignedStorage(o: {
     ]);
     return "unread";
   }
-  o.print(r.lines);
+  o.print([...r.lines, ...r.failures]);
   if (o.state === undefined)
     o.print([
       "The removal's inventory names no state bucket, so none was offered. Check with warden footprint --after-uninstall.",

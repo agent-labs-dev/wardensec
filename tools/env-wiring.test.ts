@@ -173,6 +173,8 @@ const ENV_WIRING: readonly string[] = [
   "NODE_EXTRA_CA_CERTS",
   "NODE_OPTIONS",
   "RELEASE_BUCKET",
+  // The person's terminal type: the local look redraws no line on a dumb terminal.
+  "TERM",
   // the retire functions read two more of the gate's closed variables (src/gate/main.ts GATE_ENV), which
   // wardensec-gate.yaml sets on them.
   "AUTHORITY_BUCKET",

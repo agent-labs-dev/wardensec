@@ -14,13 +14,20 @@
 //   (16) is `TooManyEnis` before any write, so the item compensates. An interface the prior did not record is
 //   `EniNotRecorded`. Per interface, in id order: tag it with the hold, re-read its groups under that tag (a change
 //   since the prior was recorded is `PriorChanged`: the inverse would restore a state that does not exist now), then
-//   set its groups to the isolation group alone.
+//   set its groups to the isolation group alone. Only a re-assertion of an isolation the ledger read back as holding
+//   moves an interface out of a third group: the recorded prior is still what its undo restores.
 // - **Metadata off** (`disable_metadata`, S26). Security groups do not filter the instance metadata service, so the
 //   endpoint is turned off. Its prior, `{ HttpEndpoint }`, is read under the hold; `restore_metadata` turns it back on
 //   only when it was on before and is still off. Only `HttpEndpoint` is ever set (CloudTrail checks exactly that).
 // - **Inverses undo only Warden's own part.** `restore_eni_groups` sets an interface back to its recorded groups
 //   only while it holds the isolation group alone, then removes our tag; `untag_instance` removes the hold only while
-//   it is this act's. A target that is gone is `already` to an inverse.
+//   it is this act's. A target that is gone is `already` to an inverse; a recorded group that is gone is not
+//   (`restorable`): the groups left are restored, and with none left the answer is `RecordedGroupMissing`.
+// - **A host that is gone is not the whole item.** An interface can outlive its instance, still tagged and isolated.
+//   Each recorded one is read by its id before the undo is called done; one that is left is `InterfaceRetained`, for
+//   a person: the old record of the host is no authority to change an interface that may have a new owner.
+// - **Back in service** (`host`). The host leaves standby only while it runs with every restore read back as in place,
+//   as last sent. A later change by an operator is never written over, so it keeps the host in standby.
 // - Every call observes first: done is `already` and nothing is written. Errors and read-back are common.ts's.
 //
 // The verifier is layer 0: the EC2 calls the hands make are restated in `Ec2Api`; src/awslite/svc/ec2.ts's Ec2Client
@@ -29,8 +36,9 @@
 import { createHash } from "node:crypto";
 import type { Json } from "../../authority/kernel/strictjson.js";
 import { ACT12_MARK } from "../judge/plan.js";
-import type { CallAnswer, CallDraft } from "../reconcile.js";
-import { Answer, answerOf, type Clock, type Hand, type Obj, readBackLoop } from "./common.js";
+import { MAX_DATA_ITEMS } from "../parse.js";
+import type { CallAnswer, CallDraft, HostState } from "../reconcile.js";
+import { Answer, answerOf, type Clock, type Hand, type Obj, RETAINED, readBackLoop } from "./common.js";
 
 export interface Ec2Tag {
   readonly key: string;
@@ -126,14 +134,24 @@ export interface Ec2HandPorts extends Clock {
   readonly writer: (call: Obj) => Ec2Api;
   /** The signed target instance id, used when a step's resource ARN names its VPC or one ENI. */
   readonly instanceId?: string;
+  /** This install's id, from the verifier's own configuration. */
+  readonly install: string;
   readonly nodeGroupHash?: string;
   readonly nodeGroups?: Json;
 }
 
-/** Use the same live instance tags for planning and each forward write. Recovery must still be able to undo. */
-export function assertIsolatable(tags: readonly Ec2Tag[], nodeGroupHash?: string, nodeGroups?: Json): void {
+/**
+ * Use the same live instance tags for planning and each forward write. Recovery must still be able to undo. Only a tag
+ * with this install's exact id makes a host Warden's own: any other value, or the edge marker, could be set by anyone.
+ */
+export function assertIsolatable(
+  tags: readonly Ec2Tag[],
+  install: string,
+  nodeGroupHash?: string,
+  nodeGroups?: Json,
+): void {
   for (const { key, value } of tags) {
-    if (key === "wardensec:install" || key === "wardensec:edge") throw new Answer("ProtectedTarget");
+    if (key === "wardensec:install" && value === install) throw new Answer("ProtectedTarget");
     if (key !== "eks:nodegroup-name" && key !== "wardensec.ai/node-group") continue;
     if (
       /^wardensec/i.test(value) ||
@@ -209,8 +227,16 @@ const tagOf = (tags: readonly Ec2Tag[], key: string): string | null => tags.find
 const groupIds = (e: Eni): string[] => e.groups.map((g) => g.groupId);
 const same = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
-/** AWS's errors for an instance, interface or group that does not exist. */
-const gone = (code: string): boolean => /\.NotFound$/.test(code);
+/** AWS's errors for an instance or interface that does not exist: the target is gone, so its undo is done. */
+const gone = (code: string): boolean => /^Invalid(InstanceID|NetworkInterfaceID)\.NotFound$/.test(code);
+const GROUP_GONE = "InvalidGroup.NotFound";
+/** The rule AWS gives every new group, the only one Warden revokes: any other means someone changed the group. */
+const isDefault = (x: Rule): boolean =>
+  x.isEgress &&
+  x.ipProtocol === "-1" &&
+  (x.cidrIpv4 === "0.0.0.0/0" || x.cidrIpv6 === "::/0") &&
+  x.prefixListId === null &&
+  x.referencedGroupId === null;
 const isGoneError = (e: unknown): boolean => {
   if (e instanceof Answer || e === null || typeof e !== "object") return false;
   const x = e as { kind?: unknown; code?: unknown };
@@ -225,9 +251,8 @@ interface EniPrior {
 
 function eniPrior(v: Json | undefined): EniPrior {
   const p = v as { IsolationGroupId?: unknown; Enis?: unknown } | null | undefined;
-  if (p === null || typeof p !== "object" || typeof p.IsolationGroupId !== "string" || !Array.isArray(p.Enis)) {
+  if (p === null || typeof p !== "object" || typeof p.IsolationGroupId !== "string" || !Array.isArray(p.Enis))
     throw new Answer("NoRecordedPrior");
-  }
   if (!SG_ID.test(p.IsolationGroupId)) throw new Answer("NoRecordedPrior");
   for (const e of p.Enis as { NetworkInterfaceId?: unknown; Groups?: unknown }[]) {
     const ok =
@@ -240,6 +265,40 @@ function eniPrior(v: Json | undefined): EniPrior {
     if (!ok) throw new Answer("NoRecordedPrior");
   }
   return p as unknown as EniPrior;
+}
+
+/** Whether every named group exists: AWS refuses the whole read when one does not. */
+async function groupsExist(api: Ec2Api, ids: readonly string[]): Promise<boolean> {
+  try {
+    const found = new Set((await all((next) => api.describeSecurityGroups({ ids }, next))).map((g) => g.groupId));
+    return ids.every((id) => found.has(id));
+  } catch (e) {
+    if ((e as { code?: unknown } | null)?.code === GROUP_GONE) return false;
+    throw e;
+  }
+}
+
+/**
+ * The prior a restore writes. A recorded group deleted since is left out and named in `MissingGroups`, so the intent,
+ * the read-back and CloudTrail's check all hold the call to the same list. An interface with no group left keeps its
+ * recorded list and stays isolated: Warden never picks a group for it.
+ */
+async function restorable(api: Ec2Api, recorded: EniPrior & { readonly Groups?: readonly string[] }): Promise<Json> {
+  const ids = [...new Set(recorded.Enis.flatMap((e) => e.Groups))];
+  const missing: string[] = [];
+  if (!(await groupsExist(api, ids))) for (const id of ids) if (!(await groupsExist(api, [id]))) missing.push(id);
+  if (missing.length === 0) return recorded as unknown as Json;
+  const left = (groups: readonly string[]): readonly string[] => {
+    const kept = groups.filter((g) => !missing.includes(g));
+    return kept.length > 0 ? kept : groups;
+  };
+  return {
+    ...recorded,
+    ...(recorded.Groups === undefined ? {} : { Groups: left(recorded.Groups) }),
+    Enis: recorded.Enis.map((e) => ({ ...e, Groups: left(e.Groups) })),
+    // The ledger's lists hold 64; a group left off the list is still refused by AWS.
+    MissingGroups: missing.slice(0, MAX_DATA_ITEMS),
+  } as unknown as Json;
 }
 
 export type Ec2Hand = Hand;
@@ -264,23 +323,45 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
   async function instance(api: Ec2Api, id: string): Promise<Instance> {
     const found = (await api.describeInstances([id], null)).items.find((i) => i.instanceId === id);
     if (found === undefined) throw new Answer("InstanceUnread");
+    // EC2 still lists a terminated instance for a while: it is gone, as its own answer will soon say.
+    if (found.state === "terminated")
+      throw Object.assign(new Error("terminated"), { kind: "not_found", code: "InvalidInstanceID.NotFound" });
     return found;
   }
 
+  /** The instance, or null once EC2 says it is gone. */
+  const hostOf = (api: Ec2Api, id: string): Promise<Instance | null> =>
+    instance(api, id).catch((e) => {
+      if (isGoneError(e)) return null;
+      throw e;
+    });
+
   async function forwardHost(api: Ec2Api, id: string): Promise<Instance> {
     const host = await instance(api, id);
-    assertIsolatable(host.tags, ports.nodeGroupHash, ports.nodeGroups);
+    assertIsolatable(host.tags, ports.install, ports.nodeGroupHash, ports.nodeGroups);
     return host;
   }
 
-  async function eniAbsent(api: Ec2Api, eniId: string): Promise<boolean> {
+  /** One interface by its id: null once EC2 says it is gone, undefined when the answer leaves it out. */
+  async function eniById(api: Ec2Api, id: string): Promise<Eni | null | undefined> {
     try {
-      await api.describeNetworkInterfaces({ ids: [eniId] }, null);
-      return false;
+      const { items } = await api.describeNetworkInterfaces({ ids: [id] }, null);
+      return items.find((e) => e.networkInterfaceId === id);
     } catch (e) {
-      if (isGoneError(e)) return true;
+      if (isGoneError(e)) return null;
       throw e;
     }
+  }
+
+  /** Whether none of a gone host's recorded interfaces is still held. An unread one throws; an unlisted one is not. */
+  async function released(api: Ec2Api, act12: string, iso: string, recs: EniPrior["Enis"]): Promise<boolean> {
+    for (const { NetworkInterfaceId: id } of recs) {
+      const e = await eniById(api, id);
+      if (e === null) continue;
+      const tag = e && tagOf(e.tags, ISOLATED_KEY);
+      if (e === undefined || tag === act12 || (tag === null && groupIds(e).includes(iso))) return false;
+    }
+    return true;
   }
 
   const enis = (api: Ec2Api, id: string): Promise<Eni[]> =>
@@ -322,6 +403,13 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
     return g.id;
   }
 
+  /** The sealed group's id, or null when the group is gone, doubled or holds a rule: lost containment, not a failed read. */
+  const intact = (api: Ec2Api, vpc: string): Promise<string | null> =>
+    sealed(api, vpc).catch((e) => {
+      if (e instanceof Answer) return null;
+      throw e;
+    });
+
   function vpcOf(params: Obj, key: "VpcId" | "Isolation"): string {
     const raw = String(params[key]);
     const vpc = key === "VpcId" ? raw : raw.startsWith(`${ISOLATION_KEY}=`) ? raw.slice(ISOLATION_KEY.length + 1) : "";
@@ -342,20 +430,16 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
     const params = call.params as Obj;
     const act12 = act_hash.slice(0, 12);
     switch (op) {
-      case "prepare_isolation_group": {
-        const g = await isolationGroup(api, vpcOf(params, "VpcId")).catch((e) => {
-          if (e instanceof Answer) return null;
-          throw e;
-        });
-        return g !== null && g.rules.length === 0;
-      }
+      case "prepare_isolation_group":
+        return (await intact(api, vpcOf(params, "VpcId"))) !== null;
       case "tag_instance":
         return tagOf((await instance(api, id)).tags, ISOLATED_KEY) === act12;
       case "isolate_enis": {
         const held = await instance(api, id);
         const vpc = vpcOf(params, "Isolation");
         if (tagOf(held.tags, ISOLATED_KEY) !== act12 || held.vpcId !== vpc) return false;
-        const iso = await sealed(api, vpc);
+        const iso = await intact(api, vpc);
+        if (iso === null) return false;
         const live = await enis(api, id);
         if (!wholeEnis(held, live) || live.length > maxEnis(params)) return false;
         const eniId = eniIdOf(call);
@@ -371,24 +455,19 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
       }
       case "restore_eni_groups": {
         const prior = eniPrior(call.recorded_prior);
-        let held: Instance;
-        try {
-          held = await instance(api, id);
-        } catch (e) {
-          if (isGoneError(e)) return true;
-          throw e;
-        }
-        const live = await enis(api, id);
-        if (!wholeEnis(held, live)) return false;
-        const liveById = new Map(live.map((e) => [e.networkInterfaceId, e]));
         const eniId = eniIdOf(call);
         const recs = eniId === null ? prior.Enis : prior.Enis.filter((e) => e.NetworkInterfaceId === eniId);
         if (eniId !== null && recs.length !== 1) return false;
+        const held = await hostOf(api, id);
+        if (held === null) return released(api, act12, prior.IsolationGroupId, recs);
+        const live = await enis(api, id);
+        if (!wholeEnis(held, live)) return false;
+        const liveById = new Map(live.map((e) => [e.networkInterfaceId, e]));
         const compensateRefused = (call.params as Obj | undefined)?.CompensateRefused === true;
         for (const rec of recs) {
           const e = liveById.get(rec.NetworkInterfaceId);
           if (e === undefined) {
-            if (await eniAbsent(api, rec.NetworkInterfaceId)) continue;
+            if ((await eniById(api, rec.NetworkInterfaceId)) === null) continue;
             return false;
           }
           const groupsOk = compensateRefused
@@ -401,13 +480,8 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
       case "restore_metadata": {
         const was = (call.recorded_prior as { HttpEndpoint?: Json } | null | undefined)?.HttpEndpoint;
         if (was !== "enabled" && was !== "disabled") return false;
-        let held: Instance;
-        try {
-          held = await instance(api, id);
-        } catch (e) {
-          if (isGoneError(e)) return true;
-          throw e;
-        }
+        const held = await hostOf(api, id);
+        if (held === null) return true;
         return held.metadataOptions?.state === "applied" && held.metadataOptions.httpEndpoint === was;
       }
       default:
@@ -431,15 +505,7 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
       created = true;
       g = { id: gid, rules: await all((t) => r.describeSecurityGroupRules(gid, t)) };
     }
-    // Only the rule AWS gives every new group is ours to revoke; any other rule means someone changed the group.
-    const defaults = g.rules.filter(
-      (x) =>
-        x.isEgress &&
-        x.ipProtocol === "-1" &&
-        (x.cidrIpv4 === "0.0.0.0/0" || x.cidrIpv6 === "::/0") &&
-        x.prefixListId === null &&
-        x.referencedGroupId === null,
-    );
+    const defaults = g.rules.filter(isDefault);
     if (defaults.length !== g.rules.length) return { outcome: "IsolationGroupTampered" };
     if (defaults.length > 0) {
       await w.revokeSecurityGroupEgress(
@@ -480,13 +546,13 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
         await w.createTags([e.networkInterfaceId], [{ key: ISOLATED_KEY, value: act12 }]);
         wrote = true;
       }
-      // Under the interface's own hold, its groups must still be what the intent recorded (or already ours).
-      const now = (await r.describeNetworkInterfaces({ ids: [e.networkInterfaceId] }, null)).items.find(
-        (x) => x.networkInterfaceId === e.networkInterfaceId,
-      );
-      if (now === undefined) return { outcome: "EniNotRecorded" };
+      // Under the interface's own hold, its groups must still be what the intent recorded (or already ours), unless
+      // the isolation was read back before: then whoever moved the interface reconnected a contained host.
+      const now = await eniById(r, e.networkInterfaceId);
+      if (!now) return { outcome: "EniNotRecorded" };
       if (same(groupIds(now), [iso])) continue;
-      if (!same(groupIds(now), recorded.get(e.networkInterfaceId) ?? [])) return { outcome: "PriorChanged" };
+      if (call.read_back_ok !== true && !same(groupIds(now), recorded.get(e.networkInterfaceId) ?? []))
+        return { outcome: "PriorChanged" };
       await w.modifyNetworkInterfaceGroups(e.networkInterfaceId, [iso]);
       wrote = true;
     }
@@ -495,23 +561,31 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
 
   async function restoreGroups(r: Ec2Api, w: Ec2Api, act12: string, id: string, call: Obj): Promise<CallAnswer> {
     const prior = eniPrior(call.recorded_prior);
-    const held = await instance(r, id);
-    const liveList = await enis(r, id);
-    if (!wholeEnis(held, liveList)) return { outcome: "IncompleteEniRead" };
-    const live = new Map(liveList.map((e) => [e.networkInterfaceId, e]));
     const eniId = eniIdOf(call);
     const recs = eniId === null ? prior.Enis : prior.Enis.filter((e) => e.NetworkInterfaceId === eniId);
     if (eniId !== null && recs.length !== 1) return { outcome: "NoRecordedPrior" };
+    const held = await hostOf(r, id);
+    if (held === null)
+      return { outcome: (await released(r, act12, prior.IsolationGroupId, recs)) ? "already" : RETAINED };
+    const liveList = await enis(r, id);
+    if (!wholeEnis(held, liveList)) return { outcome: "IncompleteEniRead" };
+    const live = new Map(liveList.map((e) => [e.networkInterfaceId, e]));
+    const missing = (call.recorded_prior as { MissingGroups?: readonly Json[] }).MissingGroups ?? [];
+    let stranded = false;
     let wrote = false;
     for (const rec of recs) {
       const e = live.get(rec.NetworkInterfaceId);
       if (e === undefined) {
-        if (await eniAbsent(r, rec.NetworkInterfaceId)) continue;
+        if ((await eniById(r, rec.NetworkInterfaceId)) === null) continue;
         return { outcome: "IncompleteEniRead" };
       }
       const compensateRefused = (call.params as Obj | undefined)?.CompensateRefused === true;
       const current = groupIds(e);
       if (same(current, [prior.IsolationGroupId])) {
+        if (rec.Groups.every((g) => missing.includes(g))) {
+          stranded = true;
+          continue;
+        }
         if (!same(rec.Groups, [prior.IsolationGroupId])) {
           await w.modifyNetworkInterfaceGroups(rec.NetworkInterfaceId, rec.Groups);
           wrote = true;
@@ -525,6 +599,7 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
         wrote = true;
       }
     }
+    if (stranded) return { outcome: "RecordedGroupMissing" };
     return { outcome: wrote ? "ok" : "already" };
   }
 
@@ -580,7 +655,7 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
     }
   }
 
-  return Object.freeze({
+  const hand: Hand = {
     async prior(act_hash: string, draft: CallDraft): Promise<Json | undefined> {
       const call = draft as unknown as Obj;
       const op = opOf(call);
@@ -588,6 +663,7 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
         const g = await isolationGroup(ports.reader, vpcOf(draft.params, "VpcId"));
         return g === null ? undefined : { IsolationGroupId: g.id };
       }
+      if (op === "restore_eni_groups") return restorable(ports.reader, eniPrior(draft.recorded_prior));
       if (op !== "isolate_enis" && op !== "disable_metadata") return undefined;
       const id = targetId(call, op);
       // Tag first: the prior is the state under this act's hold, or it is not recorded at all.
@@ -623,12 +699,52 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
       try {
         return await run(act_hash, call);
       } catch (e) {
-        return answerOf(e, inverse, gone);
+        const answer = answerOf(e, inverse, gone);
+        return inverse && answer.outcome === GROUP_GONE ? { outcome: "RecordedGroupMissing" } : answer;
       }
     },
 
     async observe(act_hash: string, call: Obj): Promise<"effect" | "none"> {
       return (await effect(ports.reader, act_hash, call)) ? "effect" : "none";
+    },
+
+    async isolation(act_hash: string, call: Obj): Promise<"held" | "added" | "lost"> {
+      const vpc = vpcOf(call.params as Obj, "Isolation");
+      const iso = eniPrior(call.recorded_prior).IsolationGroupId;
+      const group = await isolationGroup(ports.reader, vpc).catch((e) => {
+        if (e instanceof Answer) return null;
+        throw e;
+      });
+      // A group replaced, doubled or holding a rule Warden may not revoke cannot isolate the host as signed.
+      if (group?.id !== iso || !group.rules.every(isDefault)) return "lost";
+      const id = targetId(call, "isolate_enis");
+      const attached = (await instance(ports.reader, id)).networkInterfaces.map((n) => n.networkInterfaceId);
+      const live = await enis(ports.reader, id);
+      const free = live.filter(
+        (e) => tagOf(e.tags, ISOLATED_KEY) !== act_hash.slice(0, 12) || !same(groupIds(e), [iso]),
+      );
+      if (free.some((e) => attached.includes(e.networkInterfaceId))) return "added";
+      const listed = live.map((e) => e.networkInterfaceId);
+      if (!same(listed, attached)) throw new Error("the interface listings disagree");
+      return "held";
+    },
+
+    async host(act_hash, item, entries): Promise<HostState | null> {
+      const undo = new Map<Json | undefined, Obj>();
+      for (const e of entries) {
+        const c = e.call as Obj | undefined;
+        if (e.act_hash !== act_hash || c?.item !== item) continue;
+        if (e.kind === "revert_intent" && undo.has(c.step)) undo.set(c.step, c);
+        if (e.kind === "intent" && /^(isolate_enis|disable_metadata)$/.test(String(c.op)) && !undo.has(c.step))
+          undo.set(c.step, hand.inverse(act_hash, c) as unknown as Obj);
+      }
+      const [first] = undo.values();
+      if (first === undefined) return null;
+      const host = await hostOf(ports.reader, targetId(first, opOf(first)));
+      if (host !== null && host.state !== "running") return "HostNotRunning";
+      for (const c of undo.values())
+        if (!(await effect(ports.reader, act_hash, c))) return host === null ? RETAINED : "RestoreUnverified";
+      return host === null ? "TargetIdentityMissing" : "ready";
     },
 
     inverse(_act_hash: string, forward: Obj): CallDraft | null {
@@ -660,5 +776,6 @@ export function ec2Hand(ports: Ec2HandPorts): Ec2Hand {
         held.networkInterfaces.map((n) => n.networkInterfaceId),
       );
     },
-  });
+  };
+  return Object.freeze(hand);
 }

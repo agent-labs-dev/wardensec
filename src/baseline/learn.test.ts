@@ -139,6 +139,41 @@ describe("learn", () => {
     expect(out.excluded.lineage_h).toEqual([]);
   });
 
+  it("teaches what a check still learning its baseline cites, and nothing a second ground accuses", () => {
+    const call = office();
+    const still = (over: Partial<Finding> = {}, facts: Finding["facts"] = {}): Finding =>
+      citing([call], {
+        rule_id: "V-005",
+        state: "LEARNING",
+        severity: { floor: "high", ceiling: "critical", assigned: "high", reasons: [] },
+        ...over,
+        facts: { code: "SIGN_PAIR_NEW", learning: true, ...facts },
+      });
+    const kept = (f: Finding, events: EventRecord[] = [call]) =>
+      learn(input({ events, findings: [f] })).excluded.tids_h.length;
+    expect(kept(still())).toBe(0);
+    const critical: Finding["severity"] = { floor: "critical", ceiling: "critical", assigned: "critical", reasons: [] };
+    // A funds key's routine signer is still routine; any other Critical has a ground of its own.
+    expect(kept(still({ severity: critical }, { funds_key: true }))).toBe(0);
+    expect(kept(still({ severity: critical }))).toBe(1);
+    // The state and the fact must both say so, and only of a check that fires on novelty alone.
+    expect(kept(still({ state: "NEW" }))).toBe(1);
+    expect(kept(still({}, { learning: false }))).toBe(1);
+    expect(kept(still({}, { code: "SIGN_VOLUME_SPIKE" }))).toBe(1);
+    expect(kept(still({ rule_id: "V-017a" }))).toBe(1);
+    for (const fact of ["outside_org", "by_root", "hostile_source"])
+      expect(kept(still({}, { [fact]: true })), fact).toBe(1);
+    // What the call itself shows counts even where the finding does not repeat it.
+    const root = { ...call, principal: { ...call.principal, type: "Root" as const } };
+    const listed = { ...call, src: { ...call.src, ip_class: "known_bad" as const } };
+    const outside = { ...call, principal: { ...call.principal, in_org: false, account: "999999999999" } };
+    for (const e of [root, listed, outside]) expect(kept(still(), [e])).toBe(1);
+    // One cited call this run did not read, and the finding proves nothing about the rest.
+    const unread = office({ time: "2026-09-08T03:30:00.000Z" });
+    const partly = { ...still(), evidence: [...still().evidence, ...citing([unread]).evidence] };
+    expect(kept(partly)).toBe(1);
+  });
+
   it("a same-day re-run teaches today minus the union of the day's exclusions", () => {
     const accused = fromNew();
     const first = learn(input({ events: [accused, office()], findings: [citing([accused])] }));

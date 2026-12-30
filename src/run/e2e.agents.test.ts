@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type Caps,
   choiceGeneration,
@@ -15,7 +15,7 @@ import { createObsLogger } from "../log.js";
 import { callIdOf } from "../model/__fixtures__/call-id.js";
 import { AgentsResult } from "../model/agents-result.js";
 import { CaseIndex } from "../model/case-index.js";
-import { ModelsLock } from "../model/config.js";
+import { DEFAULT_AGENT_CEILINGS, ModelsLock } from "../model/config.js";
 import { stateKeys } from "../model/index.js";
 import type { RunLedgerRecord } from "../model/ledger.js";
 import { renderSignedModelRoute } from "../model/scanner-route.js";
@@ -33,7 +33,7 @@ import { MODEL_ACCOUNT, MODEL_REGION, signedModelHost, signedModelReadback } fro
 import type { FollowupPorts } from "./agents/followup.js";
 import { STEP_WALL_MS } from "./budgets.js";
 import { compositionOf } from "./composition.js";
-import { ALWAYS_DUE, runLifecycle } from "./lifecycle.js";
+import { ALWAYS_DUE, type RunOptions, type RunStages, runLifecycle } from "./lifecycle.js";
 import { buildStages } from "./stages.js";
 import { casesOf } from "./steps/common.js";
 
@@ -108,7 +108,18 @@ function observeRender(estate: Estate, model: Model, composed: ReturnType<typeof
   };
 }
 
-async function run(estate: Estate, index: number, model: Model, again = false, hosting?: "eks" | "ecs") {
+async function run(
+  estate: Estate,
+  index: number,
+  model: Model,
+  again = false,
+  hosting?: "eks" | "ecs",
+  over: {
+    readonly models?: Readonly<Record<keyof typeof MODELS, string>>;
+    readonly wrap?: (stages: RunStages) => RunStages;
+    readonly onStep?: RunOptions["onStep"];
+  } = {},
+) {
   installAwsMocks(estate.clock, estate.scenario);
   const paths = makeEstate({ modelsLock: LOCK_TEXT, config: ESTATE_CONFIG_YAML });
   const deps = estate.deps(index);
@@ -123,8 +134,24 @@ async function run(estate: Estate, index: number, model: Model, again = false, h
     ...config,
     // Retain a usable lock here to prove the runtime guard also holds when the caller already has one.
     models: LOCK,
-    policy: { ...config.policy, agents: { ...config.policy.agents, models: MODELS } },
+    policy: { ...config.policy, agents: { ...config.policy.agents, models: over.models ?? MODELS } },
   };
+  const composed = observeRender(
+    estate,
+    model,
+    buildStages({
+      ...deps,
+      agents: {
+        converse: () =>
+          Promise.resolve(async (input: ConverseInput) => {
+            model.calls.push({ at: estate.clock.now(), model: input.modelId });
+            await estate.clock.sleep(model.sleepMs);
+            return reply();
+          }),
+        followup: () => NO_READS,
+      },
+    }),
+  );
   return await runLifecycle({
     config: signed,
     log,
@@ -132,22 +159,9 @@ async function run(estate: Estate, index: number, model: Model, again = false, h
     paths,
     clock: estate.clock,
     random: deterministicRandom("agents"),
-    ...observeRender(
-      estate,
-      model,
-      buildStages({
-        ...deps,
-        agents: {
-          converse: () =>
-            Promise.resolve(async (input: ConverseInput) => {
-              model.calls.push({ at: estate.clock.now(), model: input.modelId });
-              await estate.clock.sleep(model.sleepMs);
-              return reply();
-            }),
-          followup: () => NO_READS,
-        },
-      }),
-    ),
+    ...composed,
+    ...(over.wrap === undefined ? {} : { stages: over.wrap(composed.stages) }),
+    ...(over.onStep === undefined ? {} : { onStep: over.onStep }),
     ...(again ? { gate: ALWAYS_DUE } : {}),
   });
 }
@@ -467,6 +481,11 @@ describe("the agents step", () => {
     expect(chained.run_id).toBe(next.run_id);
     expect(chained.intel?.usd).toBeGreaterThanOrEqual(5);
     expect(chained.intel?.canary.hits).toContainEqual({ subject: "agents", kind: "unclassified" });
+    // The hit turns the agents off for the trip's seven days, and the record says until when.
+    const stopped = AgentsResult.parse(estate.bucket.getJson(stateKeys.agentRun(INSTANCE, next.run_id)));
+    expect(stopped.self_codes).toEqual(["LLM_TRIPPED"]);
+    expect(stopped.trip).toMatchObject({ kind: "tripped", tripped_by: next.run_id });
+    expect(stopped.spend).toEqual({ usd: 0, gb: 0 });
   });
 
   it("a record someone else put under the key is not chained as ours: the next run charges the worst case and trips", async () => {
@@ -484,5 +503,113 @@ describe("the agents step", () => {
     expect(chained.agents).toBeUndefined();
     expect(chained.intel?.usd).toBeGreaterThanOrEqual(5);
     expect(chained.intel?.canary.hits).toContainEqual({ subject: "agents", kind: "unclassified" });
+  });
+
+  // Late meta has five seconds and a grace, and its read of the previous run's record can take longer than both.
+  describe.each([
+    { agents: "on", models: MODELS },
+    { agents: "off", models: { lead: "off", triage: "off", hunt: "off", refuter: "off" } },
+  ])("a previous record late meta could not finish reading, with agents $agents", ({ agents, models }) => {
+    const UNCLASSIFIED = { subject: "agents", kind: "unclassified" };
+
+    it.each(["never", "after the ledger record is written"] as const)(
+      "is charged as unread and its hit is kept when the read ends %s",
+      async (ends) => {
+        const estate = makeOfflineEstate();
+        const headRecord = () => estate.bucket.getJson(stateKeys.ledgerHead(INSTANCE)) as RunLedgerRecord;
+        // The first run's model ran and its record never landed: a canary hit for whoever reads that.
+        estate.bucket.failPut = (k) => (k.includes("/agent/runs/") ? new Error("SlowDown") : null);
+        const first = await run(estate, 1, { calls: [], sleepMs: 0 });
+        estate.bucket.failPut = () => null;
+        expect(estate.bucket.objects.has(stateKeys.agentStarted(INSTANCE, first.run_id))).toBe(true);
+        const recordKey = stateKeys.agentRun(INSTANCE, first.run_id);
+
+        // Late meta's read of that record waits for `end`; every other read answers at once.
+        let end = (): void => undefined;
+        const ended = new Promise<void>((resolve) => {
+          end = resolve;
+        });
+        let lateMeta: Promise<unknown> = Promise.resolve();
+        const wrap = (stages: RunStages): RunStages => ({
+          ...stages,
+          late_meta: (ctx, a) => {
+            const { store } = compositionOf(a);
+            if (store === null) throw new Error("the run has a state store");
+            const getBytes = store.getBytes.bind(store);
+            let waiting = false;
+            store.getBytes = async (key, ...rest) => {
+              if (key === recordKey && !waiting) {
+                waiting = true;
+                await ended;
+              }
+              return await getBytes(key, ...rest);
+            };
+            const stage = stages.late_meta(ctx, a);
+            lateMeta = stage;
+            return stage;
+          },
+          persist_post: async (ctx, a) => {
+            const out = await stages.persist_post(ctx, a);
+            if (ends !== "never") {
+              end();
+              await lateMeta;
+            }
+            return out;
+          },
+        });
+        const slow = async (): Promise<Awaited<ReturnType<typeof run>>> => {
+          let passed = false;
+          const pending = run(estate, 2, second, true, undefined, {
+            models,
+            wrap,
+            onStep: (record) => {
+              if (record.name === "investigate") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+              if (record.name !== "late_meta") return;
+              vi.useRealTimers();
+              passed = true;
+            },
+          });
+          try {
+            await vi.waitUntil(() => vi.isFakeTimers() || passed, { timeout: 30_000 });
+            for (let i = 0; !passed && i < 60; i++) await vi.advanceTimersByTimeAsync(1_000);
+            return await pending;
+          } finally {
+            vi.useRealTimers();
+          }
+        };
+        estate.clock.advance(15 * 60 * 1000);
+        const second: Model = { calls: [], sleepMs: 0 };
+        const unread = await slow();
+        expect(unread.state).toBe("COMPLETE");
+        expect(unread.steps.find((x) => x.name === "late_meta")?.outcome).toBe("breached");
+        // Charged at the most the run could have spent, and named by no hit: it is still unread.
+        expect(headRecord().run_id).toBe(unread.run_id);
+        expect(headRecord().intel?.usd).toBeGreaterThanOrEqual(DEFAULT_AGENT_CEILINGS.attack.run_usd);
+        expect(headRecord().intel?.gb).toBeGreaterThanOrEqual(DEFAULT_AGENT_CEILINGS.attack.day_gb_scanned);
+        expect(headRecord().intel?.canary.hits).toEqual([]);
+        expect(headRecord().agents).toBeUndefined();
+        // The agents step read the record again, found the hit and called no model.
+        expect(unread.steps.find((x) => x.name === "agents")?.note).toBe(
+          agents === "on" ? "AGENT_CANARY_HIT" : "agents_off",
+        );
+        expect(second.calls).toEqual([]);
+        const own = AgentsResult.parse(estate.bucket.getJson(stateKeys.agentRun(INSTANCE, unread.run_id)));
+        expect(own.canary_hits).toEqual([UNCLASSIFIED]);
+        expect(own.block.of_run).toBe(first.run_id);
+
+        // The next run chains the hit, which turns the agents off for seven days, whatever they are set to by then.
+        estate.clock.advance(15 * 60 * 1000);
+        const third: Model = { calls: [], sleepMs: 0 };
+        const next = await run(estate, 3, third, true);
+        expect(headRecord().run_id).toBe(next.run_id);
+        expect(headRecord().intel?.canary.hits).toEqual([UNCLASSIFIED]);
+        expect(next.steps.find((x) => x.name === "agents")?.note).toBe("LLM_TRIPPED");
+        expect(third.calls).toEqual([]);
+        const stopped = AgentsResult.parse(estate.bucket.getJson(stateKeys.agentRun(INSTANCE, next.run_id)));
+        expect(stopped.trip).toMatchObject({ kind: "tripped", tripped_by: first.run_id });
+        end();
+        await lateMeta;
+      },
+    );
   });
 });

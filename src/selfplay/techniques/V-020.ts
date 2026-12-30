@@ -45,8 +45,8 @@ export const technique: Technique = {
         });
       },
       expect: [
-        { rule: "V-020", title: "User pool lets anyone sign up without verifying who they are" },
-        { rule: "V-020", title: "User pool offers no second factor" },
+        { rule: "V-020", title: "User pool lets anyone sign up without verifying who they are", min: "high" },
+        { rule: "V-020", title: "User pool offers no second factor", min: "medium" },
       ],
     },
     {
@@ -60,7 +60,7 @@ export const technique: Technique = {
           clients: [],
         });
       },
-      expect: [{ rule: "V-020", title: "User pool accepts short passwords" }],
+      expect: [{ rule: "V-020", title: "User pool accepts short passwords", min: "low" }],
     },
     {
       id: "V-020.client-sends-password-and-lists-users",
@@ -81,8 +81,8 @@ export const technique: Technique = {
         });
       },
       expect: [
-        { rule: "V-020", title: "App client lets the password be sent to the service" },
-        { rule: "V-020", title: "App client tells a caller which users exist" },
+        { rule: "V-020", title: "App client lets the password be sent to the service", min: "low" },
+        { rule: "V-020", title: "App client tells a caller which users exist", min: "low" },
       ],
     },
   ],

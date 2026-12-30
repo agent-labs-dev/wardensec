@@ -1,16 +1,17 @@
 import type { ExceptionView } from "../authority/kernel/fold.js";
-import { markerReason } from "../fieldpolicy/finding-value.js";
 import { escHtml } from "../render/dashboard.js";
 import { type DashboardInput, isBoardNodePortAssessment } from "../render/dashboard-types.js";
 import { fmtInt } from "../render/layouts.js";
-import { projectAccount, projectScope, safeEvidenceText } from "../rules/evidence-view.js";
+import { projectAccount, projectScope } from "../rules/evidence-view.js";
 import { MAX_RENEW_BATCH, renewalMaxDays } from "./authority/exceptions.js";
+import { sentenceText } from "./model/cases.js";
 import { isPassThrough } from "./model/provenance.js";
 import { OPEN_FINDING_STATES } from "./model/scan-counts.js";
 import { type Arrange, arrangeParams, DEFAULT_ARRANGE, problemKeyOf } from "./pages/findings-links.js";
 import { parseAllowedQuery, type QueryParamSpec } from "./query.js";
 import { EXCEPTIONS_SECTION, RENEW_BATCH_WORDS } from "./words/exceptions.js";
-import { resourceKindWords } from "./words/finding.js";
+import { kindWords, resourceKindWords, SECOND_CHECK_WORDS } from "./words/finding.js";
+import { findingSays, rowWhat, showsName } from "./words/row.js";
 import { dateWords } from "./words/when.js";
 
 export type BoardFinding = DashboardInput["findings"][number];
@@ -19,15 +20,15 @@ export type Severity = BoardFinding["severity"];
 export const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export const STATE_FILTERS = {
-  open: { label: "open (any)", states: [...OPEN_FINDING_STATES] },
+  open: { label: "open", states: [...OPEN_FINDING_STATES] },
   new: { label: "new", states: ["NEW"] },
   changed: { label: "changed", states: ["CHANGED"] },
   reopened: { label: "reopened", states: ["REOPENED"] },
   persisting: { label: "still open", states: ["PERSISTING", "OPEN"] },
-  unobserved: { label: "not re-checked", states: ["UNOBSERVED"] },
-  suppressed: { label: "suppressed", states: ["SUPPRESSED"] },
-  resolved: { label: "fixed", states: ["RESOLVED"] },
-  baseline: { label: "baseline", states: ["BASELINE"] },
+  unobserved: { label: "not checked", states: ["UNOBSERVED"] },
+  suppressed: { label: "on hold", states: ["SUPPRESSED"] },
+  resolved: { label: "closed", states: ["RESOLVED"] },
+  baseline: { label: "found by the first scan", states: ["BASELINE"] },
   learning: { label: "learning", states: ["LEARNING"] },
   shadow: { label: "would have fired", states: ["SHADOW"] },
 } as const satisfies Readonly<Record<string, { label: string; states: readonly BoardFinding["state"][] }>>;
@@ -55,8 +56,8 @@ export const AGE_LABELS: Readonly<Record<AgeFilter, string>> = Object.freeze({
 });
 
 export const SOURCE_LABELS: Readonly<Record<SourceFilter, string>> = Object.freeze({
-  warden: "Warden checks",
-  provider: "Provider (GuardDuty)",
+  warden: "Warden",
+  provider: "GuardDuty",
 });
 
 export interface FindingFilters {
@@ -125,8 +126,8 @@ export const FILTER_WORD: Readonly<Record<FilterName, string>> = {
   source: "source",
   age: "age",
   q: "search",
-  verdict: "verdict",
-  decided: "suppression",
+  verdict: "second check",
+  decided: "hold",
   handled: "handled",
   problem: "problem",
 };
@@ -148,20 +149,22 @@ function filterLabel(name: FilterName, value: string, board: DashboardInput): st
     case "resource_type":
       return `Resource type ${resourceKindWords(value)}`;
     case "source":
-      return `Source ${SOURCE_LABELS[value as SourceFilter]}`;
+      return `From ${SOURCE_LABELS[value as SourceFilter]}`;
     case "age":
       return `Age ${AGE_LABELS[value as AgeFilter]}`;
     case "q":
       return `Search “${value}”`;
     case "verdict":
-      return value === "none" ? "Verdict not rated" : `Verdict ${value}`;
+      return VERDICT_FILTERS[value as VerdictFilter] === null
+        ? "No second check"
+        : SECOND_CHECK_WORDS[VERDICT_FILTERS[value as VerdictFilter] ?? "supported"];
     case "decided":
-      return value === "yes" ? "Held by a suppression" : "Not held by a suppression";
+      return value === "yes" ? "On hold" : "Not on hold";
     case "handled":
       return value === "yes" ? "Already handled" : "Not yet handled";
     case "problem": {
-      const title = board.findings.find((f) => problemKeyOf(f.rule_id, f.title) === value)?.title;
-      return title === undefined ? `Problem ${value}` : `Problem ${title}`;
+      const one = board.findings.find((f) => problemKeyOf(f.rule_id, f.title) === value);
+      return one === undefined ? "One problem" : `Only: ${rowWhat(one)}`;
     }
   }
 }
@@ -372,28 +375,32 @@ export function matchesAgeFilter(f: BoardFinding, age: AgeFilter, nowMs?: number
   }
 }
 
+// A copied row holds the marks around its names, which only a screen reader is told.
+const searchText = (text: string): string => text.replace(/[‹›]/g, "").trim().toLowerCase();
+
+/** By the row's own sentence, by every name the finding holds and a page shows, and by where it is. */
 export function matchesSearchQuery(f: BoardFinding, q: string): boolean {
-  const needle = q.trim().toLowerCase();
+  const needle = searchText(q);
   if (needle === "") return true;
+  const has = (text: string): boolean => searchText(text).includes(needle);
   const account = projectAccount(f);
   const scope = projectScope(f);
-  const parts: string[] = [
-    f.title,
-    f.rule_id,
-    f.fid,
-    account.id,
-    account.alias ?? "",
-    scope.region ?? "global",
-    scope.cluster ?? "",
-  ];
-  for (const r of f.resources) {
-    parts.push(r.type);
-    if (r.name !== undefined && r.name.trim() !== "" && markerReason(r.name) === undefined) {
-      parts.push(safeEvidenceText(r.name));
-    }
-  }
-  return parts.some((p) => p.toLowerCase().includes(needle));
+  return (
+    [
+      f.title,
+      f.rule_id,
+      f.fid,
+      account.id,
+      account.alias ?? "",
+      scope.region ?? "global",
+      scope.cluster ?? "",
+      sentenceText(findingSays(f)),
+    ].some(has) || f.resources.some((r) => has(r.type) || (r.name !== undefined && has(r.name) && showsName(r)))
+  );
 }
+
+/** Several types are one kind to a person: a user is a user in IAM and in the credential report. */
+const sameKind = (a: string, b: string): boolean => kindWords(a)[0] === kindWords(b)[0];
 
 export function isHeldFinding(f: BoardFinding): boolean {
   return f.suppression !== undefined && HELD_ID_RE.test(f.suppression.id);
@@ -408,12 +415,8 @@ export function matchesFindingFilters(f: BoardFinding, filters: FindingFilters, 
   if (filters.rule !== null && f.rule_id !== filters.rule) return false;
   if (filters.acct !== null && projectScope(f).account !== filters.acct) return false;
   if (filters.region != null && findingRegionOf(f) !== filters.region) return false;
-  if (
-    filters.resource_type != null &&
-    !f.resources.some((r) => r.type.toLowerCase() === filters.resource_type?.toLowerCase())
-  ) {
-    return false;
-  }
+  const type = filters.resource_type;
+  if (type != null && !f.resources.some((r) => sameKind(r.type, type))) return false;
   if (filters.source != null && findingSourceKind(f) !== filters.source) return false;
   if (filters.age != null && !matchesAgeFilter(f, filters.age, nowMs)) return false;
   if (filters.q != null && !matchesSearchQuery(f, filters.q)) return false;
@@ -482,9 +485,14 @@ export function renderFindingsFilterForm(
 ): string {
   const regions = [...new Set(board.findings.map((f) => findingRegionOf(f)))].sort();
   const rules = [...new Set(board.findings.map((f) => f.rule_id))].sort();
-  const resourceTypes = [
-    ...new Set(board.findings.flatMap((f) => f.resources.map((r) => r.type)).filter((t) => t !== "")),
-  ].sort();
+  // One entry per kind, as the filter reads it. The kind a link asks for keeps the link's own type.
+  const kinds = new Map(
+    filters.resource_type == null ? [] : [[resourceKindWords(filters.resource_type), filters.resource_type]],
+  );
+  for (const { type } of board.findings.flatMap((f) => f.resources)) {
+    const kind = resourceKindWords(type);
+    if (type !== "" && !kinds.has(kind)) kinds.set(kind, type);
+  }
 
   const hidden: string[] = [];
   for (const [k, v] of arrangeParams(arrange)) {
@@ -502,9 +510,14 @@ export function renderFindingsFilterForm(
   }));
   const regionOptions = regions.map((r) => ({ value: r, label: r === "global" ? "Global" : r }));
   const ruleOptions = rules.map((r) => ({ value: r, label: r }));
-  const typeOptions = resourceTypes.map((t) => ({ value: t, label: resourceKindWords(t) }));
+  const typeOptions = [...kinds]
+    .map(([label, value]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
   const sourceOptions = SOURCE_FILTERS.map((s) => ({ value: s, label: SOURCE_LABELS[s] }));
-  const stateOptions = STATE_KEYS.map((s) => ({ value: s, label: STATE_FILTERS[s].label }));
+  const stateOptions = STATE_KEYS.map((s) => {
+    const { label } = STATE_FILTERS[s];
+    return { value: s, label: `${label.charAt(0).toUpperCase()}${label.slice(1)}` };
+  });
   const ageOptions = AGE_FILTERS.map((a) => ({ value: a, label: AGE_LABELS[a] }));
 
   const csvHref = findingsCsvHref(filters, arrange);
@@ -531,7 +544,7 @@ export function renderFindingsFilterForm(
     `<form method="get" action="/findings" class="filterbar findings-filter" data-findings-filter role="search" aria-label="Filter findings">` +
     hidden.join("") +
     `<label class="filter-field filter-search"><span class="sr-only">Search findings</span>` +
-    `<input type="search" name="q" class="search" value="${escHtml(filters.q ?? "")}" placeholder="Search findings by title, rule, resource, or account" aria-label="Search all findings" maxlength="${MAX_Q_LEN}"></label>` +
+    `<input type="search" name="q" class="search" value="${escHtml(filters.q ?? "")}" placeholder="Search by name, problem, rule or account" aria-label="Search all findings" maxlength="${MAX_Q_LEN}"></label>` +
     `<button type="submit" class="control">Apply</button>` +
     (hasActive ? `<a class="control" href="/findings">Clear</a>` : "") +
     `<a class="control" href="${escHtml(csvHref)}" data-export-csv>${escHtml(csvLabel)}</a>${included}` +
@@ -543,7 +556,7 @@ export function renderFindingsFilterForm(
     selectControl("region", "Region", filters.region, regionOptions) +
     selectControl("rule", "Rule", filters.rule, ruleOptions) +
     selectControl("resource_type", "Resource type", filters.resource_type, typeOptions) +
-    selectControl("source", "Source", filters.source, sourceOptions) +
+    selectControl("source", "From", filters.source, sourceOptions) +
     selectControl("state", "State", filters.state, stateOptions) +
     selectControl("age", "Age", filters.age, ageOptions) +
     `<button type="submit" class="control">Apply filters</button>` +

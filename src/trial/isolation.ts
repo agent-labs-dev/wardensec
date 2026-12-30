@@ -65,13 +65,27 @@ const words = {
   users: "The trial containers need separate users, all different from your user.",
   permissions: "A trial container has extra privileges or lacks the engine's default system-call filter.",
   filesystem: "A trial container has unexpected mounts or shares a process or IPC namespace.",
+  runtime:
+    "The local look needs the runc runtime. Check Docker's runtime settings with docker info or use warden setup.",
+  proxy:
+    "Docker added proxy settings to a trial container. Check Docker's client proxy configuration or use warden setup.",
+  seccomp:
+    "The local look needs Docker's default seccomp profile. Check the daemon's seccomp-profile setting or use warden setup.",
   network: "A trial container has unexpected network access, credential input, environment or logging.",
   mode: "The engine's user namespace mode disagrees with the running containers.",
 } as const;
 
 export class IsolationRefused extends Error {
-  constructor(readonly reason: keyof typeof words) {
-    super(`TRIAL_ISOLATION_${reason.toUpperCase()}: ${words[reason]}`);
+  constructor(
+    readonly reason: keyof typeof words,
+    path?: string,
+  ) {
+    // Only the kernel mount point may be named. Never include a host source, options or escaped path.
+    const detail =
+      reason === "filesystem" && path && /^\/(?:proc|sys|dev)\/[a-zA-Z0-9_,=./-]{1,160}$/.test(path)
+        ? ` Unexpected mount at ${path}.`
+        : "";
+    super(`TRIAL_ISOLATION_${reason.toUpperCase()}: ${words[reason]}${detail}`);
   }
 }
 
@@ -120,6 +134,7 @@ export function requireIsolation(report: TrialIsolation, run: string, caller: nu
   const hostUsers = new Set<number>();
   const users = new Set<number>();
   const remapped = new Set<boolean>();
+  if (report.seccomp !== "builtin") throw new IsolationRefused("seccomp");
   for (const row of report.containers) {
     const user = mapUid(row.uidMap, row.uid);
     const root = mapUid(row.uidMap, 0);
@@ -136,8 +151,7 @@ export function requireIsolation(report: TrialIsolation, run: string, caller: nu
       row.capabilities.some((value) => value !== 0n) ||
       !row.noNewPrivileges ||
       row.seccomp !== 2 ||
-      row.privileged ||
-      report.seccomp !== "builtin"
+      row.privileged
     )
       throw new IsolationRefused("permissions");
     if (

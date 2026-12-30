@@ -31,6 +31,7 @@ import { encodeFrame, FrameReader, serveWorker, strictJson } from "./ipc.js";
 import { walkPostQuantum } from "./operations-runtime.js";
 import { summarizeLedger } from "./receipts.js";
 import { openRelayChannel, productionRelayPorts, publicAddress, serveRelay } from "./relay.js";
+import { missingPermissions } from "./viewer-verdict.js";
 import { readWorkerReport } from "./worker-schema.js";
 
 function certificate(names: readonly string[]): Certificate {
@@ -513,6 +514,45 @@ describe("provider rows are checked before anything is issued", () => {
     expect(Object.keys(rowRules).sort()).toEqual([...inventoryIds].sort());
   });
 
+  it.each([
+    ["aws:elasticloadbalancing:us-east-1:000000000002:truststore", true],
+    ["aws-cn:elasticloadbalancing:us-east-1:000000000002:truststore", false],
+    ["aws:elasticloadbalancing:us-west-2:000000000002:truststore", false],
+    ["aws:elasticloadbalancing:us-east-1:000000000002:listener", false],
+    ["aws:elasticloadbalancing:us-east-1:0002:truststore", false],
+  ] as const)("checks a shared trust store reference in %s", async (store, allowed) => {
+    const h = await started();
+    const [own] = rows(await h.worker.read("pq.elbv2.load-balancers", "us-east-1", {}, null));
+    const answer = String(listenersAnswer("us-east-1", "web").body).replace(
+      "</SslPolicy>",
+      `</SslPolicy><MutualAuthentication><TrustStoreArn>arn:${store}/central/0123456789abcdef</TrustStoreArn></MutualAuthentication>`,
+    );
+    h.respond = () => ({ body: answer });
+    const reply = await h.worker.read(
+      "pq.elbv2.listeners",
+      "us-east-1",
+      { loadBalancer: own?.loadBalancer ?? "" },
+      null,
+    );
+    expect(reply).toMatchObject(allowed ? { kind: "completed" } : { kind: "failed", reason: "protocol" });
+  });
+
+  it("refuses a listener ARN from another account even when its parent is local", async () => {
+    const h = await started();
+    const [own] = rows(await h.worker.read("pq.elbv2.load-balancers", "us-east-1", {}, null));
+    h.respond = () => ({
+      body: String(listenersAnswer("us-east-1", "web").body).replace(
+        `:${ACCOUNT}:listener/`,
+        ":000000000002:listener/",
+      ),
+    });
+    const before = h.broker.issuedHandles;
+    expect(
+      await h.worker.read("pq.elbv2.listeners", "us-east-1", { loadBalancer: own?.loadBalancer ?? "" }, null),
+    ).toMatchObject({ kind: "failed", reason: "protocol" });
+    expect(h.broker.issuedHandles).toBe(before);
+  });
+
   it("refuses a listener of another load balancer and a balancer of another account, issuing no handle", async () => {
     for (const answer of [listenersAnswer("us-east-1", "other"), listenersAnswer("us-east-1", "web", "other")]) {
       const fresh = await started();
@@ -690,6 +730,23 @@ describe("discovery", () => {
     expect(JSON.stringify(h.broker.records)).not.toContain("private diagnostic");
   });
 
+  it.each(["ExpiredToken", "SignatureDoesNotMatch", "RequestExpired"])(
+    "asks for no IAM permission when ELB and CloudFront reject the session midway: %s",
+    async (code) => {
+      const h = await started();
+      h.respond = () => ({ status: 403, body: `<ErrorResponse><Error><Code>${code}</Code></Error></ErrorResponse>` });
+      const roots = ["pq.elbv2.load-balancers", "pq.classic.load-balancers", "pq.cloudfront.distributions"];
+      const receipts = [];
+      for (const id of roots) {
+        const reply = await h.worker.read(id, "us-east-1", {}, null);
+        expect(reply, id).toMatchObject({ kind: "failed", reason: "expired" });
+        receipts.push(reply.receipt);
+      }
+      expect(missingPermissions({ command: "try", checks: [], receipts, localRefusals: [] })).toEqual([]);
+      expect(() => readReport(h)).not.toThrow();
+    },
+  );
+
   it("claims discovery once before it waits, and clears the session when discovery fails", async () => {
     const h = new Harness(tls);
     harnesses.push(h);
@@ -818,6 +875,16 @@ describe("CloudFront identities read from the answer", () => {
     });
   });
 
+  it("accepts shared VPC origin and backend references without following the backend ARN", async () => {
+    const h = await started();
+    const other = "000000000002";
+    h.respond = (request) => cloudFrontAnswer(request, { origin: other, backend: other }) ?? defaultAnswer(request);
+    const report = await walkPostQuantum(h.worker, { region: "us-east-1" }, []);
+    expect(report.gaps).toEqual([]);
+    expect(report.global).toMatchObject({ vpcOrigins: { vo_FIXTURE0001: { arn: expect.stringContaining(other) } } });
+    expect(h.requests.some((request) => request.body.includes(other) || request.path.includes(other))).toBe(false);
+  });
+
   it("refuses a CloudFront answer naming another account's resource, issuing nothing from it", async () => {
     const other = "000000000002";
     const cases: [keyof CloudFrontOwners, string][] = [
@@ -825,8 +892,6 @@ describe("CloudFront identities read from the answer", () => {
       ["detail", "pq.cloudfront.distribution"],
       ["tenant", "pq.cloudfront.tenants"],
       ["group", "pq.cloudfront.groups"],
-      ["origin", "pq.cloudfront.vpc-origin"],
-      ["backend", "pq.cloudfront.vpc-origin"],
     ];
     for (const [field, operation] of cases) {
       const h = await started();
@@ -855,6 +920,17 @@ describe("CloudFront identities read from the answer", () => {
         "connection group type",
         (body) => body.replace(":connection-group/cg_fixture1", ":distribution/cg_fixture1"),
         "pq.cloudfront.groups",
+      ],
+      [
+        "vpc-origin partition",
+        (body) =>
+          body.replace(`arn:aws:cloudfront::${ACCOUNT}:vpcorigin/`, "arn:aws-cn:cloudfront::000000000002:vpcorigin/"),
+        "pq.cloudfront.vpc-origin",
+      ],
+      [
+        "backend account format",
+        (body) => body.replace(`:${ACCOUNT}:loadbalancer/`, ":002:loadbalancer/"),
+        "pq.cloudfront.vpc-origin",
       ],
       [
         "vpc-origin type",

@@ -48,7 +48,7 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 
 const FATE_WORDS: Readonly<Record<FootprintRow["uninstall"], string>> = {
   removed: "removed",
-  retained_ledger: "kept with the ledger",
+  retained_ledger: "kept with the signed record",
   removed_when_acts_end: "removed when its action ends",
   removed_when_unused: "Removed when unused",
   keeper_task: "a person decides",
@@ -180,15 +180,19 @@ function totalsHtml(inv: InstallInventory, chosen: boolean, hosting: "ecs" | und
     hosting === "ecs"
       ? ""
       : `; ${clusterRead(inv) ? `${plural(t.pods, "pod")} running` : "pods not read by this scan because cluster data is missing. Review Runs"}`;
-  const billed = t.usd_month_usage_note.includes(MANAGEMENT_BILL_NOTE)
-    ? ""
-    : t.usd_billed_last_30d === null
-      ? readFailures.billing("incomplete")
+  const billRead = !t.usd_month_usage_note.includes(MANAGEMENT_BILL_NOTE);
+  const billed =
+    !billRead || t.usd_billed_last_30d === null
+      ? ""
       : ` Billed over the last 30 days by the install's cost tag: <b>${escHtml(money(t.usd_billed_last_30d))}</b>.`;
+  const unbilled =
+    billRead && t.usd_billed_last_30d === null
+      ? `<p class="muted">${readFailures.billing("incomplete").trim()} <a href="/runs">Open Runs</a></p>`
+      : "";
   const lead = standalone
     ? `<p class="money" data-tour="cost"><b>${escHtml(money(t.usd_month_fixed))}</b><span>${inventorySubtotalIncomplete(t.usd_month_usage_note) ? " incomplete monthly subtotal" : " a month at list price"}</span></p>`
     : "";
-  return `<div class="cost-head footprint-totals">${lead}<p class="footprint-config" data-footprint-config>${escHtml(configWords(installConfig(inv, chosen)))}</p><p class="muted">${escHtml(`${plural(inv.rows.length, "resource")} in ${plural(t.stacks, "stack")}, ${plural(t.accounts, "account")} and ${plural(t.regions, "region")}${pods}.`)}${billed}</p>${discloseSentences(inventoryPriceBasis(t.usd_month_usage_note), "Pricing assumptions", { className: "muted" })}<p class="muted">${escHtml(`Read by the full scan at ${isoDateTimeWords(inv.at)}.`)}</p></div>`;
+  return `<div class="cost-head footprint-totals">${lead}<p class="footprint-config" data-footprint-config>${escHtml(configWords(installConfig(inv, chosen)))}</p><p class="muted">${escHtml(`${plural(inv.rows.length, "resource")} in ${plural(t.stacks, "stack")}, ${plural(t.accounts, "account")} and ${plural(t.regions, "region")}${pods}.`)}${billed}</p>${unbilled}${discloseSentences(inventoryPriceBasis(t.usd_month_usage_note), "Pricing assumptions", { className: "muted" })}<p class="muted">${escHtml(`Read by the full scan at ${isoDateTimeWords(inv.at)}.`)}</p></div>`;
 }
 
 // The inventory's release field is the scanner package's own version, not the release the install adopted, so the

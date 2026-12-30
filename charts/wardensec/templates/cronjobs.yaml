@@ -27,8 +27,10 @@ spec:
       ttlSecondsAfterFinished: 604800
       template:
         metadata:
-          annotations: {wardensec.ai/writer-generation: {{ .Values.genesis.releaseSha256 | quote }}}
-          labels: {app: wardensec, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+          # Warden pods run one container each, and admission refuses a second: these keep service meshes and agents from adding one.
+          annotations: {wardensec.ai/writer-generation: {{ .Values.genesis.releaseSha256 | quote }}, linkerd.io/inject: disabled}
+          labels: {app: wardensec, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }},
+                   sidecar.istio.io/inject: "false", istio.io/dataplane-mode: none, admission.datadoghq.com/enabled: "false"}
         spec:
           serviceAccountName: wardensec
           automountServiceAccountToken: false

@@ -93,9 +93,9 @@ function scannerResponses(read: Read) {
       State: "default-state",
     },
   });
-  aws.on(DescribeRouteTablesCommand).callsFake(() =>
+  aws.on(DescribeRouteTablesCommand).callsFake((input: { NextToken?: string }) =>
     read === "capped"
-      ? { RouteTables: [], NextToken: "next" }
+      ? { RouteTables: [], NextToken: `${input.NextToken ?? "next"}+` }
       : {
           RouteTables: [
             {
@@ -253,7 +253,7 @@ it.each([
       intent: null,
       runs: [],
     });
-    expect(detail.body).toContain("Not re-checked because");
+    expect(detail.body).toContain("Not checked because");
     expect(detail.body).toContain("First, check whether a load balancer or ingress controller uses this NodePort.");
     expect(detail.body).not.toContain("restrict only the cited direct path");
     expect(row.agent).not.toContain("restrict only the cited direct path");

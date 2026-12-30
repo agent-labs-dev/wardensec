@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { parseArgv } from "../src/cli/args.js";
 import {
+  AUTHORITY_OPTION_NAMES,
   LAUNCHER_COMMAND_OPTIONS,
   LAUNCHER_HELP,
   LAUNCHER_SETUP_VERBS,
@@ -12,6 +14,7 @@ import {
   setupCommandHelp,
 } from "../src/cli/catalogue.js";
 import { formatStop } from "../src/cli/stop-format.js";
+import { SHARE_WORDS } from "../src/cli/words.js";
 import { GATE_CODES } from "../src/gate/codes.js";
 import { WARDEN_ERROR_CODES } from "../src/model/errors.js";
 import { ExitCode, exitCodeForStopClass, isStopCode, launcherStopExit, STOP_CLASSES } from "../src/model/exit.js";
@@ -108,6 +111,27 @@ it("uses the same root, release and plan placeholders in help and setup usage", 
   ]) {
     const placeholders = [...text.matchAll(new RegExp(`--${flag}[ =](<[^>]+>|[A-Z]+)`, "g"))].map((match) => match[1]);
     expect([...new Set(placeholders)], flag).toEqual([value]);
+  }
+});
+
+it("explains every authority verify option in its own help topic, within 80 columns", () => {
+  const help = launcherHelpTopics().get("authority verify") ?? [];
+  expect(help[0]).toBe("Check the signed approval records.");
+  for (const option of AUTHORITY_OPTION_NAMES.verify) expect(help.join("\n")).toContain(`--${option} <`);
+  for (const form of ["--expect-fingerprint <six-words-or-sha256>", "--expect-head <seq>:<sha256>"])
+    expect(help[help.indexOf(`  ${form}`) + 1], form).toMatch(/^ {6}Also c/);
+  expect(help.filter((line) => line.length > 80)).toEqual([]);
+});
+
+it("lists the authority verify comparisons under the full check, and the parser refuses them with --share", () => {
+  const help = launcherHelpTopics().get("authority verify") ?? [];
+  const heading = help.indexOf("Options for authority verify [--from <export>], not used with --share:");
+  expect(heading).toBeGreaterThan(help.indexOf("  warden authority verify --from <file> --share <sha256>"));
+  expect(help.findIndex((line) => line.includes("--expect-"))).toBe(heading + 1);
+  const from = ["authority", "verify", "--from", "export.json"];
+  for (const option of [`--expect-fingerprint=${"a".repeat(64)}`, `--expect-head=1:${"a".repeat(64)}`]) {
+    expect(parseArgv([...from, option])).toMatchObject({ action: "verify" });
+    expect(() => parseArgv([...from, "--share", "a".repeat(64), option]), option).toThrow(SHARE_WORDS.usage);
   }
 });
 

@@ -10,9 +10,11 @@ import { keyedHasher, seededRng } from "../normalise/__fixtures__/ctx.js";
 import { type NormaliseContext, normaliseEvidence, normaliseK8sItem } from "../normalise/evidence.js";
 import { newGlobRegistries } from "../normalise/globs.js";
 import { HandleTable } from "../normalise/handles.js";
+import { retainedHeapBytes } from "../run/__fixtures__/heap.js";
 import { buildK8sEdges, type K8sGraph, rulesAllow } from "./edges/k8s.js";
-import { opCounter } from "./glob.js";
-import { type GraphEdge, nodeIdOf } from "./types.js";
+import { type OpCounter, opCounter } from "./glob.js";
+import { graphSha256 } from "./search.js";
+import { edgeLimit, type GraphEdge, MAX_BUILDER_EDGES, nodeIdOf } from "./types.js";
 
 // Kubernetes edges. Every record goes through the production path: Kubernetes objects through the collector's own
 // reduce (src/collectors/k8s) and normaliseK8sItem, AWS items through normaliseEvidence. The graph joins on keys only;
@@ -158,7 +160,9 @@ async function collectInto(spec: KindSpec<never>, path: string, items: unknown[]
   }
 }
 
-async function build(opts: { budget?: number; shuffle?: boolean } = {}): Promise<K8sGraph> {
+async function build(
+  opts: { budget?: number | OpCounter; shuffle?: boolean; maxEdges?: number } = {},
+): Promise<K8sGraph> {
   await collectInto(serviceAccountsSpec as never, "/api/v1/serviceaccounts", k8s.sas);
   await collectInto(clusterRolesSpec as never, "/apis/rbac.authorization.k8s.io/v1/clusterroles", k8s.crs);
   await collectInto(rolesSpec as never, "/apis/rbac.authorization.k8s.io/v1/roles", k8s.rs);
@@ -172,7 +176,10 @@ async function build(opts: { budget?: number; shuffle?: boolean } = {}): Promise
   const evidence = opts.shuffle === true ? [...records].reverse() : records;
   return buildK8sEdges({
     evidence,
-    ...(opts.budget === undefined ? {} : { budget: opCounter(opts.budget) }),
+    ...(opts.budget === undefined
+      ? {}
+      : { budget: typeof opts.budget === "number" ? opCounter(opts.budget) : opts.budget }),
+    ...(opts.maxEdges === undefined ? {} : { maxEdges: opts.maxEdges }),
   });
 }
 
@@ -465,6 +472,214 @@ describe("the graph", () => {
     expect(a.complete).toBe(true);
     expect(a.modelled).toEqual(["k8s_rbac", "eks_access_entry", "aws_auth", "pod_identity", "irsa", "imds"]);
   });
+
+  // What the default `edit` role grants over a namespace's service accounts: a pod as one, its token, its identity.
+  const edit = () =>
+    clusterRole(
+      "edit",
+      rule([""], ["pods"], ["create"]),
+      rule([""], ["serviceaccounts/token"], ["create"]),
+      rule([""], ["serviceaccounts"], ["impersonate"]),
+    );
+  const EDIT = { kind: "ClusterRole", name: "edit" };
+  const names = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => `${prefix}-${i}`);
+
+  it("stops at the edge cap when one binding names hundreds of subjects over hundreds of accounts", async () => {
+    edit();
+    for (const n of names(300, "sa")) sa(n, "team-a");
+    rb("flood", "team-a", EDIT, ...names(300, "nobody").map(U));
+    const budget = opCounter(50_000_000);
+    const g = await build({ budget });
+    expect(300 * 300 * 3).toBeGreaterThan(MAX_BUILDER_EDGES);
+    expect(g.complete).toBe(false);
+    expect(g.edges).toHaveLength(MAX_BUILDER_EDGES);
+    // The first edge past the cap ends the build: nothing is tried after it.
+    expect(budget.used).toBe(MAX_BUILDER_EDGES + 1);
+    expect(graphSha256(g)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("keeps a deterministic subset of the whole graph under a lowered cap, and is whole exactly at it", async () => {
+    edit();
+    for (const n of names(4, "sa")) sa(n, "team-a");
+    rb("some", "team-a", EDIT, ...names(3, "user").map(U));
+    const full = await build();
+    expect(full).toMatchObject({ complete: true });
+    records = [];
+    const cut = await build({ maxEdges: 5 });
+    expect(cut.complete).toBe(false);
+    expect(cut.edges).toHaveLength(5);
+    for (const x of cut.edges) expect(full.edges).toContainEqual(x);
+    records = [];
+    expect(await build({ maxEdges: 5, shuffle: true })).toEqual(cut);
+    records = [];
+    expect(await build({ maxEdges: full.edges.length })).toEqual(full);
+  });
+
+  it("draws a grant once, however many bindings repeat it", async () => {
+    edit();
+    for (const n of names(10, "sa")) sa(n, "team-a");
+    for (const n of names(40, "again")) rb(n, "team-a", EDIT, U("dev"), U("dev"));
+    const budget = opCounter(1_000);
+    const g = await build({ budget });
+    expect(g.complete).toBe(true);
+    // Three abilities over ten accounts, and the administrators' group over the same ten.
+    expect(g.edges.filter((x) => x.from !== MASTERS)).toHaveLength(30);
+    expect(g.edges).toHaveLength(40);
+    expect(budget.used).toBe(g.edges.length);
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, undefined])("a cap of %s is the hard cap", (asked) => {
+    expect(edgeLimit(asked)).toBe(MAX_BUILDER_EDGES);
+  });
+
+  it("a lowered cap is a whole count, and never above the hard cap", () => {
+    expect(edgeLimit(0)).toBe(0);
+    expect(edgeLimit(3.7)).toBe(3);
+    expect(edgeLimit(MAX_BUILDER_EDGES + 1)).toBe(MAX_BUILDER_EDGES);
+  });
+
+  it("still stops at the hard cap when the cap it is given is not a number", async () => {
+    edit();
+    for (const n of names(300, "sa")) sa(n, "team-a");
+    rb("flood", "team-a", EDIT, ...names(300, "nobody").map(U));
+    const g = await build({ maxEdges: Number.NaN });
+    expect(g.complete).toBe(false);
+    expect(g.edges).toHaveLength(MAX_BUILDER_EDGES);
+  });
+
+  // Records as normalise leaves them, for estates too large to collect here and for a chosen evidence order.
+  const record = (kind: string, id: string, material: object, join: object = {}): EvidenceRecord =>
+    ({
+      eid: `e/${id}`,
+      ahash: "0".repeat(64),
+      kind,
+      source: { account: A, region: SCOPE.region, cluster: CLUSTER },
+      resource: { stable_id_h: id },
+      material,
+      volatile: { join },
+    }) as unknown as EvidenceRecord;
+  const editRole = (id: string, named = 0) =>
+    record("k8s.rbac_role", id, {
+      rules: [
+        {
+          api_groups: ["core"],
+          resources: ["pods", "serviceaccounts", "serviceaccounts/token"],
+          verbs: ["create", "impersonate"],
+          resource_names_count: named,
+        },
+      ],
+    });
+  function bindingOf(users: number) {
+    const subjects = names(users, "user").map(() => ({ kind: "User" }));
+    const keys = names(users, "user").map((user) => ({ user }));
+    return (id: string, roleId: string) =>
+      record(
+        "k8s.rbac_binding",
+        id,
+        { scope: "Namespaced", role_ref: { name_h: roleId }, subjects },
+        { ns: "team-a", subjects: keys },
+      );
+  }
+  const account = (id: string) => record("k8s.serviceaccount", id, {}, { ns: "team-a", name: id });
+
+  it("holds no more for a hundred thousand grants that reach nothing than for the subjects they name", () => {
+    const bind = bindingOf(5_000);
+    const last = bind("z-last", "edit");
+    const { material } = last;
+    // The builder reads the last binding after it has been through every other one.
+    const held: number[] = [];
+    Object.defineProperty(last, "material", {
+      get: () => {
+        held.push(retainedHeapBytes());
+        return material;
+      },
+    });
+    const budget = opCounter(1_000);
+    const bindings = names(19, "binding").map((id) => bind(id, "edit"));
+    const g = buildK8sEdges({ evidence: [editRole("edit"), ...bindings, last], budget });
+    expect(held.length).toBeGreaterThan(2);
+    expect(Math.max(...held) - (held[0] as number)).toBeLessThan(4 * 1024 * 1024);
+    expect(g).toEqual(buildK8sEdges({ evidence: [editRole("edit"), bind("only", "edit")] }));
+    expect(g).toMatchObject({ complete: true, edges: [] });
+    expect(g.nodes).toHaveLength(5_001);
+    expect(budget.used).toBe(0);
+  });
+
+  it("draws the same edges when there are more fan-outs than it remembers", () => {
+    const bind = bindingOf(34_000);
+    const evidence = [account("web"), editRole("edit"), bind("a", "edit")];
+    const once = buildK8sEdges({ evidence });
+    const budget = opCounter(1_000_000);
+    const twice = buildK8sEdges({ evidence: [...evidence, bind("b", "edit")], budget });
+    // Compared as one string each: a deep comparison of a hundred thousand edges takes far longer than the build.
+    expect(JSON.stringify(twice) === JSON.stringify(once)).toBe(true);
+    expect(once.edges).toHaveLength(34_000 * 3 + 1);
+    // Only the few fan-outs past the limit cost operations twice.
+    expect(budget.used - twice.edges.length).toBe(34_000 * 3 - 100_000);
+  }, 60_000);
+
+  it("cites the first binding that proves an edge, over an earlier one that only may grant it", () => {
+    const bind = bindingOf(1);
+    const evidence = [
+      account("web"),
+      editRole("limited", 1),
+      editRole("edit"),
+      bind("a", "limited"),
+      bind("b", "edit"),
+      bind("c", "edit"),
+      bind("d", "limited"),
+    ];
+    const g = buildK8sEdges({ evidence });
+    const drawn = g.edges.filter((x) => x.from !== MASTERS);
+    expect(drawn.map((x) => x.kind).sort()).toEqual(["k8s_impersonate", "k8s_pod_as_sa", "k8s_sa_token"]);
+    for (const x of drawn) {
+      expect(x.certainty).toBe("proven");
+      expect(x.cites.map((c) => c.ref)).toEqual(["e/b", "e/edit", "e/web"]);
+      expect(x.cites[0]?.fields).toEqual(["material.subjects[0]"]);
+    }
+    expect(buildK8sEdges({ evidence: [...evidence].reverse() })).toEqual(g);
+  });
+
+  it("does not fill fan-out repeat tracking with node groups in clusters that have no service accounts", () => {
+    const emptyCluster = "empty-cluster";
+    const roles: EvidenceRecord[] = [];
+    const emptyGroups: EvidenceRecord[] = [];
+    for (let i = 0; i < 100_000; i++) {
+      const id = String(i).padStart(6, "0");
+      const arn = `h:role:${id}`;
+      roles.push(record("iam.role", `role-${id}`, { Arn_h: arn }));
+      emptyGroups.push({
+        eid: `e/0-ng-${id}`,
+        ahash: "0".repeat(64),
+        kind: "eks.nodegroup",
+        source: { account: A, region: SCOPE.region },
+        cluster_attribution: { cluster: emptyCluster },
+        resource: { stable_id_h: `ng-${id}` },
+        material: { nodeRole_h: arn },
+        volatile: { join: {} },
+      } as unknown as EvidenceRecord);
+    }
+    const liveRole = record("iam.role", "role-live", { Arn_h: "h:role:live" });
+    const ng = (eid: string) =>
+      ({
+        eid,
+        ahash: "0".repeat(64),
+        kind: "eks.nodegroup",
+        source: { account: A, region: SCOPE.region },
+        cluster_attribution: { cluster: CLUSTER },
+        resource: { stable_id_h: eid },
+        material: { nodeRole_h: "h:role:live" },
+        volatile: { join: {} },
+      }) as unknown as EvidenceRecord;
+    const budget = opCounter(10);
+    const g = buildK8sEdges({
+      evidence: [...roles, ...emptyGroups, liveRole, account("web"), ng("e/z-ng-1"), ng("e/z-ng-2")],
+      budget,
+    });
+    expect(g.complete).toBe(true);
+    expect(g.edges).toHaveLength(1);
+    expect(budget.used).toBe(1);
+  }, 60_000);
 
   it("rulesAllow follows Kubernetes RBAC matching", () => {
     const r = (g: string[], res: string[], v: string[], n = 0) => ({

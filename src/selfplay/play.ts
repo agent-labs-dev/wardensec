@@ -1,7 +1,7 @@
 // Self-play: every technique's variants replayed through the full pipeline over the self-play estate, and scored the
-// strict way — a variant is detected only when a finding that is not UNOBSERVED, of a (rule, check) the variant
-// expects, cites one of the variant's own records.
-import { type Finding, type RuleId, sevRank } from "../model/index.js";
+// strict way — a variant is detected only when every (rule, check) it expects is met by a finding a customer is told
+// about, at or above the expected severity, that cites one of the variant's own records.
+import { type Finding, type FindingState, type RuleId, type Sev, sevRank } from "../model/index.js";
 import { type FullPipeRun, memoryStore, runFullPipeline } from "../replay/fullpipe.js";
 import { RULES } from "../rules/index.js";
 import { Rand, seededRng } from "../testing/rng.js";
@@ -10,6 +10,8 @@ import { baseEstate, DAY_MS, ESTATE, type RawEstate, render } from "./estate.js"
 export interface Expectation {
   rule: RuleId;
   title: string;
+  // The least severity that counts: a finding filed below it is a miss. Never info, which alerts nobody.
+  min: Exclude<Sev, "info">;
   // Scored on the finding's appearance rather than on the variant's records: a self finding cites receipts.
   self?: true;
 }
@@ -21,7 +23,10 @@ export interface Variant {
   attck: readonly string[];
   // Acts on the attack day's raw estate. `at` is that day's clock; `rand` draws the variant's own ids.
   act(estate: RawEstate, at: number, rand: Rand): void;
+  // Every one of these must be met.
   expect: readonly Expectation[];
+  // Quiet days before the attack day; absent, one. A check that compares against history needs MATURE_DAYS.
+  prior_days?: number;
 }
 
 export interface Technique {
@@ -32,42 +37,65 @@ export interface Technique {
 }
 
 export const T0 = Date.parse("2026-04-06T07:00:00Z");
-const RUN = ["01JSE1F0000000000000000000", "01JSE1F0000000000000000001"] as const;
+// A base estate watched for longer than the week a behavioural check learns for.
+export const MATURE_DAYS = 8;
+const runId = (n: number): string => `01JSE1F00000000000000000${String(n).padStart(2, "0")}`;
+
+export interface VariantFinding {
+  check: string;
+  state: FindingState;
+  severity: Sev;
+}
 
 export interface VariantResult {
   id: string;
+  // Whether every expectation was met.
   detected: boolean;
-  // Findings of an expected (rule, check) that cite the variant's own records.
+  // The findings that met an expectation, by rule and title.
   hits: string[];
+  // The same findings, with the state and severity each was filed at.
+  findings: VariantFinding[];
   check_codes: string[];
   // Every finding on the attack day that the control day does not carry, by rule and title, for the record.
   fresh: string[];
 }
 
-async function twoDays(act?: (e: RawEstate, at: number) => void): Promise<FullPipeRun> {
+async function replay(act?: (e: RawEstate, at: number) => void, priorDays = 1): Promise<FullPipeRun> {
   const store = memoryStore();
   const rng = seededRng(29);
-  await runFullPipeline({
-    estate: ESTATE,
-    clock: { now: () => T0 },
-    store,
-    rng,
-    day: render(baseEstate(T0), RUN[0], T0),
-  });
+  for (let day = 0; day < priorDays; day++) {
+    const at = T0 - (priorDays - 1 - day) * DAY_MS;
+    await runFullPipeline({
+      estate: ESTATE,
+      clock: { now: () => at },
+      store,
+      rng,
+      day: render(baseEstate(at), runId(day), at),
+    });
+  }
   const at = T0 + DAY_MS;
   const raw = baseEstate(at);
   act?.(raw, at);
-  return runFullPipeline({ estate: ESTATE, clock: { now: () => at }, store, rng, day: render(raw, RUN[1], at) });
+  return runFullPipeline({
+    estate: ESTATE,
+    clock: { now: () => at },
+    store,
+    rng,
+    day: render(raw, runId(priorDays), at),
+  });
 }
 
 // The quiet day after the bootstrap: what the base estate alone produces, against which a variant's records and
 // findings are told apart.
 export function controlDay(): Promise<FullPipeRun> {
-  return twoDays();
+  return replay();
 }
 
 const live = (f: Finding): boolean => f.state !== "UNOBSERVED";
+// The states a customer is told about. LEARNING is not one: a check still learning its baseline tells nobody.
+const TOLD: ReadonlySet<FindingState> = new Set<FindingState>(["NEW", "CHANGED", "REOPENED", "BASELINE"]);
 const label = (f: Finding): string => `${f.rule_id} ${f.title}`;
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // The records the control day already holds: a finding citing only these stands on the base estate, not on what a
 // variant or a benign generator did.
@@ -88,20 +116,28 @@ function checkCode(finding: Finding): string {
 
 export async function playVariant(v: Variant, control: FullPipeRun, seed = 1): Promise<VariantResult> {
   const rand = new Rand(seed);
-  const run = await twoDays((e, at) => v.act(e, at, rand));
+  const run = await replay((e, at) => v.act(e, at, rand), v.prior_days);
+  return scoreVariant(v, run, control);
+}
+
+/** A variant's result from its attack day, told apart from the quiet day. */
+export function scoreVariant(v: Variant, run: FullPipeRun, control: FullPipeRun): VariantResult {
   const own = ownOf(control);
   const before = new Set(control.findings.filter(live).map((f) => f.fingerprint));
-  const hits = run.findings.filter(
-    (f) =>
-      live(f) &&
-      v.expect.some(
-        (x) => x.rule === f.rule_id && x.title === f.title && (x.self === true ? !before.has(f.fingerprint) : own(f)),
-      ),
-  );
+  const meets = (x: Expectation, f: Finding): boolean =>
+    TOLD.has(f.state) &&
+    x.rule === f.rule_id &&
+    x.title === f.title &&
+    sevRank(f.severity.assigned) >= sevRank(x.min) &&
+    (x.self === true ? !before.has(f.fingerprint) : own(f));
+  const hits = run.findings.filter((f) => v.expect.some((x) => meets(x, f)));
   return {
     id: v.id,
-    detected: hits.length > 0,
+    detected: v.expect.length > 0 && v.expect.every((x) => hits.some((f) => meets(x, f))),
     hits: hits.map(label).sort(),
+    findings: hits
+      .map((f) => ({ check: label(f), state: f.state, severity: f.severity.assigned }))
+      .sort((a, b) => byText(`${a.check} ${a.severity} ${a.state}`, `${b.check} ${b.severity} ${b.state}`)),
     check_codes: [...new Set(hits.map(checkCode))].sort(),
     fresh: run.findings
       .filter((f) => live(f) && !before.has(f.fingerprint))
@@ -134,7 +170,7 @@ export interface BenignResult {
 
 export async function playBenign(v: BenignVariant, control: FullPipeRun, seed = 1): Promise<BenignResult> {
   const rand = new Rand(seed);
-  const run = await twoDays((e, at) => v.act(e, at, rand));
+  const run = await replay((e, at) => v.act(e, at, rand));
   const own = ownOf(control);
   const before = new Set(control.findings.filter(live).map((f) => f.fingerprint));
   return {

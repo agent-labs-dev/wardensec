@@ -5,12 +5,15 @@ import { INSTALL_CSS } from "./css-install.js";
 import { NOW_CSS } from "./css-now.js";
 
 export const CONSOLE_CSS = `
-/* Console tokens. One dark theme, plus print. This screen is read at 3am beside a terminal, so the ground is Ink and
-   the type is Paper. The sixteen --wd-* hex declarations are the brand kit's dark palette (tokens.json) and the only
-   colour values in this file outside the print block; every other colour is one of them by another name. Five roles:
-   Paper is the action (buttons, links, keyboard focus), Brass (--signed) marks what is signed or held, Red (--attack)
-   marks an attack in progress and nothing else, Orange (--wd-caution) marks what needs a look, and Light (--live) is
-   the mark's gate and nothing else, so one light is lit per screen. A test holds each role to its selectors, holds
+/* Console tokens. Dark by default, a light theme the reader can pick, and print. This screen is read at 3am beside a terminal, so the ground is Ink and
+   the type is Paper. The --wd-* hex declarations are the brand kit's dark palette (tokens.json) and three signal
+   colours, and they are the only colour values in this file outside the print block; every other colour is one of them
+   by another name. The roles:
+   Paper is the action (buttons, links, keyboard focus), Brass (--signed) marks what is signed or held, Red on a
+   filled ground (--attack on --attack-fill) is an attack in progress and nothing else, Orange (--wd-caution) marks what
+   needs a look and a High problem, and Light (--live) is the mark's gate and nothing else. The signals are marks:
+   --wd-critical and --wd-medium colour the severity bar and its word, never a ground, and --wd-good is the dot of a
+   thing that works. A bar is a severity, a dot is a state, so the two never differ by colour alone. A test holds each role to its selectors, holds
    every text colour to 4.5:1 on its ground, and refuses any colour that is not a token. */
 :root{
 color-scheme:dark;
@@ -19,6 +22,8 @@ color-scheme:dark;
 --wd-text:#ECE8DF;--wd-text-muted:#A4AAB6;--wd-action-hover:#FFFFFF;--wd-mark-field:#1C2533;
 --wd-light:#8CC8F5;--wd-seal:#C9A45C;--wd-seal-strong:#DDBB76;
 --wd-attack:#F06A6A;--wd-attack-fill:#2A1417;--wd-attack-line:#B8383C;--wd-caution:#F0904A;
+/* signals */
+--wd-critical:#FF6254;--wd-medium:#EFD25C;--wd-good:#46C08A;
 /* the kit's role names for the same values */
 --wd-action:var(--wd-text);--wd-on-action:var(--wd-bg);--wd-focus:var(--wd-text);
 --wd-gate:var(--wd-light);--wd-on-seal:var(--wd-bg);
@@ -49,7 +54,7 @@ color-scheme:dark;
 --h-row:36px;--h-group:32px;--h-bar:40px;--h-header:44px;
 --h-nav:32px;--h-control:32px;--h-input:32px;--h-button:32px;--h-action:44px;
 --sticky-header:var(--pagehead-h,var(--h-header));
---w-sidebar:232px;--w-panel:380px;--w-prose:56ch;
+--w-sidebar:232px;--w-panel:380px;--w-prose:60ch;--w-text:800px;
 
 --r:6px;
 --hairline:1px;
@@ -67,17 +72,16 @@ color-scheme:dark;
 --accent:var(--wd-action);--on-accent:var(--wd-on-action);--focus:var(--wd-focus);
 /* The roles by their console names. */
 --signed:var(--wd-seal);--attack:var(--wd-attack);--attack-fill:var(--wd-attack-fill);--attack-line:var(--wd-attack-line);--live:var(--wd-light);
-/* Severity is a word and a glyph first, colour second. Text keeps to the brand: CRITICAL is caution, a caution outline
-   even in an attack; HIGH and MEDIUM are Paper, told apart by their marks, so MEDIUM never reads as LOW; LOW and INFO
-   are Muted. Every mark that is not text (a bar segment, a rail, an outline, a key swatch) takes one ramp of its own,
-   so the five never read as one hue: caution for CRITICAL, a lighter warm step of it for HIGH, then Muted fading
-   towards the ground for MEDIUM, LOW and INFO. Each step is a mix of two brand tokens, never a new colour. */
---sev-critical:var(--wd-caution);--sev-high:var(--wd-text);--sev-medium:var(--wd-text);--sev-low:var(--wd-text-muted);--sev-info:var(--wd-text-muted);
---sev-mark-critical:var(--wd-caution);--sev-mark-high:color-mix(in srgb,var(--wd-caution) 40%,var(--wd-text));
---sev-mark-medium:var(--wd-text-muted);--sev-mark-low:color-mix(in srgb,var(--wd-text-muted) 58%,var(--wd-bg));
---sev-mark-info:color-mix(in srgb,var(--wd-text-muted) 34%,var(--wd-bg));
-/* A state is a word. Verified is a Paper check and never green; a failure is Paper at full weight; a warning is
-   caution orange. None of them is red, because red is an attack in progress and nothing else. */
+/* Severity is a word and a bar, coloured alike wherever it stands: red for CRITICAL, orange for HIGH, yellow for
+   MEDIUM, Muted for LOW and INFO. The word is always there, so colour is never the only sign, and none of them fills a
+   ground: a red ground is an attack in progress. */
+--sev-critical:var(--wd-critical);--sev-high:var(--wd-caution);--sev-medium:var(--wd-medium);--sev-low:var(--wd-text-muted);--sev-info:var(--wd-text-muted);
+--sev-mark-critical:var(--wd-critical);--sev-mark-high:var(--wd-caution);
+--sev-mark-medium:var(--wd-medium);--sev-mark-low:var(--wd-text-muted);
+--sev-mark-info:var(--wd-line-strong);
+/* A state is a word with a mark. What works has a green mark (--good) beside a Paper word; a failure is Paper at full
+   weight; a warning is caution orange. None of them is red. */
+--good:var(--wd-good);
 --ok:var(--wd-text);--warn:var(--wd-caution);--bad:var(--wd-text);
 /* Only Failing is caution text. Look is Muted text on a lighter warm edge, and Cannot tell is Paper text on a dashed
    caution edge: three states, three colourings, each with its own glyph. */
@@ -94,6 +98,17 @@ color-scheme:dark;
 --low:var(--sev-low);--info:var(--sev-info);
 /* Keep lining and tabular figures available for counts and times. */
 font-family:var(--sans);color:var(--fg-2);background:var(--bg-0);font-variant-numeric:lining-nums}
+/* Light, only when the reader picked it. Screen only: this selector outranks the :root print uses for paper. */
+@media screen{
+:root[data-theme="light"]{color-scheme:light;
+--wd-bg:#F5F6F8;--wd-surface:#FFFFFF;--wd-raised:#ECEEF2;--wd-line:#D3D8E0;--wd-line-strong:#7E8494;
+--wd-text:#0E1320;--wd-text-muted:#4C5364;--wd-action-hover:#273043;--wd-mark-field:#0E1320;
+--wd-light:#1D5E9E;--wd-seal:#7C5A1C;--wd-seal-strong:#5F4413;
+--wd-attack:#B42024;--wd-attack-fill:#FBECEC;--wd-attack-line:#D04A4D;--wd-caution:#9A4A0E;
+--wd-critical:#C2281D;--wd-medium:#666600;--wd-good:#16794F}
+}
+/* A theme switch is one step, never a fade. */
+:root[data-theme-switch] *,:root[data-theme-switch] *::before,:root[data-theme-switch] *::after{transition:none!important}
 
 /* base */
 *{box-sizing:border-box}
@@ -106,7 +121,7 @@ main{overflow-wrap:anywhere}
 body{margin:0;background:var(--bg-0);color:var(--fg-2);
 font:var(--w-regular) var(--t-15)/var(--lh-row) var(--sans);letter-spacing:var(--ls-15);
 -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;-webkit-text-size-adjust:100%}
-::selection{background:var(--bg-2);color:var(--fg-1)}
+::selection{background:var(--line-1);color:var(--fg-1)}
 /* Override the browser’s default bold weight. */
 b,strong,h4,h5,h6,optgroup{font-weight:var(--w-semibold)}
 h4{font-size:var(--t-15)}
@@ -124,14 +139,13 @@ a:hover{color:var(--fg-1);text-decoration-color:currentColor}
 .skip{position:absolute;left:var(--s-2);top:-40px;z-index:60;padding:var(--s-1) var(--s-3);background:var(--bg-1);color:var(--fg-1);border-radius:var(--r)}
 .skip:focus{top:var(--s-2)}
 
-/* A name copied from the reader's own accounts: a mono chip, so it reads as quoted data and never as the console's
-   words. Its quarantine marks stay in the text for copy and for a screen reader, drawn as nothing, and placed inside
-   the chip: an unplaced mark sits where the whole name would end, so a name cut short inside a narrow chip pushed the
-   page wider than a phone. */
-.nm{position:relative;display:inline-block;max-width:100%;font-family:var(--mono);padding:0 var(--s-1);border:var(--hairline) solid var(--line-3);
-border-radius:var(--r);background:var(--bg-2);color:var(--fg-1);overflow-wrap:anywhere;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+/* A name copied from the reader's own accounts: the code font alone, with no box, so it reads as quoted data and the
+   sentence around it still reads as one line. Its quarantine marks stay in the text for copy and for a screen reader,
+   drawn as nothing, and placed inside the name: an unplaced mark sits where the whole name would end, so a name cut
+   short in a narrow place pushed the page wider than a phone. */
+.nm{position:relative;display:inline;max-width:100%;font-family:var(--mono);letter-spacing:0;color:var(--fg-1);overflow-wrap:anywhere}
 .nm-q{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
-.attack-strip .nm{background:transparent;border-color:currentColor;color:inherit}
+.attack-strip .nm{color:inherit}
 
 /* the shell */
 /* align-content:start because the grid's min-height is the viewport: with the default stretch, a short page on a
@@ -151,8 +165,8 @@ background:var(--bg-1);border-right:var(--hairline) solid var(--line-1);overflow
 .rail-context>.section-tabs,.rail-shortcuts{display:flex;flex-direction:column;flex-wrap:nowrap;gap:var(--s-05);margin:0 var(--s-2) var(--s-1) var(--s-6);padding:0 0 0 var(--s-2);border:0;border-left:var(--hairline) solid var(--line-1)}
 .rail-context .count{margin-left:auto;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;color:var(--fg-3)}
 .rail-context .since{color:var(--fg-2);font-weight:var(--w-regular)}
-.rail-context>.section-tabs a{min-height:var(--h-button);padding:var(--s-1) var(--s-3)}
-.rail-shortcuts a{display:inline-flex;align-items:center;min-height:var(--h-button);padding:var(--s-1) var(--s-3);border-radius:var(--r);font-size:var(--t-13);color:var(--fg-2);text-decoration:none}
+.rail-context>.section-tabs a{min-height:var(--h-button);padding:var(--s-1) var(--s-3);font-size:var(--t-15)}
+.rail-shortcuts a{display:inline-flex;align-items:center;min-height:var(--h-button);padding:var(--s-1) var(--s-3);border-radius:var(--r);font-size:var(--t-15);color:var(--fg-2);text-decoration:none}
 .rail-shortcuts a:hover,.rail-shortcuts a[aria-current]{background:var(--bg-2);color:var(--fg-1)}
 .rail-shortcuts a[aria-current]{font-weight:var(--w-semibold)}
 .rail-item{position:relative;display:block}
@@ -174,14 +188,15 @@ font:var(--w-semibold) var(--t-20)/1 var(--sans);letter-spacing:-.03em;color:var
 .sidebar-brand:has(small) small{position:absolute;left:calc(var(--s-4) + 38px);bottom:var(--s-05);max-width:calc(100% - var(--s-4) * 2 - 38px)}}
 .nav{display:flex;flex-direction:column;gap:var(--s-05);padding:var(--s-1) var(--s-2)}
 .nav a{position:relative;display:flex;align-items:center;gap:var(--s-2);height:var(--h-nav);padding:0 var(--s-3);border-radius:var(--r);
-font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-13);color:var(--fg-2);text-decoration:none}
+font:var(--w-semibold) var(--t-15)/1 var(--sans);letter-spacing:var(--ls-15);color:var(--fg-2);text-decoration:none}
 .nav a:hover{background:var(--bg-2);color:var(--fg-1);text-decoration:none}
 /* The selected destination keeps its indicator even when a different row is hovered. */
 .nav a[aria-current]{background:var(--bg-2);color:var(--fg-1)}
 .nav a::before{content:"";position:absolute;inset-inline-start:var(--s-05);width:2px;height:1em;border-radius:var(--r);background:transparent}
 .nav a[aria-current]::before{background:currentColor}
 @media (min-width:861px){
-.rail-dock .nav-group-label{padding-inline:var(--s-5);font-weight:var(--w-semibold)}
+.rail-dock .sidebar-brand{margin-bottom:var(--s-3)}
+.rail-dock .nav-group-label{padding-inline:var(--s-5)}
 .rail-dock .nav{padding-block:0}
 .rail-dock .nav-rule{margin-block:var(--s-3)}
 .rail-dock .rail-context a[aria-current]{border-inline-start:2px solid var(--fg-2)}
@@ -192,36 +207,33 @@ font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-13);col
 font-size:var(--t-13);line-height:18px;color:var(--fg-3);font-variant-numeric:tabular-nums}
 .nav a[aria-current] .count{background:var(--bg-1);color:var(--fg-1)}
 .nav-rule{height:var(--hairline);margin:var(--s-1) var(--s-4);background:var(--line-1)}
-/* The foot of the rail is one line: the state badge and the last scan's age. Everything else ambient (the health
-   headline, the next scan, the run strip, the licence and the role) is one click away in its fold. */
-.sidebar-foot{margin-top:auto;display:flex;flex-direction:column;gap:var(--s-05);padding:var(--s-3);
+/* The foot of the rail is Warden's own state in one group of words. Everything else ambient (the scan times, the run
+   strip, the licence and the role) is one click away in its fold. */
+.sidebar-foot{margin-top:auto;display:flex;flex-direction:column;gap:var(--s-05);padding:var(--s-2) var(--s-2) var(--s-2) var(--s-3);
 background:var(--bg-inset);border-top:var(--hairline) solid var(--line-1);font-size:var(--t-13);color:var(--fg-3)}
 .sidebar-foot b{font-weight:var(--w-regular);color:var(--fg-2);font-variant-numeric:tabular-nums}
 .rail-line{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-15);min-height:var(--h-button);
-padding-right:var(--s-3);cursor:pointer;list-style:none}
+cursor:pointer;list-style:none}
 .rail-line::-webkit-details-marker{display:none}
 .rail-line::after{content:"\\25BE";position:absolute;right:0;top:var(--s-2);color:var(--fg-3)}
 .rail-state[open]>.rail-line::after{content:"\\25B4"}
 .rail-state>.rail-line::before,.rail-state[open]>.rail-line::before{content:none}
-/* Under attack, the badge is the whole line: the scan's age waits in the fold. */
-.sidebar-foot:has(.health-under-attack:not([hidden])) .rail-scan{display:none}
-.rail-badge{display:flex;align-items:center;gap:var(--s-1);flex-wrap:wrap}
+.rail-badge{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s-05);min-width:0}
 .sidebar-foot:has(>.rail-state){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--s-1)}
 .rail-state{display:contents}
 .rail-state::details-content{grid-column:1/-1;min-width:0}
 .rail-more{grid-column:1/-1}
-.sidebar-foot .rail-line{min-width:36px;min-height:36px;padding-right:var(--s-5)}
+.sidebar-foot .rail-line{min-width:28px;min-height:36px}
 .sidebar-foot .rail-line::after{right:var(--s-2);top:50%;transform:translateY(-50%)}
-.rail-badge .pill.health{gap:var(--s-2);padding-inline:var(--s-1);border:0;background:transparent}
+.rail-badge .pill.health{gap:var(--s-15);padding-inline:0;border:0;background:transparent;white-space:normal;line-height:var(--lh-tight);text-wrap:balance}
 .rail-badge .pill.health-look::before{color:var(--warn)}
-.rail-calm{display:contents}
-.rail-calm[hidden],.rail-badge .pill[hidden]{display:none}
-.rail-scan{color:var(--fg-3);white-space:nowrap}
+.rail-badge .pill.health-under-attack{padding-inline:var(--s-2);border:var(--hairline) solid var(--attack-line);background:var(--attack-fill)}
+.rail-badge .pill[hidden]{display:none}
 .rail-more{display:flex;flex-direction:column;gap:var(--s-1);padding-top:var(--s-2)}
 /* The role reads as one more ambient line here, not as a badge: .who carries a margin-left:auto for the signer's own
    row header, which in this column would push it off to the right. */
 .sidebar-foot .who{margin-left:0;font-size:inherit;color:var(--fg-2)}
-.sidebar-foot .next-scan,.sidebar-foot .running,.sidebar-foot .install-id{color:var(--fg-2)}
+.sidebar-foot .rail-scan,.sidebar-foot .next-scan,.sidebar-foot .running,.sidebar-foot .install-id{color:var(--fg-2)}
 .install-id{min-width:0;overflow-wrap:anywhere}
 .install-id .mono{user-select:all}
 .watch-label{margin:var(--s-2) 0 0;font-size:var(--t-13);color:var(--fg-3)}
@@ -236,7 +248,7 @@ padding-right:var(--s-3);cursor:pointer;list-style:none}
 .health-contained,.rail-badge .health-contained{color:var(--signed);border-color:var(--signed)}
 .health-contained::before{content:"\\25A0"}
 .health-watching,.rail-badge .health-watching{color:var(--fg-1);border-color:var(--fg-1)}
-.health-watching::before{content:var(--mark-ok)}
+.health-watching::before{content:var(--mark-ok);color:var(--good)}
 .health-look,.rail-badge .health-look{color:var(--fg-3);border-color:var(--look)}
 .health-look::before{content:var(--mark-look)}
 .health-failing,.rail-badge .health-failing{background:transparent;border:var(--hairline) solid var(--wd-caution);color:var(--wd-caution);font-weight:var(--w-semibold)}
@@ -272,7 +284,7 @@ a.tile:hover{border-color:var(--line-3);text-decoration:none}
    edge; Failing is caution orange outlined whole; Cannot tell is Paper in a dashed caution outline; Not due yet is muted and dashed. */
 .tile-state::before{display:inline-block;width:1.2em;font-weight:var(--w-regular)}
 .tile-ok .tile-state{color:var(--fg-1)}
-.tile-ok .tile-state::before{content:var(--mark-ok)}
+.tile-ok .tile-state::before{content:var(--mark-ok);color:var(--good)}
 .tile-look{border-left:3px solid var(--look)}
 .tile-look .tile-state{color:var(--fg-3)}
 .tile-look .tile-state::before{content:var(--mark-look)}
@@ -343,7 +355,7 @@ table.estate th[scope=row]{text-align:left;font-weight:var(--w-regular)}
 .tick-running{height:6px;background:var(--fg-3)}
 .content{display:flex;flex-direction:column;min-width:0}
 .pagehead{position:sticky;top:var(--banner-h,0px);z-index:4;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-2) var(--s-3);
-min-height:var(--h-header);padding:0 var(--s-6);background:var(--bg-0);border-bottom:var(--hairline) solid var(--line-1)}
+min-height:var(--h-header);padding:0 max(var(--s-6),calc((100% - var(--w-content)) / 2 + var(--s-6)));background:var(--bg-0);border-bottom:var(--hairline) solid var(--line-1)}
 @media (min-width:861px){.pagehead{flex-wrap:nowrap}.pagehead .crumb{flex:1 1 auto}.pagehead:has(.livehead) .crumb{flex:1 1 0;min-width:12%;white-space:normal;overflow-wrap:anywhere}
 .pagehead .head-right .livehead{flex:1 1 16rem;min-width:0}
 .pagehead .head-right:has(>.livehead-wait){flex-wrap:nowrap}
@@ -358,7 +370,7 @@ min-height:var(--h-header);padding:0 var(--s-6);background:var(--bg-0);border-bo
 .crumb .sep{color:var(--fg-4);margin:0 var(--s-1)}
 .head-right{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-1) var(--s-3);margin-left:auto;min-width:0;padding:var(--s-1) 0}
 .signout{font-size:var(--t-13);color:var(--fg-3);white-space:nowrap;margin:0}
-.signout button,.signout-inline button{margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
+.signout button,.signout-inline button{min-height:var(--h-button);margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
 .signout button:hover,.signout-inline button:hover{text-decoration:underline}
 .signout-inline{display:inline;margin:0}
 /* A reading page is a centred column with air around it; a list screen is full-bleed (main.flush). */
@@ -366,8 +378,8 @@ min-height:var(--h-header);padding:0 var(--s-6);background:var(--bg-0);border-bo
 main{--gutter:var(--s-6);min-width:0;width:100%;max-width:var(--w-content);margin:0 auto;padding:var(--s-6) var(--gutter) var(--s-10)}
 /* The list screens hand main their own full-bleed grid, so they take the padding off; a banner or a card that lands
    above one of them keeps the title's inset rather than touching the rail. */
-main.flush{padding:0;max-width:none}
-main.flush>.banner,main.flush>.flash,.flush>section.card{margin:var(--s-3) var(--s-4)}
+main.flush{padding-block:0}
+main.flush>.banner,main.flush>.flash,.flush>section.card{margin:var(--s-3) 0}
 /* A notice is a raised surface with a strong line. What kind of notice it is, the sentence says; an error's edge is
    Paper so it is the brightest line on the screen without borrowing a role colour. */
 .setup-banner,.banner,.flash{margin:0 0 var(--s-4);padding:var(--s-3) var(--s-4);border-radius:var(--r);
@@ -457,9 +469,9 @@ table.slo-days th[scope=row]{position:sticky;left:0;z-index:1;background:var(--b
 .dash>*{margin:0;min-width:0}
 .span-12{grid-column:span 12}.span-8{grid-column:span 8}.span-6{grid-column:span 6}.span-4{grid-column:span 4}
 @media (max-width:1100px){.span-8,.span-6,.span-4{grid-column:span 12}}
-.card .list{margin:0 calc(var(--s-5) * -1);border-top:var(--hairline) solid var(--line-1)}
-.card .list .group,.card .list .row,.card .list .list-head,.card .list .rule{padding-left:var(--s-5);padding-right:var(--s-5)}
-.card .list .group{position:static}
+.card div.list{margin:0 calc(var(--s-5) * -1);border-top:var(--hairline) solid var(--line-1)}
+.card div.list .group,.card div.list .row,.card div.list .list-head,.card div.list .rule{padding-left:var(--s-5);padding-right:var(--s-5)}
+.card div.list .group{position:static}
 :target{scroll-margin-top:calc(var(--sticky-header) + var(--banner-h,0px) + var(--s-6))}
 section.card:target,div.card:target{border-color:var(--line-3)}
 tr:target>td,tr:target>th[scope=row]{background:var(--bg-2)}
@@ -536,7 +548,7 @@ ol.problems{margin:0 0 var(--s-2)}
    them any more, so table.findings and its ten explicit column widths are gone. */
 .scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--s-4);scrollbar-width:thin}
 main>.scroll,main>table{background:var(--bg-1);border:var(--hairline) solid var(--line-1);border-radius:var(--r);padding:var(--s-2) var(--s-4)}
-table{width:100%;border-collapse:collapse;background:transparent;font-variant-numeric:tabular-nums;font-size:var(--t-13)}
+table{width:100%;border-collapse:collapse;background:transparent;font-variant-numeric:tabular-nums;font-size:var(--t-15)}
 thead th{text-align:left;vertical-align:bottom;white-space:nowrap;padding:0 var(--s-3) var(--s-2) 0;
 border-bottom:var(--hairline) solid var(--line-1);font:var(--w-semibold) var(--t-13)/1.4 var(--sans);
 letter-spacing:var(--ls-12);color:var(--fg-3)}
@@ -545,12 +557,12 @@ border-bottom:var(--hairline) solid var(--line-2);line-height:var(--lh-row)}
 tbody tr:last-child td,tbody tr:last-child th[scope=row]{border-bottom:0}
 tbody tr:hover td,tbody tr:hover th[scope=row]{background:var(--bg-2)}
 tbody tr:focus-within td,tbody tr:focus-within th[scope=row]{background:var(--bg-2)}
-th[scope=row]{width:1%;white-space:nowrap;font:var(--w-semibold) var(--t-13)/var(--lh-row) var(--sans);color:var(--fg-3)}
+th[scope=row]{width:1%;white-space:nowrap;font:var(--w-semibold) var(--t-15)/var(--lh-row) var(--sans);color:var(--fg-1)}
 .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 th.num{text-align:right}
 td a,th a{color:var(--fg-1)}
 td a:hover,th a:hover{color:var(--fg-1)}
-table.decision td{font-size:var(--t-13)}
+table.decision td{font-size:var(--t-15)}
 /* A sentence after a table is the table's footnote: one step of air, not set on its last line. */
 table+p,.scroll+p{margin-top:var(--s-3)}
 
@@ -616,7 +628,7 @@ font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-12);col
 .group{position:sticky;top:var(--stick,calc(var(--sticky-header) + var(--banner-h,0px)));z-index:2;display:flex;align-items:center;gap:var(--s-2);
 width:100%;height:var(--h-group);padding:0 var(--s-4);text-align:left;
 background:var(--bg-2);color:var(--fg-1);border:0;border-bottom:var(--hairline) solid var(--line-1);
-border-radius:0;font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-12);cursor:pointer}
+border-radius:0;font:var(--w-semibold) var(--t-15)/1 var(--sans);letter-spacing:var(--ls-12);cursor:pointer}
 .list .group{justify-content:flex-start}
 .grouped-severity{background:var(--bg-2);border-bottom:var(--hairline) solid var(--line-1);padding-inline:var(--s-4)}
 .grouped-severity a{display:flex;align-items:center;gap:var(--s-2);min-height:var(--h-bar);font-size:var(--t-13);text-decoration:none;color:var(--fg-3)}
@@ -633,9 +645,15 @@ border-radius:0;font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:
    already is, and two sticky bars eat the list. */
 .rule{display:flex;align-items:center;gap:var(--s-2);width:100%;height:var(--h-group);padding:0 var(--s-4) 0 calc(var(--s-4) + var(--s-3));
 background:var(--bg-1);color:var(--fg-2);border:0;border-bottom:var(--hairline) solid var(--line-2);border-radius:0;text-align:left;
-font:var(--w-semibold) var(--t-13)/1 var(--sans);cursor:pointer}
+font:var(--w-semibold) var(--t-15)/1 var(--sans);cursor:pointer}
 .rule .rule-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:var(--lh-tight)}
 .rule .count{margin-inline-start:var(--s-1);color:var(--fg-4);font-variant-numeric:tabular-nums}
+/* A fold's heading is its whole sentence: it wraps, and the count beside it stays on one line. */
+@media (min-width:761px){
+.list summary.rule{height:auto;min-height:var(--h-group);padding-block:var(--s-1)}
+.list summary.rule .rule-t{white-space:normal}
+.list summary.rule .count{flex:none;white-space:nowrap}
+}
 .rule .chev{color:var(--fg-4)}
 .rule[aria-expanded=false]+.rule-rows{display:none}
 /* These two are buttons, and the button rule paints a hovered button accent: a full-width accent bar over the list
@@ -648,11 +666,10 @@ font:var(--w-semibold) var(--t-13)/1 var(--sans);cursor:pointer}
 .row[data-titled] .sev{display:none}
 .row[data-titled] .rail{order:-2;visibility:hidden}
 .row[data-titled] .title{order:-1}
-.row .title.t-res{font-family:var(--mono);font-weight:var(--w-regular);font-size:var(--t-13);color:var(--fg-2);letter-spacing:0}
+.row .title.t-res{font-size:var(--t-15);color:var(--fg-1)}
 .list .row>.title.t-res{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:center;white-space:normal;line-height:var(--lh-row)}
 .row [data-resource]{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .list .row [data-resource] code.estate-name,.list .row .nm{white-space:normal;overflow-wrap:anywhere}
-.row .nm{border-color:var(--line-1);padding:var(--s-05) var(--s-15);background:var(--bg-inset);vertical-align:middle}
 .list .row .pill[data-basis]{font-family:var(--sans);font-weight:var(--w-regular);white-space:nowrap;line-height:var(--lh-row)}
 .list .row>.c-state{white-space:normal;line-height:var(--lh-row);overflow:visible}
 .row[data-titled]>.c-state{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1)}
@@ -696,23 +713,24 @@ font:var(--w-semibold) var(--t-13)/1 var(--sans);cursor:pointer}
 .wizard-condition>label{margin:0}
 @media (min-width:761px){.wizard-condition>code{flex-basis:100%}.wizard-condition>select,.wizard-condition>input[type],.wizard-condition>textarea{width:auto;max-width:32ch}}
 .finding-entry:has(>.finding-preview:not([hidden])){position:relative}
-.withpanel .list:has(.finding-preview:not([hidden])) :is(.finding-entry>.row,.list-head){padding-right:calc(64px + var(--s-5))}
-button.finding-preview{position:absolute;right:var(--s-2);top:0;width:64px;min-height:var(--h-row);padding:0;font-size:var(--t-13)}
+.withpanel .list:has(.finding-preview:not([hidden])) :is(.finding-entry>.row,.list-head){padding-right:calc(80px + var(--s-8))}
+button.finding-preview{position:absolute;right:var(--s-4);top:50%;transform:translateY(-50%);width:80px;min-height:var(--h-button);padding:0;font-size:var(--t-13)}
 button.finding-preview[hidden]{display:none}
-button.finding-preview.secondary:not(:hover){border-color:transparent;background:transparent;color:var(--fg-2)}
+button.finding-preview.secondary:not(:hover){background:transparent}
 .row{display:grid;grid-template-columns:var(--cols);align-items:center;gap:0 var(--s-3);
 height:var(--h-row);padding:0 var(--s-4);color:var(--fg-2);text-decoration:none;
-font:var(--w-regular) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-13)}
+font:var(--w-regular) var(--t-15)/1 var(--sans);letter-spacing:var(--ls-15)}
 /* On wide screens, each slot truncates inside its own column. */
 .row>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Hover and the keyboard cursor are one object at two strengths, painted as a background. A border that appears on
    hover moves every row below it by a pixel, and no list survives that. */
 .row{border-bottom:var(--hairline) solid var(--line-2)}
 .row:hover{background:var(--bg-2);text-decoration:none;color:var(--fg-2)}
+.row:hover .story-head,.row:focus-visible .story-head{text-decoration:underline;text-decoration-color:var(--line-3);text-underline-offset:3px}
 /* Hover and the cursor share the Raised step; the cursor also draws a strong line inside its own box, so it can be
    told from the row under the pointer without a second ground. */
-.row[aria-selected=true]{background:var(--bg-3);outline:var(--hairline) solid var(--line-3);outline-offset:-1px}
-.row[aria-selected=true] .title{color:var(--fg-1)}
+[data-moved] .row[aria-selected=true]{background:var(--bg-3);outline:var(--hairline) solid var(--line-3);outline-offset:-1px}
+[data-moved] .row[aria-selected=true] .title{color:var(--fg-1)}
 .row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:var(--r)}
 @media (prefers-reduced-motion:no-preference){.row{transition:background var(--t-hover) var(--ease)}}
 
@@ -720,16 +738,29 @@ font:var(--w-regular) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-13)}
    says it, so a group of 128 criticals is one caution outline in its header and 128 caution rails, not a column of
    blocks. The colour classes only ever set "color", so the rail and any marker take it together. */
 .row .rail{height:16px;border-radius:var(--r);background:currentColor}
-.row.sev-critical .rail,.chip.sev-critical .rail{background:var(--sev-mark-critical)}
-.row.sev-high .rail,.chip.sev-high .rail{background:var(--sev-mark-high)}
-.row.sev-medium .rail,.chip.sev-medium .rail{background:var(--sev-mark-medium)}
-.row.sev-low .rail,.chip.sev-low .rail{background:var(--sev-mark-low)}
-.row.sev-info .rail,.chip.sev-info .rail{background:var(--sev-mark-info)}
-/* The word, sentence case, and its shape: CRITICAL is a caution outline, HIGH a Paper outline, MEDIUM a line-colour
-   outline, LOW bare Muted, INFO Muted on a hairline outline. Every word carries a 1px border, transparent where it has
-   no outline, so the five shapes are one width and a column of them stays a column. */
-.row .sev,.chip .sev,.group .sev,.sevshown .sev,.group-row .sev,.story-top .sev,.vcard .sev,.vtbl .sev,.theme-counts .sev,.lgroup .sev,.own-notes .sev{display:inline-flex;align-items:center;height:20px;padding:0 var(--s-2);border-radius:var(--r);
-border:var(--hairline) solid transparent;font:var(--w-semibold) var(--t-13)/1 var(--sans);white-space:nowrap}
+.row.sev-critical .rail,.chip.sev-critical .rail,.finding-entry>.row.sev-critical::before{background:var(--sev-mark-critical)}
+.row.sev-high .rail,.chip.sev-high .rail,.finding-entry>.row.sev-high::before{background:var(--sev-mark-high)}
+.row.sev-medium .rail,.chip.sev-medium .rail,.finding-entry>.row.sev-medium::before{background:var(--sev-mark-medium)}
+.row.sev-low .rail,.chip.sev-low .rail,.finding-entry>.row.sev-low::before{background:var(--sev-mark-low)}
+.row.sev-info .rail,.chip.sev-info .rail,.finding-entry>.row.sev-info::before{background:var(--sev-mark-info)}
+/* Every finding's row starts with its bar, on Home and in a list, and the title of a page about one starts with it too. */
+.finding-entry>.row{position:relative;padding-left:calc(var(--s-4) * 2)}
+.finding-entry>.row::before,main .todo>.item[data-sev]::before{content:"";width:4px;height:20px;border-radius:var(--r)}
+.finding-entry>.row::before{position:absolute;left:var(--s-4);top:var(--s-2);bottom:var(--s-2);height:auto}
+.finding-entry>.row[data-unread]::before{background:none;border-left:4px dashed var(--fg-3);border-radius:0}
+.now-now:has(>.fix-first) .now-state>.page-head>h1,.page-title:has(.row-promise>[class^="sev-"]) h1{position:relative;padding-left:var(--s-5)}
+.now-now:has(>.fix-first) .now-state>.page-head>h1::before,.page-title:has(.row-promise>[class^="sev-"]) h1::before{content:"";position:absolute;left:0;top:var(--s-1);bottom:var(--s-1);width:6px;border-radius:var(--r)}
+.page-title:has(.row-promise>[class^="sev-"]) .row-promise{padding:var(--s-1) 0 0 var(--s-5)}
+main .todo>.item[data-sev=critical]::before,.now-now:has(>.fix-first) .now-state>.page-head>h1::before,.page-title:has(.row-promise>.sev-critical) h1::before{background:var(--sev-mark-critical)}
+main .todo>.item[data-sev=high]::before,.page-title:has(.row-promise>.sev-high) h1::before{background:var(--sev-mark-high)}
+.page-title:has(.row-promise>.sev-medium) h1::before{background:var(--sev-mark-medium)}
+.page-title:has(.row-promise>.sev-low) h1::before{background:var(--sev-mark-low)}
+.page-title:has(.row-promise>.sev-info) h1::before{background:var(--sev-mark-info)}
+/* The word, sentence case, with its bar before it. The bar is the word's own left border, so the five are one shape
+   and a column of them stays a column. */
+.row .sev,.chip .sev,.group .sev,.sevshown .sev,.group-row .sev,.story-top .sev,.vcard .sev,.vtbl .sev,.theme-counts .sev,.lgroup .sev,.own-notes .sev,td>.sev,li>.sev,dd>.sev,p>.sev{display:inline-flex;align-items:center;height:16px;padding:0 0 0 var(--s-2);
+border:solid transparent;border-width:0 0 0 4px;font:var(--w-semibold) var(--t-13)/1 var(--sans);white-space:nowrap}
+.group .sev{font-size:var(--t-15)}
 .row.sev-critical .sev,.sev.sev-critical{border-color:var(--sev-critical);color:var(--sev-critical)}
 .row.sev-high .sev,.sev.sev-high{border-color:var(--sev-mark-high)}
 .row.sev-medium .sev,.sev.sev-medium{border-color:var(--sev-mark-medium)}
@@ -750,7 +781,8 @@ border:var(--hairline) solid transparent;font:var(--w-semibold) var(--t-13)/1 va
 .row[data-unread] .c-age{color:var(--fg-4)}
 
 /* The title is the only thing in the row a person reads as language, so it is the only proportional text here. */
-.row .title{font-weight:var(--w-semibold);color:var(--fg-1);letter-spacing:var(--ls-13)}
+.row .title{font-weight:var(--w-regular);color:var(--fg-1);letter-spacing:var(--ls-15)}
+.row .story-head{font-weight:var(--w-regular);margin:0}
 /* A state word appears only for the four states that need a look; the column keeps its width when it is empty so that
    every title in the list starts on the same x. */
 .c-state{font-size:var(--t-13);color:var(--fg-3)}
@@ -780,7 +812,9 @@ padding:var(--s-1) var(--s-4);max-width:none;line-height:var(--lh-row);
 background:var(--bg-1);border-bottom:var(--hairline) solid var(--line-1);font-size:var(--t-15);color:var(--fg-2)}
 main .coverage-gap{font-size:var(--t-15)}
 .coverage-gap>a{flex:0 0 auto;white-space:nowrap}
+
 .coverage-gap::before{content:"";flex:0 0 auto;width:3px;height:16px;border-left:3px dashed var(--warn)}
+@media (max-width:720px){main .coverage-gap{display:block;position:relative;padding:var(--s-2) var(--s-3) var(--s-2) var(--s-6);font-size:var(--t-13)}.coverage-gap>*{display:inline}.coverage-gap::before{position:absolute;left:var(--s-3);top:calc(var(--s-2) + 2px)}}
 
 /* No-JS floor for the panel: the row a deep link landed on carries its sentence and its evidence pointer on a line of
    its own, rather than every row carrying one. */
@@ -795,6 +829,7 @@ font-size:var(--t-13);color:var(--fg-2)}
 gap:var(--s-2) var(--s-3);min-height:var(--h-bar);padding:var(--s-1) var(--s-4);
 background:var(--bg-1);border-bottom:var(--hairline) solid var(--line-1)}
 .chips{display:flex;align-items:center;gap:var(--s-1);flex-wrap:wrap;min-width:0}
+@media (max-width:720px){main [data-findings-chips]{flex-wrap:nowrap;overflow-x:auto}main [data-findings-chips] .chip{flex:none;padding-inline:var(--s-2)}}
 /* A severity chip narrows an already-loaded list, so it is a button and not a link: one click to the criticals, no
    Apply, and no round trip. Without script it is still a link, and the server answers it. */
 .chip{display:inline-flex;align-items:center;gap:var(--s-15);height:var(--h-control);padding:0 var(--s-3);
@@ -804,15 +839,15 @@ font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-12);cur
 .chip[aria-pressed=true]{background:var(--bg-2);border-color:var(--fg-1);color:var(--fg-1)}
 .chip .count{color:var(--fg-4);font-variant-numeric:tabular-nums}
 .chip[aria-pressed=true] .count{color:var(--fg-3)}
-.chip .rail{width:6px;height:6px;border-radius:var(--r);background:currentColor}
+.chip .rail{width:4px;height:14px;border-radius:var(--r);background:currentColor}
 .viewmeta{margin-left:auto;font-size:var(--t-13);color:var(--fg-3);font-variant-numeric:tabular-nums}
 .control{display:inline-flex;align-items:center;gap:var(--s-15);height:var(--h-control);padding:0 var(--s-3);
 border:var(--hairline) solid var(--line-1);border-radius:var(--r);background:transparent;color:var(--fg-3);
 font:var(--w-semibold) var(--t-13)/1 var(--sans);letter-spacing:var(--ls-12);cursor:pointer;text-decoration:none}
 .control:hover{background:var(--bg-2);color:var(--fg-2);text-decoration:none}
 .search{height:var(--h-control);width:220px;max-width:100%;padding:0 var(--s-3);border-radius:var(--r);
-border:var(--hairline) solid var(--line-1);background:var(--bg-1);color:var(--fg-1);
-font:var(--w-regular) var(--t-13)/1 var(--sans)}
+border:var(--hairline) solid var(--line-3);background:var(--bg-1);color:var(--fg-1);
+font:var(--w-regular) var(--t-15)/1 var(--sans)}
 .more-rows{display:flex;align-items:center;justify-content:center;height:var(--h-bar);
 border-top:var(--hairline) solid var(--line-1);background:transparent;color:var(--fg-3);
 font:var(--w-semibold) var(--t-13)/1 var(--sans);cursor:pointer;width:100%}
@@ -829,7 +864,7 @@ color:var(--fg-1);margin:0 0 var(--s-3)}
 .panel-ev{margin:0 0 var(--s-3);padding:var(--s-2) var(--s-3);background:var(--bg-inset);border-radius:var(--r);
 font:var(--t-13)/1.5 var(--mono);color:var(--fg-3);overflow-wrap:anywhere}
 .panel-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--s-15) var(--s-3);margin:0 0 var(--s-4);
-font-size:var(--t-13)}
+font-size:var(--t-15)}
 .panel-kv dt{color:var(--fg-3)}
 .panel-kv dd{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
 @media (pointer:coarse),(max-width:860px){.panel-hint{display:none}}
@@ -896,8 +931,8 @@ border:var(--hairline) solid var(--line-1);border-radius:var(--r)}
 .fields{display:flex;flex-direction:column;margin:0 0 var(--s-4);border-top:var(--hairline) solid var(--line-1)}
 .field{display:flex;align-items:center;gap:var(--s-3);min-height:var(--h-bar);padding:var(--s-1) 0;
 border-bottom:var(--hairline) solid var(--line-2)}
-.field-label{flex:0 0 240px;max-width:40%;font-size:var(--t-13);color:var(--fg-1)}
-.field-value{flex:1 1 auto;min-width:0;font-size:var(--t-13);color:var(--fg-2);overflow-wrap:anywhere}
+.field-label{flex:0 0 240px;max-width:40%;font-size:var(--t-15);color:var(--fg-1)}
+.field-value{flex:1 1 auto;min-width:0;font-size:var(--t-15);color:var(--fg-2);overflow-wrap:anywhere}
 .field-value code{font-size:var(--t-13)}
 .field-prov{flex:0 0 auto;margin-left:auto;font-size:var(--t-13);color:var(--fg-3);white-space:nowrap}
 .field-actions{flex:0 0 auto;display:flex;align-items:center;gap:var(--s-2)}
@@ -918,7 +953,7 @@ border-bottom:var(--hairline) solid var(--line-2)}
 .v-contradicted{color:var(--bad)}
 .v-unsupported{color:var(--warn)}
 .acct-id{font:var(--w-regular) var(--t-13)/var(--lh-row) var(--mono);font-variant-numeric:tabular-nums;color:var(--fg-3);user-select:all}
-td .acct-id{display:block}
+td .acct-id{display:block;white-space:nowrap;overflow-wrap:normal}
 .name{font-weight:var(--w-semibold);color:var(--fg-1)}
 td .res{display:block;white-space:normal;overflow-wrap:anywhere;
 font:var(--t-13)/var(--lh-row) var(--mono)}
@@ -948,46 +983,58 @@ p.delivery-line-warn{border-inline-start:3px solid var(--warn);padding-inline-st
 .muted{color:var(--fg-3)}
 /* A field's note (its id is what the field's aria-describedby names) sits at the label's size, under the field. */
 form p.muted[id]{margin:var(--s-1) 0 var(--s-3);font-size:var(--t-13)}
-/* Verified is a Paper check, never green. */
+/* Verified is a Paper word after a green check. */
 .verified{color:var(--ok)}
-.verified::before{content:"✓ "}
+.verified::before{content:"✓ ";color:var(--good)}
 /* A notice that is a card's only content: the card is its box. */
-section.card>p.warn:only-child{padding:0;border:0;background:none}
+section.card>p.warn:only-child,section.card>p.warn:first-child:has(+p:last-child){padding:0;border:0;background:none}
 p.warn:not(.banner):not(.setup-banner){padding:var(--s-2) var(--s-3);border-radius:var(--r);background:var(--bg-1);border:var(--hairline) solid var(--line-3);color:var(--fg-1);max-width:var(--w-prose);font-size:var(--t-15);line-height:var(--lh-prose)}
 p.bad:not(.banner){padding:var(--s-2) var(--s-3);border-radius:var(--r);background:var(--bg-1);border:var(--hairline) solid var(--fg-1);color:var(--fg-1);max-width:var(--w-prose);font-size:var(--t-15);line-height:var(--lh-prose)}
 
 /* forms */
 form.inline{display:inline}
-label{display:block;font-size:var(--t-13);color:var(--fg-3);margin:var(--s-3) 0 var(--s-1)}
+/* A plain form's last field keeps one step from its button: beside it where both fit, above it where they do not. */
+form:not([class])>input[type=text]:has(+button){margin:0 var(--s-2) var(--s-2) 0}
+/* A field's name is Paper at 600 and its help text is Muted, so the two never read as one paragraph. A choice beside a
+   check box is a sentence and keeps the regular weight. */
+label{display:block;font-size:var(--t-13);font-weight:var(--w-semibold);color:var(--fg-1);margin:var(--s-3) 0 var(--s-1)}
 label:has(input[type=radio]),label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:var(--s-2);
-margin:var(--s-15) 0;font-size:var(--t-15);color:var(--fg-2)}
-input[type=text],input[type=email],input[type=time],input[type=number],input[type=password],input[type=date],input[type=search],select,textarea{width:100%;min-height:var(--h-input);padding:var(--s-15) var(--s-3);
+margin:var(--s-15) 0;font-size:var(--t-15);font-weight:var(--w-regular);color:var(--fg-2)}
+input[type=text],input[type=email],input[type=time],input[type=number],input[type=password],input[type=date],input[type=datetime-local],input[type=search],select,textarea{width:100%;min-height:var(--h-input);padding:var(--s-15) var(--s-3);
 border:var(--hairline) solid var(--line-3);border-radius:var(--r);background:var(--bg-1);color:var(--fg-1);
-font:var(--w-regular) var(--t-13)/var(--lh-row) var(--sans)}
-input[type=text]:focus-visible,input[type=email]:focus-visible,input[type=time]:focus-visible,input[type=number]:focus-visible,input[type=password]:focus-visible,input[type=date]:focus-visible,input[type=search]:focus-visible,select:focus-visible,textarea:focus-visible,.search:focus-visible{
+font:var(--w-regular) var(--t-15)/var(--lh-row) var(--sans)}
+input[type=text]:focus-visible,input[type=email]:focus-visible,input[type=time]:focus-visible,input[type=number]:focus-visible,input[type=password]:focus-visible,input[type=date]:focus-visible,input[type=datetime-local]:focus-visible,input[type=search]:focus-visible,select:focus-visible,textarea:focus-visible,.search:focus-visible{
 outline:2px solid var(--focus);outline-offset:0;border-color:var(--focus)}
+/* A field that was refused keeps its caution edge, in focus and after it. */
+main [aria-invalid=true],main [aria-invalid=true]:focus-visible{border-color:var(--warn)}
 textarea{line-height:var(--lh-prose);resize:vertical}
-input[type=text],input[type=email],input[type=number],input[type=password],input[type=date]{max-width:48ch}
+input[type=text],input[type=email],input[type=number],input[type=password],input[type=date],input[type=datetime-local]{max-width:48ch}
+input+.hint{display:block;margin-top:var(--s-1)}
 input[type=time]{width:auto}
+/* The browser puts 1px above and below a date, which would make its field taller than a text field. */
+input::-webkit-datetime-edit-fields-wrapper{padding:0}
 /* autofill: the field's own ground drawn back over the browser's fill (the one inset box-shadow; the stylesheet test names it) */
 input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus,textarea:-webkit-autofill,select:-webkit-autofill{
 -webkit-text-fill-color:var(--fg-1);caret-color:var(--fg-1);box-shadow:0 0 0 1000px var(--bg-1) inset}
 input:autofill,textarea:autofill,select:autofill{background-color:var(--bg-1);color:var(--fg-1)}
 .grid input[type=text],.grid input[type=email],.grid input[type=number],.grid select{max-width:none}
 input[type=radio],input[type=checkbox]{margin:var(--s-1) 0 0;accent-color:var(--fg-1)}
+progress.fuse{accent-color:var(--fg-1)}
 input::placeholder{color:var(--fg-4)}
 fieldset{max-inline-size:100%;border:var(--hairline) solid var(--line-1);border-radius:var(--r);padding:0 var(--s-3) var(--s-3);margin:var(--s-4) 0}
 legend{padding:0 var(--s-15);font-size:var(--t-13);color:var(--fg-3)}
 /* A button is a quiet control: Paper on Surface inside a line. One action on a screen may be the primary one, and
    only that one is a Paper block, with Ink text. The class is the page's statement that this is the thing to do. */
-button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:var(--h-button);max-width:100%;padding:var(--s-1) var(--s-4);text-align:center;white-space:nowrap;overflow-wrap:normal;
+button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:var(--h-row);max-width:100%;padding:var(--s-1) var(--s-4);text-align:center;white-space:nowrap;overflow-wrap:normal;
 border:var(--hairline) solid var(--line-3);border-radius:var(--r);background:var(--bg-1);color:var(--fg-1);
-font:var(--w-semibold) var(--t-13)/var(--lh-tight) var(--sans);letter-spacing:var(--ls-13);text-decoration:none;cursor:pointer}
+font:var(--w-semibold) var(--t-15)/var(--lh-tight) var(--sans);letter-spacing:var(--ls-15);text-decoration:none;cursor:pointer}
 .grid[action="/chat"]>button[name=q]{min-width:0;white-space:normal;overflow-wrap:break-word}
 button:hover,.button:hover{background:var(--bg-2);color:var(--fg-1);text-decoration:none}
 button.primary,.button.primary,.now-ember .button.sign{background:var(--wd-action);border-color:var(--wd-action);color:var(--wd-on-action)}
+.now-now:not(:has(.now-ember)) .fix-first .item:first-child>.button.act{background:var(--wd-action);border-color:var(--wd-action);color:var(--wd-on-action)}
+.now-now:not(:has(.now-ember)) .fix-first .item:first-child:hover>.button.act{background:var(--wd-action-hover);border-color:var(--wd-action-hover)}
 button.primary:hover,.button.primary:hover,.now-ember .button.sign:hover{background:var(--wd-action-hover);border-color:var(--wd-action-hover);color:var(--wd-on-action);text-decoration:underline}
-button.secondary{background:var(--bg-1);border-color:var(--line-1);color:var(--fg-2)}
+button.secondary{background:var(--bg-1);border-color:var(--line-3);color:var(--fg-1)}
 button.secondary:hover{background:var(--bg-2);color:var(--fg-1)}
 /* Review of a destructive change is deliberately outlined. Red stays reserved for an attack. */
 form[action="/authority/install.decommission/draft"] button.primary{background:var(--bg-1);border-color:var(--warn);color:var(--warn)}
@@ -1004,6 +1051,8 @@ button.chip,button.control,button.group,button.rule,button.more-rows,button.pane
 /* code and data */
 code{font:var(--t-13)/var(--lh-row) var(--mono);color:var(--fg-2);overflow-wrap:anywhere}
 td code,th code,li code{white-space:nowrap;overflow-wrap:normal}
+/* A runbook names whole commands and ARNs in its lists and tables, so they wrap; only a word wider than its column breaks. */
+.runbook :is(td,th,li) code{white-space:normal;overflow-wrap:break-word}
 .terminal-command code{white-space:normal;overflow-wrap:anywhere}
 /* A command in a list can be longer than the space beside Copy. Keep the caption above inline commands. */
 .command-snippet pre.panel-head,.terminal-command:has(>button[data-copy]){display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:var(--s-2);white-space:normal}
@@ -1018,7 +1067,7 @@ table.params th[scope=row] code{display:block}
 table.params td,table.params th{overflow-wrap:anywhere;padding-right:var(--s-4)}
 .param-link{white-space:nowrap;overflow-wrap:normal;word-break:normal}
 @media (min-width:641px){table td:has(>.param-link){width:1%;white-space:nowrap}}
-@media (min-width:641px){table.params{table-layout:fixed}table.params thead th:nth-child(1){width:24%}table.params thead th:nth-child(2){width:10%}table.params thead th:nth-child(3){width:48%}table.params thead th:nth-child(4){width:18%}}
+@media (min-width:641px){table.params{table-layout:fixed}table.params thead th:nth-child(1){width:24%}table.params thead th:nth-child(2){width:14%}table.params thead th:nth-child(3){width:44%}table.params thead th:nth-child(4){width:18%}}
 td>code{user-select:all}
 h2 code,h3 code{font-size:inherit;color:inherit}
 pre{margin:var(--s-2) 0 var(--s-4);padding:var(--s-3);background:var(--bg-inset);border-radius:var(--r);
@@ -1082,20 +1131,33 @@ main table.cover-grid{width:max-content;max-width:100%;min-width:min(100%,360px)
 table.cover-grid th[scope=row]{font-weight:var(--w-regular);color:var(--fg-2);padding-right:var(--s-6);white-space:nowrap;min-width:18ch}
 table.cover-grid td{min-width:96px}
 .pill.sev-critical{color:var(--sev-critical);border-color:var(--sev-critical)}
-.pill.sev-high{color:var(--sev-high);border-color:var(--sev-mark-high)}
+.pill.sev-high{color:var(--sev-high);border-color:var(--sev-high)}
 
 /* the signer's own header, which reuses this stylesheet and renders no sidebar */
 header.top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-3);min-height:var(--h-header);padding:0 var(--s-4);
 background:var(--bg-1);border-bottom:var(--hairline) solid var(--line-1)}
 .brand{display:flex;align-items:baseline;gap:var(--s-2);font:var(--w-semibold) var(--t-20)/1 var(--sans);color:var(--fg-1)}
 .brand small{font:var(--w-regular) var(--t-13)/1 var(--sans);color:var(--fg-3)}
+.theme-toggle{display:none}
+@media screen{
+:root[data-theme] .theme-toggle{display:inline-flex;flex:none;width:var(--h-button);min-height:var(--h-button);padding:0;margin-right:calc(var(--s-2) * -1);border-color:transparent;background:transparent;color:var(--fg-3)}
+:root[data-theme] .theme-toggle:hover{background:var(--bg-2);color:var(--fg-1)}
+.theme-toggle>span{display:inline-flex}
+.theme-toggle>.to-dark,:root[data-theme="light"] .theme-toggle>.to-light{display:none}
+:root[data-theme="light"] .theme-toggle>.to-dark{display:inline-flex}
+.theme-bar{display:none}
+:root[data-theme] .theme-bar{display:flex;align-items:center;justify-content:flex-end;min-height:var(--h-header);padding:0 var(--s-4)}
+body>.theme-bar+main.signin-page{min-height:calc(100vh - var(--h-header))}
+}
+/* A full row of page controls leaves room for the toggle beside it. */
+@media (min-width:721px){.pagehead>.head-right{max-width:calc(100% - var(--h-button) - var(--s-3))}}
 .who{margin-left:auto;min-width:0;overflow-wrap:anywhere;font-size:var(--t-13);color:var(--fg-3)}
 body>main{max-width:960px;margin:0 auto;padding:var(--s-6) var(--s-4) var(--s-10)}
 
 /* The command center (pages/now.ts). Calm Ink ground; the live header ticks; an attack is
    the one full-width red band on the screen, and nothing else is red. The severity component
    (pages/severity.ts) is the badge, its reason and its confidence on one line or a block. */
-.livehead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) .35em;font-size:var(--t-13);color:var(--fg-3);background:var(--bg-inset);border:var(--hairline) solid var(--line-1);border-radius:var(--r);padding:0 var(--s-2);font-variant-numeric:tabular-nums}
+.livehead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) .35em;font-size:var(--t-13);color:var(--fg-3);font-variant-numeric:tabular-nums}
 .livehead time,.livehead b{margin-inline-start:.35em}
 .livehead .beat{display:inline-block;width:8px;height:8px;border-radius:var(--r);background:var(--fg-3)}
 .livehead .beat.quiet{background:var(--fg-3)}
@@ -1105,11 +1167,10 @@ body>main{max-width:960px;margin:0 auto;padding:var(--s-6) var(--s-4) var(--s-10
 .livehead>*:not(.beat):not(.sep){min-height:var(--s-6);display:inline-flex;align-items:center}
 .livehead b{font-weight:var(--w-semibold);color:var(--fg-1);font-variant-numeric:tabular-nums}
 .livehead .sep{flex:none;width:0;height:var(--s-4);border-left:var(--hairline) solid var(--line-1)}
-.livehead .clock{font:var(--w-semibold) var(--t-13)/1 var(--mono);color:var(--fg-1);font-variant-numeric:tabular-nums;
+.livehead .clock{font:var(--w-regular) var(--t-13)/1 var(--sans);color:var(--fg-3);font-variant-numeric:tabular-nums;
 padding-left:var(--s-3);border-left:var(--hairline) solid var(--line-1)}
 .livehead .clock:first-child{padding-left:0;border-left:0}
 .beat{display:none}
-.livehead .head-health{display:inline-flex;align-items:center;min-height:var(--s-6);color:var(--fg-1)}
 .segs-n{margin-left:var(--s-2);font-size:var(--t-13);color:var(--fg-1);font-variant-numeric:tabular-nums}
 .livehead .stale-mark{color:var(--fg-1)}
 ${NOW_CSS}
@@ -1121,8 +1182,8 @@ ${INSTALL_CSS}
 /* A section of cards is not itself a card: the cards are the boxes, on the page's ground. */
 .now-sect:has(.stories){background:none;border:0;padding:0}
 .now-sect:has(.stories) .story{background:var(--bg-1)}
-.now-sect h2{display:flex;align-items:center;gap:var(--s-2)}
-.cnt{padding:0 var(--s-15);border-radius:var(--r);background:var(--bg-2);font:var(--w-semibold) var(--t-13)/20px var(--sans);color:var(--fg-1);font-variant-numeric:tabular-nums}
+.now-sect h2{display:flex;align-items:baseline;gap:var(--s-2)}
+.cnt{font:var(--w-regular) var(--t-15)/20px var(--sans);color:var(--fg-3);font-variant-numeric:tabular-nums}
 .sub-h{margin:var(--s-5) 0 var(--s-2);font:var(--w-semibold) var(--t-13)/var(--lh-tight) var(--sans);color:var(--fg-3)}
 .empty-line{color:var(--fg-3)}
 .now-sect>.empty-line.muted{max-width:var(--w-prose);line-height:var(--lh-prose)}
@@ -1136,7 +1197,6 @@ dl.kv dd{margin:0;max-width:var(--w-prose)}
 @media (max-width:720px){.agent-settings dl.kv{grid-template-columns:minmax(0,1fr)}.agent-settings dl.kv dt{margin-top:var(--s-2)}}
 .more{margin:var(--s-3) 0 0;font-size:var(--t-13)}
 main ol.items,main ol.feed,main ol.groups,main ol.features,main ol.cases{margin:0;padding:0;list-style:none;max-width:none}
-main .shared-urgency .item{grid-template-columns:minmax(0,1fr) fit-content(35%)}
 main .item{display:grid;grid-template-columns:104px minmax(0,1fr) fit-content(35%);gap:var(--s-3);align-items:baseline;margin:0;padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)}
 main .item:first-child{border-top:0;padding-top:0}
 .item .when{font:var(--w-semibold) var(--t-13)/1.4 var(--sans);color:var(--fg-3)}
@@ -1145,6 +1205,22 @@ main .item:first-child{border-top:0;padding-top:0}
 .item .what>a{font-size:var(--t-15);line-height:var(--lh-row)}
 .item .act{display:inline-flex;align-items:center;min-height:var(--h-button);font:var(--w-semibold) var(--t-13)/var(--lh-tight) var(--sans);padding:var(--s-15) var(--s-3);border:var(--hairline) solid var(--line-3);border-radius:var(--r);text-decoration:none}
 .item.urgency-now .act{border-color:var(--fg-1)}
+/* A row that asks for something: its sentence, then the one button that does it. */
+main .todo>.item{position:relative;grid-template-columns:minmax(0,1fr) auto;gap:var(--s-2) var(--s-4);align-items:center;margin:0 calc(-1 * var(--s-3));padding:var(--s-2) var(--s-3);border:0;border-radius:var(--r)}
+main .todo>.item[data-sev]{grid-template-columns:4px minmax(0,1fr) auto}
+main .todo>.item:has(.act):hover{background:var(--bg-2)}
+main .todo>.item.fix:hover .what>p:first-child,main .todo>.item.fix:has(.act:focus-visible) .what>p:first-child{text-decoration:underline;text-decoration-color:var(--line-3);text-underline-offset:3px}
+main .todo .act::after{content:"";position:absolute;inset:0;border-radius:var(--r)}
+main .todo .what a{position:relative;z-index:1}
+main .todo>.need{border-bottom:0}
+main .todo>.need:not(.item){padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)}
+main .todo>.need:not(.item):first-child{border-top:0;padding-top:0}
+main .todo>.need:not(.item):last-child{padding-bottom:0}
+main .todo>.item:last-child{margin-bottom:calc(-1 * var(--s-2))}
+.todo>.need:not(.item)>p{margin:0 0 var(--s-1);max-width:88ch}
+.todo .what>p{max-width:88ch;line-height:var(--lh-row)}
+.todo .what>p.muted{font-size:var(--t-13)}
+.todo .what a{text-decoration-color:var(--line-3)}
 main .feed-item{display:grid;grid-template-columns:64px 104px minmax(0,1fr);gap:var(--s-3);align-items:baseline;margin:0;padding:var(--s-2) 0;border-top:var(--hairline) solid var(--line-1)}
 main .feed-item:first-child{border-top:0}
 .feed-item time{font:var(--w-regular) var(--t-13)/1.4 var(--mono);color:var(--fg-3);font-variant-numeric:tabular-nums}
@@ -1162,6 +1238,7 @@ main .feed-item:first-child{border-top:0}
 .sevshown{display:flex;flex-direction:column;gap:var(--s-1);margin:0 0 var(--s-2);font-size:var(--t-13)}
 .sevshown.inline{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-3);margin:0}
 .sevshown .sev{align-self:flex-start}
+.sevshown.inline .sev{align-self:baseline}
 .sevshown .because{color:inherit}
 .sevshown .conf{font:var(--w-regular) var(--t-13)/var(--lh-row) var(--sans);color:var(--fg-3)}
 .now-ember .sevshown .conf,.case-bar .sevshown .conf{color:inherit}
@@ -1173,6 +1250,8 @@ main .feed-item:first-child{border-top:0}
 .theme-list,.changed-list{list-style:none;margin:0 0 var(--s-4);padding:0}
 .theme-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)}
 .theme-row .label{min-width:11em}
+main .theme-list,main .theme-list>.theme-row{max-width:none}
+@media (min-width:1100px){main .theme-row{display:grid;grid-template-columns:15em 17em minmax(0,1fr) auto}}
 .theme-row .trend{margin:0}
 .theme-counts{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-2)}
 .changed-list li{padding:var(--s-1) 0}
@@ -1206,7 +1285,7 @@ main .case-row{margin:0 0 var(--s-4);padding:var(--s-5);border:var(--hairline) s
 .case-row.status-active_attack{border-color:var(--fg-1);border-left-width:3px}
 .models{max-width:480px;margin:var(--s-3) 0 0}
 @media (max-width:1100px){.band-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){main .item,main .shared-urgency .item{grid-template-columns:minmax(0,1fr);gap:var(--s-2)}.item .act{justify-self:start}.band-grid{grid-template-columns:minmax(0,1fr)}.livehead .sep{display:none}main .feed-item{grid-template-columns:8ch minmax(0,1fr)}.feed-item .what{grid-column:1/-1}}
+@media (max-width:640px){main .item,main .todo>.item{grid-template-columns:minmax(0,1fr);gap:var(--s-2)}main .todo>.item[data-sev]{gap:var(--s-2) var(--s-3)}main .todo>.item[data-sev]::before{align-self:stretch;height:auto}.item .act{justify-self:start}.band-grid{grid-template-columns:minmax(0,1fr)}.livehead .sep{display:none}main .feed-item{grid-template-columns:8ch minmax(0,1fr)}.feed-item .what{grid-column:1/-1}}
 @media (prefers-reduced-motion:no-preference){
 .now .is-new{animation:wd-in 120ms var(--ease)}
 .now .item,.now .feed-item,.now .story,.segs i,.node{transition:background-color 120ms var(--ease),opacity 120ms var(--ease)}
@@ -1241,7 +1320,7 @@ main .case-row{margin:0 0 var(--s-4);padding:var(--s-5);border:var(--hairline) s
 .chat-cites .label{font-size:var(--t-13)}
 .chat-form{display:flex;gap:var(--s-2);margin:var(--s-4) 0 0}
 .chat-form input[type=text]{flex:1;min-width:0;max-width:none;height:var(--h-input);background:var(--bg-0);border-color:var(--line-3)}
-.chat-suggest{display:flex;flex-wrap:wrap;gap:var(--s-2);margin:var(--s-2) 0 0}
+.chat-suggest{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);margin:var(--s-2) 0 0}
 .demo-label{display:inline-block;vertical-align:middle;margin-left:var(--s-2);padding:0 var(--s-15);border:var(--hairline) solid var(--line-3);border-radius:var(--r);font:var(--t-13)/18px var(--mono);letter-spacing:0;color:var(--fg-3)}
 .chat-plan{margin:var(--s-3) 0 0;padding:var(--s-3);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
 .chat-plan .plan-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-3)}
@@ -1300,23 +1379,24 @@ background:color-mix(in srgb,var(--bg-0) 72%,transparent)}
 }
 /* Keep the six destinations and the account status in the first two rows on a phone. */
 @media (max-width:720px){
-:root{--sticky-header:0px}
+/* A thumb needs 44px under it: menu entries, buttons, selects, folds and the states in the header. */
+:root{--sticky-header:0px;--h-nav:44px;--h-control:44px;--h-input:44px;--h-button:44px}
+button,.button{min-height:var(--h-action)}
+.sidebar-foot .rail-line{min-width:var(--h-action);min-height:var(--h-action)}
 .sidebar{gap:var(--s-1) var(--s-2);padding:var(--s-1) var(--s-3)}
 .sidebar:has(.nav-more){display:grid;grid-template-columns:repeat(6,minmax(0,1fr));column-gap:var(--s-05)}
 .sidebar-brand{grid-column:1/3;grid-row:1;height:auto;padding:0}
 .sidebar:has(.nav-more) .sidebar-brand small{display:none}
 .sidebar:has(.nav-more) .nav{display:contents}
-.sidebar:has(.nav-more) .nav a{grid-row:2;justify-content:center;gap:var(--s-05);padding:0 var(--s-05)}
+.sidebar:has(.nav-more) .nav a{grid-row:2;justify-content:center;gap:var(--s-05);padding:0 var(--s-05);font-size:var(--t-13)}
 .sidebar .nav .count{margin:0;padding:0 var(--s-1)}
 .sidebar .nav a::before{display:none}
 .sidebar .nav a[aria-current]{text-decoration:underline;text-underline-offset:4px}
-.sidebar-foot{grid-column:3/-1;grid-row:1;justify-self:end;min-width:0;max-width:100%;padding:0}
+.sidebar-foot{grid-column:3/-1;grid-row:1;justify-self:end;min-width:0;max-width:100%;padding:0;background:transparent}
 .rail-dock .sidebar-foot{grid-column:3/-1;grid-row:1}
-.rail-state:not([open]) .rail-scan{display:none}
 .pill.health{white-space:normal}
 .pagehead{padding:0 var(--s-4)}
 main{--gutter:var(--s-4);padding:var(--s-4) var(--gutter) var(--s-8)}
-.attack-strip{padding:var(--s-2) var(--s-4)}
 }
 @media (max-width:767px){
 .livehead>.clock:not(.beat):not(.sep){display:none}
@@ -1339,7 +1419,8 @@ td:not(.num) a{text-decoration:underline}
 :root{color-scheme:light;--wd-bg:#ffffff;--wd-surface:#ffffff;--wd-raised:#cccccc;--wd-line:#cccccc;--wd-line-strong:#000000;
 --wd-text:#000000;--wd-text-muted:#000000;--wd-action-hover:#000000;--wd-mark-field:#ffffff;
 --wd-light:#000000;--wd-seal:#000000;--wd-seal-strong:#000000;
---wd-attack:#000000;--wd-attack-fill:#ffffff;--wd-attack-line:#000000;--wd-caution:#000000}
+--wd-attack:#000000;--wd-attack-fill:#ffffff;--wd-attack-line:#000000;--wd-caution:#000000;
+--wd-critical:#000000;--wd-medium:#000000;--wd-good:#000000}
 .sidebar,.pagehead,.filterbar,.cmdk,.sheet,.panel{display:none}
 .app{display:block}
 main{max-width:none;padding:0}
@@ -1358,7 +1439,7 @@ a{text-decoration:none}
 .setting-head h3{margin:0;font-size:var(--t-15);color:var(--fg-1)}
 .setting-prov{font-size:var(--t-13);color:var(--fg-3);white-space:nowrap}
 .setting-value{margin:var(--s-1) 0;color:var(--fg-1);overflow-wrap:anywhere}
-.setting-states{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);margin:var(--s-1) 0;font-size:var(--t-15);max-width:var(--w-prose)}
+.setting-states{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);margin:var(--s-1) 0;padding:0;list-style:none;font-size:var(--t-15);max-width:var(--w-prose)}
 .setting-state.warn{color:var(--warn)}
 .setting-change,.setting-details{margin-top:var(--s-1);font-size:var(--t-13)}
 .setting-details>summary{cursor:pointer;color:var(--fg-3);list-style:none;padding:var(--s-1) 0;width:max-content}
@@ -1380,6 +1461,8 @@ a{text-decoration:none}
 .setting-pop-foot{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);margin:var(--s-3) 0 0}
 .policy-form{display:grid;gap:var(--s-1);margin:var(--s-2) 0;max-width:560px}
 .policy-form .hint{font-size:var(--t-13);color:var(--fg-3)}
+.policy-form .ends-field>.hint{display:block;margin-top:var(--s-1)}
+.policy-form>.button-row{margin-top:var(--s-4)}
 .model-lane,.model-lane fieldset{display:grid;gap:var(--s-2);min-width:0}
 .model-lane :is(select,input:not([type=checkbox])){width:100%;min-width:0}
 .model-lane :is(code,p),.models code{overflow-wrap:anywhere}
@@ -1394,7 +1477,7 @@ a{text-decoration:none}
 .list-title{padding:var(--s-5) var(--s-4) var(--s-3);margin:0}
 .flush>p[data-full-scan]{padding:0 var(--s-4);margin:0 0 var(--s-3)}
 footer.prov .fold>summary{font-size:var(--t-13)}
-.owned{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-4);margin:0 0 var(--s-5);font-size:var(--t-13);color:var(--fg-3)}
+.owned{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-4);margin:0 0 var(--s-5);font-size:var(--t-13);color:var(--fg-3)}
 .owned a{color:var(--fg-2)}
 .rule{cursor:default}
 /* the drill-down's arrangement links (Show every row is always one of them), the groups code linked, one line
@@ -1403,10 +1486,10 @@ footer.prov .fold>summary{font-size:var(--t-13)}
 .views .view{color:var(--fg-3)}.views .view[aria-current]{color:var(--fg-1);font-weight:var(--w-semibold)}
 .linked{border-bottom:var(--hairline) solid var(--line-1)}
 .lgroup{display:flex;align-items:center;gap:var(--s-2);min-height:var(--h-group);padding:var(--s-1) var(--s-4);
-border-bottom:var(--hairline) solid var(--line-2);color:var(--fg-1);font-size:var(--t-13);text-decoration:none;min-width:0}
+border-bottom:var(--hairline) solid var(--line-2);color:var(--fg-1);font-size:var(--t-15);text-decoration:none;min-width:0}
 .lgroup:hover{background:var(--bg-2)}
 .lgroup .lg-kind{flex:none;font-family:var(--mono);font-size:var(--t-13);color:var(--fg-3)}
-.lgroup .lg-what{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lgroup .lg-what{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .lgroup .count{flex:none;margin-left:auto;color:var(--fg-4);font-variant-numeric:tabular-nums}
 .lg-note{margin:0;padding:var(--s-2) var(--s-4);font-size:var(--t-13);color:var(--fg-3)}
 .row .lchip,.row .tri{margin-left:var(--s-2);font-size:var(--t-13);color:var(--fg-3);white-space:nowrap}
@@ -1419,43 +1502,60 @@ main table:not(.keep-grid),main table:not(.keep-grid) tbody,main table:not(.keep
 main table:not(.keep-grid) tr{padding:var(--s-2) 0;border-bottom:var(--hairline) solid var(--line-2)}
 main table:not(.keep-grid) tbody tr:last-child{border-bottom:0}
 main table:not(.keep-grid) td,main table:not(.keep-grid) th[scope=row]{display:block;width:auto;white-space:normal;border-bottom:0;padding:var(--s-05) 0}
+main table:not(.keep-grid) td.num{text-align:left}
 main table:not(.keep-grid) td[data-label]::before{content:attr(data-label);display:block;font-size:var(--t-13);color:var(--fg-3)}
 /* A stacked table is a block, so its caption is a plain line above the rows, never a table caption squeezed to the
    width of its longest word. */
 main table:not(.keep-grid) caption{display:block;text-align:left}
 }
+/* A runbook's cells hold identifiers that must stay whole, so its tables stack while the rail leaves them little room. */
+@media (max-width:1000px){
+.runbook table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.runbook table,.runbook tbody,.runbook tr{display:block;width:100%}
+.runbook tr{padding:var(--s-2) 0;border-bottom:var(--hairline) solid var(--line-2)}
+.runbook tbody tr:last-child{border-bottom:0}
+.runbook td{display:block;border-bottom:0;padding:var(--s-05) 0}
+.runbook td[data-label]::before{content:attr(data-label);display:block;font-size:var(--t-13);color:var(--fg-3)}
+.runbook td code{overflow-wrap:anywhere}
+}
 /* Vulnerabilities: the header strip, the cards, the filters. Tokens only; tables stack on a phone above. */
+main .vstrip{max-width:none}
 .vstrip{margin:0 0 var(--s-3);color:var(--fg-2);font-size:var(--t-13)}
 .vstrip a{color:inherit;text-decoration:underline;text-underline-offset:2px}
-.vsubnav{display:flex;flex-wrap:wrap;gap:var(--s-3);margin:0 0 var(--s-4);font-size:var(--t-13)}
-.vcards{display:grid;gap:var(--s-3);grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr))}
-.vcard{padding:var(--s-4);border:var(--hairline) solid var(--line-1);border-radius:var(--r);background:var(--bg-0);min-width:0}
+.vsubnav{display:flex;width:fit-content;max-width:100%;flex-wrap:wrap;gap:var(--s-1);margin:0 0 var(--s-4);padding:var(--s-05);background:var(--bg-1);border:var(--hairline) solid var(--line-1);border-radius:var(--r);font-size:var(--t-13)}
+main .vsubnav a{padding:0 var(--s-3);border-radius:var(--r);color:var(--fg-2);text-decoration:underline;text-decoration-color:var(--line-3);text-underline-offset:4px}
+main .vsubnav a:hover{background:var(--bg-2);color:var(--fg-1)}
+.vsearch{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-3);margin:0 0 var(--s-2)}
+.vsearch label{display:flex;align-items:center;gap:var(--s-2);max-width:100%;margin:0;white-space:nowrap}
+.vsearch input{flex:0 1 320px;width:320px;min-width:0}
+.vcards{display:grid;gap:var(--s-3);margin-bottom:var(--s-4);grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr))}
+.vcard{display:flex;flex-direction:column;padding:var(--s-4);border:var(--hairline) solid var(--line-1);border-radius:var(--r);background:var(--bg-0);min-width:0}
 .vcard h3{margin:0 0 var(--s-2);overflow-wrap:anywhere}
 .vcard h4{margin:var(--s-3) 0 var(--s-1);font-size:var(--t-13);color:var(--fg-3);font-weight:var(--w-semibold)}
 .vwhy{margin:0;padding-left:var(--s-4)}
 .vactions{display:flex;flex-wrap:wrap;gap:var(--s-2);margin:var(--s-3) 0 0}
+.vcard .vactions{margin-top:auto;padding-top:var(--s-3)}
 .vfilters fieldset{border:var(--hairline) solid var(--line-2);border-radius:var(--r);padding:var(--s-3);display:flex;flex-wrap:wrap;gap:var(--s-3);align-items:end}
-.vfilters label{display:flex;flex-direction:column;gap:var(--s-1);font-size:var(--t-13);color:var(--fg-3)}
+.vfilters label{display:flex;flex-direction:column;gap:var(--s-1);font-size:var(--t-13)}
 .vtbl{width:100%;border-collapse:collapse}
 .vtbl th,.vtbl td{text-align:left;padding:var(--s-2) var(--s-3);vertical-align:top;overflow-wrap:anywhere}
 /* The row's own link (the cell with no heading) is one short word: it keeps its line, and the cell is only as wide as it,
    since a cell that may break anywhere would otherwise be squeezed to one letter. */
-.vtbl td[data-label=""]{white-space:nowrap;overflow-wrap:normal}
-@media (min-width:641px){.vtbl td[data-label=""]{width:1%}}
+@media (min-width:641px){.vtbl td[data-label=""]{width:1%;white-space:nowrap;overflow-wrap:normal}}
 /* The lower-priority table's short columns hold one word each and never break inside it; the table scrolls sideways
    inside its card when the window is narrower than it. */
 .vscroll{overflow-x:auto;max-width:100%}
-.vlong th,.vlong td:not([data-label="What"]):not([data-label="Advisory"]){white-space:nowrap;overflow-wrap:normal}
+@media (min-width:641px){.vlong th,.vlong td:not([data-label="What"]):not([data-label="Advisory"]){white-space:nowrap;overflow-wrap:normal}}
 /* Settings, Clusters: a cluster's name and its region are read whole, so on a wide screen they keep their line and the
    table scrolls inside its card when it must; on a phone the table stacks and they wrap like any cell. */
 @media (min-width:641px){table.clusters td:nth-child(1),table.clusters td:nth-child(1) code.estate-name,table.clusters td:nth-child(3){white-space:nowrap}}
 /* Rules: between a phone's stacked rows and a wide screen the table is wider than the window, so it scrolls sideways
    inside itself there instead of pushing the page. */
 @media (min-width:641px) and (max-width:1100px){main table.rules{display:block;overflow-x:auto;max-width:100%}}
-/* A rule id is one word: "LR-03" never breaks at its hyphen, at any width. */
-table.rules td>code{white-space:nowrap}
+/* A rule id is one word: "LR-03" never breaks at its hyphen. On a phone a longer code wraps like any other. */
+@media (min-width:641px){table.rules td>code{white-space:nowrap}}
 table.rules td:nth-child(4){overflow-wrap:normal;word-break:normal}
-@media (min-width:1101px){main table.rules td{padding-block:var(--hairline)}}
+@media (min-width:641px){main table.rules tbody th,main table.rules td{vertical-align:baseline;padding-block:var(--s-1)}}
 .vbands{margin:0;padding-left:var(--s-4)}
 /* Text copied from an account (bdi.untrusted) and mono hashes break anywhere rather than push the page sideways on a
    phone. */
@@ -1467,7 +1567,7 @@ bdi.untrusted code.estate-name{white-space:normal;overflow-wrap:anywhere}
 /* Except in a findings row, whose every cell is one line cut with an ellipsis (the phone's two-line row lets it wrap). */
 .row bdi.untrusted code.estate-name{white-space:nowrap}
 @media (max-width:640px){
-li code,td code,th code{white-space:normal;overflow-wrap:anywhere}
+li code,td code,th code,.row bdi.untrusted code.estate-name{white-space:normal;overflow-wrap:anywhere}
 .group{height:auto;min-height:var(--h-group);padding-top:var(--s-1);padding-bottom:var(--s-1);flex-wrap:wrap}
 .group .sev{height:auto;min-height:20px;padding-top:var(--s-05);padding-bottom:var(--s-05);white-space:normal;overflow-wrap:anywhere;min-width:0;flex:0 1 auto;line-height:1.3}
 }
@@ -1498,11 +1598,16 @@ nav.toc a[aria-current]{color:var(--fg-1);border-left-color:var(--fg-1);font-wei
 nav.toc a{border-left:0;border-bottom:2px solid transparent}nav.toc a[aria-current]{border-bottom-color:var(--fg-1)}}
 /* A section of settings as rows: the setting, its value, and Change. */
 table.setting-rows{margin:0 0 var(--s-4)}
-table.setting-rows th[scope=row]{width:38%;white-space:normal;font:var(--w-semibold) var(--t-13)/var(--lh-row) var(--sans);color:var(--fg-1)}
+table.setting-rows th[scope=row]{width:38%;white-space:normal;font:var(--w-semibold) var(--t-15)/var(--lh-row) var(--sans);color:var(--fg-1)}
 table.setting-rows td{color:var(--fg-2);overflow-wrap:anywhere}
 table.setting-rows .setting-note{display:block;font-size:var(--t-13);color:var(--fg-3)}
 table.setting-rows td.change{width:1%;white-space:nowrap;text-align:right}
-@media (max-width:640px){table.setting-rows th[scope=row],table.setting-rows td.change{width:auto;text-align:start}}
+/* The name, the value and Change stand on one line. On a phone they stack, and each says what it is without a heading. */
+table.setting-rows th[scope=row],table.setting-rows td{vertical-align:baseline;padding-block:var(--s-1)}
+table.setting-rows .setting-change{margin:0}
+@media (max-width:640px){table.setting-rows th[scope=row],table.setting-rows td.change{width:auto;text-align:start}
+main table.setting-rows td[data-label]::before{content:none}
+main table.setting-rows tbody tr{padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1);border-bottom:0}}
 /* The glossary at the foot of every page. */
 .glossary>summary,footer.prov .fold>summary{display:inline-flex;align-items:center;gap:var(--s-2);min-height:var(--h-button);cursor:pointer}
 .content:has(.help-link) #console-help:not(:target)+.glossary:not([open]){display:none}
@@ -1512,19 +1617,16 @@ table.setting-rows td.change{width:1%;white-space:nowrap;text-align:right}
 .section-tabs a{display:inline-flex;align-items:center;gap:var(--s-15);min-height:var(--h-button);padding:var(--s-1) var(--s-3);border-radius:var(--r);font-size:var(--t-13);text-decoration:none}
 .section-tabs a:hover,.section-tabs a[aria-current]{background:var(--bg-2)}
 .section-tabs a[aria-current]{font-weight:var(--w-semibold)}
-main .home-risks{list-style:none;margin:0;padding:0;max-width:none}
-main .home-risks+p{max-width:none}
 main h1:has([data-count="needs_you"]){margin-bottom:var(--s-4)}
 main ul.needs{max-width:none;padding:0}
-main>.banner[data-license-banner=unlicensed]~ul.needs>.need[data-unlicensed]{display:none}
-main .shared-urgency+h3{margin-top:var(--s-3)}
 main ul.needs>.need:has(>p+p:last-child>a:only-child){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-1) var(--s-3)}
 main ul.needs>.need:has(>p+p:last-child>a:only-child)>p{margin:0}
-main .home-risks li{display:grid;grid-template-columns:72px minmax(0,1fr);gap:var(--s-2);align-items:start;padding:var(--s-2) 0;border-bottom:var(--hairline) solid var(--line-1)}
 /* Targets: every interactive control is at least 32px tall; a link inside a sentence keeps its line. */
 .signout,.attack-strip a,.views .view,.window-switch a,.vsubnav a,.install-links a,.owned a,.actor-chip,.theme-row>a,.group-row>a,.vfilters fieldset>a,.chat-head a,.plan-review>a,.quiet-link,.button-row>a,.defend-access>a,.vactions>a,.sign-handoff p>a{display:inline-flex;align-items:center;min-height:var(--h-button)}
+.button-row>a,.defend-access>a,.vactions>a{min-height:var(--h-row)}
+section.card>a:not(.button),:is(.footprint-card,.settings-sections) p.more>a{display:inline-flex;align-items:center;min-height:var(--h-button)}
 label:has(input[type=radio]),label:has(input[type=checkbox]){min-height:var(--h-button);align-items:center}
-/* On a phone a finger needs 32px under it: a disclosure's summary, a tab or chip, and a link that is a list item's own get
+/* On a phone a finger needs 44px under it: a disclosure's summary, a tab or chip, and a link that is a list item's own get
    it from padding, never from a larger font. A link inside a sentence keeps its line. */
 @media (max-width:720px){
 summary,[role=tab],.chip,.tab,main li>a,main li>p>a:only-child{box-sizing:border-box;min-height:var(--h-button);padding-block:var(--s-1)}
@@ -1542,6 +1644,7 @@ input[type=date],input[type=datetime-local],input[type=time],input[type=email]{m
 .head-right>*{order:2;flex:1 1 100%}
 .head-right>.help-link,.head-right>.shell-status-note{order:1;flex:none}
 .head-right>.signout{order:1;flex:none;margin-left:auto}
+.pagehead>.theme-toggle{order:1}
 }
 /* Unified shell notices, error card, empty state, support fold, dialog headers, and non-underlined structure. */
 .notice{padding:var(--s-15) var(--s-3);margin:0 0 var(--s-3)}
@@ -1556,23 +1659,31 @@ input[type=date],input[type=datetime-local],input[type=time],input[type=email]{m
 .notice-next{font-weight:var(--w-semibold);white-space:nowrap}
 .error-card .error-cause,.empty-state p{max-width:var(--w-prose)}
 .error-back a{display:inline-flex;align-items:center;min-height:var(--h-button);padding:0 var(--s-3);border:var(--hairline) solid var(--line-3);border-radius:var(--r);color:var(--fg-1);text-decoration:none}
+@media (max-width:480px){.notice-next{white-space:normal}}
 .support-fold .support-code{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);margin:var(--s-2) 0 0}
-.shell-status-note{font-size:var(--t-13);color:var(--fg-3);white-space:nowrap}
-.shell-verdict-strip{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-2);padding:var(--s-1) var(--s-3);margin:0 0 var(--s-3);border:var(--hairline) solid var(--line-1);border-radius:var(--r);background:var(--bg-2);font-size:var(--t-13);line-height:var(--lh-tight)}
-@media (min-width:721px){.shell-verdict-strip[data-shell-verdict="working"]:not(:has(.verdict-strip-cause,.verdict-strip-next)){display:inline-flex;padding:0;margin:0 0 var(--s-2);border:0;background:transparent}}
-.shell-verdict-strip .verdict-strip-cause{color:var(--fg-2);flex:1 1 16rem;min-width:0}
+.shell-status-note{font-size:var(--t-13);color:var(--fg-3)}
+@media (min-width:481px){.shell-status-note{white-space:nowrap}}
+/* What Warden says about itself: one line under Home's title and on Health, and a box elsewhere only while it is red. */
+.state-line{position:relative;max-width:88ch;margin:0;padding-left:var(--s-5);line-height:var(--lh-row)}
+.state-line::before{position:absolute;left:0;content:var(--mark-ok);color:var(--good)}
+.state-line[data-shell-state=starting]::before{content:var(--mark-look);color:var(--fg-3)}
+.state-line[data-shell-state=unknown]::before{content:var(--mark-unknown);color:var(--fg-3)}
+.state-line[data-shell-state=gaps]::before{content:var(--mark-look);color:var(--warn)}
+.state-line[data-shell-verdict=action_needed]::before{content:var(--mark-failing);color:var(--warn)}
+.state-line b,.warden-alert b{font-weight:var(--w-semibold);color:var(--fg-1)}
+.state-line>a,.gap-list a{white-space:nowrap}
+.warden-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-2) var(--s-5);margin:0 0 var(--s-5);padding:var(--s-3) var(--s-4);background:var(--bg-1);border:var(--hairline) solid var(--tone-failing);border-left:6px solid var(--wd-caution);border-radius:var(--r)}
+.warden-alert p{flex:1 1 20rem;margin:0;max-width:88ch;line-height:var(--lh-row)}
+.warden-alert .button{flex:none}
+.flush>.warden-alert{margin:var(--s-3)}
 main .verdict-band[data-verdict]{padding:0;background:transparent;border:0;margin:0 0 var(--s-3)}
-main .verdict-band[data-verdict]>.shell-verdict-strip{margin:0}
 main .verdict-band[data-verdict]>.verdict-headline{margin-top:var(--s-3)}
-.shell-verdict-strip[data-shell-verdict=action_needed] .status-pill::before{content:var(--mark-failing);background:transparent;width:auto;height:auto;color:var(--warn)}
-.shell-verdict-strip[data-shell-verdict=working_with_gaps] .status-pill::before{content:var(--mark-look);background:transparent;width:auto;height:auto}
-.shell-verdict-strip[data-shell-verdict=not_yet_watching] .status-pill::before{content:var(--mark-wait);background:transparent;width:auto;height:auto}
-.shell-verdict-strip .verdict-strip-next{margin-left:auto;font-weight:var(--w-semibold);min-height:var(--h-button);display:inline-flex;align-items:center}
-@media (max-width:720px){.pagehead{gap:var(--s-05) var(--s-2);min-height:var(--h-button);padding-block:var(--s-05)}.shell-verdict-strip{padding:0;margin:0 0 var(--s-1);gap:var(--s-05) var(--s-2);border:0;background:transparent;font-size:var(--t-13)}.flush>.shell-verdict-strip{padding:0 var(--s-3);margin:0}.flush>.banner{margin:var(--s-05) var(--s-3)}.flush>p[data-full-scan]{margin:0 0 var(--s-05)}.flush .triage-detail{margin:0;padding-block:0}.flush .chips{gap:var(--s-05)}.filterbar{gap:var(--s-05) var(--s-15);padding:var(--s-05) var(--s-3);min-height:auto}.attack-strip{padding:var(--s-05) var(--s-3)}.coverage-gap{min-height:auto;padding:var(--s-05) var(--s-3)}.shell-verdict-strip .verdict-strip-cause{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}.shell-verdict-strip .verdict-strip-next{min-height:var(--h-button)}.shell-verdict-strip+.page-title{margin-bottom:var(--s-1)}}
-.help-link{display:inline-flex;align-items:center;min-height:var(--h-button);font-size:var(--t-13);color:var(--fg-3);white-space:nowrap}
+@media (max-width:720px){.pagehead{gap:var(--s-05) var(--s-2);min-height:var(--h-button);padding-block:var(--s-05)}.warden-alert{margin:0 0 var(--s-4);padding:var(--s-3)}.warden-alert p{flex:1 1 100%}.flush>.warden-alert{margin:var(--s-2) var(--s-3)}.flush>.banner{margin:var(--s-05) var(--s-3)}.flush>p[data-full-scan]{margin:0 0 var(--s-05)}.flush .triage-detail{margin:0;padding-block:0}.flush .chips{gap:var(--s-05)}.filterbar{gap:var(--s-05) var(--s-15);padding:var(--s-05) var(--s-3);min-height:auto}.attack-strip{padding:var(--s-2) var(--s-4) var(--s-2) calc(var(--s-4) - var(--s-15))}.coverage-gap{min-height:auto;padding:var(--s-05) var(--s-3)}}
+.help-link{display:inline-flex;align-items:center;min-height:var(--h-button);font-size:var(--t-13);color:var(--fg-3);text-decoration:none;white-space:nowrap}
+.help-link:hover{text-decoration:underline}
 .cmdk-head,.sheet-head,.panel-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3)}
 .cmdk-head{border-bottom:var(--hairline) solid var(--line-1);padding-right:var(--s-2)}
-.cmdk-head .cmdk-input{flex:1 1 auto;border-bottom:0}
+.cmdk-head .cmdk-input{flex:1;max-width:none;border-bottom:0}
 .sheet-head{margin:0 0 var(--s-3)}
 .sheet-head h2,.panel-head .panel-title{margin:0}
 .panel-head{margin:0 0 var(--s-3)}
@@ -1581,15 +1692,20 @@ main .verdict-band[data-verdict]>.verdict-headline{margin-top:var(--s-3)}
 .vactions button,.vactions .button,.filterbar button,.filterbar .button,.chips button,.chips .button{flex-shrink:0}
 .dialog-close,.panel-close{flex:none;min-height:var(--h-button);padding:0 var(--s-3);font-size:var(--t-13)}
 h1,h2,h3,h4,h5,h6,h1 a,h2 a,h3 a,h4 a,.band-head a,.card-head a,.page-head a,.page-title a,.count,.cnt,.num,.num a,td.num a,.stat .n,a.stat .n,a.stat:hover .n,[data-count],[data-zero-count],.group-row>a,table.rules td a,table.estate td a{text-decoration:none}
+/* A rule's title is a name; Turn off under a rule is a control, so it keeps its line. */
+table.rules td .muted>a{text-decoration:underline;text-underline-offset:3px}
 ${CASE_CSS}
 /* The dock's cascade, last on purpose: the generic nav, tab and sidebar rules above must not win over the dock. */
 @media (min-width:861px){
 .rail-dock{scroll-padding-block:var(--s-2)}
-.rail-dock>.sidebar{scroll-padding-block:var(--s-2)}
+.rail-dock>.sidebar{scroll-padding-block:var(--s-2) calc(2*var(--s-10))}
+/* On a short screen the menu closes up, and scrolls under Warden's own state, so an attack always shows. */
+.rail-dock .sidebar-foot{position:sticky;bottom:0;z-index:2}
 .rail-dock .nav .rail-item>a{padding-inline-start:var(--s-10);height:var(--h-bar)}
 .rail-dock .rail-item>.wd-icon{z-index:1;pointer-events:none}
 .rail-context a,.rail-dock .nav a,.sidebar .nav a{scroll-margin-block:var(--s-2)}
 }
+@media (min-width:861px) and (max-height:820px){.rail-dock .nav .rail-item>a{height:var(--h-nav)}.rail-dock .nav-rule{margin-block:var(--s-1)}}
 @media (max-width:860px){
 .rail-dock .nav-group-label{display:none}
 .rail-dock .rail-shortcuts{display:none}
@@ -1597,6 +1713,61 @@ ${CASE_CSS}
 .rail-context>.section-tabs{display:flex;flex-direction:row;flex-wrap:wrap;overflow:visible;gap:var(--s-1);padding:0;margin:0;border:0}
 .rail-context>.section-tabs a{min-height:var(--h-nav);padding-inline:var(--s-1)}
 .rail-context>.section-tabs a[aria-current]{background:transparent;text-decoration:underline;text-underline-offset:var(--s-1)}
+}
+/* The page title keeps its distance from what it heads. */
+main>h1:has(+.card),main>h1:has(+table),main>h1:has(+section){margin-bottom:var(--s-4)}
+/* A page of text and forms alone keeps a reading width, on the left edge every page shares. A page with a table, a list
+   or a grid of cards takes the whole width. */
+main.body:not(.flush,:has(table,svg,div.list,.dash,.kpis,.grid,.cards,.filterbar,[data-live-root],.install-section,.settings-sections,.settings-index,.response,.plan,.case-plan,.panel))>*{max-width:var(--w-text)}
+/* A table cell that holds a sentence is never squeezed to one word a line. */
+@media (min-width:641px){.vlong td[data-label="What"]{min-width:140px;overflow-wrap:break-word}}
+/* The time left to sign and the plan's state are one line: a margin under the first alone set them on two baselines. */
+.case-plan-act>.plan-review{margin:0}
+@media (min-width:900px){
+.case-plan-act>.plan-review{max-width:calc(100% - 20ch)}
+.case-plan-act .plan-review>.case-decision{flex:1 1 0;min-width:28ch}
+}
+.band-grid dd+dt{margin-top:var(--s-3)}
+.band-grid .segs-n{margin-left:0}
+[data-left]{white-space:nowrap}
+.rail-state[open]~.rail-scan{padding-inline-start:0}
+.viewer-plan{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-2);font-size:var(--t-13)}
+.error-back{display:flex;flex-wrap:wrap;gap:var(--s-2)}
+/* The connection strip (client.ts): under the header while answers have stopped, in place of the status words. */
+.connection-strip{max-width:none;margin:0;padding:var(--s-2) var(--s-6);border-bottom:var(--hairline) solid var(--line-1);border-left:3px solid var(--tone-partly);background:var(--bg-2);color:var(--fg-1);font-size:var(--t-13);line-height:var(--lh-row);font-variant-numeric:tabular-nums}
+.connection-strip[hidden]{display:none}
+.connection-strip a{color:inherit;font-weight:var(--w-semibold)}
+.livehead.stale .beat{background:transparent;border:var(--hairline) dashed var(--line-3)}
+[data-disconnected] :is(.rail-badge>*,.head-health,.livehead .sep){display:none}
+[data-disconnected] .rail-badge::after{content:"Not connected";padding-inline:var(--s-1);font-weight:var(--w-semibold);color:var(--fg-2)}
+/* One step of signing in: a card in the middle of the window, under the logo. */
+body>main.signin-page{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s-5);min-height:100vh;padding-block:var(--s-6)}
+.signin-page .sidebar-brand{height:auto;padding:0}
+.signin-card{box-sizing:border-box;width:100%;max-width:440px;margin:0}
+.signin-card h1{margin-bottom:var(--s-3)}
+.signin-card .button-row{margin:var(--s-5) 0 0}
+/* A phone needs 44px under a finger, and the header there holds the page's name and controls, not a ticker. */
+@media (max-width:720px){
+:root{--h-button:44px;--h-control:44px;--h-input:44px;--h-group:44px}
+button.finding-preview{min-height:44px}
+/* A heading nobody taps stays short, and the four severities share a line: the first critical row is on the first screen. */
+.list div.rule{min-height:var(--h-row)}
+.findings-chips{column-gap:var(--s-1)}
+.findings-chips .chip{padding-inline:var(--s-15)}
+.sidebar .nav a,.signout,.signout button,.head-right a,.quiet-link,.button-row>a,.defend-access>a,.vactions>a,section.card>a,:is(.footprint-card,.settings-sections) p.more>a{min-height:44px}
+.pagehead .livehead{display:none}
+.connection-strip{padding-inline:var(--s-4)}
+.sidebar .sidebar-foot .rail-line{width:44px;min-height:44px}
+.sidebar-foot:has(>.rail-state){grid-template-columns:minmax(0,1fr) 44px}
+.sidebar:has(.rail-state[open]) .sidebar-brand{align-self:start;min-height:44px}
+/* In an attack two states stand side by side, so the page starts no lower; the second one breaks its line to fit. */
+.rail-badge:has(.health-under-attack:not([hidden])){flex-flow:row wrap;align-items:center;gap:var(--s-05) var(--s-2)}
+.rail-badge .health-under-attack{flex:none}
+.rail-badge .health-under-attack:not([hidden])~.pill{flex:1 1 0;min-width:min-content}
+}
+@media (max-width:499px){
+.sidebar:has(.health-under-attack:not([hidden]))>.sidebar-brand{grid-column:1}
+.sidebar:has(.health-under-attack:not([hidden]))>.sidebar-foot{grid-column:2/-1}
 }
 @media print{
 .rail-dock{display:none!important}

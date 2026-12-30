@@ -15,6 +15,7 @@ import {
   accountRoot,
   audCondition,
   bareId,
+  type Condition,
   changeOf,
   clusterRecord,
   cognitoAmr,
@@ -260,7 +261,7 @@ describe("V-009 trust surface", () => {
           ...orgRecords(),
           roleRecord("mixed", [
             { aws: [accountRoot(EXTERNAL_ACCOUNT)], condition: [externalIdCondition()] },
-            { aws: [accountRoot(EXTERNAL_ACCOUNT)], action: ["sts:TagSession"] },
+            { aws: [accountRoot(EXTERNAL_ACCOUNT)] },
           ]),
         ],
       });
@@ -356,6 +357,37 @@ describe("V-009 trust surface", () => {
       expect(answer.state).toBe("NEW");
       expect(answer.fingerprint).not.toBe(placeholder.fingerprint);
     });
+  });
+
+  describe("statements that hand out no session", () => {
+    const outside = { aws: [accountRoot(EXTERNAL_ACCOUNT)] };
+    const assume = { ...outside, condition: [externalIdCondition()] };
+    const findings = (actions: string[]) =>
+      run({ evidence: [...orgRecords(), roleRecord("saas", [assume, { ...outside, action: actions }])] }).findings;
+
+    it.each([
+      [["sts:TagSession"]],
+      [["sts:SetSourceIdentity"]],
+      [["sts:GetCallerIdentity"]],
+      [["sts:TagSession", "sts:SetSourceIdentity"]],
+      [["STS:tagsession"]],
+    ])("%j beside an AssumeRole that asks for ExternalId needs none of its own", (actions) => {
+      expect(one(findings(actions), "external_account_trust").facts).toMatchObject({
+        external_id_condition: true,
+        statements: 1,
+      });
+      expect(withCheck(findings(actions), "third_party_no_external_id")).toEqual([]);
+    });
+
+    it.each([[[]], [["*"]], [["sts:*"]], [["sts:TagSession", "sts:AssumeRole"]], [["sts:Tag*"]]])(
+      "%j is judged like any other statement",
+      (actions) => {
+        expect(one(findings(actions), "third_party_no_external_id").facts).toMatchObject({
+          external_id_condition: false,
+          statements: 2,
+        });
+      },
+    );
   });
 
   describe("Principal:* and bare principal ids", () => {
@@ -537,6 +569,280 @@ describe("V-009 trust surface", () => {
       expect(hostless).toHaveLength(1);
       expect(hostless[0]).toMatchObject({ state: "UNOBSERVED", facts: { check: "web_identity_unbound_unobserved" } });
       expect(hostless[0]?.coverage_note).toMatch(/collector iam/);
+    });
+
+    const GITHUB = "token.actions.githubusercontent.com";
+    const VERCEL = "oidc.vercel.com";
+    const PULUMI = "api.pulumi.com/oidc";
+    const on = (issuer: string, claim: string, value: string, op = "StringEquals"): Condition => ({
+      op,
+      key: `${issuer}:${claim}`,
+      values: [value],
+      key_prefix_h: h32(issuer),
+    });
+    const exact = h32("exact");
+    const wild = `wild:${exact}`;
+    const trusting = (issuer: string, condition: Condition[]) =>
+      run({
+        evidence: [
+          ...orgRecords(),
+          roleRecord("ci", [{ action: WEB_IDENTITY_ACTIONS, federated: [oidcFederated(issuer)], condition }]),
+        ],
+      }).findings;
+
+    it.each([VERCEL, PULUMI])("the audience names the tenant at %s, so an exact one needs no subject", (issuer) => {
+      expect(trusting(issuer, [on(issuer, "aud", exact)])).toEqual([]);
+      // The subject beside an exact audience may be as wide as the team.
+      expect(trusting(issuer, [on(issuer, "aud", exact), on(issuer, "sub", wild, "StringLike")])).toEqual([]);
+      for (const loose of [
+        on(issuer, "aud", wild, "StringLike"),
+        on(issuer, "aud", exact, "StringEqualsIfExists"),
+        on(issuer, "aud", exact, "StringNotEquals"),
+      ])
+        expect(one(trusting(issuer, [loose]), "web_identity_unbound").severity.floor).toBe("critical");
+    });
+
+    it("one client id at such a provider is no tenant: the trust itself must name the audience", () => {
+      const evidence = [
+        ...orgRecords(),
+        roleRecord("ci", [{ action: WEB_IDENTITY_ACTIONS, federated: [oidcFederated(VERCEL)] }]),
+        oidcProviderRecord("provider-vercel", h32(VERCEL), { clientIds: 1, account: ACCOUNT }),
+      ];
+      expect(one(run({ evidence }).findings, "web_identity_unbound").severity.floor).toBe("critical");
+    });
+
+    // The provider record these trusts are judged beside is a finding of its own when no cluster uses it.
+    const aboutTrust = (f: { facts: Readonly<Record<string, unknown>> }) => f.facts.check !== "oidc_provider_dangling";
+
+    it.each([VERCEL, PULUMI])("an exact subject at %s still needs the audience named in the trust", (issuer) => {
+      const sub = on(issuer, "sub", exact);
+      const registered = oidcProviderRecord("provider", h32(issuer), { clientIds: 1, account: ACCOUNT });
+      const check = (condition: Condition[]) =>
+        run({
+          evidence: [
+            ...orgRecords(),
+            roleRecord("ci", [{ action: WEB_IDENTITY_ACTIONS, federated: [oidcFederated(issuer)], condition }]),
+            registered,
+          ],
+        }).findings.filter(aboutTrust);
+      for (const condition of [
+        [sub],
+        [sub, on(issuer, "aud", wild, "StringLike")],
+        [sub, on(issuer, "aud", exact, "StringEqualsIfExists")],
+        [sub, on(issuer, "aud", exact, "StringNotEquals")],
+      ])
+        expect(one(check(condition), "web_identity_unbound").facts).toMatchObject({
+          sub_condition: true,
+          aud_condition: false,
+        });
+      expect(check([sub, on(issuer, "aud", exact)])).toEqual([]);
+    });
+
+    it("one registered client id settles the audience at a provider whose tenant is the subject", () => {
+      const evidence = [
+        ...orgRecords(),
+        roleRecord("ci", [
+          { action: WEB_IDENTITY_ACTIONS, federated: [oidcFederated(GITHUB)], condition: [on(GITHUB, "sub", exact)] },
+        ]),
+        oidcProviderRecord("provider", h32(GITHUB), { clientIds: 1, account: ACCOUNT }),
+      ];
+      expect(run({ evidence }).findings.filter(aboutTrust)).toEqual([]);
+    });
+
+    it.each(["repository_owner", "repository_owner_id", "repository", "repository_id", "enterprise_id"])(
+      "an exact GitHub %s names the tenant, and a loose one names nobody",
+      (claim) => {
+        const aud = on(GITHUB, "aud", exact);
+        const looseSub = on(GITHUB, "sub", wild, "StringLike");
+        const pin = on(GITHUB, claim, exact);
+        expect(trusting(GITHUB, [aud, pin])).toEqual([]);
+        expect(trusting(GITHUB, [aud, pin, looseSub])).toEqual([]);
+        // It ties a reusable workflow to the repositories that may call it.
+        expect(trusting(GITHUB, [aud, pin, on(GITHUB, "job_workflow_ref", exact)])).toEqual([]);
+        for (const loose of [
+          on(GITHUB, claim, wild, "StringLike"),
+          on(GITHUB, claim, exact, "StringEqualsIfExists"),
+          on(GITHUB, claim, exact, "StringNotEquals"),
+        ]) {
+          expect(one(trusting(GITHUB, [aud, loose]), "web_identity_unbound").severity.floor).toBe("critical");
+          expect(one(trusting(GITHUB, [aud, loose, looseSub]), "web_identity_wildcard_sub").severity.floor).toBe(
+            "critical",
+          );
+        }
+        // The audience is still asked for, and the claim means nothing at another provider.
+        expect(one(trusting(GITHUB, [pin]), "web_identity_unbound").severity.floor).toBe("critical");
+        expect(
+          one(trusting(IRSA_ISSUER, [audCondition(), on(IRSA_ISSUER, claim, exact)]), "web_identity_unbound").severity
+            .floor,
+        ).toBe("critical");
+      },
+    );
+
+    // Operators that leave a claim open to more than the values written, or to a token without it.
+    const OPEN_OPS = [
+      "NumericGreaterThan",
+      "NumericGreaterThanEquals",
+      "NumericLessThan",
+      "NumericLessThanEquals",
+      "NumericNotEquals",
+      "NumericEqualsIfExists",
+      "DateGreaterThan",
+      "DateLessThan",
+      "Bool",
+      "IpAddress",
+      "ForAllValues:StringEquals",
+      "ForAllValues:NumericEquals",
+      "ForAnyValue:StringEqualsIfExists",
+      "ForAnyValue:NumericGreaterThan",
+    ];
+    const PIN_OPS = ["StringEquals", "StringEqualsIgnoreCase", "NumericEquals", "ForAnyValue:StringEquals"];
+
+    it.each(["repository_owner_id", "repository_id", "enterprise_id"])(
+      "a GitHub %s names the tenant under an equality, and nobody under a range or an optional operator",
+      (claim) => {
+        const aud = on(GITHUB, "aud", exact);
+        for (const op of PIN_OPS) expect(trusting(GITHUB, [aud, on(GITHUB, claim, exact, op)]), op).toEqual([]);
+        for (const op of OPEN_OPS) {
+          const open = on(GITHUB, claim, exact, op);
+          expect(one(trusting(GITHUB, [aud, open]), "web_identity_unbound"), op).toMatchObject({
+            severity: { floor: "critical" },
+            facts: { sub_condition: false, aud_condition: true },
+          });
+          // An equality beside it still names the tenant.
+          expect(trusting(GITHUB, [aud, open, on(GITHUB, claim, exact, "NumericEquals")]), op).toEqual([]);
+        }
+      },
+    );
+
+    it("a subject, an audience or a workflow under such an operator binds nothing", () => {
+      const aud = on(GITHUB, "aud", exact);
+      const sub = on(GITHUB, "sub", exact);
+      for (const op of OPEN_OPS) {
+        expect(one(trusting(GITHUB, [aud, { ...sub, op }]), "web_identity_unbound").facts, op).toMatchObject({
+          sub_condition: false,
+        });
+        expect(one(trusting(GITHUB, [{ ...aud, op }, sub]), "web_identity_unbound").facts, op).toMatchObject({
+          aud_condition: false,
+        });
+        const workflow = on(GITHUB, "job_workflow_ref", exact, op);
+        expect(one(trusting(GITHUB, [aud, workflow]), "web_identity_unbound").severity.floor, op).toBe("critical");
+        expect(one(trusting(VERCEL, [on(VERCEL, "aud", exact, op)]), "web_identity_unbound").severity.floor, op).toBe(
+          "critical",
+        );
+      }
+    });
+
+    it("an audience is no tenant at any other provider, a look-alike host included", () => {
+      for (const issuer of [GITHUB, IRSA_ISSUER, `${VERCEL}.example.com`, "constructor.example.com"])
+        expect(one(trusting(issuer, [on(issuer, "aud", exact)]), "web_identity_unbound").severity.floor).toBe(
+          "critical",
+        );
+    });
+
+    it("a GitHub trust pinned by its workflow alone keeps a lower row, since any repository may call the workflow", () => {
+      const aud = on(GITHUB, "aud", exact);
+      const sole = one(trusting(GITHUB, [aud, on(GITHUB, "job_workflow_ref", exact)]), "web_identity_unbound");
+      expect(sole).toMatchObject({
+        title: "Web-identity trust bound to a workflow, not to the repository that calls it",
+        severity: { floor: "medium" },
+        facts: { workflow_condition: true, sub_condition: true, aud_condition: true, sub_wildcard: false },
+      });
+      // A pattern beside it may name the organization or anybody: the finding says it was not read, and no more.
+      const workflow = on(GITHUB, "job_workflow_ref", exact);
+      for (const claim of ["sub", "repository", "repository_owner"])
+        expect(
+          one(trusting(GITHUB, [aud, workflow, on(GITHUB, claim, wild, "StringLike")]), "web_identity_unbound"),
+        ).toMatchObject({
+          title: "Web-identity trust bound to a workflow, with a caller pattern that was not read",
+          severity: { floor: "medium" },
+        });
+      // "*" was read, and it admits everybody: beside a pattern on another claim, that one still narrows it.
+      const anyone = on(GITHUB, "sub", "*", "StringLike");
+      expect(one(trusting(GITHUB, [aud, workflow, anyone]), "web_identity_unbound").title).toBe(sole.title);
+      expect(
+        one(
+          trusting(GITHUB, [aud, workflow, anyone, on(GITHUB, "repository", wild, "StringLike")]),
+          "web_identity_unbound",
+        ).title,
+      ).toContain("a caller pattern that was not read");
+      // A negated pattern names no caller.
+      expect(
+        one(trusting(GITHUB, [aud, workflow, on(GITHUB, "sub", wild, "StringNotLike")]), "web_identity_unbound").title,
+      ).toBe(sole.title);
+      // An exact subject beside it is a whole binding.
+      expect(trusting(GITHUB, [aud, on(GITHUB, "job_workflow_ref", exact), on(GITHUB, "sub", exact)])).toEqual([]);
+    });
+
+    describe("a pattern beside an exact value of the same claim", () => {
+      const aud = on(GITHUB, "aud", exact);
+      const other = h32("other");
+      const looseOf = (claim: string): Condition[] => [
+        on(GITHUB, claim, wild, "StringLike"),
+        on(GITHUB, claim, "*", "StringLike"),
+        on(GITHUB, claim, wild, "ForAnyValue:StringLike"),
+        { ...on(GITHUB, claim, exact, "StringLike"), values: [exact, wild] },
+      ];
+      const pinsOf = (claim: string): Condition[] => [
+        ...["StringEquals", "StringEqualsIgnoreCase", "StringLike", "ForAnyValue:StringEquals"].map((op) =>
+          on(GITHUB, claim, exact, op),
+        ),
+        { ...on(GITHUB, claim, exact), values: [exact, other] },
+      ];
+      const pairs = (claim: string): Condition[][] =>
+        pinsOf(claim).flatMap((pin) =>
+          looseOf(claim).flatMap((loose) => [
+            [pin, loose],
+            [loose, pin],
+          ]),
+        );
+
+      it("leaves the subject bound when it is another condition", () => {
+        for (const pair of pairs("sub")) expect(trusting(GITHUB, [aud, ...pair]), JSON.stringify(pair)).toEqual([]);
+        expect(trusting(IRSA_ISSUER, [audCondition(), exactSub(), on(IRSA_ISSUER, "sub", wild, "StringLike")])).toEqual(
+          [],
+        );
+      });
+
+      it("leaves the workflow bound when it is another condition, on the lower row", () => {
+        const sole = one(trusting(GITHUB, [aud, on(GITHUB, "job_workflow_ref", exact)]), "web_identity_unbound");
+        for (const pair of pairs("job_workflow_ref"))
+          expect(one(trusting(GITHUB, [aud, ...pair]), "web_identity_unbound"), JSON.stringify(pair)).toMatchObject({
+            title: sole.title,
+            severity: { floor: "medium" },
+            facts: sole.facts,
+          });
+      });
+
+      it.each(["sub", "job_workflow_ref"])("leaves %s loose when no other condition is exact", (claim) => {
+        const critical = (...condition: Condition[]) =>
+          expect(
+            one(trusting(GITHUB, [aud, ...condition]), "web_identity_wildcard_sub").severity.floor,
+            JSON.stringify(condition),
+          ).toBe("critical");
+        for (const loose of looseOf(claim)) {
+          critical(loose);
+          critical(loose, on(GITHUB, claim, `wild:${other}`, "StringLike"));
+          // An equality that also passes a token without the claim, a negation, and an empty list hold nothing.
+          for (const op of [...OPEN_OPS, "StringEqualsIfExists", "StringNotEquals", "ForAllValues:StringLike"])
+            critical(loose, on(GITHUB, claim, exact, op));
+          critical(loose, { ...on(GITHUB, claim, exact), values: [] });
+          // The exact value is another issuer's claim.
+          critical(loose, on(IRSA_ISSUER, claim, exact));
+        }
+      });
+    });
+
+    it("a workflow claim that is loose, negated or without an audience is no pin", () => {
+      const aud = on(GITHUB, "aud", exact);
+      const like = trusting(GITHUB, [aud, on(GITHUB, "job_workflow_ref", wild, "StringLike")]);
+      expect(one(like, "web_identity_wildcard_sub").severity.floor).toBe("critical");
+      const negated = trusting(GITHUB, [aud, on(GITHUB, "job_workflow_ref", exact, "StringNotEquals")]);
+      expect(one(negated, "web_identity_unbound").severity.floor).toBe("critical");
+      const noAud = trusting(GITHUB, [on(GITHUB, "job_workflow_ref", exact)]);
+      expect(one(noAud, "web_identity_unbound").severity.floor).toBe("critical");
+      // The claim means nothing at a provider that does not document it.
+      const elsewhere = trusting(IRSA_ISSUER, [audCondition(), on(IRSA_ISSUER, "job_workflow_ref", exact)]);
+      expect(one(elsewhere, "web_identity_unbound").severity.floor).toBe("critical");
     });
 
     it("fixing the audience keeps the fingerprint (one family per role): CHANGED, never a fresh NEW", () => {
@@ -908,5 +1214,108 @@ describe("V-009 trust surface", () => {
         expect(runFixture(V009, fixture).failures, path).toEqual([]);
       }
     }
+  });
+});
+
+describe("V-009 any principal of the customer's own organization", () => {
+  const ORG = h32("o-example");
+  const pin = (values: string[], op = "StringEquals") => ({ op, key: "aws:PrincipalOrgID", values });
+  const judged = (statements: Parameters<typeof roleRecord>[1], evidence = orgRecords()) =>
+    one(run({ evidence: [...evidence, roleRecord("shared", statements)] }).findings, "principal_any");
+
+  it("is MEDIUM and internal where every open statement is pinned to the organization this run read", () => {
+    const f = judged([{ any: true, condition: [pin([ORG])] }]);
+    expect(f).toMatchObject({
+      title: TITLES.principal_any,
+      severity: { floor: "medium" },
+      exposure: { external_principal: false },
+    });
+    expect(V009.fingerprint(f)).toBe(f.fingerprint);
+  });
+
+  it.each([
+    ["another organization", [{ any: true, condition: [pin([h32("o-other")])] }]],
+    ["the organization or another", [{ any: true, condition: [pin([ORG, h32("o-other")])] }]],
+    ["a condition that excludes the organization", [{ any: true, condition: [pin([ORG], "StringNotEquals")] }]],
+    [
+      "a condition that passes when the key is absent",
+      [{ any: true, condition: [pin([ORG], "StringEqualsIfExists")] }],
+    ],
+    ["a second statement with no condition", [{ any: true, condition: [pin([ORG])] }, { any: true }]],
+  ])("stays CRITICAL for %s", (_, statements) => {
+    const f = judged(statements);
+    expect(f).toMatchObject({
+      title: TITLES.principal_any,
+      severity: { floor: "critical" },
+      exposure: { external_principal: true },
+    });
+  });
+
+  it("stays CRITICAL when the organization's id was not read", () => {
+    const members = orgRecords().filter((r) => r.kind !== "orgs.organization");
+    expect(judged([{ any: true, condition: [pin([ORG])] }], members).severity.floor).toBe("critical");
+  });
+});
+
+describe("V-009 the documented Pod Identity trust", () => {
+  const trust = [{ action: POD_IDENTITY_ACTIONS, service: ["pods.eks.amazonaws.com"] }];
+  const grant = (action: string, over = {}) => ({
+    Version: "2012-10-17",
+    Statement: [{ Effect: "Allow", Action: [action], Resource: ["*"], ...over }],
+  });
+  const role = (material = {}) => {
+    const r = roleRecord("worker", trust);
+    return { ...r, material: { ...r.material, ...material } };
+  };
+  const bound = (account = ACCOUNT) =>
+    podIdentityRecord("a-worker", { roleH: h32(`arn:aws:iam::${ACCOUNT}:role/worker`) }, { account });
+  const judged = (evidence: ReturnType<typeof role>[]) =>
+    one(run({ evidence: [...orgRecords(), ...evidence] }).findings, "pod_identity_trust_unconditioned");
+
+  it("is MEDIUM where an association binds the role and its policies reach nothing privileged, citing both", () => {
+    const association = bound();
+    const f = judged([role({ RolePolicyList: [{ PolicyDocument: grant("sqs:SendMessage") }] }), association]);
+    expect(f.severity.floor).toBe("medium");
+    expect(f.evidence.map((c) => c.ref)).toContain(association.eid);
+    expect(V009.fingerprint(f)).toBe(f.fingerprint);
+  });
+
+  const onAll = { op: "StringEquals", key: "aws:ResourceAccount", values: [ACCOUNT] };
+  const pattern = { Resource: [`wild:${h32("arn:aws:iam::123456789012:role/*")}`] };
+  it.each([
+    ["escalation on a pattern of ARNs", grant("iam:AttachRolePolicy", pattern)],
+    ["administration under a condition that covers the account", grant("*", { Condition: [onAll] })],
+    ["every other role in reach", grant("sts:AssumeRole")],
+    ["another role in reach by its ARN", grant("sts:AssumeRole", { Resource: [h32("arn:role/other")] })],
+    ["every secret", grant("secretsmanager:GetSecretValue")],
+    [
+      "everything but identity",
+      {
+        Version: "2012-10-17",
+        Statement: [{ Effect: "Allow", NotAction: ["iam:*", "organizations:*", "account:*"], Resource: ["*"] }],
+      },
+    ],
+  ])("stays HIGH for a role that holds %s", (_, doc) => {
+    expect(judged([role({ RolePolicyList: [{ PolicyDocument: doc }] }), bound()]).severity.floor).toBe("high");
+  });
+
+  it("is MEDIUM for reads the policy names, and HIGH where the policy documents were not read", () => {
+    const named = grant("secretsmanager:GetSecretValue", { Resource: [h32("arn:secret/app")] });
+    expect(judged([role({ RolePolicyList: [{ PolicyDocument: named }] }), bound()]).severity.floor).toBe("medium");
+    expect(judged([role({ RolePolicyList: [{ PolicyName: "STR#0110" }] }), bound()]).severity.floor).toBe("high");
+    const r = role();
+    const changed = { ...r, source: { ...r.source, request: { change_record: true } } };
+    expect(judged([changed, bound()]).severity.floor).toBe("high");
+  });
+
+  it("stays HIGH with no association here, administration, escalation or a policy that was not read", () => {
+    const admin = [{ PolicyDocument: grant("*") }];
+    const escalates = [{ PolicyDocument: grant("iam:AttachRolePolicy") }];
+    expect(judged([role()]).severity.floor).toBe("high");
+    expect(judged([role(), bound(OTHER_ACCOUNT)]).severity.floor).toBe("high");
+    expect(judged([role({ RolePolicyList: admin }), bound()]).severity.floor).toBe("high");
+    expect(judged([role({ RolePolicyList: escalates }), bound()]).severity.floor).toBe("high");
+    const unread = [{ PolicyArn_h: h32("arn:aws:iam::123456789012:policy/unread") }];
+    expect(judged([role({ AttachedManagedPolicies: unread }), bound()]).severity.floor).toBe("high");
   });
 });

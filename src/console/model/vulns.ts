@@ -19,7 +19,7 @@ export type WhyFact =
   | { readonly kind: "here" }
   | { readonly kind: "public_exploit" }
   | { readonly kind: "malicious_artefact" }
-  | { readonly kind: "internet"; readonly via: string }
+  | { readonly kind: "internet"; readonly via: string; readonly version_unread?: true }
   | { readonly kind: "admin_steps"; readonly steps: number }
   | { readonly kind: "exposure_unknown"; readonly reason: WhyExposureReason };
 
@@ -51,6 +51,8 @@ export interface UnitMatchView {
   readonly confidence: "confirmed" | "likely" | "unconfirmed" | "name_only";
   /** Null below the finding line, absent when the scan could not establish the link. */
   readonly finding?: string | null;
+  /** Matched by a check between full scans, which file the findings: the next full scan gives it one. */
+  readonly finding_next_scan?: true;
   readonly group?: string;
 }
 
@@ -190,6 +192,7 @@ export interface AdvisoryStatus {
 
 // Why the newest full scan matched nothing, a state of that scan and not a failed read (words/vuln-state.ts says each).
 export const VULN_UNMATCHED_REASONS = [
+  "matching_now",
   "before_first_signature",
   "release_unverified",
   "feed_not_fetched",

@@ -2,9 +2,9 @@ import { installedAiWords, installedInvestigationLanes } from "../authority/scan
 import { RunId } from "../model/primitives.js";
 import { SIGNED_LANE_SPEND_UNAVAILABLE } from "../model/scanner-words.js";
 import { errorInfo } from "../obs/errors.js";
-import { sweepDashboardInput } from "../render/dashboard.js";
 import { projectRefs } from "../rules/evidence-view.js";
-import { findingRecord } from "./finding-record.js";
+import { readCallersOn } from "./decoy-callers.js";
+import { findingRecord, sweptWholeBoard } from "./finding-record.js";
 import { fixedWords, homeCosts, money, monthWords } from "./home/costs.js";
 import { lastCaseList, readLive } from "./live-read.js";
 import { runAccountReads, runRuleSummary } from "./model/account-reads.js";
@@ -266,7 +266,8 @@ async function coverage(deps: ConsoleDeps) {
   if (!raw) return [line(W.coverageNone, COVERAGE)];
   const run = RunId.safeParse(raw.run.run_id);
   const source = run.success ? `/runs/${run.data}` : COVERAGE;
-  const board = sweepDashboardInput(raw);
+  await readCallersOn(deps, raw);
+  const board = sweptWholeBoard(raw);
   const [accountReads, rules] = await Promise.allSettled([
     runAccountReads({ deps }, raw),
     runRuleSummary({ deps }, raw),
@@ -287,7 +288,8 @@ async function coverage(deps: ConsoleDeps) {
 async function remediation(deps: ConsoleDeps, id: string) {
   const full = await deps.store.dashboard();
   if (!full) return [line(W.noBoard, FINDINGS)];
-  const record = await findingRecord(deps, sweepDashboardInput(full), id);
+  await readCallersOn(deps, full);
+  const record = await findingRecord(deps, sweptWholeBoard(full), id);
   if (record === "unread") return [line(W.findingUnread, FINDINGS)];
   if (!record) return [line(W.findingNone, FINDINGS), line(W.record(full.run.finished), FINDINGS)];
   const href = `/f/${id.slice(2)}`;

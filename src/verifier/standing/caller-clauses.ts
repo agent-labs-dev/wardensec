@@ -313,7 +313,7 @@ export const WARDEN_RULE = /^wardensec-[\w.-]{1,54}$/;
 const WARDEN_BUS =
   /^(?:arn:aws(?:-[a-z]+)*:events:[a-z0-9-]{1,32}:[0-9]{12}:event-bus\/)?(?:default|wardensec-[\w.-]{1,246})$/;
 const TRAIL_ARN = /^arn:aws(?:-[a-z]+)*:cloudtrail:([a-z0-9-]{1,32}):([0-9]{12}):trail\/([\w.-]{3,128})$/;
-const STACK = "cloudformation.amazonaws.com";
+export const STACK = "cloudformation.amazonaws.com";
 
 /** Whether the trail a call names (by ARN, or by name in the call's own account and region) is one of `trails`. */
 function installTrail(named: string, raw: unknown, trails: readonly string[]): boolean {

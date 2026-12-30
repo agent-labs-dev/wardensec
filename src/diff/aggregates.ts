@@ -20,6 +20,7 @@ import {
   type VerbClass,
 } from "../model/index.js";
 import type { ScopedHistory } from "../model/scoped-history.js";
+import { namedResources } from "../normalise/named-secrets.js";
 
 // 30-day aggregate roll (4b, BehavioralAggregates): today's counters are written only from events whose
 // cloudtrail-events receipt drained pagination (next_token_exhausted), days older than the window are dropped, and a
@@ -78,7 +79,7 @@ export interface RollOutput {
 }
 
 const DAY_MS = 24 * 3600 * 1000;
-const SECRET_EVENTS: ReadonlySet<string> = new Set([
+export const SECRET_EVENTS: ReadonlySet<string> = new Set([
   "GetSecretValue",
   "BatchGetSecretValue",
   "GetParameter",
@@ -86,6 +87,9 @@ const SECRET_EVENTS: ReadonlySet<string> = new Set([
   "GetParametersByPath",
 ]);
 const ECR_PULL_EVENTS: ReadonlySet<string> = new Set(["GetDownloadUrlForLayer", "BatchGetImage"]);
+// A reserved key of a Region's role counters: that day also learned the secrets a call named only in its request. A day
+// stored before this lacks it, so a caller missing from that day may still have read the secret. It matches no caller.
+export const NAMES_LEARNED = `${"0".repeat(32)}|names`;
 const COUNTER_TOKEN = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 // ---- what is learned ----
@@ -204,25 +208,25 @@ function bump(map: Record<string, number>, key: string): void {
   map[key] = (map[key] ?? 0) + 1;
 }
 
+// Every hash of a key, wherever it stands: a signer's before its scope, a waiting secret's after its mark.
 function rekeyed(key: string, rekey: ReadonlyMap<KeyedHash, KeyedHash>, hits: { n: number }): string {
-  return key
-    .split("|")
-    .map((part) => {
-      const mapped = rekey.get(part);
-      if (mapped === undefined) return part;
-      hits.n++;
-      return mapped;
-    })
-    .join("|");
+  return key.replace(/[^|:]+/g, (part) => {
+    const mapped = rekey.get(part);
+    if (mapped === undefined) return part;
+    hits.n++;
+    return mapped;
+  });
 }
 
-function rekeyDay(day: DailyAggregate, rekey: ReadonlyMap<KeyedHash, KeyedHash>, hits: { n: number }): DailyAggregate {
-  const counters = (m: Record<string, number>, signerScope = false): Record<string, number> => {
+export function rekeyDay(
+  day: DailyAggregate,
+  rekey: ReadonlyMap<KeyedHash, KeyedHash>,
+  hits: { n: number } = { n: 0 },
+): DailyAggregate {
+  const counters = (m: Record<string, number>): Record<string, number> => {
     const out: Record<string, number> = {};
     for (const [key, value] of Object.entries(m)) {
-      const split = signerScope ? key.indexOf(":") : -1;
-      const mapped =
-        split < 0 ? rekeyed(key, rekey, hits) : rekeyed(key.slice(0, split), rekey, hits) + key.slice(split);
+      const mapped = rekeyed(key, rekey, hits);
       out[mapped] = (out[mapped] ?? 0) + value;
     }
     return out;
@@ -231,7 +235,7 @@ function rekeyDay(day: DailyAggregate, rekey: ReadonlyMap<KeyedHash, KeyedHash>,
   for (const [k, v] of Object.entries(day.first_seen)) first_seen[rekeyed(k, rekey, hits)] = v;
   return {
     principal_event: counters(day.principal_event),
-    key_signer: counters(day.key_signer, true),
+    key_signer: counters(day.key_signer),
     principal_regions: counters(day.principal_regions),
     principal_secret_pairs: counters(day.principal_secret_pairs),
     role_secret_pairs: counters(day.role_secret_pairs),
@@ -281,6 +285,75 @@ function countedBefore(e: EventRecord, prior: { agg: DailyAggregate; to: IsoDate
   return edge.includes(e.tid);
 }
 
+// Whose routine a call belongs to. A role's session name is the caller's to choose and a workload's changes with every
+// pod, task or run, so a role is one principal across its sessions. AWS names an Identity Center session after the
+// person, so there the session is the principal (`sso` is read from the role's reserved path, never from a name).
+export function baselinePrincipal(e: EventRecord): KeyedHash {
+  const { type, sso, session_issuer_h, arn_h } = e.principal;
+  return type === "AssumedRole" && sso !== true ? (session_issuer_h ?? arn_h) : arn_h;
+}
+
+const PRINCIPAL_COUNTERS = [
+  "principal_event",
+  "principal_regions",
+  "principal_net",
+  "principal_family",
+  "principal_ua",
+  "principal_how",
+  "principal_tier_use",
+  "instance_types",
+  "bedrock_principals",
+] as const;
+
+// Days stored before a role was learned as one principal hold its sessions under their own names. Read the sessions seen
+// today as their role. A day that holds both counted the same calls twice, so the larger count stands, never the sum.
+export function roleHistory(
+  history: BehavioralAggregates | null,
+  events: readonly EventRecord[],
+): BehavioralAggregates | null {
+  if (history === null) return null;
+  const roles = new Map<string, KeyedHash>();
+  for (const e of events) {
+    const role = baselinePrincipal(e);
+    if (role !== e.principal.arn_h) roles.set(e.principal.arn_h, role);
+  }
+  if (roles.size === 0) return history;
+  const fold = (counter: Record<string, number>, as: (key: string) => string | undefined): Record<string, number> => {
+    const kept: Record<string, number> = {};
+    const sessions: Record<string, number> = {};
+    for (const [key, n] of Object.entries(counter)) {
+      const role = as(key);
+      if (role === undefined) kept[key] = n;
+      else sessions[role] = (sessions[role] ?? 0) + n;
+    }
+    for (const [key, n] of Object.entries(sessions)) kept[key] = Math.max(kept[key] ?? 0, n);
+    return kept;
+  };
+  const leading = (key: string): string | undefined => {
+    const bar = key.indexOf("|");
+    const role = roles.get(bar < 0 ? key : key.slice(0, bar));
+    return role === undefined ? undefined : bar < 0 ? role : `${role}${key.slice(bar)}`;
+  };
+  const signer = (key: string): string | undefined => {
+    const m = /^([^|]+)\|([^:]+)(.*)$/.exec(key);
+    const role = m === null ? undefined : roles.get(m[2] as string);
+    return m === null || role === undefined ? undefined : `${m[1]}|${role}${m[3]}`;
+  };
+  const daily: Record<string, DailyAggregate> = {};
+  for (const [date, day] of Object.entries(history.daily)) {
+    const folded: DailyAggregate = { ...day, key_signer: fold(day.key_signer, signer) };
+    for (const counter of PRINCIPAL_COUNTERS) folded[counter] = fold(day[counter], leading);
+    const first_seen: Record<string, IsoDateTime> = {};
+    for (const [key, at] of Object.entries(day.first_seen)) {
+      const p = roles.get(key) ?? key;
+      const seen = first_seen[p];
+      if (seen === undefined || at < seen) first_seen[p] = at;
+    }
+    daily[date] = { ...folded, first_seen };
+  }
+  return { ...history, daily };
+}
+
 function learnEvent(
   today: DailyAggregate,
   e: EventRecord,
@@ -288,10 +361,11 @@ function learnEvent(
   known: boolean,
   scoped: boolean,
 ): void {
-  const p = e.principal.arn_h;
+  // Regional history, which the rules compare with, holds one principal per role. The unscoped history keeps each
+  // session and adds the role beside it. A federated session does not teach its issuing user.
+  const role = baselinePrincipal(e);
+  const p = scoped ? role : e.principal.arn_h;
   const may = (d: BaselineDimension): boolean => teach === "all" || teach.has(d);
-  // Only unscoped first-use history needs a role alias. Regional rules count distinct
-  // callers, and a federated session does not teach its issuing user.
   const issuer = e.principal.session_issuer_h;
   const learnPrincipal = (counter: Record<string, number>, value: string) => {
     bump(counter, `${p}|${value}`);
@@ -313,11 +387,14 @@ function learnEvent(
   );
   if (e.event_source === "kms.amazonaws.com" && e.event_name === "Sign") {
     const key = e.resources.find((r) => /KMS::Key$/.test(r.type));
-    if (key !== undefined) bump(today.key_signer, `${key.arn_h}|${p}:${e.account}:${e.region}`);
+    if (key !== undefined)
+      for (const signer of new Set([p, role]))
+        bump(today.key_signer, `${key.arn_h}|${signer}:${e.account}:${e.region}`);
   }
   if (SECRET_EVENTS.has(e.event_name) && (!scoped || eventFamily(e.event_source, e.event_name) === "ember_probe")) {
-    for (const r of e.resources) {
-      bump(today.principal_secret_pairs, `${p}|${r.arn_h}`);
+    for (const r of namedResources(e)) {
+      // By session: the role's own reads are `role_secret_pairs`, which its immutable ID also keys.
+      bump(today.principal_secret_pairs, `${e.principal.arn_h}|${r.arn_h}`);
       if (issuer !== undefined) {
         bump(today.role_secret_pairs, `${issuer}|${r.arn_h}`);
         const instance = e.request.role_instance_h;
@@ -371,7 +448,10 @@ export function rollAggregates(input: RollInput): RollOutput {
   const scopedToday = new Map<string, DailyAggregate>();
   for (const r of input.receipts) {
     if (r.collector === "cloudtrail-events" && r.next_token_exhausted && r.region && r.region !== "global")
-      scopedToday.set(accountRegionKey(r.account, r.region), emptyDailyAggregate());
+      scopedToday.set(accountRegionKey(r.account, r.region), {
+        ...emptyDailyAggregate(),
+        role_secret_pairs: { [NAMES_LEARNED]: 1 },
+      });
   }
   const today = emptyDailyAggregate();
   let events_counted = 0;
@@ -449,7 +529,7 @@ export function rollAggregates(input: RollInput): RollOutput {
       if (!row) continue;
       const rotated =
         prior && prior.fingerprint_key_id !== input.fingerprintKeyId && input.rekey && date !== input.date
-          ? rekeyDay(row, input.rekey, { n: 0 })
+          ? rekeyDay(row, input.rekey)
           : row;
       local[date] = { ...rotated, ...(coverageByScope.get(`${date}|${scope}`) ?? { drained: {}, days_complete: {} }) };
     }
@@ -481,6 +561,9 @@ function completeness(
   counted: ReadonlySet<string>,
 ): number {
   let completed = 0;
+  // Each earlier day is copied once, on its first change, and that copy takes every later scope's marks. The caller's
+  // own day is never edited.
+  const copied = new Map<string, DailyAggregate>();
   for (const s of input.scopes ?? []) {
     const scope = accountRegionKey(s.account, s.region);
     // Only a read whose events were counted marks where counting ended: the next day counts an undrained day's again.
@@ -493,15 +576,18 @@ function completeness(
     for (const f of drainedNow) today.drained[`${scope}|${f}`] = 1;
     const prior = priorRead(daily, input.date, scope);
     if (prior === undefined || Date.parse(s.from) > Date.parse(prior.to)) continue;
-    let copy: DailyAggregate | undefined;
+    let copy = copied.get(prior.day);
     for (const f of drainedNow) {
       const key = `${scope}|${f}`;
       if (prior.agg.drained[key] !== 1 || prior.agg.days_complete[key] === 1) continue;
-      copy ??= { ...prior.agg, days_complete: { ...prior.agg.days_complete } };
+      if (copy === undefined) {
+        copy = { ...prior.agg, days_complete: { ...prior.agg.days_complete } };
+        copied.set(prior.day, copy);
+        daily[prior.day] = copy;
+      }
       copy.days_complete[key] = 1;
       completed++;
     }
-    if (copy !== undefined) daily[prior.day] = copy;
   }
   return completed;
 }

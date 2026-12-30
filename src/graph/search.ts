@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import bs58 from "bs58";
 import type { AssetClass } from "../model/index.js";
-import { sha256Bytes, sha256Hex } from "../model/index.js";
+import { sha256Bytes } from "../model/index.js";
 import { collapseEquivalents } from "./collapse.js";
 import type { Certainty } from "./eval.js";
 import type { OpCounter } from "./glob.js";
@@ -84,6 +85,8 @@ export interface PathIndex {
 export interface SearchInput {
   run_id: string;
   graph: { nodes: readonly GraphNode[]; edges: readonly GraphEdge[] };
+  // Set when a cap cut the graph's construction: an edge it lacks may lead to any jewel, so none is complete.
+  graphCut?: boolean;
   jewels: readonly Jewel[];
   mechanisms: readonly MechanismEntry[];
   // Sources beyond the graph's own internet, anyone and external-account nodes.
@@ -113,37 +116,58 @@ export function pathIdOf(edges: readonly EdgeId[]): PathId {
   return `q/${bs58.encode(sha256Bytes(edges.join(","))).slice(0, 10)}`;
 }
 
+// The hash of JSON.stringify({ nodes, edges }), fed one item at a time: a large graph as one string passes V8's limit.
 export function graphSha256(graph: { nodes: readonly GraphNode[]; edges: readonly GraphEdge[] }): string {
   const nodes = [...graph.nodes].sort((a, b) => (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
   const edges = [...graph.edges].sort(byId);
-  return sha256Hex(JSON.stringify({ nodes, edges }));
+  const hash = createHash("sha256");
+  const feed = (items: readonly object[]) => {
+    items.forEach((x, i) => {
+      hash.update(`${i === 0 ? "" : ","}${JSON.stringify(x)}`);
+    });
+  };
+  hash.update('{"nodes":[');
+  feed(nodes);
+  hash.update('],"edges":[');
+  feed(edges);
+  return hash.update("]}").digest("hex");
 }
 
-// A small binary heap ordered by (cost, depth, node).
 interface Entry {
   cost: number;
   depth: number;
   node: NodeId;
 }
-const before = (a: Entry, b: Entry) =>
+const nearer = (a: Entry, b: Entry) =>
   a.cost !== b.cost ? a.cost < b.cost : a.depth !== b.depth ? a.depth < b.depth : a.node < b.node;
-class Heap {
-  private readonly items: Entry[] = [];
+
+// A path found, and its place in the order they were found: the last tie-break, so the order is total.
+interface Candidate {
+  row: PathRow;
+  at: number;
+}
+const byCost = (a: Candidate, b: Candidate) =>
+  a.row.cost - b.row.cost || (a.row.path < b.row.path ? -1 : a.row.path > b.row.path ? 1 : a.at - b.at);
+
+// A small binary heap: the item no other comes before is at the top.
+class Heap<T> {
+  readonly items: T[] = [];
+  constructor(private readonly before: (a: T, b: T) => boolean) {}
   get size(): number {
     return this.items.length;
   }
-  push(e: Entry): void {
+  push(e: T): void {
     const a = this.items;
     a.push(e);
     let i = a.length - 1;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (!before(a[i] as Entry, a[p] as Entry)) break;
-      [a[i], a[p]] = [a[p] as Entry, a[i] as Entry];
+      if (!this.before(a[i] as T, a[p] as T)) break;
+      [a[i], a[p]] = [a[p] as T, a[i] as T];
       i = p;
     }
   }
-  pop(): Entry | undefined {
+  pop(): T | undefined {
     const a = this.items;
     const top = a[0];
     const last = a.pop();
@@ -154,10 +178,10 @@ class Heap {
         const l = 2 * i + 1;
         const r = l + 1;
         let m = i;
-        if (l < a.length && before(a[l] as Entry, a[m] as Entry)) m = l;
-        if (r < a.length && before(a[r] as Entry, a[m] as Entry)) m = r;
+        if (l < a.length && this.before(a[l] as T, a[m] as T)) m = l;
+        if (r < a.length && this.before(a[r] as T, a[m] as T)) m = r;
         if (m === i) break;
-        [a[i], a[m]] = [a[m] as Entry, a[i] as Entry];
+        [a[i], a[m]] = [a[m] as T, a[i] as T];
         i = m;
       }
     }
@@ -203,14 +227,27 @@ export function searchPaths(input: SearchInput): SearchResult {
     (a, b) => BASIS_ORDER[a.basis] - BASIS_ORDER[b.basis] || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0),
   );
   const capped = new Set<NodeId>();
-  let paths: PathRow[] = [];
+  // The paths cap: only the cheapest are held, the dearest of them on top. A jewel that lost one is bounded.
+  const cheapest = new Heap<Candidate>((a, b) => byCost(a, b) > 0);
+  let offered = 0;
+  const offer = (row: PathRow) => {
+    const candidate = { row, at: offered++ };
+    if (cheapest.size >= SEARCH_CAPS.paths) {
+      const dearest = cheapest.items[0] as Candidate;
+      const displaces = byCost(candidate, dearest) < 0;
+      capped.add((displaces ? dearest : candidate).row.jewel);
+      if (!displaces) return;
+      cheapest.pop();
+    }
+    cheapest.push(candidate);
+  };
   jewels.forEach((jewel, i) => {
-    if (globalCap) capped.add(jewel.node);
+    if (globalCap || input.graphCut === true) capped.add(jewel.node);
     const left = budget === undefined ? Number.POSITIVE_INFINITY : Math.max(0, budget.limit - budget.used);
     const share = Math.floor(left / (jewels.length - i));
     let spent = 0;
     const labels = new Map<string, Label>();
-    const heap = new Heap();
+    const heap = new Heap<Entry>(nearer);
     const key = (n: NodeId, d: number) => `${n}|${d}`;
     labels.set(key(jewel.node, 0), { cost: 0, next: null });
     heap.push({ cost: 0, depth: 0, node: jewel.node });
@@ -240,16 +277,11 @@ export function searchPaths(input: SearchInput): SearchResult {
     if (stopped) capped.add(jewel.node);
     for (const [source, k] of [...found.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       const row = pathFrom(source, k, labels, jewel.node, sourceClass.get(source) as SourceClass);
-      if (row !== undefined) paths.push(row);
+      if (row !== undefined) offer(row);
     }
   });
 
-  // The paths cap: the cheapest are kept; a jewel that lost one is bounded.
-  paths.sort((a, b) => a.cost - b.cost || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  if (paths.length > SEARCH_CAPS.paths) {
-    for (const p of paths.slice(SEARCH_CAPS.paths)) capped.add(p.jewel);
-    paths = paths.slice(0, SEARCH_CAPS.paths);
-  }
+  const paths = cheapest.items.sort(byCost).map((c) => c.row);
 
   const per_jewel: PathIndex["per_jewel"] = {};
   for (const j of jewels) {

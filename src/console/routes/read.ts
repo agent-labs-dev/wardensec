@@ -17,7 +17,6 @@ import { errorInfo } from "../../obs/errors.js";
 import { decodeTelemetry, type RunTelemetry } from "../../obs/telemetry.js";
 import { FUTURE_SKEW_MS } from "../../policy/run-requests.js";
 import type { AgentPromptInput } from "../../render/agent-prompt.js";
-import { STATE_WORD } from "../../render/dashboard.js";
 import type { DashboardHistory, DashboardInput } from "../../render/dashboard-types.js";
 import { escHtml, pageHashPrefix } from "../../render/escape.js";
 import { copyFor } from "../../render/templates.js";
@@ -40,6 +39,7 @@ import { teachOf } from "../authority/case-forms.js";
 import { AUTHORITY_DRAFT_FORM } from "../authority/draft.js";
 import { pendingRenewalsOn, renewableExceptionsOn, renewedExpiringCount } from "../authority/exceptions.js";
 import { errorCard } from "../components.js";
+import { readCallersOn, readCallersOnAll } from "../decoy-callers.js";
 import { noteDisplayReadFailure, takeDisplayReadFailure } from "../display-reads.js";
 import { exportFindingsCsv } from "../export/findings-csv.js";
 import { findingRecord, swept } from "../finding-record.js";
@@ -57,10 +57,10 @@ import {
   warnBanner,
 } from "../html.js";
 import { html, json, redirect } from "../http.js";
-import { type LiveRead, readLive, snapOf } from "../live-read.js";
+import { displayedHistory, type LiveRead, readLive, snapOf } from "../live-read.js";
 import { accountReadsOf, readManagementOf, ruleSummaryOf } from "../model/account-reads.js";
 import { displayBoard, displayRunHistory, displayRunSummary, readRows } from "../model/board-read.js";
-import { investigatingCases } from "../model/cases.js";
+import { investigatingCases, sentenceHtml } from "../model/cases.js";
 import { GUARD_DUTY_OFF_TITLE, guardDutyBoard } from "../model/guardduty.js";
 import { codeOfTitle, readInstallAlarms, wholeBoard } from "../model/own-health.js";
 import {
@@ -75,12 +75,15 @@ import {
   readRulesEventOutcomes,
 } from "../model/read-model.js";
 import { canonicalOpenFindings, observedFindingsOf, scanCountsOf } from "../model/scan-counts.js";
+import { clockOnWords } from "../now.js";
 import { type FindingRecheckState, HISTORY_RUNS, type RunState, renderFinding, trailBackOf } from "../pages/finding.js";
 import {
   type BoardFinding,
+  boardAccounts,
   filteredFindingsForCsv,
   findingPath,
   type HourlyRead,
+  openStateWord,
   placeWords,
   renderFindingRows,
   renderFindings,
@@ -104,6 +107,7 @@ import { releaseOfScanner } from "../stocked-releases.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
 import { HOURLY_WORDS } from "../words/hourly.js";
 import { EARLIER_BOARD_WORDS, LAST_SCAN_UNKNOWN, readFailures } from "../words/read-failures.js";
+import { findingSays } from "../words/row.js";
 import { BOOK_WORDS, UPDATE_WORDS } from "../words/rules.js";
 import type { DeliveryRead } from "../words/run-delivery.js";
 import type { ScanFailure } from "../words/run-gaps.js";
@@ -283,7 +287,7 @@ export function dashboardReadWarning(ctx: RequestContext, entry: string, board: 
     board?.run.finished == null
       ? "The latest findings are unknown."
       : `Showing the earlier board from the scan that ended at ${dateTimeWords(Date.parse(board.run.finished))}.`;
-  const failure = takeDisplayReadFailure("store.dashboard") ?? `The scan board read failed at ${at}.`;
+  const failure = takeDisplayReadFailure("store.dashboard") ?? `The scan results read failed at ${at}.`;
   const summary = board === null ? "" : earlierBoardSummary(board);
   return `<p class="warn" role="status">${escHtml(`${failure} ${previous}`)} <a href="${escHtml(entry)}">Retry this page</a></p>${summary}`;
 }
@@ -298,15 +302,18 @@ export function earlierBoardSummary(board: DashboardInput): string {
     .map(([severity, count]) => `${count} ${severity}`)
     .join(", ");
   const shown = canonical.open.slice(0, EARLIER_BOARD_MAX_ROWS);
+  const accounts = boardAccounts(board).length;
   const rows = shown
     .map((finding) => {
       const href = findingPath(finding.fid);
-      const title = href === null ? escHtml(finding.title) : `<a href="${escHtml(href)}">${escHtml(finding.title)}</a>`;
+      const says = sentenceHtml(findingSays(finding, accounts));
+      const what =
+        `${href === null ? says : `<a href="${escHtml(href)}">${says}</a>`}` +
+        `<br><span class="muted">${escHtml(finding.title)}</span>`;
       const account = projectAccount(finding);
       const scope = placeWords(finding);
       const where = scope === undefined ? (account.alias ?? account.id) : `${account.alias ?? account.id} · ${scope}`;
-      const state = STATE_WORD[finding.state] ?? finding.state;
-      return `<tr><td>${escHtml(severityWord(finding.severity))}</td><td>${title}</td><td>${escHtml(where)}</td><td>${escHtml(state)}</td></tr>`;
+      return `<tr><td>${escHtml(severityWord(finding.severity))}</td><td>${what}</td><td>${escHtml(where)}</td><td>${escHtml(openStateWord(finding))}</td></tr>`;
     })
     .join("");
   const head = EARLIER_BOARD_WORDS.columns.map((c) => `<th scope="col">${escHtml(c)}</th>`).join("");
@@ -324,6 +331,19 @@ export function earlierBoardSummary(board: DashboardInput): string {
 export function skippedBoardRecords(count: number): string {
   if (count === 0) return "";
   return `<p class="warn" role="status">${count} ${count === 1 ? "record" : "records"} could not be shown.</p>`;
+}
+
+/** The manifest of the newest run, and the page of the run list that could not be read on the way to it. */
+export async function newestManifest(
+  ctx: RequestContext,
+): Promise<{ manifest: SnapshotManifest | null; warning?: string }> {
+  let warning: string | undefined;
+  const read = await optional(ctx, "manifest", () =>
+    ctx.deps.store.latestManifest((words) => {
+      warning = words;
+    }),
+  );
+  return { manifest: read.ok ? read.value : null, ...(warning === undefined ? {} : { warning }) };
 }
 
 export async function prelude(
@@ -348,14 +368,9 @@ export async function prelude(
   const board = rawBoard === null ? null : swept(rawBoard);
   const laneKey = ctx.deps.laneReceipts !== undefined ? "laneReceipts" : "laneHealth";
   const laneSource = ctx.deps.laneReceipts ?? ctx.deps.laneHealth;
-  let manifestWarning: string | undefined;
-  const [status, manifest, hourly, laneHealth, alarms] = await Promise.all([
+  const [status, { manifest, warning: manifestWarning }, hourly, laneHealth, alarms] = await Promise.all([
     liveStatus(ctx, board),
-    optional(ctx, "manifest", () =>
-      ctx.deps.store.latestManifest((warning) => {
-        manifestWarning = warning;
-      }),
-    ),
+    newestManifest(ctx),
     hourlyRead(ctx, board?.run.finished),
     captureRead(laneKey, ctx.now, laneSource),
     readInstallAlarms(ctx.deps),
@@ -410,7 +425,7 @@ export async function prelude(
       ...(since === undefined ? {} : { since }),
       ...(observed === null || facts.hourlyFailed ? {} : { currentFindings: facts.openFindings }),
     },
-    manifest: manifest.ok ? manifest.value : null,
+    manifest,
     hourly: hourly.read,
   };
 }
@@ -427,11 +442,13 @@ async function hourlyRead(
   if (!got.ok) return { read: null, failed: true, error: got.error };
   const newest = got.value.history?.runs.at(-1);
   const held = got.value.board;
+  if (held !== "unreadable") await readCallersOn(ctx.deps, held, true);
   const board = held === null || held === "unreadable" ? null : swept(held);
   const prior =
     after === undefined || newest === undefined
       ? null
       : await optional(ctx, "history", () => store.earlierChangeBoards(after, got.value));
+  if (prior?.ok) await readCallersOnAll(ctx.deps, prior.value.boards);
   return {
     failed: false,
     read:
@@ -602,13 +619,6 @@ async function heldHourlyHistory(ctx: RequestContext): Promise<DashboardHistory 
   return got.ok ? got.value.history : "unreadable";
 }
 
-// The recording keeps the change-check summaries, but no older per-finding boards.
-function displayedHistory(read: HourlyRead | null | undefined, live: LiveRead): HourlyRead | null {
-  return read?.incomplete && !read.earlierFailure && live.kind === "ok" && live.snap.label
-    ? { ...read, summariesOnly: true }
-    : (read ?? null);
-}
-
 const findings: Route = {
   method: "GET",
   pattern: /^\/findings$/,
@@ -672,7 +682,7 @@ const findings: Route = {
           now,
           board === null ? undefined : guardDutyBoard(board, saved, manifest),
           !!ctx.deps.config.installedScanner && !installedInvestigationLanes(modelFold),
-          wait === null ? undefined : firstScanWaitWords(wait, now),
+          wait?.waiting === "running" ? `It started at ${clockOnWords(Date.parse(wait.since), now)}.` : undefined,
           hourlyFailure,
           facts.liveLag,
           bulkRenew,
@@ -721,6 +731,7 @@ const findingsCsv: Route = {
     );
     const out = exportFindingsCsv(rows, {
       hostname: ctx.deps.config.config.console.hostname ?? null,
+      accounts: boardAccounts(board).length,
       ...(board.findings_truncated === undefined ? {} : { boardTruncated: board.findings_truncated }),
     });
     return {
@@ -943,7 +954,7 @@ async function handleFindingDetail(ctx: RequestContext, noteFix = false): Promis
             body: errorCard({
               status: 404,
               title: "Not on the board",
-              cause: `Finding ${fid} is not on the board the last run wrote. It may have been fixed before that run, or the link may be mistyped.`,
+              cause: `Finding ${fid} is not in the latest scan results. It may have been fixed before that run, or the link may be mistyped.`,
               back: { href: "/findings", label: "Back to the findings" },
             }),
           }),
@@ -1038,7 +1049,6 @@ async function handleFindingDetail(ctx: RequestContext, noteFix = false): Promis
     ...(saved === null ? {} : { assessment: saved, evidence }),
     hostname: ctx.deps.config.config.console.hostname ?? null,
     nextScanAt: status.nextAt,
-    recheckIntent: ctx.role === "viewer" ? null : intent(ctx, findingRecheckFormId(id)),
     recheck: currentRecheckState(ctx, fid, board),
     foldState,
   });
@@ -1056,7 +1066,7 @@ async function handleFindingDetail(ctx: RequestContext, noteFix = false): Promis
     ),
     active: "findings",
     // The header's breadcrumb carries where this finding sits, so the page body does not repeat it above its h1.
-    crumb: `<a href="/findings">Findings</a><span class="sep">›</span>${escHtml(f.title)}`,
+    crumb: `<a href="/findings">Findings</a><span class="sep">›</span>${sentenceHtml(findingSays(f, boardAccounts(board).length))}`,
     board: full,
     status,
     manifest,
@@ -1511,6 +1521,7 @@ const runsList: Route = {
     if (quick !== null && !quick.ok) noteDisplayReadFailure("quickLooks", quick.error);
     const recorded = await readLive(ctx);
     const page = renderRuns({
+      ecs: isEcsHosting(ctx.deps.config),
       ...(ctx.deps.config.installedScanner ? { installedScanner: true as const } : {}),
       history: runsKnown,
       historyReadable: history.ok,
@@ -1635,7 +1646,10 @@ const run: Route = {
       fullBaseline === undefined || fullBaseline.run_id === board?.run.run_id
         ? null
         : await optional(ctx, "run_input", () => ctx.deps.store.runInput(fullBaseline.run_id));
+    if (input.ok) await readCallersOn(ctx.deps, input.value, isHourly);
+    if (fullBaselineInput?.ok) await readCallersOn(ctx.deps, fullBaselineInput.value);
     const page = renderRun({
+      ecs: isEcsHosting(ctx.deps.config),
       checkLine: (await currentChecks(ctx)).panel.line,
       ...(ctx.deps.config.installedScanner ? { installedScanner: true as const } : {}),
       release: release?.ok === true ? release.value : null,

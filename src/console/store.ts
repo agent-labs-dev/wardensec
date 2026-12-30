@@ -1,7 +1,7 @@
 import { type LoadedConfig, NO_OPERATORS, type OperatorsFile } from "../model/config.js";
 import type { SnapshotManifest } from "../model/manifest.js";
 import { stateKeys } from "../model/manifest.js";
-import { RunId } from "../model/primitives.js";
+import { IsoDateTime, RunId } from "../model/primitives.js";
 import {
   albPinsOf,
   type EnrolmentContext,
@@ -39,6 +39,33 @@ interface Cached<T> {
 export const CHECK_HOLD_MS = 1_000;
 const CHANGE_CHECK_BOARDS = 6;
 const CHANGE_CHECK_HELD = 256;
+/** A change check writes its board once, as it ends: this long after that, a board read whole is final. */
+const CHANGE_BOARD_SETTLE_MS = 10 * 60_000;
+
+/** Parse a strict ISO-8601 instant into exact milliseconds plus stripped sub-millisecond digits.
+ * Truncating to three fractional digits before Date.parse avoids V8's nine-digit fractional overflow. */
+function parseInstant(iso: string): { ms: number; subMs: string } {
+  const match = /\.(\d+)/.exec(iso);
+  if (!match) return { ms: Date.parse(iso), subMs: "" };
+  const frac = match[1] ?? "";
+  const suffix = iso.slice(match.index + 1 + frac.length);
+  const normalized = `${iso.slice(0, match.index)}.${frac.slice(0, 3).padEnd(3, "0")}${suffix}`;
+  return { ms: Date.parse(normalized), subMs: frac.slice(3).replace(/0+$/, "") };
+}
+
+/** A held board no later read can change. One missing, partly read or without a sound start and finish is read again. */
+function settled(board: DashboardInput | null | undefined, now: number): boolean {
+  if (!board || board.extras_unread) return false;
+  const started = IsoDateTime.safeParse(board.run.started);
+  const finished = IsoDateTime.safeParse(board.run.finished);
+  if (!started.success || !finished.success) return false;
+  const start = parseInstant(started.data);
+  const end = parseInstant(finished.data);
+  if (Number.isNaN(start.ms) || Number.isNaN(end.ms)) return false;
+  if (start.ms > end.ms) return false;
+  if (start.ms === end.ms && start.subMs > end.subMs) return false;
+  return now - end.ms > CHANGE_BOARD_SETTLE_MS;
+}
 
 export class ConsoleStore {
   private dashboardCache: Cached<DashboardInput | null> | null = null;
@@ -195,12 +222,12 @@ export class ConsoleStore {
     const now = this.clock().getTime();
     const held = this.changeBoardRead;
     if (held === null || (!held.running && (now < held.at || now - held.at >= CHECK_HOLD_MS))) {
-      // Try unseen runs first, then refresh the least recently attempted. A missing board
+      // Try unseen runs first, then refresh the least recently attempted that can still change. A missing board
       // consumes its turn too, so a few unreadable runs cannot hide all the older ones.
       const relevant = new Set(ids);
       const wanted = [
         ...ids.filter((id) => !this.changeBoards.has(id)),
-        ...[...this.changeBoards.keys()].filter((id) => relevant.has(id)),
+        ...[...this.changeBoards.keys()].filter((id) => relevant.has(id) && !settled(this.changeBoards.get(id), now)),
       ].slice(0, CHANGE_CHECK_BOARDS);
       const log = this.state.withProfile("log");
       const read = async () => {
@@ -211,8 +238,10 @@ export class ConsoleStore {
               this.changeBoards.delete(id);
               this.changeBoards.set(id, loaded?.run.run_id === id ? loaded : null);
               if (this.changeBoards.size > CHANGE_CHECK_HELD) {
-                const first = this.changeBoards.keys().next().value;
-                if (first !== undefined) this.changeBoards.delete(first);
+                // A settled board is never read again, so its place says nothing of its use: a run outside this
+                // listing goes first.
+                const drop = [...this.changeBoards.keys()].find((key) => !relevant.has(key));
+                if (drop !== undefined) this.changeBoards.delete(drop);
               }
             }),
           );

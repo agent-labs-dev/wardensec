@@ -29,6 +29,7 @@ import { NOW as CUSTOM_NOW, instance, keyed, rule } from "./custom/__fixtures__/
 import { FIELD_TABLE, fieldsSha256 } from "./custom/fields.js";
 import { loadRuleFixture } from "./fixtures.js";
 import {
+  type DetectionInput,
   FIRST_RULEPACK,
   packAtOrBefore,
   RULEPACK_VERSION,
@@ -648,6 +649,103 @@ describe("customer rules in runDetection", () => {
       expect(held).toMatchObject({ state: "UNOBSERVED", last_seen: f.last_seen });
       expect(held?.resolved_at).toBeUndefined();
     }
+  });
+
+  describe("the open rows of a written rule turned off or edited since", () => {
+    const pack = (body = { ...IMDS1, id: "P-001" }) => ({ ...customEntry(body), provenance: "pack" as const });
+    const firstRun = () =>
+      runDetection({ ctx: data(), rules: [], custom: { keyed, pack: [pack()], custom: [customEntry(IMDS1)] } })
+        .findings;
+    const later = (
+      enabled: DetectionInput["enabled"],
+      custom?: DetectionInput["custom"],
+      rules: Rule[] = [V025],
+      baseline = firstRun(),
+    ) => {
+      const ctx = data();
+      let closed: string[] = [];
+      const out = runDetection({
+        ctx: { ...ctx, history: { ...ctx.history, baseline } },
+        rules,
+        ...(custom === undefined ? {} : { custom }),
+        ...(enabled === undefined ? {} : { enabled }),
+        lifecycle: (current, view, observation) => {
+          const life = computeLifecycle({
+            current,
+            baseline,
+            now: view.clock.now,
+            receipts: ctx.receipts,
+            diff: diffEvidence({ current: ctx.evidence, baseline: ctx.evidence, receipts: ctx.receipts }),
+            needsOf: () => undefined,
+            ...observation,
+          });
+          closed = life.closed_by_window.map((f) => f.rule_id).sort();
+          return life.findings;
+        },
+      });
+      return {
+        closed,
+        rows: out.findings.filter((f) => /^(CR|P)-/.test(f.rule_id)).map((f) => `${f.rule_id} ${f.state}`),
+        failed: out.findings.filter((f) => f.rule_id === "V-025" && f.facts.code === "RULE_ERROR"),
+      };
+    };
+    const one = (id: string, version: number | null) => new Map([[id, version]]);
+
+    it("leave the board as closed, neither fixed nor unread, with no failed rule filed", () => {
+      const off = later({ custom: new Map(), pack: new Map() });
+      expect(off).toEqual({ closed: ["CR-001", "P-001"], rows: [], failed: [] });
+      const edited = later({ custom: one("CR-001", 2), pack: one("P-001", 2) });
+      expect(edited).toEqual({ closed: ["CR-001", "P-001"], rows: [], failed: [] });
+    });
+
+    it("make room for the edited rule's own rows", () => {
+      const next = { ...IMDS1, version: 2 };
+      const out = later(
+        { custom: one("CR-001", 2), pack: one("P-001", 1) },
+        { keyed, pack: [pack()], custom: [customEntry(next)] },
+      );
+      expect(out.closed).toEqual(["CR-001"]);
+      expect(out.rows.sort()).toEqual(["CR-001 NEW", expect.stringMatching(/^P-001 /)]);
+      expect(out.rows).not.toContain("P-001 NEW");
+      expect(out.failed).toEqual([]);
+    });
+
+    it("are held while it is not known which rules are enabled", () => {
+      for (const unknown of [undefined, { custom: null, pack: null }]) {
+        const out = later(unknown);
+        expect(out.closed).toEqual([]);
+        expect(out.rows.sort()).toEqual(["CR-001 UNOBSERVED", "P-001 UNOBSERVED"]);
+      }
+      // One group unread says nothing of the other.
+      const out = later({ custom: new Map(), pack: null });
+      expect(out.closed).toEqual(["CR-001"]);
+      expect(out.rows).toEqual(["P-001 UNOBSERVED"]);
+    });
+
+    it("are held past their window too, when an event made them and the rules are not known", () => {
+      const asEvents = firstRun().map((f): Finding => ({ ...f, mode: "log" }));
+      for (const unknown of [
+        undefined,
+        { custom: null, pack: null },
+        { custom: one("CR-001", null), pack: one("P-001", null) },
+      ]) {
+        const out = later(unknown, undefined, [V025], asEvents);
+        expect(out.closed).toEqual([]);
+        expect(out.rows.sort()).toEqual(["CR-001 UNOBSERVED", "P-001 UNOBSERVED"]);
+        expect(out.failed).toEqual([]);
+      }
+      // Read and still on, the window closes them as it closes any other event row.
+      const read = later({ custom: one("CR-001", 1), pack: one("P-001", 1) }, undefined, [V025], asEvents);
+      expect(read.closed).toEqual(["CR-001", "P-001"]);
+    });
+
+    it("leave the board when the rule took another match under the same version", () => {
+      const since = Date.parse(CUSTOM_NOW) + 1;
+      const edits = new Map([["CR-001", { since, replaced: new Set<string>() }]]);
+      const out = later({ custom: one("CR-001", 1), pack: null, edits });
+      expect(out.closed).toEqual(["CR-001"]);
+      expect(out.rows).toEqual(["P-001 UNOBSERVED"]);
+    });
   });
 
   it("raises the signed rule's CR- finding beside the vendor rules', and it survives the invariants", () => {

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { canon } from "../../authority/kernel/canon.js";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { channelFingerprint, genesisChannels, normaliseAddress } from "../../authority/kernel/genesis.js";
+import { isObject } from "../../authority/kernel/kinds/read.js";
 import type { StagedSecret } from "../../authority/kernel/kinds/secret-stage.js";
 import {
   type Channel,
@@ -11,7 +12,7 @@ import {
   judgeChannels,
   readChannelList,
 } from "../../authority/kernel/kinds/witness-channels.js";
-import type { Json } from "../../authority/kernel/strictjson.js";
+import { type Json, parseStrict } from "../../authority/kernel/strictjson.js";
 import { type ChannelSeal, proveSeal, sealText } from "../../notary/opening.js";
 import { checkSlackWebhookUrl, SLACK_WEBHOOK_HOST } from "../../notify/slack-webhook.js";
 import { checkWebhookUrl } from "../../witness/courier/webhook.js";
@@ -52,6 +53,9 @@ export type ChannelFormOp = (typeof CHANNEL_FORM_OPS)[number];
 /** The closed words a channel form is refused with; each page sentence is keyed by one. */
 export const CHANNEL_FORM_REFUSALS = Object.freeze([
   "bad_form",
+  "no_choice",
+  "remove_or_replace",
+  "confirm_or_replace",
   "no_channels",
   "bad_address",
   "bad_role",
@@ -63,6 +67,7 @@ export const CHANNEL_FORM_REFUSALS = Object.freeze([
   "owner_fixed",
   "not_notice",
   "bad_value",
+  "slack_workflow",
   "full",
   ...(["channels_no_alarm", "channels_notice_missing", "channels_unknown_keeper"] as const satisfies ChannelsRefusal[]),
 ] as const);
@@ -70,6 +75,23 @@ export type ChannelFormRefusal = (typeof CHANNEL_FORM_REFUSALS)[number];
 
 /** How long a drafted change waits before it takes effect, by its class: the solo lock. */
 export type ChannelWait = "none" | "1h" | "24h" | "72h";
+
+/** What one form does to one address, for the review to say in open text before anybody signs. */
+export interface ChannelChange {
+  readonly op: "add" | "replace" | "remove" | "confirm";
+  /** The entry as it is signed now, or the one that is added. */
+  readonly channel: Pick<Channel, "channel_id" | "role" | "kind" | "format">;
+  /** What takes its place: the typed e-mail address, or the end of a staged address's fingerprint. */
+  readonly address: string | null;
+  /** The approver whose notices it gets. */
+  readonly person: string | null;
+  /** Defend's confirmation words go to it. */
+  readonly confirm: boolean;
+  /** The other addresses with the same name, by id: with any, the review says which one this is. */
+  readonly namesakes: readonly string[];
+  /** The other addresses of its role, by kind, once the change is in effect. */
+  readonly left: { readonly email: number; readonly webhook: number };
+}
 
 export interface ChannelDraft {
   readonly kind: "witness.channels" | "secret.stage";
@@ -82,6 +104,8 @@ export interface ChannelDraft {
   /** The host visible at drafting time and whether the initial egress list already carries it. */
   readonly egress: { readonly host: string; readonly missing: boolean } | null;
   readonly seal: ChannelSeal | null;
+  /** Null for a staged value: staging changes no address. */
+  readonly change: ChannelChange | null;
 }
 
 export type ChannelFormOutcome =
@@ -146,6 +170,35 @@ export function addressFormat(valueId: string): "chat" | "json" | undefined {
   return valueId.startsWith("chat_") ? "chat" : valueId.startsWith("json_") ? "json" : undefined;
 }
 
+const MAX_DATED = 100;
+
+/**
+ * When each address Warden sends to was added, by its channel id. The ledger never holds the address itself, so the day
+ * is what tells two alarm addresses apart. `body` reads a signed record; one it cannot read dates nothing.
+ */
+export async function channelsAdded(
+  state: FoldState,
+  body: ((body_sha256: string) => Promise<string | null>) | undefined,
+): Promise<ReadonlyMap<string, number>> {
+  const out = new Map<string, number>();
+  const setup = state.genesis == null ? null : genesisChannels(state.genesis);
+  const setupAt = state.install?.genesis_lm;
+  if (setupAt !== undefined) for (const c of setup ?? []) out.set(c.channel_id, setupAt);
+  const signed = state.decisions.filter((d) => d.kind === "witness.channels" && d.status === "applied");
+  for (const d of signed.sort((a, b) => (a.effective_at ?? a.lm) - (b.effective_at ?? b.lm)).slice(0, MAX_DATED)) {
+    const text = await body?.(d.body_sha256).catch(() => null);
+    const read = text == null ? null : parseStrict(text);
+    const list = read?.ok === true && isObject(read.value) ? readChannelList(read.value.channels) : null;
+    for (const c of list ?? []) if (!out.has(c.channel_id)) out.set(c.channel_id, d.effective_at ?? d.lm);
+  }
+  return out;
+}
+
+/** How a staged address is named: it is never shown back, only the end of its fingerprint. */
+export function fingerprintEnd(fingerprint: string): string {
+  return `…${fingerprint.slice(-8)}`;
+}
+
 /** Every applied stage of one secret, newest first. */
 function stagesOf(state: FoldState, secret: StagedSecret) {
   return state.secret_records.stages.filter((s) => s.secret === secret).reverse();
@@ -178,7 +231,7 @@ function channelsDraft(
   state: FoldState,
   before: readonly Channel[],
   next: readonly Record<string, Json>[],
-  extra: Pick<ChannelDraft, "egress" | "seal">,
+  extra: Pick<ChannelDraft, "egress" | "seal"> & { readonly change: ChannelChange },
 ): ChannelFormOutcome {
   if (next.length > MAX_CHANNELS) return no("full");
   const read = readChannelList(next as unknown as Json);
@@ -195,6 +248,42 @@ function channelsDraft(
       mails_old_and_owner: j.cls === "root",
       ...extra,
     },
+  };
+}
+
+/** The other addresses that get what this one gets: the same role, and for notices the same approver. */
+const peersOf = (set: readonly Channel[], c: Pick<Channel, "channel_id" | "role" | "keeper_id">) =>
+  set.filter((x) => x.channel_id !== c.channel_id && x.role === c.role && x.keeper_id === c.keeper_id);
+
+/** The other addresses that a page calls by the same name as this one, by id. */
+export function namesakes(
+  set: readonly Channel[],
+  c: Pick<Channel, "channel_id" | "role" | "kind" | "format" | "keeper_id">,
+): readonly string[] {
+  return peersOf(set, c)
+    .filter((x) => x.kind === c.kind && x.format === c.format)
+    .map((x) => x.channel_id);
+}
+
+/** The facts of one change to one entry, counted on the set as it is signed now. */
+function changeOf(
+  state: FoldState,
+  set: readonly Channel[],
+  op: ChannelChange["op"],
+  channel: ChannelChange["channel"] & Pick<Channel, "keeper_id">,
+  address: string | null,
+  confirm = false,
+): ChannelChange {
+  const peers = peersOf(set, channel);
+  const count = (kind: Channel["kind"]) => peers.filter((c) => c.kind === kind).length;
+  return {
+    op,
+    channel,
+    address,
+    person: state.roster.keepers.find((k) => k.keeper_id === channel.keeper_id)?.display ?? channel.keeper_id,
+    confirm,
+    namesakes: namesakes(set, channel),
+    left: { email: count("email"), webhook: count("webhook") },
   };
 }
 
@@ -218,7 +307,9 @@ function addEmail(state: FoldState, set: readonly Channel[], form: URLSearchPara
   const fp = channelFingerprint(id, nonce, address);
   if (set.some((c) => c.fp === fp)) return no("in_use");
   let keeper: string | null = null;
-  const confirm = role === "notice" && one(form, "confirm") === "on";
+  const confirm = one(form, "confirm") === "on";
+  // A tick is a thing the person asked for: it is never dropped without a word.
+  if (confirm && role !== "notice") return no("not_notice");
   if (role === "notice") {
     keeper = one(form, "keeper");
     if (keeper === null || !KEEPER.test(keeper)) return no("bad_keeper");
@@ -236,6 +327,14 @@ function addEmail(state: FoldState, set: readonly Channel[], form: URLSearchPara
   return channelsDraft(state, set, [...kept, added], {
     egress: null,
     seal: { v: 1, openings: [{ channel_id: id, nonce, address }] },
+    change: changeOf(
+      state,
+      set,
+      "add",
+      { channel_id: id, role, kind: "email", format: null, keeper_id: keeper },
+      address,
+      confirm,
+    ),
   });
 }
 
@@ -264,6 +363,13 @@ function addWebhook(
   return channelsDraft(state, set, [...set.map(entry), added], {
     egress: format === "chat" ? egressFor(state, SLACK_WEBHOOK_HOST) : null,
     seal: null,
+    change: changeOf(
+      state,
+      set,
+      "add",
+      { channel_id: id, role, kind: "webhook", format, keeper_id: null },
+      fingerprintEnd(fp),
+    ),
   });
 }
 
@@ -283,32 +389,40 @@ function restage(state: FoldState, set: readonly Channel[], form: URLSearchParam
   const id = freshId(set, r);
   if (id === null) return no("full");
   let fp: string;
+  let shown: string;
   let seal: ChannelSeal | null = null;
   if (old.kind === "email") {
     const address = normaliseAddress(one(form, "address"));
     if (address === null) return no("bad_address");
     const nonce = r.nonce();
     fp = channelFingerprint(id, nonce, address);
+    shown = address;
     seal = { v: 1, openings: [{ channel_id: id, nonce, address }] };
   } else {
     const staged = one(form, "fp");
     if (staged === null || !SHA256_HEX.test(staged)) return no("bad_form");
     if (!stagesOf(state, "notify_address").some((s) => s.fingerprint === staged)) return no("not_staged");
     fp = staged;
+    shown = fingerprintEnd(staged);
   }
   if (set.some((c) => c.fp === fp)) return no("in_use");
   const next = set.map((c) => (c.channel_id === old.channel_id ? entry({ ...c, channel_id: id, fp }) : entry(c)));
-  return channelsDraft(state, set, next, { egress: null, seal });
+  return channelsDraft(state, set, next, { egress: null, seal, change: changeOf(state, set, "replace", old, shown) });
 }
+
+/** A new address was typed or chosen beside another choice: the person is asked, and what they typed is never dropped. */
+const typedAnother = (form: URLSearchParams): boolean => (one(form, "address") ?? "").trim() !== "";
 
 /** Removing a channel: root with the widening-row lock. The owner address is fixed here. */
 function remove(state: FoldState, set: readonly Channel[], form: URLSearchParams) {
   const old = findChannel(set, form);
   if (old === null) return no("unknown_channel");
   if (old.channel_id === ownerChannel(state)?.channel_id) return no("owner_fixed");
+  if (typedAnother(form)) return no("remove_or_replace");
   return channelsDraft(state, set, set.filter((c) => c.channel_id !== old.channel_id).map(entry), {
     egress: null,
     seal: null,
+    change: changeOf(state, set, "remove", old, null),
   });
 }
 
@@ -320,12 +434,17 @@ function confirm(state: FoldState, set: readonly Channel[], form: URLSearchParam
   const keeper = chosen.keeper_id;
   const owner = ownerChannel(state);
   if (owner !== null && keeper === owner.keeper_id && chosen.channel_id !== owner.channel_id) return no("owner_fixed");
+  if (typedAnother(form)) return no("confirm_or_replace");
   const next = set.map((c) =>
     c.keeper_id !== keeper || c.role !== "notice"
       ? entry(c)
       : entry({ ...c, confirm: c.channel_id === chosen.channel_id ? true : undefined }),
   );
-  return channelsDraft(state, set, next, { egress: null, seal: null });
+  return channelsDraft(state, set, next, {
+    egress: null,
+    seal: null,
+    change: changeOf(state, set, "confirm", chosen, null, true),
+  });
 }
 
 /**
@@ -340,7 +459,7 @@ function stage(state: FoldState, form: URLSearchParams, r: ChannelRandom): Chann
   if (secret === "notify_address") {
     const slack = one(form, "format") === "chat";
     const check = slack ? checkSlackWebhookUrl(value) : checkWebhookUrl(value);
-    if (!check.ok) return no("bad_value");
+    if (!check.ok) return no(slack && check.why === "workflow" ? "slack_workflow" : "bad_value");
     egress = egressFor(state, check.url.hostname);
   } else if (secret === "webhook_signing_key") {
     if (!SIGNING_KEY.test(value)) return no("bad_value");
@@ -360,6 +479,7 @@ function stage(state: FoldState, form: URLSearchParams, r: ChannelRandom): Chann
       mails_old_and_owner: false,
       egress,
       seal: { v: 1, value },
+      change: null,
     },
   };
 }
@@ -370,6 +490,8 @@ export function channelForm(
   form: URLSearchParams,
   random: ChannelRandom = CHANNEL_RANDOM,
 ): ChannelFormOutcome {
+  // Nothing is chosen for the person, so an address's form can come with no choice at all.
+  if (!form.has("op") && form.has("channel_id")) return no("no_choice");
   const op = one(form, "op");
   if (op === null || !(CHANNEL_FORM_OPS as readonly string[]).includes(op)) return no("bad_form");
   if (op === "stage") return stage(state, form, random);

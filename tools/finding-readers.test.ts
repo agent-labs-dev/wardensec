@@ -63,9 +63,7 @@ const rawReads: Readonly<Record<string, readonly string[]>> = {
   "src/console/model/guardduty.ts": [
     "guardDutyBoard: row.account",
     "guardDutyBoard: row.region",
-    "guardDutyBoard: row.region",
     "guardDutyBoard: row.account",
-    "guardDutyBoard: row.region",
   ],
   "src/console/model/own-health.ts": [
     "floodSaid: x.facts",
@@ -78,18 +76,11 @@ const rawReads: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/console/pages/clusters.ts": ["table: f.account"],
   "src/console/pages/findings.ts": [
-    "matchesFilters: f.account",
     "regionalProblemKey: f.region",
     "regionalProblemKey: f.region",
     "regionalProblemKey: f.account",
     "regionalSection: f.region",
     "foldAlike: f.account",
-  ],
-  "src/console/pages/now.ts": [
-    "repeatedCritical: f.region",
-    "repeatedCritical: f.cluster",
-    "repeatedCritical: f.account",
-    "repeatedCritical: f.region",
   ],
   "src/console/pages/overview.ts": [...Array<string>(3).fill("problemsOf: f.region"), "problemRow: p.first.account"],
   "src/console/pages/rules.ts": ["sourceGapOf: f.account", "sourceGapOf: f.region", "sourceGapOf: f.cluster"],
@@ -119,7 +110,7 @@ const rawReads: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/render/order.ts": ["isCoverageFact: f.facts"],
   "src/render/types.ts": [
-    ...Array<string>(5).fill("removalPromptSafe: f.facts"),
+    ...Array<string>(6).fill("removalPromptSafe: f.facts"),
     ": item.finding.account",
     ": item.finding.account",
   ],
@@ -146,7 +137,6 @@ const rawReads: Readonly<Record<string, readonly string[]>> = {
     "projectedUnobservedCause: f.cluster",
     "dashboardFinding: f.account",
     "dashboardFinding: f.account",
-    "dashboardFinding: f.region",
     "dashboardFinding: f.region",
     "dashboardFinding: f.cluster",
     "dashboardFinding: f.cluster",
@@ -203,4 +193,6 @@ it("routes finding fields through the projection on every display surface", () =
     visit(source);
   }
   expect(unexpected).toEqual([]);
+  // An exception that matches nothing would let a new raw read of the same words through.
+  expect([...permitted].flatMap(([file, left]) => left.map((read) => `${file}: ${read}`))).toEqual([]);
 }, 60_000);

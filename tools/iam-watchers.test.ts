@@ -157,7 +157,8 @@ describe("wardensec-watch-iam-roles: the deploy window's own calls by the gate a
     }
   });
 
-  // The installer role may make no IAM write (wardensec-base.yaml DenyIamWrites): an attempt still pages.
+  // The installer role may make no IAM write (wardensec-base.yaml DenyIamWrites). A call of its that AWS accepts means
+  // that this deny is gone, so it pages.
   it("pages an installer session making the very same calls", () => {
     const installer = assumed(INSTALLER);
     for (const arn of WINDOW_POLICIES) {
@@ -264,6 +265,7 @@ describe("wardensec-watch-iam-roles: the deploy window's own calls by the gate a
     }
   });
 
+  // The gate and the other service roles are the next rule's (wardensec-watch-iam-service-roles): one page per call.
   it("watches no role outside the list, the deploy role aside", () => {
     for (const roleName of ["Admin", "wardensec-deploy", "Wardensec-Deploy-x", "Wardensec-Gate"]) {
       for (const eventName of VERBS) {
@@ -354,6 +356,131 @@ describe("wardensec-watch-iam-policies lists the policies the deploy window gran
       const arn = `arn:${P}:iam::${ACCOUNT}:policy/${name}`;
       expect(pages(call("CreatePolicyVersion", { policyArn: arn }, IAM_USER)), name).toBe(false);
     }
+  });
+});
+
+describe("tampering with what the install service, the approved setup or any other Warden role may do pages", () => {
+  const RULES = [
+    "IamRoleWatcherRule",
+    "IamServiceRoleWatcherRule",
+    "DeployAttachmentsWatcherRule",
+    "IamPolicyWatcherRule",
+    "IamBoundaryWatcherRule",
+    "DeployFuseWatcherRule",
+  ];
+  const patterns = RULES.map((id) => [id, patternOf(id)] as const);
+  const pagedBy = (event: Obj) => patterns.filter(([, p]) => matchesEvent(p, event)).map(([id]) => id);
+  const VERSION_VERBS = ["CreatePolicyVersion", "SetDefaultPolicyVersion", "DeletePolicyVersion", "DeletePolicy"];
+  const DEPLOY = assumed(role("Wardensec-Deploy"));
+  const STACK = { ...DEPLOY, invokedBy: "cloudformation.amazonaws.com" };
+  const TAMPERERS: readonly (readonly [string, Obj])[] = [
+    ["an administrator's session", assumed(ADMIN)],
+    ["an IAM user", IAM_USER],
+    ["the root user", ROOT_USER],
+    ["the gate itself", assumed(GATE)],
+    ["the applier itself", assumed(role("Wardensec-Applier"))],
+    ["the deploy role used directly", DEPLOY],
+    ["an administrator's stack", { ...assumed(ADMIN), invokedBy: "cloudformation.amazonaws.com" }],
+  ];
+
+  it.each(["Wardensec-Gate", "Wardensec-Applier"])("pages every change to %s once, whoever makes it", (roleName) => {
+    for (const eventName of VERBS) {
+      for (const [who, identity] of TAMPERERS)
+        expect(pagedBy(call(eventName, { roleName }, identity)), `${eventName} by ${who}`).toEqual([
+          "IamServiceRoleWatcherRule",
+        ]);
+      expect(pagedBy(call(eventName, { roleName }, STACK)), `${eventName} by a stack`).toEqual([]);
+    }
+  });
+
+  it.each([
+    "Wardensec-Boundary-Gate",
+    "Wardensec-Boundary-Gate-Retire",
+    "Wardensec-Gate-Measure",
+    "Wardensec-Gate-RegionalAudit",
+    "Wardensec-Boundary-Applier",
+    "Wardensec-Applier-Grants",
+    "Wardensec-Applier-ArtifactPins",
+  ])("pages every new version, default switch or delete of %s once, whoever makes it", (name) => {
+    const policyArn = `arn:${P}:iam::${ACCOUNT}:policy/${name}`;
+    for (const eventName of VERSION_VERBS) {
+      for (const [who, identity] of TAMPERERS)
+        expect(pagedBy(call(eventName, { policyArn }, identity)), `${eventName} by ${who}`).toEqual([
+          "IamBoundaryWatcherRule",
+        ]);
+      expect(pagedBy(call(eventName, { policyArn }, STACK)), `${eventName} by a stack`).toEqual([]);
+    }
+  });
+
+  it("names a role and a policy as they are, and leaves the customer's own alone", () => {
+    for (const roleName of ["Wardensec-Gate-x", "Wardensec-Applier-x", "wardensec-gate", "IAMRole", "Admin"])
+      expect(pagedBy(call("PutRolePolicy", { roleName }, assumed(ADMIN))), roleName).toEqual([]);
+    for (const arn of [
+      `arn:${P}:iam::${ACCOUNT}:policy/Other`,
+      `arn:${P}:iam::${ACCOUNT}:policy/team/Wardensec-Boundary-Gate`,
+      `arn:${P}:iam::222222222222:policy/Wardensec-Boundary-Gate`,
+    ])
+      expect(pagedBy(call("CreatePolicyVersion", { policyArn: arn }, assumed(ADMIN))), arn).toEqual([]);
+  });
+
+  // Every template that makes a role or a policy in the hub account. A name somebody adds without a watcher fails here.
+  const named = (type: string, property: string) =>
+    TEMPLATES.filter((t) => !["member", "member-fence-admin"].includes(t.name)).flatMap((t) =>
+      Object.values(resources(loadTemplate(t))).flatMap((r) => {
+        const props = (r.Properties ?? {}) as Record<string, unknown>;
+        if (r.Type !== type || props[property] === undefined) return [];
+        return [{ template: t.name, name: props[property], path: String(props.Path ?? "/") }];
+      }),
+    );
+  /** The names a template property can take: a literal, either branch of an If, a Sub's text, or a parameter's. */
+  const namesOf = (v: unknown): string[] => {
+    if (typeof v === "string") return [v];
+    const o = v as Obj;
+    if (Array.isArray(o["Fn::If"])) return (o["Fn::If"] as unknown[]).slice(1).flatMap(namesOf);
+    if (typeof o["Fn::Sub"] === "string") return [o["Fn::Sub"].replace(/\$\{InstallId\}/, "q2r3s4t5")];
+    if (typeof o.Ref === "string") {
+      const model = /^ModelLane(Lead|Triage|Hunt|Refuter)Role$/.exec(o.Ref);
+      if (model) return [`Wardensec-Model-${model[1]}-r1`];
+      if (o.Ref === "SpokeRoleName") return ["Wardensec-Spoke-ReadOnly"];
+    }
+    throw new Error(`a name this test cannot read: ${JSON.stringify(v)}`);
+  };
+
+  it("watches every role the templates name in the hub account", () => {
+    const roles = named("AWS::IAM::Role", "RoleName");
+    expect(roles.length).toBeGreaterThanOrEqual(40);
+    const unwatched = roles.flatMap(({ template, name }) =>
+      namesOf(name)
+        .filter((roleName) => {
+          const suffix = /^Wardensec-Deploy(V2)?$/.exec(roleName)?.[1] ?? "";
+          const event = call("PutRolePolicy", { roleName }, assumed(ADMIN));
+          return !RULES.some((id) => matchesEvent(suffix === "" ? patternOf(id) : patternOf(id, suffix), event));
+        })
+        .map((roleName) => `${template} ${roleName}`),
+    );
+    expect(unwatched).toEqual([]);
+  });
+
+  it("watches every policy the templates name in the hub account", () => {
+    // The fixed deny policies page through the Defend stack's own rule (tools/alarms.test.ts).
+    const elsewhere = ["Wardensec-Defend-DenyAll", "Wardensec-Defend-DenyAllBoundary", "Wardensec-Defend-Perimeter"];
+    const policies = named("AWS::IAM::ManagedPolicy", "ManagedPolicyName");
+    expect(policies.length).toBeGreaterThan(60);
+    const unwatched = policies.flatMap(({ template, name, path }) =>
+      namesOf(name)
+        .filter((n) => !elsewhere.includes(n))
+        .filter((n) => {
+          const policyArn = `arn:${P}:iam::${ACCOUNT}:policy${path}${n}`;
+          return pagedBy(call("CreatePolicyVersion", { policyArn }, assumed(ADMIN))).length !== 1;
+        })
+        .map((n) => `${template} ${path}${n}`),
+    );
+    expect(unwatched).toEqual([]);
+  });
+
+  it("holds each pattern inside EventBridge's 2,048 characters, with the longest account and partition", () => {
+    for (const [id, pattern] of patterns)
+      expect(JSON.stringify(pattern).replaceAll("arn:aws:", "arn:aws-us-gov:").length, id).toBeLessThanOrEqual(2048);
   });
 });
 

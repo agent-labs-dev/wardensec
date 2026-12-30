@@ -1,4 +1,5 @@
 import { type EmberDisposition, emberTouchKey, isExpectedEmberTouch } from "../../embers/controls.js";
+import { EMBER_TARGET_FIELD } from "../../model/decoy-words.js";
 import type {
   AccountId,
   EmberTouch,
@@ -14,7 +15,7 @@ import type {
   Sha256Hex,
 } from "../../model/index.js";
 import { fingerprintFor, ruleMajor } from "../../model/index.js";
-import { cite, citeEvent, lastCallOf, makeFinding, resourceOf } from "../build.js";
+import { cite, citeEvent, lastCallOf, makeFinding } from "../build.js";
 import { EMBER_CHECKS, EMBER_TITLES, type EmberCheck, KMS_USE_NAMES, ORDER_ELIGIBLE_CHECKS } from "../clauses/V-045.js";
 import { checkCoverage } from "../engine.js";
 import { citationProvenance, type VerifiedFact, verified } from "../facts/index.js";
@@ -246,6 +247,7 @@ function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>): Fin
     const first = list[0] as EventRecord;
     const perCall = g.part !== "" && g.part !== MORE;
     const more = g.part === MORE;
+    const withDecoy = list.some((e) => e.ember?.some(({ via }) => via === "caller"));
     out.push(
       emit(rule, ctx, {
         check: g.check,
@@ -256,10 +258,13 @@ function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>): Fin
           ...dispositionKeys(g.disposition?.label, g.disposition?.decision),
           ...(perCall ? [`e:${first.tid}`] : more ? [`e:${MORE}`] : []),
         ],
-        evidence: list.slice(0, MAX_CITED).map((e) => citeEvent(e, EVENT_FIELDS)),
-        resources: [
-          { handle: first.principal.handle, type: `principal:${first.principal.type}`, asset_class: "identity" },
-        ],
+        evidence: list
+          .slice(0, MAX_CITED)
+          .map((e) => citeEvent(e, withDecoy ? EVENT_FIELDS : [...EVENT_FIELDS, EMBER_TARGET_FIELD])),
+        // The caller, never the decoy. A call made with a decoy has no other caller to name, whatever it was made on.
+        resources: withDecoy
+          ? []
+          : [{ handle: first.principal.handle, type: `principal:${first.principal.type}`, asset_class: "identity" }],
         facts: {
           ember_h: g.touch.h,
           ember_kind: g.touch.kind,
@@ -299,7 +304,8 @@ function stateFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>): Fin
     if (record === undefined) continue;
     const account = s.account ?? ctx.run.hub_account;
     const evidence = [cite(record, [])];
-    const resources = s.found === true ? [resourceOf(record)] : [];
+    // The record is the decoy itself, so the finding cites it and names nothing (runbook R-23).
+    const resources: FindingResource[] = [];
     if (live.has(EMBER_CHECKS.last_used) && s.last_used_moved === true) {
       out.push(
         emit(rule, ctx, {

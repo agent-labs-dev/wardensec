@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { hasCloudFront, regionPartition } from "./artifacts.js";
 import type { Reply, Scope } from "./contract.js";
 import type { PostQuantumReads } from "./pq-reads.js";
 
@@ -51,11 +52,24 @@ export function runRegions(regions: readonly string[]): { primary: string; regio
 export class PostQuantumWalk {
   readonly gaps: Gap[] = [];
   readonly receipts = new Map<string, Reply<string, unknown>["receipt"]>();
+  readonly skipped = new Map<string, number>();
 
   constructor(private readonly reader: BrokeredReader) {}
 
+  // A budget refusal is already recorded in the ledger. Repeating the same
+  // operation for every remaining input can exhaust the broker's refusal cap.
+  private skip(operation: string, region: string): boolean {
+    const key = `${operation} ${region}`;
+    const count = this.skipped.get(key);
+    if (count === undefined) return false;
+    this.skipped.set(key, count + 1);
+    return true;
+  }
+
   private note(operation: string, region: string, reply: Reply<string, unknown>): void {
-    this.receipts.set(`${operation} ${region}`, reply.receipt);
+    const key = `${operation} ${region}`;
+    this.receipts.set(key, reply.receipt);
+    if (reply.kind === "refused" && reply.reason === "budget") this.skipped.set(key, 0);
     if (reply.kind === "refused") this.gaps.push({ operation, region, reason: `refused: ${reply.reason}` });
     else if (reply.kind === "failed") this.gaps.push({ operation, region, reason: reply.reason });
   }
@@ -66,6 +80,7 @@ export class PostQuantumWalk {
     input: Readonly<Record<string, string>>,
   ): Promise<Listing<Row<Id>>> {
     const items: Row<Id>[] = [];
+    if (this.skip(operation, region)) return { items, complete: false };
     let page: string | null = null;
     for (;;) {
       const reply = await this.reader.read(operation, region, input, page);
@@ -83,6 +98,7 @@ export class PostQuantumWalk {
     region: string,
     input: Readonly<Record<string, string>>,
   ): Promise<PostQuantumReads[Id]["projection"] | null> {
+    if (this.skip(operation, region)) return null;
     const reply = await this.reader.read(operation, region, input, null);
     this.note(operation, region, reply);
     return reply.kind === "completed" ? (reply.projection as PostQuantumReads[Id]["projection"]) : null;
@@ -100,19 +116,35 @@ async function loadBalancers(walk: PostQuantumWalk, region: string) {
     if (seenArn.has(balancer.arn)) continue;
     seenArn.add(balancer.arn);
     const listeners = await walk.pages("pq.elbv2.listeners", region, { loadBalancer: balancer.loadBalancer });
-    const tagKeys = await walk.one("pq.elbv2.tag-keys", region, { loadBalancer: balancer.tagSource });
-    const rows = [];
+    balancers.push({ ...balancer, listeners });
+  }
+  // Spend the shared family allowance on listener coverage and distinct policies first.
+  for (const { listeners } of balancers) {
     for (const listener of listeners.items) {
-      const certificates = await walk.pages("pq.elbv2.certificates", region, { listener: listener.listener });
       if (listener.policySource !== null && listener.sslPolicy !== null && !policies.has(listener.sslPolicy)) {
         const read = await walk.pages("pq.elbv2.ssl-policies", region, { listener: listener.policySource });
         policies.set(listener.sslPolicy, read.complete ? [...read.items] : null);
       }
-      rows.push({ ...listener, certificates });
     }
-    balancers.push({ ...balancer, tagKeys, listeners: { items: rows, complete: listeners.complete } });
   }
-  return { complete: listed.complete, balancers, policies: Object.fromEntries(policies) };
+  const detailed = [];
+  for (const { listeners, ...balancer } of balancers) {
+    const items = [];
+    for (const listener of listeners.items) {
+      const certificates =
+        listener.protocol === "HTTPS" || listener.protocol === "TLS"
+          ? await walk.pages("pq.elbv2.certificates", region, { listener: listener.listener })
+          : { items: [], complete: true };
+      items.push({ ...listener, certificates });
+    }
+    detailed.push({ ...balancer, listeners: { items, complete: listeners.complete } });
+  }
+  const tagged = [];
+  for (const balancer of detailed) {
+    const tagKeys = await walk.one("pq.elbv2.tag-keys", region, { loadBalancer: balancer.tagSource });
+    tagged.push({ ...balancer, tagKeys });
+  }
+  return { complete: listed.complete, balancers: tagged, policies: Object.fromEntries(policies) };
 }
 
 async function classicBalancers(walk: PostQuantumWalk, region: string) {
@@ -132,28 +164,33 @@ async function classicBalancers(walk: PostQuantumWalk, region: string) {
 
 async function cloudFront(walk: PostQuantumWalk, region: string) {
   const listed = await walk.pages("pq.cloudfront.distributions", region, {});
+  const tenants = await walk.pages("pq.cloudfront.tenants", region, {});
+  const groups = await walk.pages("pq.cloudfront.groups", region, {});
   const distributions = [];
   const accessControls = new Map<string, unknown>();
   const vpcOrigins = new Map<string, unknown>();
   for (const { distribution } of listed.items) {
     const detail = await walk.one("pq.cloudfront.distribution", region, { parent: distribution });
-    if (detail === null) continue;
+    if (detail !== null) distributions.push(detail);
+  }
+  for (const detail of distributions) {
     for (const origin of detail.origins) {
-      if (origin.accessControl && origin.accessControlId && !accessControls.has(origin.accessControlId))
-        accessControls.set(
-          origin.accessControlId,
-          await walk.one("pq.cloudfront.origin-access-control", region, { parent: origin.accessControl }),
-        );
       if (origin.vpcOrigin && origin.vpcOriginId && !vpcOrigins.has(origin.vpcOriginId))
         vpcOrigins.set(
           origin.vpcOriginId,
           await walk.one("pq.cloudfront.vpc-origin", region, { parent: origin.vpcOrigin }),
         );
     }
-    distributions.push(detail);
   }
-  const tenants = await walk.pages("pq.cloudfront.tenants", region, {});
-  const groups = await walk.pages("pq.cloudfront.groups", region, {});
+  for (const detail of distributions) {
+    for (const origin of detail.origins) {
+      if (origin.accessControl && origin.accessControlId && !accessControls.has(origin.accessControlId))
+        accessControls.set(
+          origin.accessControlId,
+          await walk.one("pq.cloudfront.origin-access-control", region, { parent: origin.accessControl }),
+        );
+    }
+  }
   return {
     complete: listed.complete,
     distributions,
@@ -164,9 +201,14 @@ async function cloudFront(walk: PostQuantumWalk, region: string) {
   };
 }
 
-// Every post-quantum read through the broker: per Region ELBv2 and Classic, then CloudFront once. Each listing says
-// whether it read to the end; a refusal or failure is a gap with its reason, never an empty answer.
-export async function walkPostQuantum(reader: BrokeredReader, scope: Pick<Scope, "region">, extra: readonly string[]) {
+// Every post-quantum read through the broker: ELBv2 and Classic in each Region, then CloudFront once for the whole
+// account in a partition that offers it. Each listing says whether it read to the end; a refusal or failure is a gap
+// with its reason, never an empty answer.
+export async function walkPostQuantum(
+  reader: BrokeredReader,
+  scope: Pick<Scope, "region"> & Partial<Pick<Scope, "partition">>,
+  extra: readonly string[],
+) {
   const { primary, regions } = runRegions([scope.region, ...extra]);
   const walk = new PostQuantumWalk(reader);
   const regional: Record<
@@ -179,8 +221,15 @@ export async function walkPostQuantum(reader: BrokeredReader, scope: Pick<Scope,
       classic: await classicBalancers(walk, region),
     };
   }
-  const global = await cloudFront(walk, primary);
-  return { regions, regional, global, gaps: walk.gaps, receipts: Object.fromEntries(walk.receipts) };
+  const global = hasCloudFront(scope.partition ?? regionPartition(primary)) ? await cloudFront(walk, primary) : null;
+  return {
+    regions,
+    regional,
+    global,
+    gaps: walk.gaps,
+    receipts: Object.fromEntries(walk.receipts),
+    skipped: Object.fromEntries(walk.skipped),
+  };
 }
 
 // The host-side writer of the final report: exclusive create, no symlink followed, 0600, bounded.

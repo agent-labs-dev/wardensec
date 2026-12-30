@@ -144,7 +144,22 @@ function bookAccess(cmd: string) {
           return false;
         if (service === "iam" && verb === "generate-service-last-accessed-details") return false;
         expect(
-          ["delete", "put", "create", "admin", "cancel", "enable", "update", "set", "rb", "execute", "detach"],
+          [
+            "delete",
+            "put",
+            "create",
+            "admin",
+            "cancel",
+            "enable",
+            "update",
+            "set",
+            "rb",
+            "execute",
+            "detach",
+            "start",
+            "modify",
+            "disassociate",
+          ],
           cmd,
         ).toContain(family);
         return true;

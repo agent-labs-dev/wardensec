@@ -8,7 +8,8 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 const TABLE = fileURLToPath(new URL("./test-durations.gen.json", import.meta.url));
 
-const IMPORT_MS = 700;
+// What a worker spends on a file beyond its test time: loading modules and setting up the environment.
+export const IMPORT_MS = 1250;
 // The workers a CI shard actually runs: the configs cap workers at eight and at one below the core count, and the
 // shard runners have eight cores, so seven. The assignment models a part's finish as its load over this many.
 export const WORKERS = 7;

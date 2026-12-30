@@ -14,8 +14,8 @@ const ALB_TTL_SECONDS = 60;
 
 export { MAX_DNS_WAIT_MS };
 
-export const completedAddressStatus = (status: string | undefined) =>
-  status === "CREATE_COMPLETE" || status === "UPDATE_COMPLETE";
+export const completedAddressStatus = (status: string | undefined, putBack = false) =>
+  status === "CREATE_COMPLETE" || status === "UPDATE_COMPLETE" || (putBack && status === "UPDATE_ROLLBACK_COMPLETE");
 
 export async function edgeAliasTarget(aws: AwsCaller, arn: string) {
   const out = await callAllListed(
@@ -78,18 +78,21 @@ export async function verifyConsoleAlias(
   now = Date.now,
   sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   beforePoll?: (ms: number) => Promise<void>,
+  putBack?: (stackId: string) => boolean,
 ): Promise<Part> {
+  const standsAsBefore = putBack?.(ctx.stack.stackId) === true;
   const host = edgeParameter(ctx, "ConsoleHostname");
   const zone = edgeParameter(ctx, "ZoneId");
   const signer = edgeParameter(ctx, "SigningHostname");
   const aliases = [{ logicalId: "ConsoleAddress", name: host }];
   if (signer && signer !== host) aliases.push({ logicalId: "SignerAddress", name: signer });
-  if (!completedAddressStatus(ctx.stack.status)) return problem(`The console endpoint stack is ${ctx.stack.status}.`);
+  if (!completedAddressStatus(ctx.stack.status, standsAsBefore))
+    return problem(`The console endpoint stack is ${ctx.stack.status}.`);
   const alb = await edgeAliasTarget(aws, arn);
   if (!alb) return problem("DescribeLoadBalancers did not return the console endpoint stack’s load balancer.");
   const proof = async (): Promise<Part> => {
     const stack = await describeOneStack(aws, ctx.stack.stackId, true);
-    if (stack?.StackId !== ctx.stack.stackId || !completedAddressStatus(stack.StackStatus))
+    if (stack?.StackId !== ctx.stack.stackId || !completedAddressStatus(stack.StackStatus, standsAsBefore))
       return problem(
         `CloudFormation did not confirm the console endpoint stack (stack ${stack?.StackStatus ?? "unknown"}).`,
       );

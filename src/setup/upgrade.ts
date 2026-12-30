@@ -886,16 +886,35 @@ export async function runMove(port: UpgradePort, io: MoveIo, req: MoveRequest): 
 type RepairTarget = { readonly name: string; readonly region: string };
 
 export interface ProtectedUpgrade {
-  migrateApplier?(planOnly: boolean): Promise<boolean>;
+  /** The deployed applier must carry the signed plan out. False or a line: the upgrade stops, and the line says why. */
+  migrateApplier?(
+    planOnly: boolean,
+    adopted: boolean,
+    hosting: "eks" | "ecs",
+    /** Every release that this install adopted, by hash. */
+    releases: readonly string[],
+  ): Promise<boolean | string>;
+  /** The stop for an alert address whose state in AWS would roll a signed hub update back, or null. */
+  addressStop?(signed?: boolean): Promise<string | null>;
   signedRole?(): Promise<AccountRole | "unrecorded" | null>;
   present(management?: AccountRole, repair?: boolean): Promise<boolean | null>;
   publish(repair?: RepairTarget | "all"): Promise<Published>;
+  /** Offers the current signed index to the deployment store, beside the release already there. */
+  offerIndex(): Promise<Published>;
   failedStack?(target: RepairTarget): Promise<(RepairTarget & { readonly reason: string }) | null>;
 }
+
+/** Why the applier's store could not be offered the current signed index, or null. */
+export async function offerDeploymentIndex(held: Pick<ProtectedUpgrade, "offerIndex">): Promise<string | null> {
+  const offered = await held.offerIndex();
+  return offered.ok ? null : `The signed release index could not be offered to the deployment store: ${offered.cause}.`;
+}
+
 // An approved release can outlive the locally mounted review. Check application before staging assets or asking
 // for an approval. A failed read of this deployment is not evidence that it needs another writer or signature.
 export async function verifySignedDeployment({
   held,
+  offerReleaseIndex,
   management,
   gate,
   io,
@@ -905,6 +924,8 @@ export async function verifySignedDeployment({
   pinInstaller,
 }: {
   held: ProtectedUpgrade;
+  /** Offers the current signed index to the install service's store. A line says why it could not. */
+  offerReleaseIndex: () => Promise<string | null>;
   management: AccountRole | undefined;
   gate: UpgradeGate;
   io: MoveIo;
@@ -933,6 +954,15 @@ export async function verifySignedDeployment({
         }),
       ).slice(0, 8),
     );
+  // The index the release was stocked under can expire while the signed adoption waits. The install service and the
+  // applier each read their own store, and neither moves to a release under an expired index.
+  const offerIndex = async (): Promise<string[]> =>
+    [await offerReleaseIndex(), await offerDeploymentIndex(held)].filter((issue) => issue !== null);
+  /** Prepares a new review of every stack, once a person has approved it. The lines say why it stopped. */
+  const publishAll = async (): Promise<string[]> => {
+    const result = await held.publish("all");
+    return result.ok ? offerIndex() : [`The new deployment review could not be prepared: ${result.cause}.`];
+  };
   if (planOnly && management === undefined) {
     io.out(["The signed deployment plan is effective."]);
     return ExitCode.OK;
@@ -971,9 +1001,11 @@ export async function verifySignedDeployment({
     const line = changed
       ? "The stack changed before the approved operation ran. This approval is closed. Prepare and sign a new deployment review."
       : `${roleChange} The pending plan is stale. Plan and sign the deployment again.`;
+    const addressStop = planOnly ? null : await held.addressStop?.(true);
+    if (addressStop) return stop(`${line}\n${addressStop}`);
     if (!planOnly && (await approveRepair([line, "Prepare a new deployment review?"], "all"))) {
-      const result = await held.publish("all");
-      if (!result.ok) return stop(`The new deployment review could not be prepared: ${result.cause}.`);
+      const issues = await publishAll();
+      if (issues.length > 0) return stop(issues.join("\n"));
       io.out(["In Install, Version, choose Review repair.", io.consoleLink(gate.target)]);
       if (changed) return ExitCode.OK;
     }
@@ -1012,16 +1044,23 @@ export async function verifySignedDeployment({
       const reason = awsReason === "" ? "" : ` AWS reported ${awsReason}.`;
       const card = [
         `${failed.name} rolled back its update.${reason}`,
-        "Prepare a new deployment review. An approver must sign it before the applier can repair the stack.",
+        "Prepare a new deployment review of every stack. A stack that already runs this release does not change.",
+        "An approver must sign it before the applier can repair the stack.",
       ];
-      if (!(await approveRepair(card, failed))) return ExitCode.PARTIAL;
-      const result = await held.publish(failed);
-      if (!result.ok) return stop(`The new deployment review could not be prepared: ${result.cause}.`);
+      // The review covers the hub whichever stack rolled back, so the addresses are read each time.
+      const addressStop = await held.addressStop?.(true);
+      if (addressStop) return stop(`${card[0]}\n${addressStop}`);
+      // The install service works from the latest signed review only. A review of the failed stack alone would leave
+      // out every stack that the stopped upgrade had not reached yet.
+      if (!(await approveRepair(card, "all"))) return ExitCode.PARTIAL;
+      const issues = await publishAll();
+      if (issues.length > 0) return stop(issues.join("\n"));
       io.out(["The repair plan is ready. In Install, Version, choose Review repair.", io.consoleLink(gate.target)]);
       return ExitCode.OK;
     }
     io.out([
       `Could not verify deployment now (${version}): ${applied ? formatObserveFailure(applied) : "no deployment read was made"}`,
+      ...(await offerIndex()),
     ]);
     return ExitCode.PARTIAL;
   }

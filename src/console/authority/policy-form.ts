@@ -18,6 +18,7 @@ import {
   policyRow,
   type RowShape,
 } from "../../authority/kernel/policykeys.js";
+import { soloLockSeconds } from "../../authority/kernel/solo.js";
 import { type Json, parseStrict } from "../../authority/kernel/strictjson.js";
 import type { EmberScan } from "../../embers/scan.js";
 import { escHtml } from "../../render/html-escape.js";
@@ -241,7 +242,10 @@ function readField(
   unit: FieldUnit | null = null,
 ): Json | undefined {
   if (spec.kind !== "object") {
-    const raw = get(form, name);
+    // Ticked boxes post one value each under the field's name; the list reads them in the form's order.
+    const ticked = isTicked(spec) ? form.getAll(name).join("\n") : null;
+    if (ticked !== null && ticked.length > MAX_FIELD) return undefined;
+    const raw = ticked !== null && ticked !== "" ? ticked : get(form, name);
     if (raw === null) return undefined;
     if (spec.kind === "int" && unit !== null) {
       const base = get(form, exactName(name));
@@ -484,6 +488,8 @@ function input(
       return `<input type="datetime-local" id="${id}" name="${n}" value="${attr(local)}"><span class="hint">${escHtml(FORM_WORDS.utc)}</span>`;
     }
     case "array": {
+      const boxes = checkboxes(spec, n, id, value, choice);
+      if (boxes !== null) return boxes;
       const items = Array.isArray(value) ? value.map((x) => textOf(x)).join("\n") : "";
       return `<textarea id="${id}" name="${n}" rows="4">${escHtml(items)}</textarea><span class="hint">${FORM_WORDS.one_per_line}</span>`;
     }
@@ -494,6 +500,27 @@ function input(
       return `<textarea id="${id}" name="${n}" rows="4">${escHtml(textOf(value))}</textarea><span class="hint">${FORM_WORDS.as_json}</span>`;
   }
 }
+
+/** A list whose items come from a closed set is ticked, never typed. Each box posts its own value under one name. */
+function checkboxes(
+  spec: Extract<FieldSpec, { kind: "array" }>,
+  n: string,
+  id: string,
+  value: Json | undefined,
+  choice: ChoiceWords,
+): string | null {
+  const item = fieldOf(spec.item);
+  if (item.kind !== "enum") return null;
+  const on = new Set(Array.isArray(value) ? value.map((x) => textOf(x)) : []);
+  return item.values
+    .map((c, i) => {
+      const v = String(c);
+      return `<label class="choice" for="${id}-${i}"><input type="checkbox" id="${id}-${i}" name="${n}" value="${attr(v)}"${on.has(v) ? " checked" : ""}> ${escHtml(choice(c))}</label>`;
+    })
+    .join("");
+}
+
+const isTicked = (spec: FieldSpec): boolean => spec.kind === "array" && fieldOf(spec.item).kind === "enum";
 
 function isUnsetJsonSetting(value: Json | undefined): boolean {
   if (value === undefined || value === null) return true;
@@ -539,6 +566,9 @@ function objectFields(
       const label = fieldLabel(k) ?? k.replaceAll("_", " ");
       const item = (obj as Record<string, Json>)[k];
       if (field.kind === "object") return objectFields(field, `${name}.${k}`, fid, item, {}, label, true);
+      if (isTicked(field)) {
+        return `<fieldset><legend>${escHtml(label)}</legend>${input(field, `${name}.${k}`, fid, item, (c) => optionWords(c, k))}</fieldset>`;
+      }
       return `<label for="${fid}">${escHtml(label)}</label>${input(field, `${name}.${k}`, fid, item, (c) => optionWords(c, k), fieldUnit(k), false, { optional: Object.hasOwn(spec.optional, k) })}`;
     })
     .join("")}</fieldset>`;
@@ -693,6 +723,22 @@ function subjectBounds(key: string, subject: string): Extract<FieldSpec, { kind:
   return { kind: "int", min: unlockedCapMin(kind), max: FLOORS.assurance.unlocked_caps[kind].ceiling };
 }
 
+/** What one wait or limit is now: the signed value, or the release's own. */
+function subjectNow(key: string, subject: string, current: Json): string {
+  if (key === "assurance.solo_locks") return durationWords(soloLockSeconds(subject as LockRowId, current));
+  const signed =
+    typeof current === "object" && current !== null && !Array.isArray(current)
+      ? (current as Readonly<Record<string, Json>>)[subject]
+      : undefined;
+  return String(
+    typeof signed === "number" ? signed : FLOORS.assurance.unlocked_caps[subject as UnlockedCapKind].default,
+  );
+}
+
+/** Rows whose change form is a list of folds: they open on their own page, never inside another fold. */
+export const opensOnOwnPage = (key: string): boolean =>
+  key === "assurance.solo_locks" || key === "assurance.unlocked_caps";
+
 /**
  * The form for one row at its value now: the value editor for a value row, Add and one Remove per item for a list,
  * a For field with its value and one Clear per subject for a map. Every form posts to the one draft route.
@@ -795,12 +841,13 @@ export function renderPolicyForm(spec: PolicyFormSpec, current: Json, o: RenderO
         .join("");
       const sub = spec.subject ?? { kind: "json" as const };
       if (sub.kind === "enum" && (spec.key === "assurance.solo_locks" || spec.key === "assurance.unlocked_caps")) {
+        // One record signs one change, so each wait or limit is a row that opens its own form, one at a time.
         const fields = sub.values.map((subject, i) => {
           const id = `${o.id}-subject-${i}`;
           const bounds = subjectBounds(spec.key, String(subject));
           const label = subjectWords(spec.key, subject);
           const inner = `<input type="hidden" name="subject" value="${attr(String(subject))}"><label for="${id}">${escHtml(label)}</label>${intInput(bounds, "v", id, undefined, rowUnit(spec.key))}`;
-          return shell(spec, o, "set", inner, FORM_WORDS.review, "", `-${i}`);
+          return `<details class="fold" name="${attr(o.id)}-rows" data-subject-row><summary>${escHtml(label)}: <span data-subject-now>${escHtml(subjectNow(spec.key, String(subject), current))}</span></summary>${shell(spec, o, "set", inner, FORM_WORDS.review, "", `-${i}`)}</details>`;
         });
         return clears + fields.join("");
       }

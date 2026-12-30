@@ -17,6 +17,7 @@ import {
   FindingId as FindingIdSchema,
   Finding as FindingSchema,
   parseEventNeed,
+  withoutChange,
 } from "../model/index.js";
 import type { NeedReceipt } from "../vulns/view.js";
 import { beforeWatch } from "./build.js";
@@ -289,7 +290,7 @@ function recordKindsUnobserved(
 }
 
 // The manifest's needs line counts what a check failed to read.
-function lineScopes(unobserved: readonly UnobservedScope[]): UnobservedScope[] {
+export function lineScopes(unobserved: readonly UnobservedScope[]): UnobservedScope[] {
   return unobserved.filter((u) => u.kind_fact === undefined || u.status !== "ABSENT");
 }
 
@@ -312,7 +313,7 @@ function needsLine(
   };
 }
 
-function scopeKeyOf(s: ScopeRef): string {
+export function scopeKeyOf(s: ScopeRef): string {
   return `${s.account}/${s.cluster && s.region ? `${s.region}/${s.cluster}` : (s.region ?? s.cluster ?? "?")}`;
 }
 
@@ -665,7 +666,7 @@ export function unobservedFromBaseline(
     if (emittedFingerprints.has(b.fingerprint) || b.state === "RESOLVED") continue;
     if (!unobserved.some((u) => unobservedCovers(u, b))) continue;
     // last_seen stays at the last positive observation; an unobserved scope observes nothing.
-    const { change: _change, suppression: _suppression, resolved_at: _resolved, ...rest } = b;
+    const { suppression: _suppression, resolved_at: _resolved, ...rest } = withoutChange(b);
     out.push({ ...rest, state: "UNOBSERVED" });
   }
   return out;

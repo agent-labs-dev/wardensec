@@ -34,7 +34,7 @@ export const technique: Technique = {
           },
         });
       },
-      expect: [{ rule: "V-019", title: "GuardDuty finding of high or critical severity to triage" }],
+      expect: [{ rule: "V-019", title: "GuardDuty finding of high or critical severity to triage", min: "high" }],
     },
   ],
 };

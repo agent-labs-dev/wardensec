@@ -119,9 +119,9 @@ describe("the chat on the attack scenario", () => {
     const c = (await sc.snapshot()).cases.find((x) => x.status === "active_attack");
     if (c === undefined) throw new Error("no open case");
     const res = await h.get(ALICE, `/c/${c.case_id}`);
-    const head = res.body.slice(res.body.indexOf('<div class="cc-headline">'));
+    const head = res.body.slice(res.body.indexOf('<div class="cc-headline case-attack">'));
     expect(head.slice(0, head.indexOf("</header>"))).toContain(
-      `<a class="quiet-link" href="/chat?case=${c.case_id}">Ask</a>`,
+      `<a class="quiet-link" href="/chat?case=${c.case_id}">Ask about this case</a>`,
     );
     expect((await h.get(ALICE, "/")).body).not.toContain('data-chat="dock"');
   });

@@ -21,12 +21,14 @@ import { parseUnknown } from "../json/parse.js";
 import { type ObsLine, obsLine } from "../obs/line.js";
 
 const gateFuseDriftLog = obsLine({ component: "gate" });
+// The applier opens windows through this port in its own function: its lines carry its own name.
+const applierFuseDriftLog = obsLine({ component: "applier" });
 
 /** Emits a structured warning when a gate/retire/applier opener lowers an above-window fuse deadline. */
 export function reportGateFuseDrift(
   fn: "head" | "retire" | "applier",
   notice: FuseDriftNotice,
-  log: Pick<ObsLine, "warn"> = gateFuseDriftLog,
+  log: Pick<ObsLine, "warn"> = fn === "applier" ? applierFuseDriftLog : gateFuseDriftLog,
 ): void {
   log.warn("install_gate.deploy_window_stale", {
     fn,
@@ -202,12 +204,13 @@ export function gateWindowPort(d: GateWindowPortDeps): WindowPort {
         const s = page.items[0];
         if (
           page.next !== null ||
-          page.items.length > 1 ||
-          (ref.exact !== undefined && s?.stackId !== ref.exact.stackId)
+          s === undefined ||
+          page.items.length !== 1 ||
+          (ref.exact !== undefined && s.stackId !== ref.exact.stackId)
         )
           throw new WindowDiagnostic("deployment window stack identity is unread");
         // An exact ARN still identifies the deleted incarnation. A name alone can be reused.
-        return s === undefined || (!ref.exact && s.stackStatus === "DELETE_COMPLETE") ? null : s.stackStatus;
+        return !ref.exact && s.stackStatus === "DELETE_COMPLETE" ? null : s.stackStatus;
       } catch (e) {
         if (ref.exact === undefined && e instanceof AwsError && e.code === "ValidationError") return null;
         throw e;

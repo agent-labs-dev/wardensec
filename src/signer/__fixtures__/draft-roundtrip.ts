@@ -236,14 +236,22 @@ async function reviewWarrant(kind: AuthorityKind, href: string, now: number, key
   expect(decision).toBeDefined();
   if (decision === undefined) throw new Error("missing signing sheet");
   verifySignedLeaves(JSON.parse(signedText), decision, reference);
-  expect(tab.sections()[0]?.rows).toEqual(
-    review.warrant.rows.map(({ label, value }) => [
-      kind === "defend.order" && label === "Starts" ? "Earliest start" : label,
-      value,
-    ]),
+  // Every row of the warrant, each once: the page puts the technical ones in its fold, so the order is its own.
+  expect([...(tab.sections()[0]?.rows ?? [])].sort(byText)).toEqual(
+    review.warrant.rows.map(({ label, value }): [string, string] => [drawnLabel(kind, label), value]).sort(byText),
   );
   return { body, text: link.body, record, submission };
 }
+
+/** The label the page draws for one the kernel gives: two are worded otherwise. */
+const drawnLabel = (kind: string, label: string): string =>
+  label === "Co-founder invited"
+    ? "Second approver invited"
+    : kind === "defend.order" && label === "Starts"
+      ? "Earliest start"
+      : label;
+const byText = (a: readonly string[], b: readonly string[]): number =>
+  JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0;
 
 // These common fields use a fixed label. Policy values are shown as canonical JSON
 // after the friendly words, so their exact signed spelling is an independent witness.
@@ -438,7 +446,8 @@ export async function checkFoundingDraft(
         term.tagName === "dt" ? [[term.textContent, list.children[index + 1]?.textContent]] : [],
       ),
     );
-  for (const { label, value } of review.warrant.rows) expect(shown).toContainEqual([label, value]);
+  for (const { label, value } of review.warrant.rows)
+    expect(shown).toContainEqual([drawnLabel("genesis", label), value]);
   const sheet = tab.root.children.find((element) => element.className === "decision warrant enrol");
   if (sheet === undefined) throw new Error("missing first-signature sheet");
   verifySignedLeaves(pre, sheet);

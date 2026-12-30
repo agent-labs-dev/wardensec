@@ -5,11 +5,15 @@ import type { DecommissionView } from "../authority/kernel/fold.js";
 import { fold } from "../authority/kernel/fold.js";
 import type { HttpRequest, Transport } from "../awslite/http.js";
 import { chartValues, readChart, renderChart } from "../chart/render.js";
+import { KEEP_CONTROLLERS_FOR_NAMESPACE, progressWords } from "../footprint/uninstall-controllers.js";
+import { isNamespaceInventory, namespaceCleanup } from "../footprint/uninstall-namespace.js";
+import type { Progress } from "../footprint/uninstall-progress.js";
 import { APPLIER_STACK, BASE_DEPLOY_STACK, STACK_NAMES } from "../install/contract.js";
 import type { WindowRefusal } from "../install/deploy-window.js";
 import type { KubeRef } from "../install/kube/address.js";
 import { KUBE_KINDS, KubeClientError, refOf } from "../install/kube/address.js";
 import { inRemovalSnapshot } from "../install/kube/identity.js";
+import { readRetire } from "../install/uninstall-ports-model.js";
 import { DAY, HOUR, iso, keeperId, Ledger, MIN, newKey } from "../testing/authority-ledger.js";
 import { retireCfnIn } from "./retire/aws.js";
 import {
@@ -721,6 +725,38 @@ describe("U02: the cluster", () => {
     expect(deletes(d.kube.calls)).not.toContain("ConfigMap/wardensec/customer-data");
   });
 
+  it.each([
+    ["networkpolicies", "networking.k8s.io"],
+    ["externalsecrets", "external-secrets.io"],
+    ["services", ""],
+  ])("lists a kept %s object ahead of a crowd, so the last lines still name the controllers", async (plural, group) => {
+    const d = kubeDeps(stateOf([view()]));
+    const foreign = (g: string, p: string, name: string) =>
+      d.kube.namespaced.push({
+        group: g,
+        plural: p,
+        name,
+        uid: `${p}-${name}`,
+        version: "1",
+        install: "other",
+        part: "",
+      });
+    const crowd = Array.from({ length: 20 }, (_, i) => `c${String(i).padStart(2, "0")}`);
+    for (const name of [...crowd].reverse()) foreign("", "configmaps", name);
+    foreign(group, plural, "z-last");
+    const r = await createRetireKube(d)(kreq("cluster"));
+    if (!r.ok || !r.namespace) throw new Error("the removal did not finish");
+    expect(r.namespace.others).toEqual([`${plural}/z-last`, ...crowd.slice(0, 15).map((name) => `configmaps/${name}`)]);
+    expect(isNamespaceInventory(r.namespace)).toBe(true);
+    const words = progressWords({
+      steps: [],
+      state: "done",
+      proof: null,
+      namespace: r.namespace,
+    } as unknown as Progress);
+    expect(words.slice(-2)).toEqual([KEEP_CONTROLLERS_FOR_NAMESPACE, namespaceCleanup]);
+  });
+
   it("requires an install upgrade before writing if an older role cannot list the namespace", async () => {
     const d = kubeDeps(stateOf([view()]));
     d.kube.unavailable = true;
@@ -1035,6 +1071,50 @@ describe("the retire's kube client", () => {
       detail: expect.stringContaining("Deployment wardensec-console was replaced since approval"),
     });
     expect(deletes(stacks.calls)).toEqual([]);
+  });
+
+  it("carries a timeout with more finalizers than its readers would take through to the uninstall", async () => {
+    const d = kubeDeps(stateOf([view()]));
+    const finalizers = Array.from({ length: 8 }, (_, i) => `networking.k8s.aws/${i}`.padEnd(253, "a"));
+    const names = Array.from({ length: 20 }, (_, i) => `wardensec-held-${i}`);
+    const asked = new Set<string>();
+    for (const name of names)
+      d.kube.namespaced.push({
+        group: "networking.k8s.io",
+        plural: "networkpolicies",
+        name,
+        uid: name,
+        version: "1",
+        install: "abcd2345",
+        part: "wardensec",
+        finalizers,
+        get terminating() {
+          return asked.has(name);
+        },
+      });
+    const del = d.kube.delete.bind(d.kube);
+    d.kube.delete = (ref, uid) => {
+      if (ref.kind !== "NetworkPolicy") return del(ref, uid);
+      asked.add(ref.name);
+      return Promise.resolve("deleted");
+    };
+    const run = createRetireKube(d);
+    const head = createRetire({
+      stacks: new FakeStacks(),
+      state: async () => stateOf([view()]),
+      invokeKube: async (payload) => JSON.stringify(await run(JSON.parse(payload))),
+    });
+    const kube_objects = [...APPROVED_KUBE, ...names.map((n) => `prod/NetworkPolicy/wardensec/${n}/${n}`)];
+    const answer = await head({ ...req("cluster"), kube_objects });
+    expect(asked.size).toBe(20);
+    expect(answer).toMatchObject({ ok: false, code: "RETIRE_KUBE_TIMEOUT" });
+    expect(readRetire(answer, "Wardensec-Deploy")).toMatchObject({
+      ok: false,
+      code: "RetireKubeTimeout",
+      detail: expect.stringMatching(
+        /^Kubernetes cleanup timed out .* held by finalizer networking\.k8s\.aws\/0a+ and .*, and \d+ more objects\. Keep the EKS network policy controller and /,
+      ),
+    });
   });
 
   it("asks the API to cascade a Deployment and its dependants", async () => {

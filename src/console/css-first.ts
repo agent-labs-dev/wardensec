@@ -7,9 +7,12 @@ form.onboarding input[type=text],form.onboarding input[type=email],form.onboardi
 form.onboarding details.fold{margin:0 0 var(--s-3)}
 form.onboarding details.fold[open]{padding-bottom:var(--s-2)}
 form.onboarding .scope-row{border:0;border-radius:0;padding:0;margin:var(--s-3) 0 0}
-form.onboarding .scope-row legend{padding:0;margin:0 0 var(--s-1);font-size:var(--t-13);color:var(--fg-3)}
+form.onboarding .scope-row legend{padding:0;margin:0 0 var(--s-1);font-size:var(--t-13);font-weight:var(--w-semibold);color:var(--fg-1)}
 form.onboarding .scope-row select{margin:0 0 var(--s-2)}
 form.onboarding textarea{font:var(--w-regular) var(--t-13)/1.5 var(--mono);margin-bottom:var(--s-3)}
+form.onboarding textarea:has(+.hint){display:block;margin-bottom:0}
+/* What is wrong with a field is a line under it, on the field's own left edge, not a box that looks like a second field. */
+form.onboarding .banner.warn{max-width:none;padding:0;border:0;background:none;margin:var(--s-1) 0 var(--s-2);font-size:var(--t-13)}
 form.onboarding label.defend-choice{min-height:32px;margin-top:var(--s-3);align-items:center}
 form.onboarding .primary{min-height:var(--h-action)}
 /* The row grid: a label column and a value column, as Settings draws its advanced rows. */
@@ -43,7 +46,7 @@ textarea.words-field{font:var(--w-regular) var(--t-13)/1.5 var(--mono);max-width
 .before-passkeys .button-row form{margin:0}
 .before-passkeys .button-row .button.primary{min-height:var(--h-action);padding:0 var(--s-6)}
 .before-passkeys .button-row button{min-height:var(--h-action)}
-svg.sigil-svg{display:block;width:88px;height:88px;background:var(--fg-1)}
+svg.sigil-svg{display:block;width:88px;height:88px;background:var(--bg-0)}
 svg.sigil-svg path{fill:var(--wd-seal)}
 /* Settings: a group's title reads as a title; a notice says what the whole section has in common; Check now is sized to
    its words. */
@@ -67,6 +70,8 @@ p.lede+.verdict-band .verdict-headline{font-size:var(--t-15);line-height:var(--l
 @media (max-width:720px){.install-section{scroll-margin-top:calc(var(--h-row) * 3 + var(--s-4))}}
 /* Health is the first section. Include the header and its readback on arrival via the legacy anchor. */
 main #health.install-section:target{scroll-margin-top:100vh}
+/* So do the old anchors that now name a link of the page's own menu. */
+.install-page,.install-page>span{scroll-margin-top:100vh}
 table.identities,table.identities thead,table.identities tbody{display:block;width:100%}
 table.identities tr{display:grid;grid-template-columns:repeat(2,minmax(0,.9fr)) minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:0 var(--s-4);align-items:start;border-bottom:var(--hairline) solid var(--line-1)}
 table.identities th,table.identities td{display:block;min-width:0;width:auto;white-space:normal;overflow-wrap:anywhere;border-bottom:0;padding:var(--s-1) 0}
@@ -87,6 +92,10 @@ details.where-place>summary::-webkit-details-marker{display:none}
 details.where-place>summary::before{content:"›";color:var(--fg-4)}
 details.where-place[open]>summary::before{content:"⌄"}
 details.where-place>summary h3{margin:0}
+@media (max-width:860px){details.where-place>summary{min-height:44px;align-items:center}}
+/* The links to what is left after the first signature: whole on one line, and tall enough to press. */
+[data-genesis-unfinished] .need a,[data-defend-offer] a{display:inline-flex;align-items:center;min-height:24px;white-space:nowrap}
+@media (max-width:860px){[data-genesis-unfinished] .need a,[data-defend-offer] a{min-height:44px}}
 table.identities thead tr{border-bottom:var(--hairline) solid var(--line-3)}
 @media (max-width:1023px){
 table.identities thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -109,6 +118,8 @@ ol.ob-steps li{flex:none;white-space:nowrap}
 @media (min-width:721px){
 .content{min-height:100vh}
 .content>main{flex:1 0 auto}
+/* Home is short when all is well: what it was built from follows its last line. */
+.content>main:has(>.now-now){flex:none}
 }
 /* A phone's header is one line: the name of the page and Sign out. The wordmark shows once the rail has one row only. */
 @media (max-width:720px){
@@ -117,32 +128,37 @@ ol.ob-steps li{flex:none;white-space:nowrap}
 .pagehead:not(:has(.head-right>:not(.signout))) .head-right{flex:0 0 auto}
 .pagehead:not(:has(.head-right>:not(.signout))) .head-right>.signout{flex:none}
 }
-/* Settings: single track, compact sticky jump disclosure beside search, and 36px/44px find grid. */
-main:has(nav.section-tabs[data-settings-tabs]){padding-top:var(--s-1)}
+/* Settings: an index of short lines in two columns, single track sections, and 36px/44px find grid. */
 main .settings-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-3);margin:0 0 var(--s-1)}
 main .settings-head>h1{margin:0}
 main .settings-head>.lede{margin:0;font-size:var(--t-13);line-height:var(--lh-row)}
 main .settings-head>details.fold.why{margin:0}
 main .settings-head>details.fold.why[open]{flex-basis:100%}
 main .settings-head>p.banner{flex-basis:100%;margin:var(--s-1) 0 0}
-main nav.section-tabs[data-settings-tabs]{gap:var(--s-05) var(--s-2);padding:0 0 var(--s-1);margin:0 0 var(--s-1);border-bottom:var(--hairline) solid var(--line-1)}
-main nav.section-tabs[data-settings-tabs] a{padding:var(--s-1) var(--s-2);color:var(--fg-2)}
+main nav.section-tabs[data-settings-tabs]{gap:var(--s-05) var(--s-2);padding:0 0 var(--s-1);margin:0 0 var(--s-2);border-bottom:var(--hairline) solid var(--line-1)}
+main nav.section-tabs[data-settings-tabs] a{padding:var(--s-1) var(--s-2);font-size:var(--t-15);color:var(--fg-2)}
+main nav.section-tabs[data-settings-tabs] a:first-child:not([aria-current]){margin-inline-start:calc(-1 * var(--s-2))}
 main nav.section-tabs[data-settings-tabs] a[aria-current]{color:var(--fg-1)}
-main .settings-toolbar{position:sticky;top:calc(var(--sticky-header) + var(--banner-h,0px));z-index:3;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:var(--s-1) var(--s-4);margin:0 0 var(--s-1);padding:var(--s-05) 0 var(--s-1);background:var(--bg-0);border-bottom:var(--hairline) solid var(--line-1)}
-main .settings-toolbar:has(details.settings-jump[open]){position:static}
+main nav.section-tabs[data-settings-tabs]:not(:has([aria-current])) a{text-decoration:underline;text-decoration-color:var(--line-3);text-underline-offset:4px}
+main .settings-toolbar{position:sticky;top:calc(var(--sticky-header) + var(--banner-h,0px));z-index:3;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:var(--s-1) var(--s-4);margin:0 0 var(--s-1);padding:var(--s-05) 0 var(--s-1);background:var(--bg-0)}
+main .settings-index li{position:relative}
+main .settings-index li:hover{background:var(--bg-1)}
+main .settings-index li>a:first-child::after{content:"";position:absolute;inset:0}
 main form.settings-find{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s-2);align-items:center;flex:1 1 300px;max-width:560px;width:100%;margin:0}
 main form.settings-find>label{grid-column:1/-1;margin:0;font-size:var(--t-13);color:var(--fg-3)}
 main form.settings-find>input[type=text]{max-width:none;min-height:var(--h-row)}
 main form.settings-find>button{min-height:var(--h-row);white-space:nowrap}
-main details.settings-jump{position:relative;flex:0 0 auto;margin:0}
-main details.settings-jump>summary{display:inline-flex;align-items:center;gap:var(--s-1);min-height:var(--h-row);padding:0 var(--s-3);border:var(--hairline) solid var(--line-3);border-radius:var(--r);background:var(--bg-1);color:var(--fg-1);font:var(--w-semibold) var(--t-13)/1 var(--sans);white-space:nowrap}
-main details.settings-jump>summary:hover,main details.settings-jump[open]>summary{background:var(--bg-2)}
-main details.settings-jump[open]{flex-basis:100%}
-main details.settings-jump nav.toc.settings-sections{position:static;top:auto;max-height:none;display:flex;flex-direction:row;flex-wrap:wrap;gap:var(--s-1) var(--s-2);margin:var(--s-2) 0 0;padding:var(--s-2);background:var(--bg-1);border:var(--hairline) solid var(--line-1);border-radius:var(--r)}
-main details.settings-jump nav.toc.settings-sections a{display:inline-flex;align-items:center;min-height:var(--h-button);padding:var(--s-1) var(--s-2);border-left:0;border-bottom:2px solid transparent;border-radius:0;color:var(--fg-2);font-size:var(--t-13);text-decoration:none}
-main details.settings-jump nav.toc.settings-sections a:hover{color:var(--fg-1);background:var(--bg-2)}
-main details.settings-jump nav.toc.settings-sections a[aria-current]{color:var(--fg-1);border-bottom-color:var(--fg-1);font-weight:var(--w-semibold)}
 main .settings{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);align-items:start}
+main .settings-index{columns:2;column-gap:var(--s-8);margin:var(--s-3) 0 0}
+main .settings-index>section{break-inside:avoid;margin:0 0 var(--s-6)}
+main .settings-index h2{margin:0 0 var(--s-1)}
+main .settings-index ul{max-width:none;margin:0;padding:var(--s-1) 0 0;border-top:var(--hairline) solid var(--line-1);list-style:none}
+main .settings-index li{display:grid;grid-template-columns:minmax(0,14rem) minmax(0,1fr);gap:0 var(--s-3);align-items:center;min-height:var(--h-row);max-width:none;margin:0 calc(-1 * var(--s-2));padding:0 var(--s-2);border-radius:var(--r);scroll-margin-top:calc(var(--sticky-header) + var(--banner-h,0px) + var(--s-12) + var(--s-8))}
+@media (max-width:900px){main .settings-index{columns:1}}
+/* On a phone a setting is its name with its value under it, and a line above it, so a value of two lines has one owner. */
+@media (max-width:640px){main .settings-index ul{padding:0;border-top:0}
+main .settings-index li{grid-template-columns:minmax(0,1fr);gap:var(--s-05);justify-items:start;margin:0;padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1);border-radius:0}
+main .settings-index li>a:first-child{min-height:0;padding-block:0}}
 main .settings-body{min-width:0}
 main .settings-section.card{padding:var(--s-4);margin:0 0 var(--s-4);scroll-margin-top:calc(var(--sticky-header) + var(--banner-h,0px) + var(--s-12) + var(--s-8))}
 main .settings-section>h2{margin:0 0 var(--s-1)}
@@ -157,14 +173,13 @@ main .settings-found.card{margin:var(--s-3) 0 0;padding:var(--s-4)}
 main form.settings-find>input[type=text],main form.settings-find>button{min-height:var(--h-action)}
 }
 @media (max-width:760px){
-main:has(nav.section-tabs[data-settings-tabs]){padding-top:var(--s-1)}
 main .settings-head{gap:var(--s-05) var(--s-2);margin:0 0 var(--s-1)}
 main .settings-toolbar{position:static;margin:0 0 var(--s-1);padding:var(--s-05) 0 var(--s-1);gap:var(--s-1)}
 main form.settings-find{flex:1 1 100%}
 main form.settings-find>input[type=text],main form.settings-find>button{min-height:var(--h-action)}
-main details.settings-jump>summary{min-height:var(--h-button)}
 main nav.section-tabs[data-settings-tabs]{gap:0 var(--s-2);padding:0 0 var(--s-05);margin:0 0 var(--s-1);border-bottom:var(--hairline) solid var(--line-1)}
-main nav.section-tabs[data-settings-tabs] a{padding:var(--s-05) var(--s-1);min-height:var(--h-button);border-radius:0;background:transparent;border-bottom:2px solid transparent;color:var(--fg-3)}
+main nav.section-tabs[data-settings-tabs] a:first-child:not([aria-current]){margin-inline-start:0}
+main nav.section-tabs[data-settings-tabs] a{padding:var(--s-05) 0;margin-inline-end:var(--s-2);min-height:var(--h-button);border-radius:0;background:transparent;border-bottom:2px solid transparent;color:var(--fg-3)}
 main nav.section-tabs[data-settings-tabs] a[aria-current]{background:transparent;border-bottom-color:var(--fg-1);color:var(--fg-1)}
 }
 @media (max-width:499px){

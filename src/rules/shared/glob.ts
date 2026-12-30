@@ -29,6 +29,31 @@ export function globMatch(pattern: string, text: string): boolean {
   return p === pattern.length;
 }
 
+// One character of a text that is not all known, or, with `many`, a run of any length: those it may be.
+export type Piece = string | { takes: RegExp; many?: true };
+
+// Whether the pattern matches some text of the shape.
+export function globMeets(pattern: string, shape: readonly Piece[]): boolean {
+  let below: boolean[] = [];
+  for (let i = pattern.length; i >= 0; i--) {
+    const row: boolean[] = [];
+    const p = pattern[i];
+    for (let j = shape.length; j >= 0; j--) {
+      const q = shape[j];
+      if (p === undefined && q === undefined) row[j] = true;
+      else if (p === "*") row[j] = below[j] === true || row[j + 1] === true;
+      else if (q === undefined) row[j] = false;
+      else {
+        const many = typeof q !== "string" && q.many === true;
+        const taken = p !== undefined && (p === "?" || (typeof q === "string" ? p === q : q.takes.test(p)));
+        row[j] = (many && row[j + 1] === true) || (taken && below[many ? j : j + 1] === true);
+      }
+    }
+    below = row;
+  }
+  return below[0] === true;
+}
+
 export function actionCovers(pattern: string, action: string): boolean {
   return globMatch(pattern.toLowerCase(), action.toLowerCase());
 }

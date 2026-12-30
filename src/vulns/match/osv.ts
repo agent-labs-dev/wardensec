@@ -101,10 +101,16 @@ export function evaluateAll(order: Order, version: string, affects: readonly Aff
 // purl types whose names fold to ASCII lower case (src/vulns/purl.ts CASE_FOLDED): the same fixed rule on both sides.
 const FOLDED_TYPES = new Set(["deb", "apk", "npm", "pypi", "cargo", "composer", "nuget"]);
 
-function asciiLower(s: string): string {
+/** ASCII lower case, except the two digits of a percent escape: the feed writes them in upper case ("%2B"). */
+function foldName(s: string): string {
   let out = "";
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
+    if (c === 0x25) {
+      out += s.slice(i, i + 3);
+      i += 2;
+      continue;
+    }
     out += c >= 0x41 && c <= 0x5a ? String.fromCharCode(c + 0x20) : (s[i] as string);
   }
   return out;
@@ -118,7 +124,7 @@ export function matchKey(identity: string): string {
   if (slash === -1 || !FOLDED_TYPES.has(identity.slice(head.length, slash))) return identity;
   const q = identity.indexOf("?", slash);
   const name = q === -1 ? identity.slice(slash) : identity.slice(slash, q);
-  return `${identity.slice(0, slash)}${asciiLower(name)}${q === -1 ? "" : identity.slice(q)}`;
+  return `${identity.slice(0, slash)}${foldName(name)}${q === -1 ? "" : identity.slice(q)}`;
 }
 
 const MATCHED_KINDS: ReadonlySet<Advisory["kind"]> = new Set(["vuln", "malicious"]);

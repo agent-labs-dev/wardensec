@@ -1,4 +1,3 @@
-import { escHtml } from "../../render/escape.js";
 import { GLOSSARY } from "./plain.js";
 import { ACCOUNT_STATUS_WORDS, RUN_STATE_WORDS, STATUS_WORDS } from "./status.js";
 
@@ -21,7 +20,7 @@ export const FINDING_STATE_GLOSSARY: Readonly<Record<string, GlossaryEntry>> = O
   }),
   BASELINE: Object.freeze({
     id: "finding-baseline",
-    term: "First-scan baseline",
+    term: "Found by the first scan",
     means: "Open on the first full scan, before any earlier scan existed to compare against.",
   }),
   REOPENED: Object.freeze({
@@ -135,8 +134,8 @@ export const SHELL_GLOSSARY: readonly GlossaryEntry[] = Object.freeze([
   }),
   Object.freeze({
     id: "shell-reader-cycle",
-    term: "Reader cycle",
-    means: "How recently the live-event reader processed incoming AWS activity logs.",
+    term: "Live-event reader",
+    means: "The part of Warden that reads new events from AWS all the time, between the scans.",
   }),
   Object.freeze({
     id: "shell-quiet",
@@ -166,11 +165,11 @@ export const SHELL_GLOSSARY: readonly GlossaryEntry[] = Object.freeze([
   Object.freeze({
     id: "shell-passkey",
     term: "Passkey",
-    means: "Your device key used to sign approvals and response plans on the separate signer page.",
+    means: "Your device key used to sign approvals and response plans on the separate passkey page.",
   }),
   Object.freeze({
     id: "shell-signer",
-    term: "Signer",
+    term: "Passkey page",
     means: "Separate page on its own address that shows the exact record and collects your passkey signature.",
   }),
   Object.freeze({
@@ -182,7 +181,7 @@ export const SHELL_GLOSSARY: readonly GlossaryEntry[] = Object.freeze([
     id: "shell-check-words",
     term: "Check words",
     means:
-      "Short words derived from a record's cryptographic digest so you can confirm the signer shows the same record.",
+      "Short words derived from a record's cryptographic digest so you can confirm that the passkey page shows the same record.",
   }),
   Object.freeze({
     id: "shell-run-history",
@@ -229,15 +228,4 @@ export const SHELL_GLOSSARY: readonly GlossaryEntry[] = Object.freeze([
 
 export function findingStateDefinition(state: string): GlossaryEntry | undefined {
   return FINDING_STATE_GLOSSARY[state.toUpperCase()];
-}
-
-/** Compact disclosure legend rendered wherever state pills appear. */
-export function glossaryLegendHtml(entries: readonly GlossaryEntry[] = Object.values(FINDING_STATE_GLOSSARY)): string {
-  const items = entries
-    .map(
-      (entry) =>
-        `<p data-glossary-term="${escHtml(entry.id)}"><b>${escHtml(entry.term)}:</b> ${escHtml(entry.means)}</p>`,
-    )
-    .join("");
-  return `<details class="glossary-legend" data-state-glossary><summary>State definitions</summary>${items}</details>`;
 }

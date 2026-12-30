@@ -37,6 +37,8 @@ import {
 } from "../../model/resolved.js";
 import { RUN_REQUEST_MAX_TTL_MS, type RunStart, type RunStartTrigger } from "../../model/run-request.js";
 import { AssetClassifier, IpClassifier } from "../../normalise/index.js";
+import { caseNoticeSignals } from "../../notify/case-notice-signals.js";
+import { readCaseNoticeStatus } from "../../notify/case-outbox-status.js";
 import { bookVouch, type ChainHead, deliverySignals, headsToWalk, loadBook, withHeads } from "../../notify/delivery.js";
 import type { DiedCause } from "../../obs/died.js";
 import { errorInfo } from "../../obs/errors.js";
@@ -71,7 +73,7 @@ import {
   RUN_OBJECT_PROBLEMS,
   type RunListing,
   resolvedWithin,
-  StateStore,
+  type StateStore,
   selectBaseline,
   walkChain,
 } from "../../state/index.js";
@@ -91,6 +93,7 @@ import type { BaselineStage, StepContext } from "../lifecycle.js";
 import { logAnnounced, logBoardSignals, logReadSince } from "../log-announced.js";
 import { failedReadReceipt, scanRead, scanReadPass } from "../scan-read.js";
 import { installedFlowLogs } from "../scope-flowlogs.js";
+import { runStateStore } from "../state-store.js";
 import { watchLedger } from "../watch-scope.js";
 import { ensureComposition, type StageDeps, ZERO_DIGEST } from "./common.js";
 
@@ -359,13 +362,7 @@ export function baseline(deps: StageDeps): BaselineStage {
         s3: ctx.clients.client("s3", { account: hub.account, region: ctx.run.home_region }),
         logs: ctx.clients.client("logs", { account: hub.account, region: ctx.run.home_region }),
       } as const);
-    const store = new StateStore({
-      s3: clients.s3,
-      bucket: config.state.bucket,
-      instance_id: config.instance_id,
-      profile: config.scan.profile,
-      log: ctx.log,
-    });
+    const store = runStateStore(ctx, clients.s3, config.scan.profile);
     await scanRead("state_lock_verify", () => store.verifyLock(config.state.retention_days));
     // A lock that does not hold throws above and the run stops; reaching here is the read that it holds.
     c.stateLocked = true;
@@ -392,15 +389,7 @@ export function baseline(deps: StageDeps): BaselineStage {
     // The console writes decisions, enrolments and run requests under the instance's full prefix; an operator's
     // decision holds for every run of the instance, so a `log` run reads those two ledgers from the full scope while
     // its own anchors, boards and requests stay its own.
-    c.consoleStore =
-      config.scan.profile === "full"
-        ? store
-        : new StateStore({
-            s3: clients.s3,
-            bucket: config.state.bucket,
-            instance_id: config.instance_id,
-            log: ctx.log,
-          });
+    c.consoleStore = config.scan.profile === "full" ? store : store.withProfile("full");
     c.store = store;
     c.ledger = ledger;
 
@@ -422,7 +411,9 @@ export function baseline(deps: StageDeps): BaselineStage {
 
     c.signals.push(...ledgerIssueSignals(heads.issues, hub.account));
     // The case pointer the previous run held when its own record had not read back yet (src/run/case-publication.ts).
-    await publishHeldCases(store, heads, ctx.log, ctx);
+    const held = await publishHeldCases(store, heads, ctx.log, ctx);
+    if (held.kind === "unpublished") c.unpublishedCases = { run_id: held.run_id, cases: held.cases };
+    if (held.kind === "unproved") c.unpublishedCases = { run_id: held.run_id, cases: null };
     c.signals.push(...(await runObjectSignals(ctx.log, store, heads.head ?? null, hub.account)));
     // the push step's delivery book, and what the round that wrote it left to raise: a target silent for 24 hours, a
     // report withheld or given up.
@@ -476,6 +467,14 @@ export function baseline(deps: StageDeps): BaselineStage {
         null;
     }
     c.signals.push(...deliverySignals(loaded.book, ctx.run.clock.now(), hub.account));
+    // The case alerts that reached nobody. Every sweep, full or change check, keeps them in the full profile's record.
+    const alerts = await readCaseNoticeStatus(
+      { instance_id: config.instance_id, profile: "full" },
+      (key, max) => scanReadPass("scope_ancillary_state", () => books.getBytesWithEtag(key, max, false, ctx.signal)),
+      ctx.run.clock.now(),
+    );
+    if (alerts === "unread") ctx.log.info("push.delivery", { case_alerts: "unread" });
+    c.signals.push(...caseNoticeSignals(alerts, ctx.run.clock.now(), hub.account));
 
     // The authority fold: before anything is analysed.
     const authoritySources =
@@ -624,6 +623,7 @@ export function baseline(deps: StageDeps): BaselineStage {
     const baseline = await selectBaseline(store, {
       listing,
       newest_recorded: newestRecorded,
+      recordFor,
       verifyDigest: async (m) => {
         const check = checkBaseline({
           manifest: m,

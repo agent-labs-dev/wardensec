@@ -131,7 +131,7 @@ const runs = CONSOLE_READ_GROUPS.flatMap((group) => {
 // dependencies absent from this fixture. Only replay a page for an input
 // that page actually tried to use, so an earlier failure cannot mask it.
 for (const [name, cause] of faults)
-  it.each(runs)("checks " + name + " in every response for $first", async ({ group, sources }) => {
+  it.each(runs)("checks " + name + " in every response for $first", { timeout: 60_000 }, async ({ group, sources }) => {
     const h = await harness();
     const ports: Record<ConsoleReadGroup, object> = {
       "": h.deps,

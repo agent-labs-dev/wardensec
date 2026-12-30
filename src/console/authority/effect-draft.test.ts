@@ -5,16 +5,21 @@ import { projectedMonthlyCost } from "../../authority/kernel/policykeys/cost.js"
 import { evaluateChange, POLICY_DEFAULTS, valueSha256 } from "../../authority/kernel/policykeys.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
 import { RULEPACK_CTX, rulePackBytes, rulePackSha256 } from "../../release/rulepack.js";
+import { DASH_ACCT_A, dashRunId, emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
+import type { DashboardInput } from "../../render/dashboard-types.js";
 import { rule as wdcRule } from "../../rules/custom/__fixtures__/estate.js";
 import { FIELDS_SHA256 } from "../../rules/custom/fields.js";
 import { ACCOUNT, DAY, keeperId, Ledger, newKey } from "../../testing/authority-ledger.js";
 import { defendTestLicense } from "../../testing/license-keys.js";
 import {
+  basisScanOf,
   computePolicyEffect,
   costLine,
   draftPolicyChange,
+  newestFinishedScan,
   type PolicyChangeInput,
   policyWarrantFromBody,
+  scanBasisWords,
   warrantWords,
 } from "./effect-draft.js";
 
@@ -284,6 +289,93 @@ describe("the warrant in plain words, recomputed from the body (5.1)", () => {
     const body = JSON.parse(out.policy.draft.text) as Record<string, Json>;
     const planted = canon({ ...body, change: { key: "rules.packs", op: "add", value: "edge" } });
     expect(policyWarrantFromBody(state, planted, now)).toEqual({ ok: false, refusal: "bad_body" });
+  });
+});
+
+// A full scan that stopped at a limit is still a scan: a change is judged by the newest one that finished, and the
+// review names that scan and what it did not read.
+describe("the scan a change is judged by", () => {
+  const NOON = new Date("2026-12-24T11:24:30Z");
+  const board = (i: number, state: string, started: string, reads = { made: 0, tried: 0 }): DashboardInput => {
+    const empty = emptyDashboardInput();
+    return {
+      ...empty,
+      run: { ...empty.run, run_id: dashRunId(i), state: state as never, started },
+      coverage: {
+        ...empty.coverage,
+        receipts: Array.from({ length: reads.tried }, (_, n) => ({
+          collector: "s3",
+          account: DASH_ACCT_A,
+          region: "us-east-1",
+          ...(n < reads.made ? { status: "OK" } : { status: "FAILED", reason: "Throttled" }),
+        })),
+      },
+    };
+  };
+  const words = (state: string, reads?: { made: number; tried: number }) =>
+    scanBasisWords(basisScanOf(board(1, state, "2026-12-24T11:14:00Z", reads)), NOON);
+
+  it("names the scan, and what a scan with a limit did not read", () => {
+    expect(words("COMPLETE", { made: 4, tried: 4 })).toBe("Based on the scan of 24 December, 11:14 UTC.");
+    expect(words("PARTIAL", { made: 415, tried: 416 })).toBe(
+      "Based on the scan of 24 December, 11:14 UTC. It finished 415 of 416 reads. Findings from the missing read are not counted here.",
+    );
+    expect(words("DEGRADED", { made: 10, tried: 13 })).toBe(
+      "Based on the scan of 24 December, 11:14 UTC. It finished 10 of 13 reads. Findings from the 3 missing reads are not counted here.",
+    );
+    // Every read made and still a limit: a budget or a later step stopped early, and that is said too.
+    expect(words("DEGRADED", { made: 4, tried: 4 })).toBe(
+      "Based on the scan of 24 December, 11:14 UTC. It finished with limits, so it may have missed findings.",
+    );
+  });
+
+  it("takes the newest scan that finished, passes over a failed one, and has none before the first", async () => {
+    const boards = new Map<string, DashboardInput>();
+    const store = (newest: DashboardInput | null, runs: DashboardInput[] = []) => {
+      for (const b of runs) boards.set(b.run.run_id, b);
+      const history = runs.map((b) => ({
+        ...(emptyDashboardInput().history.runs[0] as DashboardInput["history"]["runs"][number]),
+        run_id: b.run.run_id,
+        started: b.run.started,
+        state: b.run.state,
+      }));
+      return {
+        dashboard: async () =>
+          newest === null ? null : { ...newest, history: { schema_version: 1 as const, runs: history } },
+        state: { getDashboardRunInput: async (id: string) => boards.get(id) ?? null },
+      } as unknown as Parameters<typeof newestFinishedScan>[0];
+    };
+    const at = (h: number) => `2026-12-24T0${h}:00:00Z`;
+    for (const state of ["COMPLETE", "PARTIAL", "DEGRADED"]) {
+      expect((await newestFinishedScan(store(board(5, state, at(5)))))?.run.run_id, state).toBe(dashRunId(5));
+    }
+    const older = [board(1, "COMPLETE", at(1)), board(3, "PARTIAL", at(3)), board(4, "FAILED", at(4))];
+    for (const state of ["FAILED", "FAILED_POST"]) {
+      const newest = board(5, state, at(5));
+      expect((await newestFinishedScan(store(newest, [...older, newest])))?.run.run_id, state).toBe(dashRunId(3));
+      expect(await newestFinishedScan(store(newest, [newest])), state).toBeNull();
+    }
+    expect(await newestFinishedScan(store(null))).toBeNull();
+  });
+
+  it("puts the sentence last in the review, and only for the run the body signs", () => {
+    const { state, now } = folded();
+    const scan = basisScanOf(board(1, "PARTIAL", "2026-12-24T11:14:00Z", { made: 1, tried: 2 }));
+    const change = input({ key: "digest.min_severity", op: "set", value: "critical" });
+    const draft = (s: typeof scan) =>
+      draftPolicyChange(state, { ...change, basis: { ...BASIS, scan: s }, note: "Noisy.", actor: K1 }, now);
+    const own = draft({ ...scan, run_id: BASIS.run_id });
+    if (!own.ok) throw new Error(own.refusal);
+    expect(own.policy.words).toMatch(
+      /unless renewed\. Based on the scan of 24 December(?: 2026)?, 11:14 UTC\. It finished 1 of 2 reads\. Findings from the missing read are not counted here\.$/,
+    );
+    // The body signs the run and its hash alone: the sentence is never part of it.
+    expect(own.policy.draft.text).toContain(
+      `"basis":{"report_hash":"${BASIS.report_hash}","run_id":"${BASIS.run_id}"}`,
+    );
+    expect(own.policy.draft.text).not.toContain("11:14");
+    const other = draft(scan);
+    expect(other.ok && other.policy.words).not.toContain("Based on the scan");
   });
 });
 

@@ -13,7 +13,7 @@ import { applyC8, c9CopiesOf, evalC3, settleC9Homes } from "../collectors/contro
 import { assertReadablePath, type K8sResponse, type K8sTransport } from "../collectors/k8s/client.js";
 import { collectK8s } from "../collectors/k8s/index.js";
 import { ReceiptBuilder } from "../collectors/receipt.js";
-import { rollAggregates } from "../diff/aggregates.js";
+import { type RollScope, rollAggregates } from "../diff/aggregates.js";
 import { applyMassGone, diffEvidence } from "../diff/evidence.js";
 import {
   computeLifecycle,
@@ -25,6 +25,7 @@ import { buildMatchSet, type EmberMatchSet } from "../embers/match.js";
 import { emberHash, reconcileEmbers, type SecretEmber } from "../embers/registry.js";
 import { FieldPolicy, Keyring } from "../fieldpolicy/index.js";
 import { EMBER_TYPE_LABELS } from "../model/config.js";
+import { EVENT_FAMILIES, EventFamily, type EventFamilyCoverage } from "../model/event.js";
 import {
   type BehavioralAggregates,
   type ChangeRecord,
@@ -232,6 +233,12 @@ const REGIONAL: readonly CollectorId[] = [
   "ai-surface",
 ];
 const GLOBAL_SCOPE = "global";
+// Every event family read to its end.
+const DRAINED: readonly EventFamilyCoverage[] = EventFamily.options.map((family) => ({
+  family,
+  status: "OK",
+  names: EVENT_FAMILIES[family].map((name) => ({ name, pages: 1, rows: 0, exhausted: true })),
+}));
 
 function scopeKey(collector: string, account: string, scope: string): string {
   return `${collector}|${account}|${scope}`;
@@ -545,7 +552,22 @@ export async function runFullPipeline(o: FullPipeOptions): Promise<FullPipeRun> 
     applyMassGone(finalReceipts, diff).map((r) => applyC8(r, previousItems(previous, r))),
     c9CopiesOf(current),
   );
+  // What a run's event reads hand the roll: every family drained over the read window wherever the receipt is OK.
+  const eventScopes: RollScope[] = finalReceipts.flatMap((r) =>
+    r.collector === "cloudtrail-events" && r.status === "OK" && r.region !== undefined
+      ? [
+          {
+            account: r.account,
+            region: r.region,
+            from: new Date(clock.now() - 25 * 3600_000).toISOString(),
+            to: now,
+            families: DRAINED,
+          },
+        ]
+      : [],
+  );
   const roll = rollAggregates({
+    scopes: eventScopes,
     ...(previous?.scoped_history ? { previousHistory: previous.scoped_history } : {}),
     previous: previous?.aggregates ?? null,
     date: now.slice(0, 10),

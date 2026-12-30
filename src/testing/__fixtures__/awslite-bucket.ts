@@ -62,9 +62,9 @@ export class Bucket {
     return Promise.resolve(o ?? this.handle(req));
   };
 
-  put(key: string, body: string, opts: { checksum?: string | null; deleteMarker?: boolean } = {}): Stored {
+  put(key: string, body: string | Buffer, opts: { checksum?: string | null; deleteMarker?: boolean } = {}): Stored {
     this.seq += 1;
-    const b = Buffer.from(body, "utf8");
+    const b = Buffer.isBuffer(body) ? Buffer.from(body) : Buffer.from(body, "utf8");
     const s: Stored = {
       kind: opts.deleteMarker === true ? "delete_marker" : "version",
       key,
@@ -173,7 +173,7 @@ export class Bucket {
     if (checksum !== null && createHash("sha256").update(req.body).digest("base64") !== checksum) {
       return s3Error(400, "BadDigest");
     }
-    const stored = this.put(key, req.body.toString("utf8"), { checksum });
+    const stored = this.put(key, req.body, { checksum });
     return s3Answer(200, "", {
       ETag: etagOf(stored.body),
       "x-amz-version-id": stored.versionId,

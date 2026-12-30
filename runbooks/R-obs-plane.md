@@ -116,8 +116,8 @@ you retired should be unregistered, not left to raise this.
 
 ## `LOG_OVERRIDE`
 
-**What it claims.** `WARDEN_LOG_LEVEL` is set on a Warden process. It is a break-glass override of the signed
-`observe.log_level` policy key: it never stops a start, but it is recorded in the run's ledger block
+**What it claims.** `WARDEN_LOG_LEVEL` is set on a Warden process. It is a break-glass override of the level
+Warden runs at (`info`): it never stops a start, but it is recorded in the run's ledger block
 (`obs.log_override`), it fails the `log.override` integrity check, and it pages. High.
 
 <!-- hosting:eks -->
@@ -130,11 +130,11 @@ kubectl -n wardensec get cronjobs,deployments -o yaml | grep -n WARDEN_LOG_LEVEL
 **Decide.** If you set it during an incident, finish and remove it. If nobody can say who set it, treat it as a change to
 Warden outside its release: read the cluster audit log for the change and note the principal.
 
-**Fix.** Remove the variable through the GitOps hand-off. Change the level, if you need to, through the signed policy
-key instead; `debug` there expires by itself after 24 hours.
+**Fix.** Remove the variable through the GitOps hand-off. Every process then logs at `info` again. There is no signed
+setting for the level in this release: this variable is the only way to change it, for as long as an incident needs it.
 <!-- /hosting:eks -->
 <!-- hosting:ecs -->
-**Read first.** In Amazon ECS, inspect the task definition and each affected task's environment for `WARDEN_LOG_LEVEL`. Read CloudTrail for the task definition registration and service change. Restore the signed log level through the install service.
+**Read first.** In Amazon ECS, inspect the task definition and each affected task's environment for `WARDEN_LOG_LEVEL`. Read CloudTrail for the task definition registration and service change. Restore the released task definition through the install service. Every process then logs at `info` again.
 <!-- /hosting:ecs -->
 
 **It is over when** no Warden process carries the variable.

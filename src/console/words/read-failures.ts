@@ -25,10 +25,10 @@ export const destinations = {
   closeStatus: "Check Parameters.",
   liveRecord: "Reload Cases.",
   software: "Reload Vulnerabilities.",
-  ledgerSchedule: "Check the console role’s read access to the signed ledger.",
-  cronSchedule: "Check CronJob read access in the Warden namespace.",
+  ledgerSchedule: "Check the console role’s read access to the signed record.",
+  cronSchedule: "Check scan-schedule read permissions for the console role.",
   requests: "Check access to the request records.",
-  board: "Check the latest run and retry the board read.",
+  board: "Check Runs and retry.",
   parameterRead: "Check the console role’s CloudFormation access before retrying.",
   holds: "Check the active actions in Defend.",
   topics: "Check sns:GetTopicAttributes access on the console role.",
@@ -42,10 +42,10 @@ export const destinations = {
   agent: "Open the case record to review the evidence.",
   action: "Check the action request in the state bucket.",
   schedule: "Check the scan interval in Settings.",
-  manifest: "Check access to the scan manifest in the state bucket.",
+  manifest: "Check the console role's read access to scan records.",
   runList: "Check the console role’s access to the run history.",
   channel: "Check the channel in Alerts.",
-  ledgerLog: "Check the console log for the ledger request.",
+  ledgerLog: "Check the console log for the request for the signed record.",
   invitation: "Check the invitation in People.",
   sensor: "Check the network sensor setting in Settings.",
   regions: "Check access to the account’s Region list.",
@@ -59,7 +59,6 @@ export const destinations = {
   accounts: "Check organization access on the management account.",
   inventory: "Check the resource inventory in Install.",
   address: "Check the confirmation address in Alerts.",
-  identity: "Check the resource name in the source account.",
   stacks: "Check CloudFormation access to the named stacks.",
   alarm:
     "Check cloudwatch:DescribeAlarms access on the console role. If access is allowed, check for throttling in CloudWatch.",
@@ -114,7 +113,7 @@ export const readFailures = {
     ),
   renewals: (cause: ReadCause, seq: number, done: number, total: number) =>
     failureMessage(
-      `Recorded at position #${seq} (${done} of ${total} renewed). The latest ledger state is unconfirmed.`,
+      `Recorded at position #${seq} (${done} of ${total} renewed). The newest state of the signed record is unconfirmed.`,
       cause,
       "renewal",
       "inline",
@@ -141,9 +140,9 @@ export const readFailures = {
   readerDelay: (cause: FailureCause, subject: string | number) =>
     failureMessage(`${subject} unavailable.`, cause, "reader"),
   ledgerSchedule: (cause: FailureCause) =>
-    failureMessage("unknown (the ledger schedule could not be read).", cause, "ledgerSchedule"),
+    failureMessage("unknown (the schedule of the signed record could not be read).", cause, "ledgerSchedule"),
   cronSchedule: (cause: FailureCause) =>
-    failureMessage("unknown (the CronJob schedule could not be read).", cause, "cronSchedule"),
+    failureMessage("unknown (the scan schedule could not be read).", cause, "cronSchedule"),
   unavailableSchedule: (cause: FailureCause) =>
     failureMessage("unknown (the schedule could not be read).", cause, "schedule"),
   interval: (cause: FailureCause) =>
@@ -161,12 +160,12 @@ export const readFailures = {
       "schedule",
     ),
   ledgerHead: (cause: FailureCause) =>
-    failureMessage("The full scan ledger head could not be read.", cause, "ledgerLog"),
-  scanManifest: (cause: FailureCause) => failureMessage("The scan manifest could not be read.", cause, "manifest"),
+    failureMessage("The newest of the run records could not be read.", cause, "ledgerLog"),
+  scanManifest: (cause: FailureCause) => failureMessage("The run summary could not be read.", cause, "manifest"),
   scanListing: (cause: FailureCause) => failureMessage("The scan history could not be listed.", cause, "runList"),
   channel: (cause: FailureCause) =>
     failureMessage(
-      "The console could not read the ledger, so it cannot tell whether that channel is in effect. Nothing was recorded.",
+      "The console could not read the signed record, so it does not know whether that channel is in effect. Nothing was recorded.",
       cause,
       "channel",
     ),
@@ -202,15 +201,13 @@ export const readFailures = {
     failureMessage("Not grouped by case: the console could not read the agent's cases just now.", cause, "cases"),
   billing: (cause: FailureCause) => failureMessage(" The bill could not be read in full.", cause, "billing", "inline"),
   ledger: (cause: FailureCause) =>
-    failureMessage("The console could not read the ledger, so it cannot say what it holds.", cause),
+    failureMessage("The console could not read the signed record, so it cannot say what it holds.", cause),
   license: (cause: FailureCause) => failureMessage("License not read.", cause, "license"),
-  ledgerUnavailable: (cause: FailureCause) => failureMessage("The ledger could not be read.", cause, "ledgerLog"),
-  record: (cause: FailureCause) => failureMessage("A record in the ledger could not be fetched.", cause, "ledgerLog"),
   ledgerPartial: (cause: FailureCause) =>
-    failureMessage("The console could not read the whole ledger.", cause, "ledger"),
+    failureMessage("The console could not read the whole signed record.", cause, "ledger"),
   needs: (cause: FailureCause) =>
     failureMessage(
-      "The console could not read the ledger, so it cannot say what waits for you there.",
+      "The console could not read the signed record, so it cannot say what waits for you there.",
       cause,
       "ledgerLog",
     ),
@@ -226,16 +223,16 @@ export const readFailures = {
       cause,
       "ledger",
     ),
-  manifest: (cause: FailureCause) => failureMessage("The manifest could not be read.", cause, "manifest"),
+  manifest: (cause: FailureCause) => failureMessage("The run summary could not be read.", cause, "manifest"),
   uninstall: (cause: FailureCause) =>
     failureMessage("Every step ran, but the search for anything left could not be read.", cause, "uninstall"),
   listener: (cause: FailureCause) =>
     failureMessage(cause === "write refused" ? "" : "The request could not be written.", cause),
   defendWrite: (cause: FailureCause) =>
-    failureMessage("This console cannot read the ledger, so nothing was written.", cause),
+    failureMessage("This console cannot read the signed record, so nothing was written.", cause),
   stateChange: (cause: FailureCause) =>
     failureMessage("The state bucket could not be read. Nothing was changed.", cause),
-  defendRead: (cause: FailureCause) => failureMessage("This console cannot read the ledger.", cause),
+  defendRead: (cause: FailureCause) => failureMessage("This console cannot read the signed record.", cause),
   actionReadback: (cause: FailureCause) =>
     failureMessage("The recorded action could not be read back. Nothing more was written.", cause, "action"),
   stateWrite: (cause: FailureCause) =>
@@ -261,7 +258,7 @@ export const readFailures = {
   runRequests: (cause: FailureCause, reason: string | number) =>
     failureMessage(`Run requests could not be read (${reason}).`, cause, "requests"),
   ruleWrite: (cause: FailureCause) =>
-    failureMessage("This console cannot read the ledger, so no rule can be written now.", cause),
+    failureMessage("This console cannot read the signed record, so no rule can be written now.", cause),
   advisory: (cause: FailureCause) => failureMessage("Advisory list status could not be read.", cause, "advisory"),
   notices: () => sourceFailure("caseNotices", "Warden could not read its record of case alerts.", "notices"),
   caseNotices: () => sourceFailure("caseNotices", "Case alert records could not be read.", "notices"),
@@ -276,7 +273,7 @@ export const readFailures = {
     ),
   accounts: (cause: FailureCause) =>
     failureMessage(
-      "The organization's list of accounts, so Warden cannot tell whether other accounts exist.",
+      "The organization's list of accounts, so Warden does not know whether other accounts exist.",
       cause,
       "accounts",
       "inline",
@@ -295,8 +292,8 @@ export const readFailures = {
     ),
   deployment: (cause: FailureCause, status: string | number, readAt: string | number, previous: string | number) =>
     failureMessage(`Status unread (${status} at ${readAt}${previous}).`, cause, "deployment"),
-  changes: (cause: FailureCause) => failureMessage("Cannot read the ledger: changes wait.", cause, "ledgerLog"),
-  name: (cause: FailureCause) => failureMessage("(name not read).", cause, "identity"),
+  changes: (cause: FailureCause) => failureMessage("Cannot read the signed record: changes wait.", cause, "ledgerLog"),
+  name: () => failureCopy`This scan did not read the name.`,
   roles: (cause: FailureCause, stacks: string | number) =>
     failureMessage(`Roles could not be read in full from ${stacks}.`, cause, "stacks"),
   inventory: () => sourceFailure("footprint", "Inventory not read. The inventory read failed.", "scanner"),
@@ -312,7 +309,7 @@ export const readFailures = {
     sourceFailure("installStackObservation", "The install service’s CloudFormation read is unavailable.", "stacks"),
   writerUnavailable: (cause: FailureCause) =>
     failureMessage(
-      "This console cannot read the ledger or reach the ledger writer, so nothing was drafted or recorded.",
+      "This console cannot read the signed record or reach the record writer, so nothing was drafted or recorded.",
       cause,
       "ledgerLog",
     ),
@@ -334,7 +331,6 @@ export const readFailures = {
   forwarding: (cause: FailureCause, regions: string | number) =>
     failureMessage(`Could not read forwarding status in ${regions}.`, cause, "forwarding"),
   scope: (cause: FailureCause) => failureMessage("The watched Region list is unconfirmed.", cause, "scope"),
-  close: (cause: FailureCause) => failureMessage("Its close's state could not be read here.", cause, "setup"),
   partialRegions: (cause: FailureCause, unread: string | number, total: string | number) =>
     failureMessage(
       `${unread} of ${total} Regions could not be read for event forwarding.`,
@@ -344,12 +340,12 @@ export const readFailures = {
     ),
   regionsUnread: (cause: FailureCause) =>
     failureMessage("Regional event forwarding could not be read.", cause, "regional", "inline"),
-  board: () => sourceFailure("store.dashboard", "The current scan board request failed.", "board"),
+  board: () => sourceFailure("store.dashboard", "Could not load the latest findings.", "board"),
   order: (cause: FailureCause) =>
     failureMessage("This template could not be read, so it cannot be signed.", cause, "template"),
   passkeys: (cause: FailureCause) =>
     failureMessage(
-      "The authority ledger could not be read just now, so the console cannot tell which passkeys you hold.",
+      "The signed record could not be read just now, so the console does not know which passkeys you hold.",
       cause,
       "ledgerLog",
     ),
@@ -420,7 +416,7 @@ export const readFailures = {
   locations: (cause: FailureCause, at: string | number) =>
     failureMessage(`The product's locations could not be loaded at ${at}.`, cause, "locations"),
   fetch: () => sourceFailure("advisoryStatus", "The fetch status read failed.", "advisory"),
-  settings: (cause: FailureCause) => failureMessage("Cannot read the ledger: changes wait.", cause),
+  settings: (cause: FailureCause) => failureMessage("Cannot read the signed record: changes wait.", cause),
 } as const satisfies Record<string, (...args: never[]) => FailureCopy>;
 
 /** Every console display read's human label, registered once for display-reads, read-model, and tests. */
@@ -443,7 +439,7 @@ export const DISPLAY_READ_WORDS = Object.freeze({
   gateJournal: "Install history",
   gateMemberFences: "Member containment readback",
   gateSteps: "Install steps",
-  health: "Health verdict",
+  health: "Health result",
   healthDetail: "Health evaluation details",
   hubParameterStack: "Parameter stacks",
   installAlarms: "Install alarms",
@@ -474,7 +470,7 @@ export const DISPLAY_READ_WORDS = Object.freeze({
   "state.getDied": "Stopped run record",
   "state.getEvidence": "Stored evidence record",
   "state.getFindings": "Stored finding details",
-  "state.getLedgerHead": "Run ledger head",
+  "state.getLedgerHead": "Newest entry of the run record",
   "state.getManifest": "Stored scan receipt",
   "state.getPost": "Run delivery receipt",
   "state.getRuleSummary": "Stored rule results",
@@ -489,15 +485,15 @@ export const DISPLAY_READ_WORDS = Object.freeze({
   "state.listRuns": "Run list",
   "state.listRunsPartial": "Run list",
   "state.listRunsSince": "Recent runs list",
-  "state.recoverBoard": "Scan board",
-  "store.dashboard": "Scan board",
-  "store.earlierChangeBoards": "Earlier change check boards",
+  "state.recoverBoard": "Scan results",
+  "store.dashboard": "Scan results",
+  "store.earlierChangeBoards": "Earlier change check results",
   "store.enrolments": "Passkey enrolments",
   "store.hourly": "Change check history",
   "store.latestManifest": "Latest scan receipt",
-  "store.operators": "Operator signing records",
-  "store.runInput": "Saved run board",
-  ledger: "Console ledger",
+  "store.operators": "Approver signing records",
+  "store.runInput": "Saved run results",
+  ledger: "Signed record",
   defendHolds: "Defend holds",
   quickLooks: "Quick-look records",
   "authority.lastUsed": "Passkey last-used record",
@@ -516,14 +512,30 @@ export const DISPLAY_READ_WORDS = Object.freeze({
 
 export const LAST_SCAN_UNKNOWN = "Last scan unknown";
 
+const whole = (shown: string): number => Number(shown.replaceAll(",", ""));
+
+/** What a scan with no gap read, as a reader takes it: all of it, or how many parts are missing. */
+export function readParts(made: string, tried: string): string {
+  const missing = whole(tried) - whole(made);
+  if (missing <= 0) return "Read completely";
+  return `${missing.toLocaleString("en-US")} ${missing === 1 ? "part" : "parts"} could not be read (read failed). Check the run`;
+}
+
+// The missing parts in "414 of 415 reads", as a sentence; nothing when every planned read was made, since a scan can make
+// them all and still have a gap in what it planned.
+function missingParts(ratio: string): string {
+  const m = /^([\d,]+) of ([\d,]+) reads$/.exec(ratio);
+  return m === null || whole(m[1] ?? "") >= whole(m[2] ?? "") ? "" : `${readParts(m[1] ?? "", m[2] ?? "")}. `;
+}
+
 export const COVERAGE_FACT_WORDS = Object.freeze({
   reads: (made: string, tried: string): string => `${made} of ${tried} reads`,
   noReads: "0 reads",
   chipWithGaps: (ratio: string, gaps: number, firstGap: string | null): string =>
-    `Coverage: ${ratio} · ${gaps} ${gaps === 1 ? "gap" : "gaps"}${firstGap === null ? "" : ` (${firstGap})`}.`,
+    `Coverage is incomplete. ${missingParts(ratio)}${firstGap === null ? "" : `First gap: ${firstGap}${gaps > 1 ? `, and ${gaps - 1} more` : ""}.`}`.trim(),
   chipMissedAccounts: (ratio: string, missed: string, total: number, reasons: string): string =>
     `Coverage: ${ratio} · ${missed} of ${total.toLocaleString("en-US")} ${total === 1 ? "account" : "accounts"} ${missed === "1" ? "was" : "were"} not read in this run${reasons === "" ? "" : ` — ${reasons}`}. Coverage is incomplete. Open Runs.`,
-  chipPartly: (ratio: string): string => `Coverage: ${ratio} (partly read).`,
+  chipPartly: (ratio: string): string => `Coverage is incomplete. ${missingParts(ratio)}`.trim(),
   unread: (cause: string) =>
     failureCopy`Coverage could not be read (${cause}). Coverage is incomplete. Check the run record.`,
 });
@@ -553,7 +565,7 @@ export const CHANGE_CHECK_ROW_WORDS = Object.freeze({
 });
 
 export const EARLIER_BOARD_WORDS = Object.freeze({
-  regionLabel: "Earlier scan board",
+  regionLabel: "Earlier scan results",
   summary: (at: string, open: number, bySeverity: string): string =>
     `As of ${at}: ${open.toLocaleString("en-US")} open ${open === 1 ? "finding" : "findings"} (${bySeverity}).`,
   bounded: (shown: number, total: number, at: string): string =>
@@ -587,7 +599,7 @@ const RECOVERIES: readonly [RegExp, string, string][] = [
   [
     /ledger|signature|signed|approv/i,
     "ledger",
-    "The signed record is unconfirmed. Check the console log for the ledger request before approving a change.",
+    "The signed record is unconfirmed. Check the console log for the request for the signed record before approving a change.",
   ],
   [
     /account read|organization(?:'|&#39;)s list of accounts|organization role|candidate accounts|watched scope|hub consent/i,

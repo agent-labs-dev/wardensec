@@ -40,7 +40,7 @@ export const technique: Technique = {
       act(e, at) {
         addUserWithKey(e, "batch-sync", "AIDASELFPLAY35000001", "AKIASELFPLAYUNOWNED1", at - 2 * DAY, []);
       },
-      expect: [{ rule: "V-035", title: TITLE }],
+      expect: [{ rule: "V-035", title: TITLE, min: "high" }],
     },
     {
       id: "V-035.environment-tag-only",
@@ -51,7 +51,7 @@ export const technique: Technique = {
           { Key: "env", Value: "prod" },
         ]);
       },
-      expect: [{ rule: "V-035", title: TITLE }],
+      expect: [{ rule: "V-035", title: TITLE, min: "high" }],
     },
   ],
 };

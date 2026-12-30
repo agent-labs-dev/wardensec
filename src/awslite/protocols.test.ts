@@ -15,7 +15,7 @@ import { GetTopicAttributesCommand, PublishCommand, SNSClient } from "@aws-sdk/c
 import { AssumeRoleCommand, GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 import { HttpResponse as SdkHttpResponse } from "@smithy/core/protocols";
 import { isThrottlingError } from "@smithy/core/retry";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { property } from "../testing/rng.js";
 import { AwsError, errorKind, type HttpRequest, type HttpResponse, headerObject, type Transport } from "./http.js";
 import { JsonError, jsonClient, parseJson, readJson, serializeJson } from "./json.js";
@@ -30,6 +30,7 @@ import {
 } from "./protocol.js";
 import { queryClient, serializeQuery } from "./query.js";
 import { restJsonClient, restPath } from "./restjson.js";
+import { READ_ATTEMPTS } from "./retry.js";
 import { parseXml as parseXmlFromS3 } from "./s3.js";
 import { blob, bool, type Infer, int, list, map, num, opt, req, type Shape, str, struct, time } from "./shape.js";
 import { type Credentials, uriEncode } from "./sigv4.js";
@@ -590,7 +591,7 @@ describe("request bytes equal the recorded examples, and the recording is what t
 });
 
 describe("what goes on the wire besides the payload", () => {
-  it("a query call sends the signed headers and nothing else, every one of them signed", async () => {
+  it("a query call sends the signed headers and its User-Agent, which is not signed, and nothing else", async () => {
     let sent: HttpRequest | undefined;
     const t: Transport = (r) => {
       sent = r;
@@ -604,9 +605,11 @@ describe("what goes on the wire besides the payload", () => {
       "authorization",
       "content-type",
       "host",
+      "user-agent",
       "x-amz-date",
       "x-amz-security-token",
     ]);
+    expect(headers["user-agent"]).toBe("wardensec");
     expect(headers.authorization).toContain("SignedHeaders=content-type;host;x-amz-date;x-amz-security-token,");
     expect(headers.authorization).toContain("/20261005/eu-west-1/sts/aws4_request,");
   });
@@ -632,6 +635,7 @@ describe("what goes on the wire besides the payload", () => {
     expect(Object.keys(seen[1]?.headers ?? {}).sort()).toEqual([
       "authorization",
       "host",
+      "user-agent",
       "x-amz-date",
       "x-amz-security-token",
     ]);
@@ -1663,6 +1667,9 @@ function rejection(p: Promise<unknown>): Promise<unknown> {
 
 describe("throttling is typed in every protocol and is never an empty result", () => {
   const codes = sdkThrottlingCodes();
+  // A read is asked again (retry.ts), with no wait here.
+  beforeEach(() => vi.spyOn(Math, "random").mockReturnValue(0));
+  afterEach(() => vi.restoreAllMocks());
 
   it("the SDK's list is found and every code on it is throttling here", () => {
     expect(codes.length).toBeGreaterThanOrEqual(10);
@@ -1778,7 +1785,7 @@ describe("throttling is typed in every protocol and is never an empty result", (
     let calls = 0;
     const t: Transport = () => {
       calls += 1;
-      if (calls === 3) return Promise.resolve(jsonAnswer(`{"__type":"ThrottlingException"}`, 400));
+      if (calls >= 3) return Promise.resolve(jsonAnswer(`{"__type":"ThrottlingException"}`, 400));
       return Promise.resolve(jsonAnswer(`{"Items":[{"Id":"${calls}"}],"NextToken":"t${calls}"}`));
     };
     const client = cloudtrail(t);
@@ -1791,7 +1798,8 @@ describe("throttling is typed in every protocol and is never an empty result", (
     );
     const e = await rejection(all);
     expect(isThrottled(e)).toBe(true);
-    expect(calls).toBe(3);
+    // The third page alone is asked again, READ_ATTEMPTS times in all.
+    expect(calls).toBe(2 + READ_ATTEMPTS);
   });
 
   it("a listing that repeats a token or passes its bounds is refused, not cut short", async () => {

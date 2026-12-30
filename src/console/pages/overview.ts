@@ -683,7 +683,7 @@ export function renderOverview(input: OverviewInput): { title: string; body: str
       const next = input.nextAt == null ? "" : `<p>${escHtml(START_WORDS.next_after(input.nextAt))}</p>`;
       return {
         title: "Overview",
-        body: `${pageShellHeader("Overview")}${warning}<div class="card"><p>${escHtml(running + due)}</p>${next}</div>${independent}`,
+        body: `${pageShellHeader("Overview")}${warning}<div class="card"><p>${escHtml(running + due)}</p>${next}<p><a href="/runs">${escHtml(START_WORDS.see_scan)}</a></p></div>${independent}`,
       };
     }
     const schedule = input.schedule ?? { kind: "unreadable" as const, why: "read-failed" as const };
@@ -725,7 +725,7 @@ export function renderOverview(input: OverviewInput): { title: string; body: str
   const state = runStateWord(board.run.state);
   const lead = hourlyFailureText === undefined ? headline(current.board) : `Last full scan: ${headline(current.board)}`;
   const lede =
-    `${lead} ${OVERVIEW_WORDS.scan_span(scanSpanWords(board))}${countSource} ${state === undefined || board.run.state === "COMPLETE" ? "" : `It is ${state}.`}${degraded}`.trim();
+    `${lead} ${OVERVIEW_WORDS.scan_span(scanSpanWords(board))}${countSource} ${state === undefined || board.run.state === "COMPLETE" ? "" : board.run.state === "PARTIAL" ? OVERVIEW_WORDS.partial : `It is ${state}.`}${degraded}`.trim();
   // What matters first: what is open and the worst of it, then whether the scan read everything, then the trend.
   const body = [
     pageShellHeader("Overview", { pillHtml: statusPill(board, c), subtitle: lede }),
@@ -735,7 +735,7 @@ export function renderOverview(input: OverviewInput): { title: string; body: str
     input.checkLine === undefined
       ? ownChecks(input.ownNotes ?? ownCount(board).notes)
       : input.checkLine
-        ? `<p class="own-checks"><a href="/install#needs">${escHtml(input.checkLine)}</a></p>`
+        ? `<p class="own-checks"><a href="/install#needs">${escHtml(OVERVIEW_WORDS.checks_link)}</a></p>`
         : "",
     input.checkLine !== undefined && input.ownNotes?.length
       ? `<details class="fold"><summary>Scan findings by severity</summary>${ownChecks(input.ownNotes)}</details>`

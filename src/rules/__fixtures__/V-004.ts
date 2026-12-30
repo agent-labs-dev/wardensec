@@ -3,9 +3,11 @@
 // AccessKeyLastUsed; iam.user: Arn_h + attached/inline policies); every id is a keyed hash derived from a label.
 // Nothing here names a real estate.
 import type { z } from "zod";
-import type { EventRecord, EvidenceRecord, JsonValue, KeyedHash } from "../../model/index.js";
+import type { EventRecord, EvidenceRecord, Finding, JsonValue, KeyedHash } from "../../model/index.js";
 import { eidFor, sha256Hex } from "../../model/index.js";
-import type { RuleCtxInput } from "../ctx.js";
+import { V004 } from "../core/V-004.js";
+import { buildRuleCtx, RuleCtxInput } from "../ctx.js";
+import { runEngine } from "../engine.js";
 import type { RuleFixture } from "../fixtures.js";
 import {
   ACCOUNT,
@@ -41,6 +43,8 @@ export const hoursAgo = (hours: number): string => secondsAgo(hours * 3600);
 
 export interface UserOpts {
   admin?: boolean;
+  // Another attached AWS-managed policy, by its ARN.
+  attached?: string;
   inline_admin?: boolean;
   account?: string;
 }
@@ -50,8 +54,10 @@ export function userRecord(user: string, opts: UserOpts = {}): EvidenceRecord {
   const material = {
     Arn_h: arnH(user),
     CreateDate: daysAgo(400),
-    AttachedManagedPolicies:
-      opts.admin === true ? [{ PolicyArn: ADMIN_POLICY_ARN }] : [{ PolicyArn_h: h(`pol:${user}`) }],
+    AttachedManagedPolicies: [
+      ...(opts.admin === true ? [{ PolicyArn: ADMIN_POLICY_ARN }] : [{ PolicyArn_h: h(`pol:${user}`) }]),
+      ...(opts.attached === undefined ? [] : [{ PolicyArn: opts.attached }]),
+    ] as Record<string, string>[],
     UserPolicyList:
       opts.inline_admin === true
         ? [
@@ -208,7 +214,15 @@ export function runner(time: string): ActorOpts {
   return { by: CI_RUNNER, time, type: "AssumedRole" };
 }
 
-type Estate = Pick<RuleCtxInput, "evidence" | "events" | "changes">;
+type Estate = Pick<RuleCtxInput, "evidence" | "events" | "changes" | "history">;
+
+// The board's row for a user, from the day the run still held the mint of their newest key.
+export function boardRow(evidence: EvidenceRecord[], mint: EventRecord): Finding {
+  const input = RuleCtxInput.parse(baseInput({ evidence, events: [mint] }));
+  const row = runEngine([V004], buildRuleCtx(input), "detect").findings.find((f) => f.facts.code === "multi_active");
+  if (row === undefined) throw new Error("board row: the estate holds no user with two Active keys");
+  return { ...row, state: "PERSISTING", first_seen: daysAgo(2), last_seen: daysAgo(1), age_days: 1 };
+}
 
 // Three mints on three users in 8 s by one role session; every target already held an Active key.
 export function burstEstate(): Estate {
@@ -286,28 +300,44 @@ export function revocationEstate(): Estate {
   };
 }
 
-// alice: rotation-shaped (self-mint an hour ago, non-admin); bob: old key still Active 10 d after the new one;
-// carol: old key used after the new key's creation; dave: admin user with a fresh self-mint.
+// alice: rotation-shaped (self-mint an hour ago, non-admin); bob: old key still Active 10 d after a self-mint the board
+// recorded; carol: old key used after a new one the board saw somebody else mint; dave: admin user with a fresh
+// self-mint; erin: two keys kept for years, whose mints nobody recorded.
 export function rotationEstate(): Estate {
+  const bob = [
+    userRecord("bob"),
+    keyRecord("bob-1", { user: "bob", created: daysAgo(100), last_used: daysAgo(20) }),
+    keyRecord("bob-2", { user: "bob", created: daysAgo(10), last_used: daysAgo(1) }),
+  ];
+  const carol = [
+    userRecord("carol"),
+    keyRecord("carol-1", { user: "carol", created: daysAgo(50), last_used: daysAgo(1) }),
+    keyRecord("carol-2", { user: "carol", created: daysAgo(2), last_used: daysAgo(1) }),
+  ];
   return {
     evidence: [
       userRecord("alice"),
-      userRecord("bob"),
-      userRecord("carol"),
       userRecord("dave", { admin: true }),
+      userRecord("erin"),
       keyRecord("alice-1", { user: "alice", created: daysAgo(60), last_used: daysAgo(2) }),
       keyRecord("alice-2", { user: "alice", created: hoursAgo(1) }),
-      keyRecord("bob-1", { user: "bob", created: daysAgo(100), last_used: daysAgo(20) }),
-      keyRecord("bob-2", { user: "bob", created: daysAgo(10), last_used: daysAgo(1) }),
-      keyRecord("carol-1", { user: "carol", created: daysAgo(50), last_used: daysAgo(1) }),
-      keyRecord("carol-2", { user: "carol", created: daysAgo(2), last_used: daysAgo(1) }),
+      ...bob,
+      ...carol,
       keyRecord("dave-1", { user: "dave", created: daysAgo(30), last_used: daysAgo(1) }),
       keyRecord("dave-2", { user: "dave", created: hoursAgo(2) }),
+      keyRecord("erin-1", { user: "erin", created: daysAgo(700), last_used: daysAgo(1) }),
+      keyRecord("erin-2", { user: "erin", created: daysAgo(400), last_used: daysAgo(1) }),
     ],
     events: [
       mintEvent({ by: "alice", time: hoursAgo(1), key: "alice-2" }),
       mintEvent({ by: "dave", time: hoursAgo(2), key: "dave-2" }),
     ],
+    history: {
+      baseline: [
+        boardRow(bob, mintEvent({ by: "bob", time: daysAgo(10), key: "bob-2" })),
+        boardRow(carol, mintEvent({ ...runner(daysAgo(2)), key: "carol-2" })),
+      ],
+    },
   };
 }
 
@@ -357,6 +387,21 @@ type FixtureInput = z.input<typeof RuleFixture>;
 export interface FixtureSpec {
   path: string;
   fixture: FixtureInput;
+}
+
+export const QUARANTINE_ARN = "arn:aws:iam::aws:policy/AWSCompromisedKeyQuarantineV2";
+
+// AWS quarantined both users: one still holds an Active key beside an Inactive one, the other has turned its key off.
+export function quarantineEstate(): Pick<z.input<typeof RuleCtxInput>, "evidence"> {
+  return {
+    evidence: [
+      userRecord("mallory", { attached: QUARANTINE_ARN }),
+      keyRecord("mallory-1", { user: "mallory", created: daysAgo(90), last_used: daysAgo(1) }),
+      keyRecord("mallory-2", { user: "mallory", status: "Inactive", created: daysAgo(300) }),
+      userRecord("niaj", { attached: QUARANTINE_ARN }),
+      keyRecord("niaj-1", { user: "niaj", status: "Inactive", created: daysAgo(90) }),
+    ],
+  };
 }
 
 // fixtures/rules/V-004/* as tools/gen-rule-fixtures.ts writes them.
@@ -434,23 +479,24 @@ export const FIXTURES: readonly FixtureSpec[] = [
   {
     path: "fixtures/rules/V-004/pos/rotation-shaped-and-overdue.json",
     fixture: {
-      name: "a rotation-shaped self-mint, an overdue old key, an old key used after the new one, an admin rotation",
+      name: "a self rotation, an overdue one, an old key used after another's mint, an admin's mint, two keys kept for years",
       rule_id: "V-004",
       kind: "positive",
       input: baseInput(rotationEstate()),
       expect: {
-        findings: 4,
+        findings: 5,
         severities: {
-          "rotation_shaped=true": "high",
-          "admin_direct=true": "high",
-          "overdue=true": "critical",
-          "old_keys_used_after_new=1": "critical",
+          "phase=rotation": "high",
+          "phase=standing": "high",
+          "phase=overdue": "critical",
+          "phase=used": "critical",
         },
         facts: [
           { code: "multi_active", rotation_shaped: true, minted_by: "self", grace_days_left: 7, phase: "rotation" },
           { code: "multi_active", overdue: true, old_keys_over_90d: 1, old_keys_used_after_new: 0, phase: "overdue" },
-          { code: "multi_active", old_keys_used_after_new: 1, phase: "used" },
+          { code: "multi_active", old_keys_used_after_new: 1, minted_by: "other", phase: "used" },
           { code: "multi_active", admin_direct: true, rotation_shaped: false, minted_by: "self", phase: "standing" },
+          { code: "multi_active", overdue: true, minted_by: "unknown", phase: "standing" },
         ],
         titles: [
           "Rotation-shaped second Active access key; old key must go Inactive within 7 d",
@@ -480,6 +526,21 @@ export const FIXTURES: readonly FixtureSpec[] = [
       kind: "empty",
       input: baseInput({ ...burstEstate(), receipts: eventsFailedReceipts() }),
       expect: { findings: 0, unobserved: true, skipped: true },
+    },
+  },
+  {
+    path: "fixtures/rules/V-004/pos/quarantined-by-aws.json",
+    fixture: {
+      name: "a user AWS quarantined who still holds an Active key; one whose keys are all Inactive is not reported",
+      rule_id: "V-004",
+      kind: "positive",
+      input: baseInput(quarantineEstate()),
+      expect: {
+        findings: 1,
+        severities: { quarantined: "critical" },
+        facts: [{ code: "quarantined", keys_active: 1, admin_direct: false }],
+        titles: ["AWS reported an exposed access key on this user and a key is still Active"],
+      },
     },
   },
 ];

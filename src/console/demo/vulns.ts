@@ -669,6 +669,15 @@ function inventoryOf(r: ResDef, matches: readonly MatchDef[], adv: ReadonlyMap<s
       reported_by: "scanner",
     });
   }
+  // A host that sent its complete package list has one: the release it names is what lets that list say "not affected".
+  if (r.read === "ssm") {
+    packages.push({
+      kind: "package",
+      purl: { ecosystem: "deb", distro: "ubuntu-24.04", name: "base-files", version: "13ubuntu10" },
+      source: "ssm",
+      reported_by: "instance",
+    });
+  }
   if (r.key === "cron" || r.key === "php") {
     if (!packages.some((p) => p.kind === "binary" && p.cpe === "php:php")) {
       packages.push({

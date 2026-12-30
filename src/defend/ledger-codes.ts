@@ -8,6 +8,7 @@ import type { SelfSignal } from "../rules/types.js";
 import type { SelfCheckReceipt } from "../selfcheck/receipt.js";
 import { firingResults } from "../verifier/standing/firing-notice.js";
 import { orderRef } from "../verifier/standing/night-page.js";
+import { LATE_UNDO_WORDS } from "./words.js";
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 type Obj = { readonly [key: string]: Json };
@@ -25,6 +26,7 @@ export const ROUTED_CODES = Object.freeze([
   "DEFEND_HOLD_UNDONE",
   "DEFEND_POLICY_TAMPERED",
   "DEFEND_REVERT_HELD",
+  "DEFEND_REVERT_STUCK",
   "DEFEND_DEVIATION",
   "DEFEND_PAUSED",
   "DEFEND_LEDGER_TAMPERED",
@@ -41,8 +43,13 @@ const ACT_CODES: Readonly<Record<string, SelfCode>> = {
   held_contested: "DEFEND_HOLD_UNDONE",
   policy_tampered: "DEFEND_POLICY_TAMPERED",
   revert_held: "DEFEND_REVERT_HELD",
+  revert_failed: "DEFEND_REVERT_STUCK",
   deviation: "DEFEND_DEVIATION",
 };
+
+/** Whether a `revert_held` entry says the undo is late, not that someone else changed the target. */
+const lateUndo = (e: Obj): boolean =>
+  e.kind === "revert_held" && Object.hasOwn(LATE_UNDO_WORDS, String((e.call as Obj | undefined)?.outcome));
 
 const s = (v: Json | undefined): string | null => (typeof v === "string" ? v : null);
 const act12 = (e: Obj): string | null => {
@@ -128,13 +135,17 @@ export function ledgerCodes(
       subject: tokenOr("defend.caps", "defend"),
       facts: { count: caps },
     });
-  // Per act: a confirmation voided, an undo by someone else, a hold contested or re-asserted, a revert held, a
-  // deviation.
+  // Per act: a confirmation voided, an undo by someone else, a hold contested or re-asserted, a revert held, late or
+  // given up on, a deviation.
   const seen = new Set<string>();
   for (const e of recent) {
     const a = act12(e);
     const code =
-      e.kind === "refused" && e.refusal === "confirm_failed" ? "DEFEND_CONFIRM_FAILED" : ACT_CODES[String(e.kind)];
+      e.kind === "refused" && e.refusal === "confirm_failed"
+        ? "DEFEND_CONFIRM_FAILED"
+        : lateUndo(e)
+          ? "DEFEND_REVERT_STUCK"
+          : ACT_CODES[String(e.kind)];
     if (a === null || code === undefined || seen.has(`${code}:${a}`)) continue;
     seen.add(`${code}:${a}`);
     signals.push({ code, account: hub, subject: tokenOr(`act:${a}`, "act") });

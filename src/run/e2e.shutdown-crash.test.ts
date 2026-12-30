@@ -1,6 +1,6 @@
 import { PutLogEventsCommand } from "@aws-sdk/client-cloudwatch-logs";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Clock } from "../aws/ratelimit.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
@@ -16,6 +16,7 @@ import {
   installAwsMocks,
   makeOfflineEstate,
 } from "./__fixtures__/estate.js";
+import { DEFAULT_GRACE_MS } from "./budgets.js";
 import { makeRunCommand, type RunResult, runLifecycle } from "./lifecycle.js";
 import { buildStages } from "./stages.js";
 
@@ -127,6 +128,29 @@ describe("shutdown cancellation around the persist_post commit boundary", () => 
     });
     return { cmdOutcome, capturedRun };
   }
+
+  // The command stops waiting for a stage that outlives its grace. This keeps the persist_post stage's own promise, so
+  // a test can wait for the work the command left behind.
+  function persistPostDone(built: ReturnType<typeof buildStages>): () => Promise<void> {
+    const original = built.stages.persist_post;
+    let stage: Promise<unknown> | undefined;
+    built.stages = {
+      ...built.stages,
+      persist_post: (ctx, a) => {
+        const work = original(ctx, a);
+        stage = work;
+        return work;
+      },
+    };
+    return async () => {
+      if (stage === undefined) throw new Error("persist_post never started");
+      await Promise.allSettled([stage]);
+    };
+  }
+
+  // Only setTimeout is virtual: the walls, the graces and the held replies move when a test moves them, and file reads
+  // take the time they take.
+  const virtualTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
   it("keeps command, step, manifest, ledger head and failure marker consistent when aborted before commit and after commit begins", async () => {
     const estate = makeOfflineEstate();
@@ -241,8 +265,13 @@ describe("shutdown cancellation around the persist_post commit boundary", () => 
     installAwsMocks(estate.clock, estate.scenario);
     const paths = makeEstate({ modelsLock: null, config: ESTATE_CONFIG_YAML });
     const built = buildStages(estate.deps(2));
+    const stageDone = persistPostDone(built);
     const ctl = new AbortController();
     const origSend = estate.bucket.client.send.bind(estate.bucket.client);
+    let reached!: () => void;
+    const held = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
     let matched = false;
     let replySettled = false;
     let replyDone: Promise<void> = Promise.resolve();
@@ -257,53 +286,68 @@ describe("shutdown cancellation around the persist_post commit boundary", () => 
             resolve();
           }, delayMs);
         });
+        reached();
         await replyDone;
       }
       return reply;
     }) as typeof estate.bucket.client.send;
 
-    let res: Awaited<ReturnType<typeof runViaCommand>>;
+    virtualTimers();
     try {
-      res = await runViaCommand(estate, built, paths, ctl.signal, seed);
+      let res: Awaited<ReturnType<typeof runViaCommand>>;
+      try {
+        let returned = false;
+        const running = runViaCommand(estate, built, paths, ctl.signal, seed).finally(() => {
+          returned = true;
+        });
+        await Promise.race([held, running]);
+        await vi.advanceTimersByTimeAsync(DEFAULT_GRACE_MS - 1);
+        expect(returned).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        res = await running;
+      } finally {
+        estate.bucket.client.send = origSend;
+        revive(estate);
+      }
+
+      // Command exits on the 5 s stage grace BEFORE the 5,750 ms reply settles; command, summary, step,
+      // manifest, ledger head, and absent failure marker must all agree on COMPLETE at return.
+      expect(matched).toBe(true);
+      expect(ctl.signal.aborted).toBe(true);
+      expect(replySettled).toBe(false);
+      expect(res.capturedRun.skipped).toBeUndefined();
+      expect(res.cmdOutcome).toEqual({ kind: "run", outcome: expect.objectContaining({ state: "COMPLETE" }) });
+      expect(res.capturedRun.state).toBe("COMPLETE");
+      expect(res.capturedRun.summary.state).toBe("COMPLETE");
+      expect(res.capturedRun.summary.failed_step).toBeNull();
+      expect(res.capturedRun.steps.find((s) => s.name === "persist_post")).toMatchObject({
+        outcome: "ok",
+        state: "COMPLETE",
+        note: "RUN_INTERRUPTED",
+      });
+      expect(res.capturedRun.steps.find((s) => s.name === "agents")).toMatchObject({
+        outcome: "skipped",
+        state: "COMPLETE",
+        note: "RUN_INTERRUPTED",
+      });
+      expect((await store.getManifest(res.capturedRun.run_id))?.state).toBe("COMPLETE");
+      expect(await store.getLedgerHead()).toMatchObject({ run_id: res.capturedRun.run_id, state: "COMPLETE" });
+      expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
+
+      // After the delayed reply settles, command, summary, manifest, ledger head, and absent failure marker still agree.
+      await vi.advanceTimersByTimeAsync(delayMs - DEFAULT_GRACE_MS);
+      await replyDone;
+      await stageDone();
+      expect(replySettled).toBe(true);
+      expect(res.capturedRun.state).toBe("COMPLETE");
+      expect(res.capturedRun.summary.state).toBe("COMPLETE");
+      expect(res.capturedRun.summary.failed_step).toBeNull();
+      expect((await store.getManifest(res.capturedRun.run_id))?.state).toBe("COMPLETE");
+      expect(await store.getLedgerHead()).toMatchObject({ run_id: res.capturedRun.run_id, state: "COMPLETE" });
+      expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
     } finally {
-      estate.bucket.client.send = origSend;
-      revive(estate);
+      vi.useRealTimers();
     }
-
-    // Command exits on the 5 s stage grace BEFORE the 5,750 ms reply settles; command, summary, step,
-    // manifest, ledger head, and absent failure marker must all agree on COMPLETE at return.
-    expect(matched).toBe(true);
-    expect(ctl.signal.aborted).toBe(true);
-    expect(replySettled).toBe(false);
-    expect(res.capturedRun.skipped).toBeUndefined();
-    expect(res.cmdOutcome).toEqual({ kind: "run", outcome: expect.objectContaining({ state: "COMPLETE" }) });
-    expect(res.capturedRun.state).toBe("COMPLETE");
-    expect(res.capturedRun.summary.state).toBe("COMPLETE");
-    expect(res.capturedRun.summary.failed_step).toBeNull();
-    expect(res.capturedRun.steps.find((s) => s.name === "persist_post")).toMatchObject({
-      outcome: "ok",
-      state: "COMPLETE",
-      note: "RUN_INTERRUPTED",
-    });
-    expect(res.capturedRun.steps.find((s) => s.name === "agents")).toMatchObject({
-      outcome: "skipped",
-      state: "COMPLETE",
-      note: "RUN_INTERRUPTED",
-    });
-    expect((await store.getManifest(res.capturedRun.run_id))?.state).toBe("COMPLETE");
-    expect(await store.getLedgerHead()).toMatchObject({ run_id: res.capturedRun.run_id, state: "COMPLETE" });
-    expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
-
-    // After the delayed reply settles, command, summary, manifest, ledger head, and absent failure marker still agree.
-    await replyDone;
-    await new Promise<void>((resolve) => setTimeout(resolve, 250));
-    expect(replySettled).toBe(true);
-    expect(res.capturedRun.state).toBe("COMPLETE");
-    expect(res.capturedRun.summary.state).toBe("COMPLETE");
-    expect(res.capturedRun.summary.failed_step).toBeNull();
-    expect((await store.getManifest(res.capturedRun.run_id))?.state).toBe("COMPLETE");
-    expect(await store.getLedgerHead()).toMatchObject({ run_id: res.capturedRun.run_id, state: "COMPLETE" });
-    expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
   }
 
   it("preserves COMPLETE when cancellation arrives during a delayed ledger/head.json reply past stage grace", async () => {
@@ -331,8 +375,13 @@ describe("shutdown cancellation around the persist_post commit boundary", () => 
     installAwsMocks(estate.clock, estate.scenario);
     const paths = makeEstate({ modelsLock: null, config: ESTATE_CONFIG_YAML });
     const built = buildStages(estate.deps(2));
+    const stageDone = persistPostDone(built);
     const ctl = new AbortController();
     const origLogsSend = estate.group.client.send.bind(estate.group.client);
+    let reached!: () => void;
+    const held = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
     let matched = false;
     let replySettled = false;
     let wallBreachTimer: NodeJS.Timeout | undefined;
@@ -353,43 +402,61 @@ describe("shutdown cancellation around the persist_post commit boundary", () => 
             replySettled = true;
             resolve();
           }, 5_750);
+          reached();
         });
         return reply;
       }
       return await origLogsSend(command as never, options as never);
     }) as typeof estate.group.client.send;
 
-    let res: Awaited<ReturnType<typeof runViaCommand>>;
+    virtualTimers();
     try {
-      res = await runViaCommand(estate, built, paths, ctl.signal, "delayed-ledger-stage-wall-overlap");
+      let res: Awaited<ReturnType<typeof runViaCommand>>;
+      try {
+        let returned = false;
+        const running = runViaCommand(estate, built, paths, ctl.signal, "delayed-ledger-stage-wall-overlap").finally(
+          () => {
+            returned = true;
+          },
+        );
+        await Promise.race([held, running]);
+        // The stage grace ends with the ledger write still open: the command waits for the commit to settle.
+        await vi.advanceTimersByTimeAsync(DEFAULT_GRACE_MS);
+        expect(returned).toBe(false);
+        expect(replySettled).toBe(false);
+        await vi.advanceTimersByTimeAsync(5_750 - DEFAULT_GRACE_MS);
+        res = await running;
+      } finally {
+        if (wallBreachTimer !== undefined) clearTimeout(wallBreachTimer);
+        estate.group.client.send = origLogsSend;
+        revive(estate);
+      }
+
+      expect(matched).toBe(true);
+      expect(ctl.signal.aborted).toBe(true);
+      expect(replySettled).toBe(true);
+      expect(res.capturedRun.skipped).toBeUndefined();
+      expect(res.cmdOutcome).toEqual({ kind: "run", outcome: expect.objectContaining({ state: "COMPLETE" }) });
+      expect(res.capturedRun.state).toBe("COMPLETE");
+      expect(res.capturedRun.summary.state).toBe("COMPLETE");
+      expect(res.capturedRun.summary.failed_step).toBeNull();
+      expect(res.capturedRun.steps.find((s) => s.name === "persist_post")).toMatchObject({
+        outcome: "ok",
+        state: "COMPLETE",
+      });
+      expect((await store.getManifest(res.capturedRun.run_id))?.state).toBe("COMPLETE");
+      expect((await ledger.readStream(res.capturedRun.run_id)).record).toMatchObject({
+        run_id: res.capturedRun.run_id,
+        state: "COMPLETE",
+      });
+      expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
+
+      await stageDone();
+      expect(await store.getLedgerHead()).toMatchObject({ run_id: res.capturedRun.run_id, state: "COMPLETE" });
+      expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
     } finally {
-      if (wallBreachTimer !== undefined) clearTimeout(wallBreachTimer);
-      estate.group.client.send = origLogsSend;
-      revive(estate);
+      vi.useRealTimers();
     }
-
-    expect(matched).toBe(true);
-    expect(ctl.signal.aborted).toBe(true);
-    expect(replySettled).toBe(true);
-    expect(res.capturedRun.skipped).toBeUndefined();
-    expect(res.cmdOutcome).toEqual({ kind: "run", outcome: expect.objectContaining({ state: "COMPLETE" }) });
-    expect(res.capturedRun.state).toBe("COMPLETE");
-    expect(res.capturedRun.summary.state).toBe("COMPLETE");
-    expect(res.capturedRun.summary.failed_step).toBeNull();
-    expect(res.capturedRun.steps.find((s) => s.name === "persist_post")).toMatchObject({
-      outcome: "ok",
-      state: "COMPLETE",
-    });
-    expect((await store.getManifest(res.capturedRun.run_id))?.state).toBe("COMPLETE");
-    expect((await ledger.readStream(res.capturedRun.run_id)).record).toMatchObject({
-      run_id: res.capturedRun.run_id,
-      state: "COMPLETE",
-    });
-    expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
-
-    await new Promise<void>((resolve) => setTimeout(resolve, 100));
-    expect(await store.getLedgerHead()).toMatchObject({ run_id: res.capturedRun.run_id, state: "COMPLETE" });
-    expect(await store.getRunFailure(res.capturedRun.run_id)).toBeNull();
   }, 120_000);
 
   it("preserves COMPLETE without a failure marker when the persist_post stage wall expires after commit without cancellation", async () => {

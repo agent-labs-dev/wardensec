@@ -37,7 +37,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-049", title: "Cache service has a security update waiting" }],
+      expect: [{ rule: "V-049", title: "Cache service has a security update waiting", min: "high" }],
     },
     {
       id: "V-049.patches-for-an-exploited-flaw",
@@ -86,7 +86,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-049", title: "Instance is missing security patches" }],
+      expect: [{ rule: "V-049", title: "Instance is missing security patches", min: "high" }],
     },
   ],
 };

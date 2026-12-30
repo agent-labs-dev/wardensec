@@ -74,7 +74,7 @@ exports[`'V-002' 'ev_bucket_unresolved' reports the exact outcome 1`] = `
     {
       "cited": "success with response",
       "note": "bucket ARN hash absent from an incomplete s3 slice: the trail bucket cannot be matched",
-      "summary": "Someone changed the lifecycle or the policy on a bucket, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
+      "summary": "Someone changed a bucket's lifecycle, policy or access settings, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
       "title": "Trail bucket tamper event target unresolved",
     },
   ],
@@ -90,7 +90,7 @@ exports[`'V-002' 'ev_bucket_unresolved' reports the exact outcome 1`] = `
     {
       "cited": "success with response",
       "note": "bucket ARN hash absent from an incomplete s3 slice: the trail bucket cannot be matched",
-      "summary": "Someone changed the lifecycle or the policy on a bucket, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
+      "summary": "Someone changed a bucket's lifecycle, policy or access settings, and the buckets Warden read this run were incomplete. If it is not the trail's bucket, the change belongs to a different rule.",
       "title": "Trail bucket tamper event target unresolved",
     },
   ],
@@ -259,6 +259,11 @@ exports[`'V-002' 'ev_disassociate' reports the exact outcome 1`] = `
 exports[`'V-002' 'ev_eks_logging' reports the exact outcome 1`] = `
 {
   "mixed": [
+    {
+      "cited": "refused with response",
+      "summary": "A request to change audit logging or detection was refused. See the cited calls for the service response to each request.",
+      "title": "A request to change audit logging or detection was refused",
+    },
     {
       "cited": "success with response",
       "summary": "A cluster logging request does not establish whether every affected log type was enabled or disabled.",

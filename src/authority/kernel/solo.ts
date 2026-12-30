@@ -5,7 +5,8 @@
 //
 // - **Its length** is the row's `solo_lock_s` from floors.json, or the estate's signed `assurance.solo_locks` entry for
 //   that row (bounded by the row: never below its minimum, never above its ceiling). A looser entry is a root record
-//   with the fixed 72-hour lock, so a thief cannot shorten a lock faster than the lock itself.
+//   with the fixed `root.long` lock (24 hours with one approver, 1 hour with two), so a thief cannot shorten a lock
+//   faster than the lock itself.
 // - **Its start** is `max(LastModified, notice_at)`: the later of the record's activation and the `sent_at` the
 //   Witness's checkpoint records for it. A solo record is always held for its notice once a Witness is bound
 //   (`signing.notice_hold` is true and fixed while `K = 1`), so a record whose notice was never sent never matures,

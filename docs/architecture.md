@@ -16,7 +16,7 @@ lists the code and tests for each component.
 | Ledger writer | The only writer of the ledger. Folds the ledger, admits a record only if the kernel would | Lambda `wardensec-authority-notary` | `src/notary/` |
 | Authority kernel | The pure rules that decide what a record means: classes, floors, locks, approvers. No clock, no I/O | Linked into every reader | `src/authority/kernel/` |
 | Install service | Applies what the ledger and the adopted release say should exist: stacks, users, chart objects. The reconcile trigger | Lambda `wardensec-gate` and its helpers | `src/gate/` |
-| Defend | Intake, plan, verifier and the executor that carry a signed plan out, one small reversible step at a time | Lambdas `wardensec-defend-intake`, `-plan`, `-orders` and `wardensec-defend`; `wardensec-fence-writer` in each member account | `src/defend/`, `src/verifier/`, `src/fence-writer/` |
+| Defend | Intake, plan, verifier and the executor that carry out a signed plan or a signed standing order, one small reversible step at a time | Lambdas `wardensec-defend-intake`, `-plan`, `-orders` and `wardensec-defend`; `wardensec-fence-writer` in each member account | `src/defend/`, `src/verifier/`, `src/fence-writer/` |
 | Push | Sends the daily letter and alarms by email through SNS on ECS and EKS, including pager email. You can also configure staged Slack and signed webhooks on both ECS and EKS. The dead-man alarm pages when a run does not happen | The scanner's push step; CloudWatch alarm `wardensec-deadman` in the hub | `src/notify/`, `src/selfcheck/deadman.ts` |
 
 For an operator’s view, see [Warden concepts](https://wardensec.ai/docs/concepts).
@@ -65,7 +65,7 @@ The agents run inside the full scan: once a day from 06:00 UTC by default, or at
 ## A plan
 
 ```
-case ─► wardensec-defend-intake ─► wardensec-defend-plan ─► plan page (steps, targets, dry run, undo)
+case ─► wardensec-defend-intake ─► wardensec-defend-plan ─► plan page (steps, targets, live check, undo)
                                                                  │ approver signs with a passkey
                                                                  ▼
  member account ◄─ executor ◄─ verifier checks each step ◄─ ledger writer admits the record

@@ -57,6 +57,13 @@ export interface LiveVerdictJson {
   readonly label: string;
   readonly summary: string;
   readonly as_of: string | null;
+  /** The red box of an open page: the state, its line in two parts and where to go. */
+  readonly state?: string;
+  readonly lead?: string;
+  readonly rest?: string;
+  readonly act?: { readonly href: string; readonly label: string } | null;
+  /** How many things wait for a person, counted as Home, Needs you and the menu count them. */
+  readonly needs_you?: number;
 }
 
 export interface LiveStatusExtras {
@@ -115,7 +122,8 @@ export interface LivePlanJson {
 
 export type LiveJson =
   // `none`: no source is wired (the agent is not running).
-  | { v: 1; live: false; reason: "none" | "unread"; at: string; words: string }
+  // The state of Warden itself is known without the record, so an alarm still reaches an open page.
+  | { v: 1; live: false; reason: "none" | "unread"; at: string; words: string; verdict?: LiveVerdictJson }
   | {
       v: 1;
       // False when the snapshot is stale or the live event lane is stalled/incomplete.
@@ -249,11 +257,13 @@ function planJson(p: PlanView): LivePlanJson {
   };
 }
 
-export function notRunningJson(at: Date): LiveJson {
+type NoRecordJson = Extract<LiveJson, { reason: string }>;
+
+export function notRunningJson(at: Date): NoRecordJson {
   return { v: 1, live: false, reason: "none", at: at.toISOString(), words: NOT_RUNNING_WORDS };
 }
 
-export function unreadJson(at: Date): LiveJson {
+export function unreadJson(at: Date): NoRecordJson {
   return { v: 1, live: false, reason: "unread", at: at.toISOString(), words: UNREAD_WORDS };
 }
 

@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { canon } from "../authority/kernel/canon.js";
 import { seal as kernelSeal } from "../authority/kernel/seal.js";
 import type { Json } from "../authority/kernel/strictjson.js";
-import { planBlocks, testRunPreviewLine } from "../console/plan/words.js";
+import { notUndoneWords, planBlocks, testRunPreviewLine } from "../console/plan/words.js";
 import { COINED_WORDS } from "../console/words/plain.js";
+import { DECISION_WORDS } from "../console/words/sign-path.js";
 import { planWords } from "../defend/plan-words.js";
 import { planChallenge, planHash } from "../verifier/plan/challenge.js";
 import { parsePlan, type ResponsePlan } from "../verifier/plan/records.js";
@@ -21,7 +22,18 @@ import {
 } from "../verifier/testing/case-input.js";
 import { build } from "../verifier/testing/response-plan.js";
 import { bytesOf, credentialsOfDevices, type SignerTab } from "./__fixtures__/browser.js";
-import { CONSOLE, FACTS, HOST, INTENT, keeper, linesOf, open, refused, settled } from "./__fixtures__/plan-page.js";
+import {
+  CONSOLE,
+  FACTS,
+  HOST,
+  INTENT,
+  intentIssued,
+  keeper,
+  linesOf,
+  open,
+  refused,
+  settled,
+} from "./__fixtures__/plan-page.js";
 import { signerPage } from "./page.js";
 
 // (DEF 3.7's two renderers rule): the signer renders a response plan in its own port of planWords and its own port of
@@ -122,7 +134,9 @@ describe("the signer renders a response plan in planWords(), its own port", () =
         lines.some((l) => l.startsWith(`${n}. `)),
         String(n),
       ).toBe(true);
-    expect(tab.root.all("p").some((p) => p.textContent?.includes("independent way back"))).toBe(true);
+    // What it costs stands first, and the general warning that said the same on every plan is gone.
+    expect(tab.root.all("section")[0]?.all("section")[0]?.className).toBe("decision-card");
+    expect(tab.root.textContent).not.toContain("independent way back");
     const linked = tab.root.all("p").filter((p) => p.className.split(" ").includes("linked"));
     expect(linked.map((p) => p.textContent)).toContain("(4) Linked by behaviour, not by lineage: confirm.");
     expect(tab.root.textContent).toContain("You add actors linked by behavior, not by lineage");
@@ -136,7 +150,15 @@ describe("the signer renders a response plan in planWords(), its own port", () =
     expect(sealWords()).toContain(kernelSeal(FACTS.install_sha256)?.words.join(" "));
     expect(sealWords()).not.toContain(v.expect.seal?.join(" "));
     typeAt(tab, firstTwo(v));
-    expect(sealWords()).toContain(v.expect.seal?.join(" "));
+    // The plan's own six words are in the bar, once; the fold draws its sigil beside the install's words.
+    expect(sealWords()).not.toContain(v.expect.seal?.join(" "));
+    expect(
+      tab.root
+        .all("ol")
+        .filter((o) => o.className === "check-words")
+        .map((o) => o.all("li").map((li) => li.textContent)),
+    ).toEqual([v.expect.seal]);
+    expect(tab.root.all("p").map((p) => p.textContent)).toContain("Visual check for this plan");
     expect(sealWords()).toContain(kernelSeal(FACTS.install_sha256)?.words.join(" "));
   });
 
@@ -214,25 +236,63 @@ describe("the signer draws the plan as blocks, beside the exact words it signs",
           n: Number(li.all("span").find((x) => x.className === "n")?.textContent),
           verb: li.all("b")[0]?.textContent,
           target: ps.find((p) => p.className === "step-target")?.textContent,
+          cost: ps.filter((p) => /^(impact|use )/.test(p.className)).map((p) => [p.className, p.textContent]),
           lines: ps.filter((p) => p.className.startsWith("note")).map((p) => p.textContent),
         };
       });
     const counts = tab.root.all("p").find((p) => p.className === "line counts")?.textContent;
+    const card = tab.root.all("section").find((x) => x.className === "decision-card");
+    const decision = card && {
+      found: card.children.filter((x) => x.className === "flash error admin found").map((x) => x.textContent),
+      rows: card.all("dt").map((dt, i) => {
+        const dd = card.all("dd")[i];
+        const stops = dd?.all("li") ?? [];
+        const rest = (dd?.all("p") ?? []).filter((x) => x.parent === dd);
+        return [dt.textContent, ...stops.map((x) => x.textContent), ...rest.map((x) => x.textContent)];
+      }),
+    };
     const follow = sec?.all("p").find((p) => p.className === "line follow")?.textContent ?? null;
     const tasks = (sec?.all("li") ?? [])
       .filter((li) => li.parent?.className !== "sign-steps")
       .map((li) => li.textContent);
-    return { counts, steps, follow, tasks };
+    return { decision, counts, steps, follow, tasks };
   };
   const expected = (plan: ResponsePlan) => {
     const b = planBlocks(plan);
+    const d = b.decision;
+    const ends = [d.ends, ...(d.not_self_undone.length === 0 ? [] : [notUndoneWords(d.not_self_undone)])];
     return {
-      counts: b.counts,
+      // A drill changes nothing: no card, and the one line that counts its steps.
+      decision: plan.drill
+        ? undefined
+        : {
+            found: d.admin.state === "found" ? [d.admin.text] : [],
+            rows: [
+              [DECISION_WORDS.when, d.when],
+              [
+                DECISION_WORDS.stops,
+                ...d.stops.map((x) => `${x.target}${x.impact}${x.use.text}`),
+                ...(d.more === 0 ? [] : [DECISION_WORDS.more(d.more)]),
+              ],
+              ...(d.admin.state === "found" ? [] : [[DECISION_WORDS.admin, d.admin.text]]),
+              [DECISION_WORDS.ends, ends.filter((x) => x !== "").join(" ")],
+            ],
+          },
+      counts: plan.drill ? b.counts : undefined,
       steps: b.steps.map((s) => ({
         n: s.n,
         verb: s.verb,
         target: s.target,
-        lines: [s.does, ...s.notes, `For ${s.box}. Undo: ${s.undo}`],
+        cost: [
+          ["impact", s.impact],
+          [`use ${s.use.tone}`, s.use.text],
+        ],
+        lines: [
+          s.self_undo ? DECISION_WORDS.undoes_after(s.box) : DECISION_WORDS.stays,
+          ...s.notes,
+          s.does,
+          `Undo: ${s.undo}`,
+        ],
       })),
       follow: b.follow === null ? null : `${b.follow}${b.follow_from === null ? "" : ` ${b.follow_from}`}`,
       tasks: [...b.tasks],
@@ -245,6 +305,32 @@ describe("the signer draws the plan as blocks, beside the exact words it signs",
     expect(JSON.stringify(got)).not.toMatch(/\ba\/[A-Za-z0-9_-]+/);
   });
 
+  // A name that is easy to mistake for another's is a caution with both names in full, one above the other.
+  it("draws a look-alike principal as a caution with both full names stacked", async () => {
+    const withLook = ALL.filter((c) => c.plan.steps.some((s) => "look_alike_of" in s.facts));
+    expect(withLook.length).toBeGreaterThan(0);
+    for (const { name, plan } of withLook) {
+      const tab = open(canon(plan as unknown as Json));
+      await settled(tab);
+      const boxes = tab.root.all("div").filter((d) => d.className === "look-alike");
+      const steps = [
+        ...plan.steps.filter((s) => s.tranche === "now"),
+        ...plan.steps.filter((s) => s.tranche === "held"),
+      ];
+      const pairs = steps.flatMap((s) =>
+        "look_alike_of" in s.facts && "arn" in s.target ? [[String(s.target.arn), String(s.facts.look_alike_of)]] : [],
+      );
+      expect(boxes, name).toHaveLength(pairs.length);
+      for (const [i, pair] of pairs.entries()) {
+        const text = (cls: string) =>
+          (boxes[i]?.all("p") ?? []).filter((p) => p.className === cls).map((p) => p.textContent);
+        expect(text("look-name"), name).toEqual(pair.map((arn) => arn.split("/").at(-1)));
+        expect(text("look-arn"), name).toEqual(pair);
+        expect(boxes[i]?.getAttribute("role")).toBe("note");
+      }
+    }
+  });
+
   // The words a person reads on the page are the swapped ones: a step title, what it does, its undo, every note.
   it.each(ALL.map((c) => [c.name, c.plan] as const))(
     "%s: no step title or line carries a coined word",
@@ -254,6 +340,9 @@ describe("the signer draws the plan as blocks, beside the exact words it signs",
         got.counts ?? "",
         got.follow ?? "",
         ...got.tasks,
+        ...(got.decision?.found ?? []),
+        ...(got.decision?.rows.flat() ?? []),
+        ...got.steps.flatMap((x) => x.cost.map((c) => String(c[1]))),
         ...got.steps.flatMap((x) => [x.verb ?? "", ...x.lines]),
       ];
       for (const line of read) {
@@ -542,6 +631,68 @@ describe("the check-word gate: the sign button waits for the first two words typ
     expect(tab.gets).toHaveLength(1);
   });
 
+  it("asks for one signature at a time: a key let go in the field does not turn Sign back on", async () => {
+    let refuse = (_e: Error): void => undefined;
+    const tab = await opened(() => new Promise((_resolve, reject) => (refuse = reject)));
+    const input = tab.document.getElementById(GATE_INPUT);
+    typeAt(tab, firstTwo(v));
+    input?.dispatch("keydown", "Enter");
+    input?.dispatch("keyup", "Enter");
+    expect(sign(tab).disabled).toBe(true);
+    await tab.until("the prompt", () => tab.gets.length > 0);
+    // Past the button's own state too: a click that still reaches the page asks for nothing.
+    sign(tab).click();
+    sign(tab).dispatch("click");
+    input?.dispatch("keydown", "Enter");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tab.gets).toHaveLength(1);
+    refuse(Object.assign(new Error("canceled"), { name: "NotAllowedError" }));
+    await tab.until("the canceled prompt", () =>
+      tab.root
+        .all("p")
+        .some((p) => p !== tab.lede && p.textContent.startsWith("Nothing was signed. The passkey prompt")),
+    );
+    expect(refused(tab)).toBe(false);
+    expect(sign(tab).disabled).toBe(false);
+  });
+
+  it("refuses a plan dated ahead of what the verifier takes, and opens one at that limit", async () => {
+    const created = Date.parse((JSON.parse(v.text) as { created: string }).created);
+    const at = async (now: number) => {
+      const tab = open(v.text, {}, undefined, { now });
+      await settled(tab);
+      return tab;
+    };
+    expect(refused(await at(created - 5 * 60_000))).toBe(false);
+    const ahead = await at(created - 5 * 60_000 - 1000);
+    expect(ahead.lede.textContent).toContain("the record is dated in the future. Nothing was signed.");
+    expect(ahead.button("Sign with your passkey")).toBeUndefined();
+  });
+
+  it("asks for no passkey once the plan's own deadline has passed, whatever the console's token says", async () => {
+    const now = Date.parse((JSON.parse(v.text) as { expires_at: string }).expires_at);
+    const tab = open(v.text, { intent: intentIssued(now) }, credentialsOfDevices([keeper]), { now });
+    await settled(tab);
+    typeAt(tab, firstTwo(v));
+    expect(sign(tab).disabled).toBe(true);
+    sign(tab).dispatch("click");
+    expect(tab.lede.textContent).toContain("The time to sign this ended. Nothing was signed.");
+    expect(tab.gets).toHaveLength(0);
+    expect(tab.document.submissions).toEqual([]);
+  });
+
+  it("turns off the typed gate and its button when the plan ends while the page is open", async () => {
+    const end = Date.parse((JSON.parse(v.text) as { expires_at: string }).expires_at);
+    const tab = open(v.text, { intent: intentIssued(end) }, credentialsOfDevices([keeper]), { now: end - 1 });
+    await settled(tab);
+    typeAt(tab, firstTwo(v));
+    expect(sign(tab).disabled).toBe(false);
+    tab.pass(1);
+    expect(sign(tab).disabled).toBe(true);
+    expect(tab.root.all("input").every((i) => i.disabled)).toBe(true);
+    expect(tab.lede.textContent).toContain("The time to sign this ended. Nothing was signed.");
+  });
+
   it("makes no request of its own: the page script reaches nothing but the one form post", () => {
     const html = signerPage({
       page: "warrant",
@@ -574,7 +725,11 @@ describe("the signer's own deploy config decides the instance and the install ch
     const tab = open(v.text, {}, undefined, { instanceId: "another" });
     await settled(tab);
     expect(refused(tab)).toBe(true);
-    expect(tab.lede.textContent).toContain("the plan belongs to another instance than the one this signer serves");
+    expect(tab.lede.textContent).toBe("This plan belongs to a different Warden installation.");
+    expect(tab.root.textContent).toContain("the plan belongs to another instance than the one this signer serves");
+    expect(tab.root.all("a").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Back to the console", "https://wardensec.example.com/"],
+    ]);
     expect(tab.button("Sign with your passkey")).toBeUndefined();
     expect(tab.document.getElementById("sign-gate-input")).toBeNull();
   });
@@ -596,7 +751,8 @@ describe("the signer's own deploy config decides the instance and the install ch
     const tab = open(v.text, {}, undefined, { installSha256: INSTALL });
     await settled(tab);
     expect(refused(tab)).toBe(true);
-    expect(tab.lede.textContent).toContain("the link names another install than the one this signer was set up for");
+    expect(tab.lede.textContent).toBe("This plan belongs to a different Warden installation.");
+    expect(tab.root.textContent).toContain("the link names another install than the one this signer was set up for");
     expect(tab.button("Sign with your passkey")).toBeUndefined();
     expect(installWords(tab)).toEqual([]);
   });

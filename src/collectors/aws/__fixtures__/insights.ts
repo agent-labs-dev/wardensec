@@ -117,10 +117,11 @@ class Parser {
         args.push(this.or());
       }
       this.eat(")");
-      const [a, b] = args as [Expr, Expr];
+      const [a, b, c] = args as [Expr, Expr, Expr];
       if (t.v === "ispresent") return (r) => a(r) !== undefined;
       if (t.v === "strcontains") return (r) => (a(r) === undefined ? undefined : String(a(r)).includes(String(b(r))));
       if (t.v === "coalesce") return (r) => a(r) ?? b(r);
+      if (t.v === "if") return (r) => (truthy(a(r)) ? b(r) : c(r));
       throw new Error(`function ${t.v}`);
     }
     if (t.t === "id") return (r) => r[t.v];
@@ -172,11 +173,25 @@ export function runInsights(query: string, records: readonly unknown[], limit = 
     } else if (cmd === "stats") {
       const by = list(body.slice(body.lastIndexOf(" by ") + 4)).map((p) => p.next().v);
       const groups = new Map<string, Record<string, string>>();
+      const names = new Map<string, Set<string>>();
+      const named = body.includes("count(objectRef.name) as named_requests");
+      const distinct = body.includes("count_distinct(objectRef.name) as workload_names");
+      const latest = body.includes("latest(objectRef.name) as workload_name");
       for (const r of recs) {
         const fields = by.flatMap((k) => (render(r[k]) === undefined ? [] : [[k, render(r[k]) as string] as const]));
         const key = JSON.stringify(by.map((k) => render(r[k]) ?? null));
-        const g = groups.get(key) ?? { ...Object.fromEntries(fields), n: "0", sources: "1" };
+        const g: Record<string, string> = groups.get(key) ?? { ...Object.fromEntries(fields), n: "0", sources: "1" };
         g.n = String(Number(g.n) + 1);
+        const name = render(r["objectRef.name"]);
+        if (named) g.named_requests = String(Number(g.named_requests ?? 0) + Number(name !== undefined));
+        if (distinct) {
+          const seen = names.get(key) ?? new Set<string>();
+          if (name !== undefined) seen.add(name);
+          names.set(key, seen);
+          g.workload_names = String(seen.size);
+        }
+        // The collector uses the latest name only when every request has the same one.
+        if (latest && name !== undefined) g.workload_name = name;
         groups.set(key, g);
       }
       rows = [...groups.values()];

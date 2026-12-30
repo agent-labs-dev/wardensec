@@ -1,4 +1,5 @@
 import type { KeyedHash } from "../model/index.js";
+import type { Cidr } from "./ipclass.js";
 
 // The run-scoped glob registries.
 
@@ -141,13 +142,31 @@ export class ArnRegistry {
   }
 }
 
+// The networks this run read, by the keyed hash each record stores in their place. In memory only, like the ARNs.
+export class NetworkRegistry {
+  private readonly byHash = new Map<string, Cidr>();
+
+  add(h: KeyedHash, network: Cidr): void {
+    if (!this.byHash.has(h)) this.byHash.set(h, network);
+  }
+
+  networkOf(h: string): Cidr | undefined {
+    return this.byHash.get(h);
+  }
+
+  get size(): number {
+    return this.byHash.size;
+  }
+}
+
 export interface GlobRegistries {
   readonly patterns: PatternRegistry;
   readonly arns: ArnRegistry;
+  readonly networks: NetworkRegistry;
 }
 
 export function newGlobRegistries(): GlobRegistries {
-  return { patterns: new PatternRegistry(), arns: new ArnRegistry() };
+  return { patterns: new PatternRegistry(), arns: new ArnRegistry(), networks: new NetworkRegistry() };
 }
 
 // One pair per run, held against the run's own object (the run composition) so it dies with the run.

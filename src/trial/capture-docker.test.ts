@@ -10,6 +10,7 @@ import {
   dockerCapture,
   dockerClient,
   dockerIsolation,
+  localDocker,
   observeWorkerAttachment,
   recoverDockerCapture,
 } from "./capture-docker.js";
@@ -71,6 +72,11 @@ const systemMounts = [
   ["/proc/keys", "rw", "tmpfs"],
   ["/proc/latency_stats", "rw", "tmpfs"],
   ["/proc/scsi", "ro", "tmpfs"],
+  ["/proc/sched_debug", "rw", "tmpfs"],
+  ["/sys/devices/system/cpu/cpu17/thermal_throttle", "ro", "tmpfs"],
+  ["/sys/fs/cgroup/memory", "ro", "cgroup"],
+  ["/sys/fs/cgroup/cpu,cpuacct", "ro", "cgroup"],
+  ["/sys/fs/cgroup/name=systemd", "ro", "cgroup"],
   ["/proc/timer_list", "rw", "tmpfs"],
   ["/sys/firmware", "ro", "tmpfs"],
 ] as const;
@@ -159,6 +165,32 @@ function verify(change: Edit = () => undefined) {
 describe("Docker process readback", () => {
   it("qualifies the three default-Docker roles from inspect and role-process data", () => {
     expect(verify()).toBe("default");
+  });
+
+  it.each([
+    ["/proc/sched_debug", "ro", "ext4"],
+    ["/sys/devices/system/cpu/cpu0/thermal_throttle", "rw", "tmpfs"],
+    ["/sys/devices/system/cpu/cpu0/thermal_throttle", "ro", "sysfs"],
+    ["/sys/devices/system/cpu/cpuX/thermal_throttle", "ro", "tmpfs"],
+    ["/sys/fs/cgroup/memory", "rw", "cgroup"],
+    ["/sys/fs/cgroup/memory", "ro", "ext4"],
+    ["/sys/fs/cgroup/memory/sub", "ro", "cgroup"],
+    ["/sys/unexpected", "ro", "tmpfs"],
+  ] as const)("refuses an unexpected kernel mount %s %s %s", (path, mode, kind) => {
+    expect(() =>
+      verify(({ proc }) => {
+        proc.mounts += `\n${mountLine(path, mode, kind)}`;
+      }),
+    ).toThrow(`Unexpected mount at ${path}`);
+  });
+
+  it("withholds mount source and unsafe paths", () => {
+    const read = () =>
+      verify(({ proc }) => {
+        proc.mounts += "\n8 1 0:8 /private /sys/private\\040path ro - ext4 private rw";
+      });
+    expect(read).toThrow("TRIAL_ISOLATION_FILESYSTEM");
+    expect(read).not.toThrow("private");
   });
 
   const cases: [string, Edit, string][] = [
@@ -300,21 +332,21 @@ describe("Docker process readback", () => {
       ({ proc }) => {
         proc.mounts += `\n${mountLine("/unexpected", "ro", "tmpfs")}`;
       },
-      "MOUNT",
+      "FILESYSTEM",
     ],
     [
       "a visible stacked volume disagrees with inspect",
       ({ proc }) => {
         proc.mounts += `\n${mountLine(paths.worker, "rw", "ext4")}`;
       },
-      "MOUNT",
+      "FILESYSTEM",
     ],
     [
       "kernel mount disagrees with inspect",
       ({ proc }) => {
         proc.mounts = proc.mounts.replace(`${paths.worker} ro`, `${paths.worker} rw`);
       },
-      "MOUNT",
+      "FILESYSTEM",
     ],
     [
       "unexpected volume source",
@@ -350,14 +382,21 @@ describe("Docker process readback", () => {
       ({ proc }) => {
         proc.mounts += `\n12 1 0:8 / ${paths.worker} ro`;
       },
-      "MOUNT",
+      "FILESYSTEM",
     ],
     [
       "nonstandard OCI runtime",
       ({ row }) => {
         row.HostConfig.Runtime = "another";
       },
-      "FILESYSTEM",
+      "RUNTIME",
+    ],
+    [
+      "client proxy",
+      ({ row }) => {
+        row.Config.Env.push("HTTPS_PROXY=private");
+      },
+      "PROXY",
     ],
     [
       "unlimited processes",
@@ -602,11 +641,11 @@ describe("Docker capture lifecycle", () => {
   });
 
   it.each([
-    ["unconfined seccomp", ["name=seccomp,profile=unconfined"], /default system-call filter/],
-    ["custom seccomp path", ["name=seccomp,profile=/custom.json"], /default system-call filter/],
-    ["missing seccomp", ["name=apparmor,profile=default"], /default system-call filter/],
-    ["ambiguous seccomp", [...standardSecurity, "name=seccomp,profile=default"], /default system-call filter/],
-    ["custom seccomp", ["name=seccomp,profile=custom"], /default system-call filter/],
+    ["unconfined seccomp", ["name=seccomp,profile=unconfined"], /no active seccomp profile.*warden setup/],
+    ["custom seccomp path", ["name=seccomp,profile=/custom.json"], /different.*seccomp-profile.*warden setup/],
+    ["missing seccomp", ["name=apparmor,profile=default"], /no active seccomp profile/],
+    ["ambiguous seccomp", [...standardSecurity, "name=seccomp,profile=default"], /ambiguous profile/],
+    ["custom seccomp", ["name=seccomp,profile=custom"], /different.*seccomp-profile/],
     ["remapped Docker", [...standardSecurity, "name=userns"], /remapped.*not yet supported/i],
     ["rootless Docker", [...standardSecurity, "name=rootless"], /rootless.*not yet supported/i],
   ] as const)("refuses %s before starting capture", async (_name, options, message) => {
@@ -673,6 +712,7 @@ describe("Docker capture lifecycle", () => {
         ]),
       );
       expect(command?.[command.indexOf("--network") + 1]).toBe(network);
+      expect(command?.[command.indexOf("--runtime") + 1]).toBe("runc");
       expect(command?.includes("--interactive")).toBe(role === "broker");
     }
     expect(requireIsolation(await d.engine.isolation(plan, signal()), plan.id, 1001)).toBe("default");
@@ -719,17 +759,82 @@ describe("Docker capture lifecycle", () => {
     const d = daemon();
     d.model.override = (args) =>
       args.join(" ").startsWith(step) ? Promise.reject(new Error("engine timed out")) : undefined;
-    await expect(d.engine.start(plan, signal())).rejects.toThrow("engine timed out");
+    await expect(d.engine.start(plan, signal())).rejects.toThrow("Docker could not");
     expect((await d.engine.readback(plan)).credentials).toBe("unread");
     await d.engine.teardown(plan);
     expect((await d.engine.readback(plan)).credentials).toBe("removed");
+  });
+
+  it.each(["create", "start", "volume create", "container inspect", "exec"])(
+    "reports Docker %s failures before sign-in",
+    async (command) => {
+      for (const killed of [true, false]) {
+        const d = daemon();
+        const slow = command === "create" || command === "start";
+        let timeout: number | undefined;
+        d.model.override = (args, options) => {
+          if (!args.join(" ").startsWith(command)) return;
+          timeout = options?.timeout;
+          return Promise.reject(Object.assign(new Error("private detail"), { killed }));
+        };
+        const resolve = vi.fn(() => Promise.resolve(Buffer.alloc(0)));
+        const pending = capturePorts(d.engine, resolve, 1001).capture(plan, signal());
+        await expect(pending).rejects.toThrow(killed ? `more than ${slow ? 60 : 10} seconds` : "Docker could not");
+        await expect(pending).rejects.not.toThrow(/private detail|HTTPS|socket/);
+        if (slow) expect(timeout).toBe(60_000);
+        expect(resolve).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  // The child's end is the only sign of the Ctrl-C here: no signal reaches the host.
+  it.each([
+    ["exit 130", { code: 130 }],
+    ["SIGINT", { code: null, signal: "SIGINT" }],
+  ])("keeps a Docker call ended by %s an interruption, whichever call it was", async (_name, end) => {
+    const stopped = () => Promise.reject(Object.assign(new Error("private detail"), end));
+    for (const command of ["volume ls", "volume create", "create", "start", "container inspect", "exec", "attach"]) {
+      const d = daemon();
+      d.model.override = (args) => (args.join(" ").startsWith(command) ? stopped() : undefined);
+      const pending = capturePorts(d.engine, () => Promise.resolve(bytes({ fixture: true })), 1001).capture(
+        plan,
+        signal(),
+      );
+      await expect(pending, command).rejects.toMatchObject({ code: "TRIAL_CAPTURE", signal: "SIGINT" });
+      await expect(pending, command).rejects.toThrow("The read was stopped on request.");
+      await expect(pending, command).rejects.not.toThrow(/docker|private detail|HTTPS/i);
+    }
+    for (const command of ["image", "info"]) {
+      const d = daemon();
+      d.model.override = ([verb]) => (verb === command ? stopped() : undefined);
+      await expect(d.engine.preflight(), command).rejects.toMatchObject({ code: "TRIAL_PREFLIGHT", signal: "SIGINT" });
+    }
+  });
+
+  // Six container listings and two volume listings come before anything is made: a readback, then the names again.
+  it.each([
+    ...[1, 2, 3, 4, 5, 6].map((nth) => ["container ls", nth] as const),
+    ...[1, 2].map((nth) => ["volume ls", nth] as const),
+  ])("makes nothing after Ctrl-C ends only %s number %i", async (command, nth) => {
+    for (const end of [{ code: 130 }, { code: null, signal: "SIGINT" }]) {
+      const d = daemon();
+      let seen = 0;
+      d.model.override = (args) =>
+        args.join(" ").startsWith(command) && ++seen === nth
+          ? Promise.reject(Object.assign(new Error("private detail"), end))
+          : undefined;
+      await expect(d.engine.start(plan, signal())).rejects.toMatchObject({ code: "TRIAL_CAPTURE", signal: "SIGINT" });
+      expect(d.calls.filter(([, action]) => action !== "ls")).toEqual([]);
+      await d.engine.teardown(plan);
+      expect((await d.engine.readback(plan)).credentials).toBe("removed");
+    }
   });
 
   it("keeps an ambiguous mutation unverified until teardown has been attempted", async () => {
     const d = daemon();
     d.model.override = ([verb, action]) =>
       verb === "volume" && action === "create" ? Promise.reject(new Error("engine timed out")) : undefined;
-    await expect(d.engine.start(plan, signal())).rejects.toThrow("engine timed out");
+    await expect(d.engine.start(plan, signal())).rejects.toThrow("Docker could not");
     expect((await d.engine.readback(plan)).credentials).toBe("unread");
   });
 });
@@ -877,7 +982,7 @@ describe("Docker attach", () => {
     );
   });
 
-  async function attempt(said: string, served: boolean) {
+  async function attempt(said: string, served: boolean, region = scope.region) {
     const d = daemon();
     let workerStopped = false;
     let finish: ((value: Buffer) => void) | undefined;
@@ -901,7 +1006,8 @@ describe("Docker attach", () => {
       if (served) finish?.(Buffer.from(WORKER_READY + JSON.stringify({ checks: [], transcript: "c".repeat(128) })));
       return Promise.resolve(Buffer.from(said));
     };
-    const message = await d.engine.inventory(plan, bytes({ fixture: true }), signal()).then(
+    const engine = dockerCapture(image, { ...binding, scope: { ...scope, region } }, d.run);
+    const message = await engine.inventory(plan, bytes({ fixture: true }), signal()).then(
       () => "captured",
       (error: unknown) => (error instanceof Error ? error.message : "unknown"),
     );
@@ -922,6 +1028,12 @@ describe("Docker attach", () => {
     expect(result.message).toContain(detail);
   });
 
+  it("suggests checking Region enablement only for an opt-in Region", async () => {
+    const refused = brokerIdentityRefusal("expired");
+    expect((await attempt(refused, false, "ap-southeast-4")).message).toMatch(/ap-southeast-4.*enabled.*renew/);
+    expect((await attempt(refused, false, "us-east-1")).message).not.toContain("enabled");
+  });
+
   it("never includes arbitrary broker output in refusal advice", async () => {
     for (const said of [
       { refused: "identity", reason: "private diagnostic" },
@@ -940,6 +1052,60 @@ describe("Docker attach", () => {
     const capture = d.engine.inventory(plan, bytes({ fixture: true }), signal());
     await expect(capture).rejects.toThrow("timed out");
     await expect(capture).rejects.not.toThrow("private message");
+  });
+
+  // The host stops the broker's attach because the worker's ended, so the broker's end says nothing of its own.
+  it.each([
+    ["exit 130", { code: 130 }],
+    ["SIGINT", { code: null, signal: "SIGINT" }],
+  ])("keeps a worker attach ended by %s an interruption when the broker ends with it", async (_name, end) => {
+    const d = daemon();
+    let brokerStopped = false;
+    d.model.override = ([verb, , worker], options) => {
+      if (verb !== "attach") return undefined;
+      return new Promise((_resolve, reject) => {
+        if (worker === "--no-stdin") {
+          options?.onAttached?.();
+          setImmediate(() => reject(Object.assign(new Error("private detail"), end)));
+        } else
+          options?.signal?.addEventListener("abort", () => {
+            brokerStopped = true;
+            reject(Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" }));
+          });
+      });
+    };
+    const capture = d.engine.inventory(plan, bytes({ fixture: true }), signal());
+    await expect(capture).rejects.toMatchObject({ code: "TRIAL_CAPTURE", signal: "SIGINT" });
+    await expect(capture).rejects.toThrow("The read was stopped on request.");
+    await expect(capture).rejects.not.toThrow(/docker|private detail|HTTPS/i);
+    expect(brokerStopped).toBe(true);
+  });
+
+  it("keeps what the broker reported over a worker interrupted by the end of the capture", async () => {
+    for (const [said, message, workerFirst] of [
+      [brokerIdentityRefusal("denied"), "AWS STS denied", false],
+      [brokerAccountRefusal("222222222222"), "It is in account 222222222222", false],
+      [brokerAccountRefusal("222222222222"), "It is in account 222222222222", true],
+    ] as const) {
+      const d = daemon();
+      let answer: (() => void) | undefined;
+      const interrupted = Object.assign(new Error("private detail"), { code: 130 });
+      d.model.override = ([verb, , worker], options) => {
+        if (verb !== "attach") return undefined;
+        return new Promise((resolve, reject) => {
+          if (worker === "--no-stdin") {
+            options?.onAttached?.();
+            if (workerFirst) setImmediate(() => reject(interrupted));
+            else options?.signal?.addEventListener("abort", () => reject(interrupted));
+          } else {
+            answer = () => resolve(Buffer.from(said));
+            if (workerFirst) options?.signal?.addEventListener("abort", answer);
+            else answer();
+          }
+        });
+      };
+      await expect(d.engine.inventory(plan, bytes({ fixture: true }), signal())).rejects.toThrow(message);
+    }
   });
 
   it("names both accounts when the broker's identity read finds the session in another account", async () => {
@@ -1155,20 +1321,45 @@ it("selects a local engine and keeps provider and runtime settings out of its en
   };
   const host = "unix:///work/test user/.colima/default/docker.sock";
   expect(
-    dockerClient({
-      ...network,
-      DOCKER_HOST: host,
-      DOCKER_CONTEXT: "other",
-      HOME: "/home",
-      NODE_OPTIONS: "--trace-warnings",
-      AWS_PROFILE: "work",
-    }),
-  ).toEqual({ host, env: network });
+    dockerClient(
+      {
+        ...network,
+        DOCKER_HOST: host,
+        DOCKER_CONTEXT: "other",
+        HOME: "/home",
+        NODE_OPTIONS: "--trace-warnings",
+        AWS_PROFILE: "work",
+      },
+      "/private/config",
+    ),
+  ).toEqual({ host, env: { ...network, DOCKER_CONFIG: "/private/config" } });
   for (const remote of [
     "tcp://example.invalid:2375",
     "ssh://example.invalid",
     "unix://relative",
     "unix:///socket\nother",
   ])
-    expect(() => dockerClient({ DOCKER_HOST: remote })).toThrow("TRIAL_LOCAL_SOCKET");
+    expect(() => dockerClient({ DOCKER_HOST: remote }, "/private/config")).toThrow("TRIAL_LOCAL_SOCKET");
+});
+
+it("runs the Docker client with an empty private config under the trial directory", async () => {
+  const root = makeTempDir("trial-client-");
+  await writeFile(
+    join(root, "docker"),
+    `#!/bin/sh
+test -z "$(ls -A "$DOCKER_CONFIG")" || exit 1
+stat -c '%a %n' "$DOCKER_CONFIG"`,
+    { mode: 0o700 },
+  );
+  vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
+  vi.stubEnv("DOCKER_CONFIG", "/ignored");
+  try {
+    const response = (await localDocker(root)(["info"])).toString().trim();
+    expect(response).toMatch(/^700 /);
+    const path = response.slice(4);
+    expect(path.startsWith(join(root, "docker-"))).toBe(true);
+    await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

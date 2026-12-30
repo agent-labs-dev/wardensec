@@ -24,8 +24,10 @@ import {
   eksOnlyRefusal,
   expertChoices,
   flagFor,
+  joinSetAnswers,
   missingAnswerLines,
   nodeGroupOf,
+  normalizeAnswer,
   noticeEmailOf,
   OPTIONAL_ANSWER_QUESTIONS,
   ownerEmailOf,
@@ -337,9 +339,55 @@ describe("setup asks four things", () => {
     const current = Answers.parse(V2);
     for (const [key, raw, want] of [
       ["zone", " New.Example.Com ", "new.example.com"],
+      // Route 53 displays a zone with its root dot.
+      ["zone", "new.example.com.", "new.example.com"],
+      ["zone", " New.Example.Com. ", "new.example.com"],
       ["firstOperatorEmail", " You@Example.Com ", "you@example.com"],
     ] as const)
       expect(setAnswer(current, key, raw)).toMatchObject({ ok: true, answers: { [key]: want } });
+  });
+
+  it("drops one trailing dot from a zone and nothing more", () => {
+    expect(normalizeAnswer("zone", "security.example.com.")).toBe("security.example.com");
+    expect(normalizeAnswer("zone", "security.example.com")).toBe("security.example.com");
+    const current = Answers.parse(V2);
+    for (const raw of ["security.example.com..", ".security.example.com", "."])
+      expect(setAnswer(current, "zone", raw).ok, raw).toBe(false);
+    // The dot is part of the value elsewhere: an address prefix is refused without it.
+    expect(normalizeAnswer("wardensecSourceAddressPrefix", "10.42.7.")).toBe("10.42.7.");
+    expect(joinSetAnswers([["zone", "security.example.com."]], [], false)).toEqual({
+      ok: true,
+      given: [["zone", "security.example.com"]],
+    });
+  });
+
+  it("keeps a malformed zone typed beside a valid one, so it is refused, and the last of two valid ones", () => {
+    const good = "security.example.com";
+    const zoneOf = (...zones: string[]) => {
+      const joined = joinSetAnswers(
+        [["region", "eu-central-1"]],
+        zones.map((value) => ({ key: "zone", value })),
+        false,
+      );
+      return joined.ok ? Object.fromEntries(joined.given).zone : joined.message;
+    };
+    const flagged = (...zones: string[]) => {
+      const parsed = parseArgs(["setup", "answers", ...zones.flatMap((zone) => ["--zone", zone])]);
+      return "error" in parsed ? parsed.error : parsed.answers.zone;
+    };
+    for (const zones of [
+      [`${good}..`, good],
+      [good, `${good}..`],
+      [good, `${good}..`, good],
+    ]) {
+      expect(zoneOf(...zones), zones.join(" ")).toBe(`${good}.`);
+      expect(flagged(...zones), zones.join(" ")).toBe(`${good}..`);
+    }
+    expect(zoneOf("first.example.com.", good)).toBe(good);
+    expect(flagged("first.example.com.", good)).toBe(good);
+    // Only a zone is held back: another answer typed twice keeps its last value.
+    const email = parseArgs(["setup", "answers", "--first-operator-email", "bad", "--first-operator-email", "a@b.co"]);
+    expect("error" in email ? email.error : email.answers.firstOperatorEmail).toBe("a@b.co");
   });
 
   it("makes your e-mail the owner address and the default alarm address, and leaves the notice address empty", () => {

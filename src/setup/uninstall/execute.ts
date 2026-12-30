@@ -12,7 +12,10 @@ import {
   type Left,
   parseLeft,
 } from "../../cli/footprint-view.js";
+import { searchScopeLines } from "../../footprint/after-uninstall-scope.js";
+import { type OrganizationState, organizationEndLines } from "../../footprint/organization-words.js";
 import type { InstallInventory } from "../../footprint/record.js";
+import { progressWords } from "../../footprint/uninstall-controllers.js";
 import {
   type DefendHolds,
   holdInstructions,
@@ -25,10 +28,13 @@ import { ProgressWriteError, sameRun } from "../../footprint/uninstall-progress-
 import {
   ADMINISTRATOR_GROUPS,
   AWS_RECORDS,
+  custodyWords,
+  FINAL_CHECK_INCOMPLETE,
   recordWords,
   scannerScheduleResult,
   scannerScheduleUnverified,
   scheduledStays,
+  TAG_SEARCH,
   uncheckedWords,
 } from "../../footprint/uninstall-words.js";
 import { AwsCallError } from "../../install/aws-call.js";
@@ -38,7 +44,7 @@ import type { RetainedWait } from "../../install/ecs-teardown.js";
 import { redactString } from "../../redact/log-text.js";
 import { awsFailureFacts, awsFailureLines } from "../aws-failure-words.js";
 import { acceptSetupRefusals, raiseSetupRefusal } from "../refusal.js";
-import { WINDOW_CLOSE_BUDGET_MS } from "../session-budget.js";
+import { closeBudgetMs } from "../session-budget.js";
 /** The stack whose deletion takes the notice topic (wardensec-hub.yaml `NoticeTopic`). */
 import {
   continuingRemoval,
@@ -71,7 +77,6 @@ import {
   type Progress,
   type ProgressStep,
   progressKey,
-  progressLines,
   type StepStatus,
   stepLine,
 } from "./progress.js";
@@ -109,7 +114,7 @@ export type StepRun =
 /** The stacks step waits on deletes still running for two hours at most: twice what setup gives one stack's delete. */
 export const STACKS_WAIT_MS = 2 * 3_600_000;
 /** What the administrator session still needs once a lease has ended: the window's close, and a minute to ask. */
-const SESSION_RESERVE_MS = WINDOW_CLOSE_BUDGET_MS + 60_000;
+const sessionReserveMs = () => closeBudgetMs() + 60_000;
 /** The pause before asking the install service again; within one ask the service itself watches the delete. */
 export const ASK_AGAIN_MS = 60_000;
 /** The answers that leave the stacks step undecided: the service said a delete still runs, or no answer came. */
@@ -124,6 +129,11 @@ export interface UninstallPorts {
   signedReaderRetirement?: SignedReaderRetirement;
   stackStatus?(name: string): string | undefined;
   readonly groupedStacks?: readonly string[];
+  /**
+   * The approved stacks whose state stops their removal, read before the first delete. One line for each. Empty: every
+   * stack can go. Absent: not read.
+   */
+  blockedStacks?(): Promise<readonly string[]>;
   verifyCompleted?(step: PlanStep, status: "done" | "absent"): Promise<boolean>;
   stackOutcomes?(steps: readonly PlanStep[]): Promise<ReadonlyMap<number, StackObservation>>;
   /**
@@ -157,6 +167,8 @@ export interface UninstallPorts {
   mail(subject: string, lines: readonly string[]): Promise<boolean>;
   /** The after-uninstall tag search: `{ account, region, arn }` per resource still carrying the install's tag. */
   tagSearch(): Promise<unknown>;
+  /** What wardensec-org still attaches to this account, read once the rest is proved gone. Absent for one account. */
+  organizationState?(): Promise<OrganizationState>;
   /** The administrator's own network groups, proven now: they outlive the uninstall and are not strays. */
   readonly administratorGroups?: AdministratorGroupsRead;
   /** Epoch milliseconds. */
@@ -203,6 +215,8 @@ export interface UninstallResult {
   readonly stays?: readonly string[];
   /** What the final search found, for the final "What stays" text: only what stands now is named there. */
   readonly search?: AfterUninstall;
+  /** What the organization's administrator still has to do, for the same text. */
+  readonly organization?: OrganizationState;
 }
 
 const iso = (ms: number): string => `${new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19)}Z`;
@@ -282,7 +296,7 @@ class Run {
     if (this.#p.report_mailed_at !== null) return true;
     const subject = `Warden uninstall of ${this.#p.install_id}: progress report`;
     const sent = await this.#ports
-      .mail(subject, [...(includeProgress ? progressLines(this.#p) : []), ...extra])
+      .mail(subject, [...(includeProgress ? progressWords(this.#p) : []), ...extra])
       .catch(() => false);
     return !sent || this.write({ report_mailed_at: iso(this.#ports.now()) });
   }
@@ -314,21 +328,38 @@ const finish = (run: Run, ok: boolean, code: UninstallCode | null, extra: readon
     ok,
     code,
     progress: run.progress,
-    lines: Object.freeze([...progressLines({ ...run.progress, proof: null }), ...extra]),
+    lines: Object.freeze([...progressWords({ ...run.progress, proof: null }), ...extra]),
+  });
+
+/** A final check that searched and could not finish: the steps, that it is not complete, then what the search found. */
+const incomplete = (run: Run, code: UninstallCode, extra: readonly string[]): UninstallResult =>
+  Object.freeze({
+    ok: false,
+    code,
+    progress: run.progress,
+    lines: Object.freeze([
+      ...progressWords({ ...run.progress, state: "proving", proof: null }),
+      FINAL_CHECK_INCOMPLETE,
+      ...extra,
+    ]),
   });
 
 const LAST_PROGRESS_UNCONFIRMED =
   "The last progress update could not be confirmed. The report above records the outcomes observed by this run.";
 
-const unwritten = (run: Run, details: readonly string[] = []): UninstallResult =>
-  run.conflict
-    ? {
-        ok: false,
-        code: raiseSetupRefusal("UNINSTALL_PROGRESS_UNWRITTEN", "APPROVED"),
-        progress: null,
-        lines: [...details, ...run.writeFault, "Run warden uninstall again to check what remains."],
-      }
-    : finish(run, false, "UNINSTALL_PROGRESS_UNWRITTEN", [...details, ...run.writeFault, LAST_PROGRESS_UNCONFIRMED]);
+const unwritten = (run: Run, details: readonly string[] = []): UninstallResult => {
+  if (run.conflict)
+    return {
+      ok: false,
+      code: raiseSetupRefusal("UNINSTALL_PROGRESS_UNWRITTEN", "APPROVED"),
+      progress: null,
+      lines: [...details, ...run.writeFault, "Run warden uninstall again to check what remains."],
+    };
+  const extra = [...details, ...run.writeFault, LAST_PROGRESS_UNCONFIRMED];
+  return run.progress.state === "proof_not_read" && details.length > 0
+    ? incomplete(run, "UNINSTALL_PROGRESS_UNWRITTEN", extra)
+    : finish(run, false, "UNINSTALL_PROGRESS_UNWRITTEN", extra);
+};
 
 /** Runs the plan. Returns what happened in words, the last progress written, and a code when it did not finish. */
 export async function executeUninstall(ports: UninstallPorts, x: UninstallInput): Promise<UninstallResult> {
@@ -405,6 +436,19 @@ export async function executeUninstall(ports: UninstallPorts, x: UninstallInput)
           ...run.writeFault,
           "The initial state-bucket progress write could not be confirmed. No removal step was started.",
         ],
+      }
+    );
+  }
+  // A removal that stops half way can take the hub and leave a stack that only the hub's signers could repair. So the
+  // states are read before anything goes, on every run.
+  const blocked = (await ports.blockedStacks?.()) ?? [];
+  if (blocked.length > 0) {
+    return (
+      (await over({})) ?? {
+        ok: false,
+        code: raiseSetupRefusal("UNINSTALL_STEP_FAILED", "APPROVED"),
+        progress: run.progress,
+        lines: [...blocked, "This run deleted nothing.", `Then run \`${removalCommand()}\` again.`],
       }
     );
   }
@@ -668,7 +712,7 @@ export async function executeUninstall(ports: UninstallPorts, x: UninstallInput)
       const wake =
         retryAt === undefined ? Math.min(now + ASK_AGAIN_MS, session) : retryAt > now ? retryAt : now + ASK_AGAIN_MS;
       const stopBefore = (at: number) => {
-        if (retryAt !== undefined && at + SESSION_RESERVE_MS >= session) return "session";
+        if (retryAt !== undefined && at + sessionReserveMs() >= session) return "session";
         if (at + askMs >= ends) return stoppedWaitingWindow(ends);
         if (at + askMs >= limit) return stoppedWaitingAfter(STACKS_WAIT_MS);
         return undefined;
@@ -804,10 +848,10 @@ export async function executeUninstall(ports: UninstallPorts, x: UninstallInput)
         command: "uninstall",
         resume: command,
         remove: command,
-        progress: progressLines({ ...run.progress, proof: null }).filter(
+        progress: progressWords({ ...run.progress, proof: null }).filter(
           (line) => !line.startsWith("Resolve any reported failure, then run "),
         ),
-        conflict: [...progressLines({ ...run.progress, proof: null }), ...details],
+        conflict: [...progressWords({ ...run.progress, proof: null }), ...details],
       });
       if (!written || !(await run.mail(lines, false)))
         return {
@@ -877,28 +921,56 @@ async function groupWaiting(ports: UninstallPorts, steps: readonly PlanStep[], g
   return deleting.length > 0 ? stacksDeleting(deleting) : stillWaiting(INSTALL_SERVICE);
 }
 
+/**
+ * The final search by itself: it only reads. Null when the tagged resources could not be read at all. Policies are read
+ * once nothing else is open, and policies nobody could read are never a finished uninstall.
+ */
+export async function finalSearch(
+  ports: Pick<UninstallPorts, "tagSearch" | "signedReaderRetirement" | "administratorGroups" | "organizationState">,
+  x: Pick<UninstallInput, "plan" | "inventory" | "uninstall_id" | "print">,
+) {
+  const tagged = parseLeft(
+    await withReminder(
+      x.print,
+      () => finalTagSearch,
+      () => ports.tagSearch().catch(() => null),
+    ),
+  );
+  const readers =
+    ports.signedReaderRetirement === undefined
+      ? []
+      : parseLeft(await ports.signedReaderRetirement.survivors(x.plan, x.uninstall_id).catch(() => null));
+  if (tagged === null || readers === null) return null;
+  const left = [...new Map([...tagged, ...readers].map((entry) => [entry.arn, entry])).values()];
+  const hub = x.plan.steps.find((s) => s.action === "delete_stack" && s.target === "wardensec-hub");
+  const groups = await administratorGroupsFor(left, ports.administratorGroups);
+  const found = afterUninstallOf(left, x.inventory, hub?.id, x.plan, groups);
+  const strays = found.stray.length;
+  const organization =
+    strays + found.unread.length === 0
+      ? await ports.organizationState?.().catch((): OrganizationState => ({ state: "unread" }))
+      : undefined;
+  // Only a resource read as standing is recorded as one that should not be there. What nobody could read leaves the
+  // check without a result: neither passed nor failed.
+  const unread = strays === 0 && (found.unread.length > 0 || organization?.state === "unread");
+  return {
+    found,
+    strays,
+    unread,
+    organization,
+    open: strays + found.unread.length > 0 || organization?.state === "unread",
+    lines: searchLines(found, unread ? TAG_SEARCH : undefined),
+  };
+}
+
 async function finalProof(run: Run, ports: UninstallPorts, x: UninstallInput, over: Over): Promise<UninstallResult> {
   const proofStep = x.plan.steps.find((s) => s.action === "after_uninstall_proof");
   const here: SessionStop = proofStep ? { running: [proofStep] } : {};
   if (proofStep) x.print?.([startingStep({ ...proofStep, status: "running" })]);
   for (let attempt = 0; attempt < 8; attempt++) {
     const observation = run.progress.observation + 1;
-    const tagged = parseLeft(
-      await withReminder(
-        x.print,
-        () => finalTagSearch,
-        () => ports.tagSearch().catch(() => null),
-      ),
-    );
-    const readers =
-      ports.signedReaderRetirement === undefined
-        ? []
-        : parseLeft(await ports.signedReaderRetirement.survivors(x.plan, x.uninstall_id).catch(() => null));
-    const left =
-      tagged === null || readers === null
-        ? null
-        : [...new Map([...tagged, ...readers].map((entry) => [entry.arn, entry])).values()];
-    if (left === null) {
+    const result = await finalSearch(ports, x);
+    if (result === null) {
       const ended = await over(here);
       if (ended) return ended;
       if (
@@ -915,49 +987,61 @@ async function finalProof(run: Run, ports: UninstallPorts, x: UninstallInput, ov
       if (proofStep) x.print?.([endStep(proofStep.n, "pending")]);
       return finish(run, false, "UNINSTALL_PROOF_NOT_READ");
     }
-    const hub = x.plan.steps.find((s) => s.action === "delete_stack" && s.target === "wardensec-hub");
-    const groups = await administratorGroupsFor(left, ports.administratorGroups);
-    const found = afterUninstallOf(left, x.inventory, hub?.id, x.plan, groups);
-    const blocking = found.stray.length + found.unread.length;
-    // What the search could not read after the session ended is not a finding.
-    const ended = blocking > 0 ? await over(here) : null;
+    const { found, strays, unread, organization, lines: search } = result;
+    // What could not be read after the session ended is not a finding.
+    const ended = result.open ? await over(here) : null;
     if (ended) return ended;
+    const status = unread ? "pending" : strays > 0 ? "failed" : "done";
     if (
       !(await run.write({
-        state: blocking === 0 ? "done" : "proof_failed",
+        state: unread ? "proof_not_read" : strays > 0 ? "proof_failed" : "done",
         observation,
-        proof: { left: found.left.length, stray: blocking },
-        ...(proofStep === undefined ? {} : { steps: run.steps(proofStep.n, blocking === 0 ? "done" : "failed") }),
+        proof: unread ? null : { left: found.left.length, stray: strays },
+        ...(proofStep === undefined ? {} : { steps: run.steps(proofStep.n, status) }),
       }))
     ) {
       if (run.conflict && attempt < 7 && (await run.write({}, true))) continue;
-      return (await over(here)) ?? unwritten(run, searchLines(found));
+      return (await over(here)) ?? unwritten(run, search);
     }
     if (proofStep)
-      x.print?.([blocking ? proofStrays(proofStep.n, found.stray.length === 0) : endStep(proofStep.n, "done")]);
+      x.print?.([
+        strays + found.unread.length > 0 ? proofStrays(proofStep.n, strays === 0) : endStep(proofStep.n, status),
+      ]);
+    const lines = [...search, ...searchScopeLines(x.inventory)];
+    if (unread)
+      return {
+        ...incomplete(run, "UNINSTALL_PROOF_NOT_READ", [
+          ...lines,
+          ...(organization === undefined ? [] : organizationEndLines(organization)),
+        ]),
+        search: found,
+        ...(organization === undefined ? {} : { organization }),
+      };
     const stays = found.records.flatMap((l) =>
       l.record?.until === undefined ? [] : [scheduledStays(fence(l.arn), `${l.account}/${l.region}`, l.record.until)],
     );
     return {
-      ...finish(run, blocking === 0, blocking === 0 ? null : "UNINSTALL_PROOF_FAILED", searchLines(found)),
+      ...finish(run, strays === 0, strays === 0 ? null : "UNINSTALL_PROOF_FAILED", lines),
       stays,
       search: found,
+      ...(organization === undefined ? {} : { organization }),
     };
   }
   return unwritten(run);
 }
 
 /** What the final search found: its count, then what should not be there, what could not be checked, and AWS's records. */
-function searchLines(a: AfterUninstall): string[] {
+function searchLines(a: AfterUninstall, label?: string): string[] {
   const at = (l: Left) => `${l.account}/${fence(l.region)} ${fence(l.arn)}`;
   const shortened = (shown: number, all: number) => (all <= shown ? [] : [`Showing the first ${shown} of ${all}.`]);
   return [
-    afterUninstallLine(a),
+    afterUninstallLine(a, label),
     ...(a.stale.length === 0 ? [] : [`${a.stale.length} stale tag entries confirmed absent by direct reads.`]),
     ...(a.stray.length <= 5 ? [] : [`${a.stray.length} resources remained. Showing the first 5.`]),
     ...a.stray.slice(0, 5).map((l) => `Left: ${at(l)}`),
     ...a.unread.slice(0, 10).map((l) => `Could not be checked: ${at(l)}: ${uncheckedWords(l.unread ?? "")}`),
     ...shortened(10, a.unread.length),
+    ...a.custody.map((l) => `Not verified: ${at(l)}: ${custodyWords(l.unread ?? "")}`),
     ...(a.administrator.length === 0 ? [] : [ADMINISTRATOR_GROUPS]),
     ...a.administrator.map((l) => `  ${at(l)}`),
     ...(a.records.length === 0 ? [] : [AWS_RECORDS]),

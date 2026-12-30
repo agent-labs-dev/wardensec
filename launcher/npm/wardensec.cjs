@@ -15,7 +15,7 @@ const childProcess = require("node:child_process");
 // Filled in when the package is packed (tools/release/npm-pack.ts).
 const BUILT_IN = { version: "@@VERSION@@", installerSha256: "@@INSTALLER_SHA256@@", rootSha256: "@@ROOT_SHA256@@" };
 
-const TRUST_RECORD = "https://raw.githubusercontent.com/agent-labs-dev/warden-trust/main/ROOTS.txt";
+const TRUST_RECORD = "https://raw.githubusercontent.com/agent-labs-dev/warden-trust/main/hybrid/ROOTS.txt";
 const CHECKED_INSTALL = "https://wardensec.ai/docs/verify-install";
 const installLine = (e) =>
   [
@@ -57,9 +57,16 @@ function defaults() {
 
 function helpText(e) {
   return [
-    `wardensec ${e.version}: runs the Warden installer this package carries.`,
+    "Usage: npx wardensec --to=<release> --now",
+    `Example: npx wardensec@${e.version} --to=v${e.version} --now`,
+    "",
+    "Installs the warden command. Then run warden setup.",
+    "  --to=<release>       Install this release.",
+    "  --now                Install it before its 72-hour wait ends. Needs --to.",
+    "  --root-sha256=<hex>  Pin the trust root from your setup instructions.",
+    "",
+    `wardensec ${e.version} runs the Warden installer this package carries.`,
     `install.sh sha256 ${e.installerSha256}; compare it with the installer lines of ${TRUST_RECORD}`,
-    "Any other arguments go to the installer: --to=<release> --now, --root-sha256=<hex>.",
     "",
   ].join("\n");
 }

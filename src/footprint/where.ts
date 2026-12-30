@@ -400,7 +400,7 @@ export const SHORT_ANSWER: readonly AnswerLine[] = Object.freeze([
   },
   {
     title: "To defend (optional)",
-    text: "A Defend deployment uses a separate role. It can do one item of a closed list of reversible actions, to one target, for a short time, and only after a person signs that exact action with a passkey. Each action undoes itself when its time box ends unless a person renews it.",
+    text: "Defend uses a separate role for a fixed list of reversible actions. It acts on one target for a limited time, only after a person signs that action or a standing order with a passkey. It acts automatically only within the limits of that order. Most actions undo themselves when their time ends unless a person renews them; removed snapshot or image sharing stays off.",
   },
   {
     title: "Who else can change Warden",

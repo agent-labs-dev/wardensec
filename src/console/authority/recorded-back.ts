@@ -16,7 +16,8 @@ export function recordedBack(
     const href = casePath(source?.caseId ?? "");
     return { href, label: href === "/cases" ? "Back to cases" : "Back to case" };
   }
-  if (kind === "baseline.accept") {
+  // Closing one finding leads back to that finding; the same signature without one was drafted in Settings.
+  if (kind === "baseline.accept" || (kind === "suppress" && source?.findingId !== undefined)) {
     const href = findingPath(source?.findingId ?? "") ?? "/findings";
     return { href, label: href === "/findings" ? "Back to findings" : "Back to finding" };
   }

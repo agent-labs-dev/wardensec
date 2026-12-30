@@ -26,7 +26,7 @@ const VERBS = [
 ] as const;
 // An SDK call (`x.call("cloudformation", "<Verb>"`) or an awslite one (`client.call("<Verb>"`).
 const CALL = new RegExp(`\\.call\\(\\s*(?:"cloudformation"\\s*,\\s*)?"(${VERBS.join("|")})"`, "g");
-const WINDOW_IMPORT = /from "(?:\.\.?\/)+(?:install\/|apply\/)?(?:deploy-window(?:-caller)?|window)\.js"/;
+const WINDOW_IMPORT = /from "(?:\.\.?\/)+(?:install\/|(?:gate\/)?apply\/)?(?:deploy-window(?:-caller)?|window)\.js"/;
 
 function sources(dir: string): string[] {
   const out: string[] = [];
@@ -82,7 +82,7 @@ const WINDOWED: Readonly<Record<string, { opener: string; marker: string; operat
   ],
   "src/awslite/svc/cloudformation.ts ContinueUpdateRollback": [
     {
-      opener: "src/applier/handler.ts",
+      opener: "src/applier/continue-rollback.ts",
       marker: "const execution = await applyWindowOf(window, {",
       operation: "() => targetCfn.continueUpdateRollback(stackId, token, scope.role)",
     },
@@ -115,8 +115,8 @@ const WINDOWED: Readonly<Record<string, { opener: string; marker: string; operat
     { opener: "src/setup/a06c.ts", marker: "inCreateWindow(", operation: "r.ops.createChangeSet(" },
   ],
   "src/setup/doors.ts ExecuteChangeSet": [
-    { opener: "src/setup/execute.ts", marker: "inOperationWindow(", operation: "startExecute," },
-    { opener: "src/setup/execute.ts", marker: "await held.operate(", operation: "startExecute," },
+    { opener: "src/setup/execute.ts", marker: "inOperationWindow(deps.stackOps.window,", operation: "startExecute," },
+    { opener: "src/setup/execute.ts", marker: ": held.operate(", operation: "startExecute," },
     { opener: "src/setup/a06c.ts", marker: "inOperationWindow(", operation: "r.ops.executeChangeSet(" },
   ],
   // The bootstrap tree's change sets: the gate's create (RoleARN Wardensec-Deploy) and the base's seal (RoleARN
@@ -142,12 +142,8 @@ const WINDOWED: Readonly<Record<string, { opener: string; marker: string; operat
     },
   ],
   "src/setup/bootstrap/deployment.ts ExecuteChangeSet": [
-    {
-      opener: "src/setup/execute.ts",
-      marker: "operated = await inOperationWindow(",
-      operation: "startExecute,",
-    },
-    { opener: "src/setup/execute.ts", marker: "await held.operate(", operation: "startExecute," },
+    { opener: "src/setup/execute.ts", marker: "inOperationWindow(deps.stackOps.window,", operation: "startExecute," },
+    { opener: "src/setup/execute.ts", marker: ": held.operate(", operation: "startExecute," },
   ],
   "src/setup/bootstrap/index.ts CreateChangeSet": [
     {

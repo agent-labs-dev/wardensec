@@ -290,7 +290,7 @@
         "resource": {
           "type": "AWS::Organizations::Organization",
           "stable_id_h": "a58862b56c3d90db4f0b8fc079b24d8b",
-          "handle": "res-74"
+          "handle": "res-75"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -320,7 +320,7 @@
         "resource": {
           "type": "AWS::Organizations::Account",
           "stable_id_h": "2a33349e7e606a8ad2e30e3c84521f93",
-          "handle": "res-75"
+          "handle": "res-76"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -354,7 +354,7 @@
         "resource": {
           "type": "AWS::Organizations::Account",
           "stable_id_h": "fbc809103c8e6620641bab4ff052a20f",
-          "handle": "res-76"
+          "handle": "res-77"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -375,7 +375,7 @@
       {
         "eid": "e/DbtmNRhuHUBH",
         "ahash": "fc157ec50cd0458f923b9a24cbad1f28b32d4490d6383f1824516db5779a40b7",
-        "vhash": "04891786f58cebe4e8ebe77f4a3954d382ae303d3f105e92387790f5590f4122",
+        "vhash": "b4dfa33ef81bafb0554947c61f5848729d8493672d3283df974e2222419031e3",
         "kind": "iam.policy",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -388,7 +388,7 @@
         "resource": {
           "type": "AWS::IAM::Policy",
           "stable_id_h": "fb7a01336cfe89aa396d1ea68fb45717",
-          "handle": "res-77"
+          "handle": "res-78"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -440,7 +440,9 @@
             }
           ]
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
         "untrusted": {
           "material.PolicyName": "STR#0751",
           "material.Path": "STR#0752"
@@ -451,8 +453,8 @@
       },
       {
         "eid": "e/AvGXwzbWWw3d",
-        "ahash": "b9505a6849c816eb27cd4e82aa339f31d476b97ea223194ae2dc9533abb5be79",
-        "vhash": "bebbfd6ee656f3b90feeaa56df842d181e69eea7db647985388681bca1f146de",
+        "ahash": "d5408b196f02444c424bb6d9a5790aa25e527265128b758c6c9124a37c9394b6",
+        "vhash": "80e8e03fcc1f97afb07d34ae7c82fd888eca1c45f04ff419b3aa76fa0e50ff27",
         "kind": "iam.user",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -465,14 +467,12 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "5bd065cf3a933cd8b14097a7924ad8af",
-          "handle": "res-78"
+          "handle": "res-79"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
           "Arn_h": "465d871c3fecc6636a63b044c54906ef",
           "CreateDate": "2025-01-01T00:00:00.000Z",
-          "AttachedManagedPolicies": [],
-          "UserPolicyList": [],
           "GroupList_h": [],
           "MFADevices": [
             {
@@ -512,7 +512,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "cf38b96d886e6cfbb51bfb93eb260897",
-          "handle": "res-79"
+          "handle": "res-80"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -550,7 +550,7 @@
         "resource": {
           "type": "AWS::IAM::CredentialReportRow",
           "stable_id_h": "c69fb29efeb61ef21e9ad8b502742a64",
-          "handle": "res-80"
+          "handle": "res-81"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {

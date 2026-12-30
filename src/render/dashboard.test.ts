@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { sweep } from "../redact/redact.js";
+import { identifierReason, identifierShape } from "../rules/identifier-shapes.js";
 import {
   DASH_ACCT_A,
   DASH_RUN_ID,
@@ -380,5 +382,97 @@ describe("the board: a section heading is printed once", () => {
     const pages = renderDashboard(DashboardInput.parse(input));
     const body = pages.index.slice(pages.index.indexOf("<header>"), pages.index.indexOf("</header>"));
     expect(body.split("What needs a config change").length - 1).toBe(1);
+  });
+});
+
+describe("the account ids held out of the sweep", () => {
+  // The hold-out one id at a time, as the board's rule states it: each id in sorted order takes its place's number, the
+  // world ranges are numbered after them, and every mark is put back in that order.
+  function onePerId(s: string, ids: readonly string[], elided: Record<string, number>, kind?: string): string {
+    let text = s.replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "");
+    const marks: string[] = [];
+    for (const id of ids) {
+      text = text.replace(new RegExp(`(?<![0-9])${id}(?![0-9])`, "g"), `\u0000${marks.length}\u0000`);
+      marks.push(id);
+    }
+    text = text.replace(/(?<![\w.:])(?:0\.0\.0\.0|::)\/0(?![\w/])/g, (cidr) => `\u0000${marks.push(cidr) - 1}\u0000`);
+    const shape = identifierShape(s, kind);
+    const swept = sweep(text, shape === undefined ? {} : { keep: ["high_entropy"] });
+    for (const [k, v] of Object.entries(swept.counts)) elided[k] = (elided[k] ?? 0) + v;
+    if (shape !== undefined && swept.hits === 0 && identifierReason(s, shape) !== undefined) {
+      elided.high_entropy = (elided.high_entropy ?? 0) + 1;
+      return "[redacted high_entropy]";
+    }
+    let out = swept.text.replace(/\[REDACTED:([a-z0-9_]+)\]/g, "[redacted $1]");
+    marks.forEach((id, i) => {
+      out = out.split(`\u0000${i}\u0000`).join(id);
+    });
+    return out;
+  }
+
+  it("reads hostile strings exactly as one scan per id does, over fifty accounts", () => {
+    const ids = Array.from({ length: 50 }, (_, i) => String(100_000_000_000 + i * 7_654_321_987));
+    const [a, b, last] = [ids[0], ids[1], ids[49]] as [string, string, string];
+    const stranger = "999999999999";
+    const key = ["AKIA", "ABCDEFGH01234589"].join("");
+    const token = ["Zx9Qw2Lm7Rt4", "Yp1Vb8Nc3Kd6Hf5Gs0Ja"].join("");
+    const pieces = [
+      ...[a, b, last, stranger, key, token, "0.0.0.0/0", "::/0", "10.1.2.3", "ops@example.com", "secret="],
+      ...["\u0000", "\u00000\u0000", "\u000049\u0000", "\u0007", "\u200b", "\u202e", "\n", "\t"],
+      ...["$&", "$1", "$`", "\\", "[REDACTED:phone]", "[redacted phone]", "arn:aws:iam::", ":role/", "+", "(", ")"],
+      ...["0", "5", "49", "50", "x", "-", ".", "/", " ", "_", ":", "@", "=", "\u0661", "\uff11", "\u{1f525}", "\ud800"],
+    ];
+    const strings = [
+      `${a}${b}`,
+      `${a} ${b}`,
+      `${a}\u0000${b}`,
+      `${a}\u200b5`,
+      `5${a}`,
+      `${a}5${b}`,
+      `${a}\u00005\u0000${b}`,
+      `\u000049\u0000 ${last}`,
+      `0.0.0.0/0 ${a} ::/0 ${last} 0.0.0.0/0`,
+      `${stranger} ${a} +1 ${stranger}`,
+      `secret ${a}${token}${token}`,
+      `://${a}:${b}@${last}`,
+      `arn:aws:iam::${a}:role/${token}`,
+    ];
+    // A fixed sequence, so a failure is the same failure on every run.
+    let seed = 20_241_019;
+    const next = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return Math.floor((seed / 2_147_483_648) * n);
+    };
+    for (let i = 0; i < 1_500; i++) {
+      strings.push(Array.from({ length: 1 + next(9) }, () => pieces[next(pieces.length)]).join(""));
+    }
+    const base = emptyDashboardInput();
+    const seedFinding = dashboardInput().findings[0];
+    const account = base.accounts[0];
+    if (seedFinding === undefined || account === undefined) throw new Error("the fixture has a finding and an account");
+    const kinds = ["AWS::IAM::Role", "AWS::IAM::AccessKey", "AWS::EC2::Instance"];
+    const input: DashboardInput = {
+      ...base,
+      accounts: ids.map((id) => ({ ...account, id })),
+      coverage: { ...base.coverage, receipts: [] },
+      known_good_candidates: [],
+      findings: strings.map((text, i) => ({
+        ...seedFinding,
+        account: { ...seedFinding.account, id: ids[i % ids.length] as string },
+        observed: text,
+        resources: [{ type: kinds[i % kinds.length] as string, handle: "res-1", name: text }],
+      })),
+    };
+    const got = sweepDashboardInput(input).findings;
+    const counted: Record<string, number> = {};
+    strings.forEach((text, i) => {
+      expect(got[i]?.observed, JSON.stringify(text)).toBe(onePerId(text, ids, counted));
+      expect(got[i]?.resources[0]?.name, JSON.stringify(text)).toBe(
+        onePerId(text, ids, counted, kinds[i % kinds.length]),
+      );
+    });
+    // The strings reach both sides of the rule: values withheld, and ids that stay.
+    expect(Object.keys(counted).length).toBeGreaterThan(4);
+    expect(got.some((f) => f.observed.includes(last))).toBe(true);
   });
 });

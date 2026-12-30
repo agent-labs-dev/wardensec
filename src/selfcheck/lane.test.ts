@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type CfnObject, evaluateConditions, normalise, parseTemplate } from "../../tools/cfn.js";
 import type { LaneReceipt } from "../lane/receipt.js";
 import type { AccountId, RegionOrGlobal } from "../model/index.js";
+import { MANAGEMENT_ONLY } from "../model/lane-forward.js";
 import {
   beforeWatchSentence,
   canonical,
@@ -335,6 +336,18 @@ describe("FORWARDER_TAMPERED", () => {
     ).toEqual(["role"]);
     expect(driftOf(want, live({ targets: [] }))).toEqual(["target"]);
     expect(driftOf(want, null)).toEqual(["missing"]);
+
+    // The next release's forwarder leaves data events out at the source. Account by account, an install may hold
+    // either one while it updates; any other category filter is still a change someone made.
+    const parsed = JSON.parse(want.eventPattern) as { detail: Record<string, unknown> };
+    const withCategory = (eventCategory: unknown) =>
+      JSON.stringify({ ...parsed, detail: { ...parsed.detail, eventCategory } });
+    expect(driftOf(want, live({ eventPattern: withCategory(MANAGEMENT_ONLY) }))).toEqual([]);
+    for (const other of [["Data"], ["Management"], [{ "anything-but": ["Management"] }], [MANAGEMENT_ONLY[0]]])
+      expect(driftOf(want, live({ eventPattern: withCategory(other) })), JSON.stringify(other)).toEqual(["pattern"]);
+    const integrity = expectedForwarders({ ...params, account: A }).find((w) => w.name === "wardensec-trail-integrity");
+    if (integrity === undefined) throw new Error("no integrity rule");
+    expect(driftOf(integrity, { ...integrity, eventPattern: withCategory(MANAGEMENT_ONLY) })).toEqual(["pattern"]);
 
     const read = healthy(A);
     (read.rules as Map<string, LiveRule | null>).set("wardensec-trail-integrity", null);

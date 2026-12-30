@@ -9,6 +9,7 @@ import {
 } from "../protocol.js";
 import { queryError } from "../query.js";
 import { restPath } from "../restjson.js";
+import { isReadOperation } from "../retry.js";
 import { bool, type Infer, int, list, opt, req, type Shape, type StructShape, str, struct } from "../shape.js";
 import { readRestXml, XmlError } from "../xml.js";
 import { checkToken, clientOptionsAt, type ServiceOptions } from "./service.js";
@@ -146,7 +147,16 @@ export function cloudFrontInventoryClient(opts: ServiceOptions) {
     request: Omit<WireRequest, "path"> = { method: "GET" },
   ): Promise<T> {
     if (partition === "unsupported") throw new ProtocolInputError("CloudFront partition is not covered");
-    const res = await exchange(clientOptionsAt(endpoint, opts), { ...request, path }, {});
+    const res = await exchange(
+      clientOptionsAt(endpoint, opts),
+      {
+        ...request,
+        path,
+        // The POST listings carry a body and are named a read all the same: this client has no write.
+        ...(isReadOperation(operation) ? { readErrorCode: (r) => queryError(r.body).code } : {}),
+      },
+      {},
+    );
     const requestId = res.headers["x-amz-request-id"] ?? null;
     if (res.status < 200 || res.status >= 300) {
       const error = queryError(res.body);

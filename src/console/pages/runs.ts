@@ -32,7 +32,7 @@ import { HOURLY_WORDS } from "../words/hourly.js";
 import { readFailures } from "../words/read-failures.js";
 import { BOOK_WORDS } from "../words/rules.js";
 import type { DeliveryRead } from "../words/run-delivery.js";
-import { deliveryReceiptWords } from "../words/run-delivery.js";
+import { deliveryReceiptWords, failedDeliveryWords } from "../words/run-delivery.js";
 import {
   BASELINE_WORD,
   degradedWords,
@@ -57,6 +57,7 @@ import {
   RUN_RUNNING_WORDS,
   RUN_SCOPE_UNREAD,
   RUN_SIGNED_SCOPE,
+  scanHostWords,
 } from "../words/run-now.js";
 import { SCAN_COUNT_WORDS } from "../words/scan-counts.js";
 import { SCAN_READ_WORDS } from "../words/scan-read.js";
@@ -237,6 +238,8 @@ export interface RunsPageInput {
   accountReads?: AccountReads | null;
   // What each rule did on that scan: a check that could not run is one of its gaps.
   rules?: readonly RuleSummaryRule[] | null;
+  // Warden runs on ECS: a scan is a task there, not a pod.
+  ecs?: boolean;
   // The install's first full scan may still be running (first-scan.ts): with a cluster that cannot be read, its row is
   // still a run in progress, as Now says.
   firstRunning?: boolean;
@@ -397,6 +400,7 @@ function unfinishedRow(
   active: boolean | null | undefined,
   marker?: UnrecordedRun | null | Unreadable,
   modelColumn = true,
+  ecs = false,
 ): string {
   const lead = `<td data-label="Started">${runCell(r.run_id, r.started)}</td>`;
   if (r.unrecorded === true) {
@@ -407,9 +411,9 @@ function unfinishedRow(
     return `<tr>${lead}<td data-label="State">${runStatePill("RUNNING")}</td><td colspan="${modelColumn ? 4 : 3}" class="muted">${escHtml(RUN_RUNNING_WORDS.row)}</td></tr>`;
   }
   if (active === null) {
-    return `<tr>${lead}<td data-label="State">${runStatePill("UNFINISHED")}</td><td colspan="${modelColumn ? 3 : 2}" class="muted">Started and wrote no record. This console cannot see the cluster, so it cannot tell running from stopped. Cluster access is unconfirmed. Check the job in the cluster.</td><td class="muted">no alert record kept</td></tr>`;
+    return `<tr>${lead}<td data-label="State">${runStatePill("UNFINISHED")}</td><td colspan="${modelColumn ? 3 : 2}" class="muted">${escHtml(scanHostWords(ecs).unseen)}</td><td class="muted">no alert record kept</td></tr>`;
   }
-  return `<tr>${lead}<td data-label="State">${runStatePill(STOPPED_RUN_STATE)}</td><td colspan="${modelColumn ? 3 : 2}" class="warn">Stopped before it wrote its manifest: nothing it read was kept, nothing was delivered, and it is not a baseline.</td><td class="muted">The next run that finishes reports it on the board.</td></tr>`;
+  return `<tr>${lead}<td data-label="State">${runStatePill(STOPPED_RUN_STATE)}</td><td colspan="${modelColumn ? 3 : 2}" class="warn">Stopped before it wrote its run summary: nothing it read was kept, nothing was delivered, and it is not a baseline.</td><td class="muted">The next scan that finishes raises a stopped-run finding.</td></tr>`;
 }
 
 export const HOURLY_ROWS = 24;
@@ -492,7 +496,7 @@ export function hourlySection(
   let anyUnverified = false;
   const alerts = (id: string): string => {
     const post = posts.get(id);
-    const channels = deliveryReceiptWords(deliveries.get(id));
+    const channels = failedDeliveryWords(deliveries.get(id));
     if (post == null) return [ALERT_CELL_WORDS.notice_unread, ...channels].map(escHtml).join("<br>");
     const short = postShortNotice(post);
     if (short.unverified) anyUnverified = true;
@@ -600,12 +604,23 @@ function quickLookDetail(r: QuickLook): string {
   );
 }
 
+/**
+ * The state that the list gives a finished run, the same as its own page gives (renderRun): a run writes its manifest
+ * before its summary, so without a manifest in the whole list its record is lost.
+ */
+function listedState(r: Exclude<RunsRow, UnfinishedRun>, input: RunsPageInput): string {
+  if (r.state === "FAILED" || r.state === STOPPED_RUN_STATE) return r.state;
+  if (input.listing === null || input.listingFailure !== undefined) return r.state;
+  return input.listing.some((l) => l.run_id === r.run_id && l.manifest) ? r.state : "UNRECORDED";
+}
+
 function runsSummaryHtml(input: RunsPageInput, shown: readonly RunsRow[]): string {
   const latestFull = shown.find((r): r is Exclude<RunsRow, UnfinishedRun> => !isUnfinished(r));
+  const fullState = latestFull === undefined ? "" : listedState(latestFull, input);
   const fullLine =
     latestFull === undefined
       ? "Full scan: none completed yet."
-      : `Full scan: ${utc(latestFull.started)}, ${runStateWord(latestFull.state) ?? latestFull.state.toLowerCase()}.`;
+      : `Full scan: ${utc(latestFull.started)}, ${runStateWord(fullState) ?? fullState.toLowerCase()}.`;
   const hourlyRuns =
     input.hourly !== undefined && input.hourly !== null && input.hourly !== "unreadable"
       ? [...input.hourly.runs].reverse()
@@ -775,6 +790,7 @@ export function renderRuns(input: RunsPageInput): { title: string; body: string 
           current === 1 && r.run_id === newest ? activeTop : false,
           input.unrecorded?.get(r.run_id),
           modelColumn,
+          input.ecs === true,
         );
       }
       const unrecorded =
@@ -783,14 +799,14 @@ export function renderRuns(input: RunsPageInput): { title: string; body: string 
         input.listing === null || (input.listingFailure && !record?.post)
           ? '<span class="muted">unknown</span>'
           : postCell(listed.get(r.run_id), input.posts.get(r.run_id));
-      const post = [postStatus, ...deliveryReceiptWords(input.deliveries?.get(r.run_id)).map(escHtml)].join("<br>");
+      const post = [postStatus, ...failedDeliveryWords(input.deliveries?.get(r.run_id)).map(escHtml)].join("<br>");
       // A run set aside after it stopped: its counts are its own manifest's, which nothing accepted, or zeros its
       // successor entered for it.
       if (r.state === STOPPED_RUN_STATE) {
         return `<tr><td data-label="Started">${runCell(r.run_id, r.started)}${own(r.coverage_line)}</td><td data-label="State">${runStatePill(r.state)}</td><td colspan="${modelColumn ? 3 : 2}" class="muted">${unrecorded === null ? UNRECORDED_WORDS.stoppedNote : `<span class="warn">${unrecorded}</span>`} ${UNRECORDED_WORDS.setAside}</td><td data-label="Alerts">${post}</td></tr>`;
       }
       const note = unrecorded === null ? "" : `<br><span class="warn">${unrecorded}</span>`;
-      return `<tr><td data-label="Started">${runCell(r.run_id, r.started)}${own(r.coverage_line)}</td><td data-label="State">${runStatePill(r.state)}${note}</td>${countCells(r, input.board)}${modelColumn ? `<td data-label="AI checks">${modelCell(r)}</td>` : ""}<td data-label="Alerts">${post}</td></tr>`;
+      return `<tr><td data-label="Started">${runCell(r.run_id, r.started)}${own(r.coverage_line)}</td><td data-label="State">${runStatePill(listedState(r, input))}${note}</td>${countCells(r, input.board)}${modelColumn ? `<td data-label="AI checks">${modelCell(r)}</td>` : ""}<td data-label="Alerts">${post}</td></tr>`;
     })
     .join("\n");
   const nav =
@@ -931,6 +947,7 @@ export interface RunPageInput {
   hourly?: boolean;
   // The history this run was found in, so the run it compared against is named by when it started, not by its id.
   runs?: readonly RunSummary[];
+  ecs?: boolean;
   // This run is the install's first full scan and may still be running (first-scan.ts).
   firstRunning?: boolean;
   // True: the full scan used the scope approved at installation; null: when the first signature came could not be read.
@@ -960,13 +977,14 @@ function runningNow(input: RunPageInput, start: RunStart | null): boolean {
 
 function stoppedSection(input: RunPageInput, start: RunStart | null, setAside: boolean): string {
   if (setAside) {
-    return `<p class="warn">It wrote its manifest and stopped before the ledger recorded it. The run after it set it aside: it is not a baseline, nothing it found was delivered as its own, the dead-man alarm did not count it, and the run chain steps over it.</p><p>The next run that finished filed <em>A run stopped before it finished</em> on the board, naming this run.</p>`;
+    return `<p class="warn">This scan stopped before it was recorded, so it is ignored as a baseline and raised a stopped-run finding on the next scan.</p>`;
   }
   if (start === null && input.death != null) {
-    return `<p class="warn">${escHtml(runFailureWords(input.death))} <code>${escHtml(input.death.cause)}</code>. The scan stopped before it wrote a start record.</p><p>${escHtml(RUN_FAILURE_NEXT)}</p>`;
+    return `<p class="warn">${escHtml(runFailureWords(input.death))} The scan stopped before it wrote a start record.</p><p>${escHtml(RUN_FAILURE_NEXT)}</p>`;
   }
   const at = start === null ? "" : ` at ${escHtml(utc(start.started))}`;
-  const pod = start?.pod_name === undefined ? "" : `, pod <code>${escHtml(start.pod_name)}</code>`;
+  const host = scanHostWords(input.ecs === true);
+  const pod = start?.pod_name === undefined ? "" : `, ${host.unit} <code>${escHtml(start.pod_name)}</code>`;
   const how = start === null ? "" : ` (${escHtml(start.trigger.replace("_", "-"))}${pod})`;
   if (start !== null && input.now !== undefined && runningNow(input, start)) {
     const span = spanWords(input.now.getTime() - Date.parse(start.started));
@@ -974,10 +992,10 @@ function stoppedSection(input: RunPageInput, start: RunStart | null, setAside: b
     return `<p>${escHtml(RUN_RUNNING_WORDS.page(utc(start.started), ` (${kind})`, span))}</p>`;
   }
   if (maybeRunning(input, start)) {
-    return `<p>It started${at}${how} and has not written its manifest yet. ${input.active === true ? "A Job of the scan CronJob is active, so it is probably still running." : "This console cannot see the cluster, so it cannot tell whether it is still running. Cluster access is unconfirmed. Check the job in the cluster."}</p>`;
+    return `<p>It started${at}${how}. ${escHtml(input.active === true ? host.active : host.unseen)}</p>`;
   }
   const cause = input.death == null ? "" : ` ${escHtml(runFailureWords(input.death))}`;
-  return `<p class="warn">It started${at}${how} and stopped before it wrote its manifest: nothing it read was kept, nothing was delivered, it is not a baseline and the dead-man alarm did not count it.${cause}</p><p>${escHtml(RUN_FAILURE_NEXT)}</p>`;
+  return `<p class="warn">It started${at}${how} and stopped before it wrote its run summary: nothing it read was kept, nothing was delivered, it is not a baseline and the dead-man alarm did not count it.${cause}</p><p>${escHtml(RUN_FAILURE_NEXT)}</p>`;
 }
 
 function durationWords(started: string, finished: string): string {
@@ -1196,7 +1214,7 @@ export function destinationWords(p: PostRecord): string | null {
 const PUSH_WORDS = Object.freeze({
   none: "No record of alerts: the run sent none, or has not finished sending.",
   quiet:
-    "This run had nothing to list, so it wrote its notification and sent none. Slack, webhooks and email are channels signed in Settings › Alerts, and what each was sent is in the ledger. The run is on this page, on Findings and in the ledger either way, and the silence alarm counts the run itself, not a message.",
+    "This run had nothing to list, so it wrote its notification and sent none. Slack, webhooks and email are channels signed in Settings › Alerts, and what each was sent is in the run records. The run is on this page, on Findings and in the run records either way, and the silence alarm counts the run itself, not a message.",
 });
 
 function post(p: RunPageInput["post"], delivery?: RunPageInput["delivery"]): string {
@@ -1233,8 +1251,8 @@ function pushDetails(p: RunPageInput["post"]): string {
 
 // The run's manifest when it is not there to read: a run that wrote one says nothing more here.
 function manifestNote(m: RunPageInput["manifest"]): string {
-  if (m === "unreadable") return section("Manifest", `<p class="warn">${readFailures.manifest("incomplete")}</p>`);
-  if (m === null) return section("Manifest", "<p>No manifest: the run did not finish writing its record.</p>");
+  if (m === "unreadable") return section("Run summary", `<p class="warn">${readFailures.manifest("incomplete")}</p>`);
+  if (m === null) return section("Run summary", "<p>No run summary: the scan did not finish writing its record.</p>");
   return "";
 }
 
@@ -1361,9 +1379,9 @@ export function renderRun(input: RunPageInput): { title: string; body: string; f
     // One support fold for the whole run page: run id, image/rules/policy, and deduplicated gap codes.
     `<details class="fold" id="run-codes"><summary>${escHtml(RUN_GAP_WORDS.codes_summary)}</summary><p class="muted">Run id <code>${escHtml(runId)}</code></p>${
       running && start?.pod_name !== undefined
-        ? `<p class="muted">${escHtml(RUN_RUNNING_WORDS.pod)} <code>${escHtml(start.pod_name)}</code></p>`
+        ? `<p class="muted">${escHtml(scanHostWords(input.ecs === true).label)} <code>${escHtml(start.pod_name)}</code></p>`
         : ""
-    }${
+    }${input.death == null ? "" : `<p class="muted">Stop cause <code>${escHtml(input.death.cause)}</code></p>`}${
       manifest === null
         ? ""
         : `<p class="muted">Image <code>${escHtml(manifest.image_digest)}</code>, rules ${escHtml(manifest.rulepack_version)}, policy ${/^0+$/.test(manifest.policy_git_sha) ? "not recorded" : `<code>${escHtml(manifest.policy_git_sha.slice(0, 12))}</code>`}.</p>`

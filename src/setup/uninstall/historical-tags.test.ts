@@ -194,8 +194,11 @@ describe("final signed removal with historical tag rows", () => {
   ])("refuses completion on %s", async (mode) => {
     const { r, printed, progress } = await run(estate(mode));
     expect(r.exit).toBe(1);
-    expect(progress?.state).toBe("proof_failed");
-    expect(progress?.proof?.stray).toBeGreaterThan(0);
+    // Read as standing, it should not be there. Not read, it is neither that nor gone.
+    if (/active|running/.test(mode)) {
+      expect(progress?.state).toBe("proof_failed");
+      expect(progress?.proof?.stray).toBeGreaterThan(0);
+    } else expect(progress).toMatchObject({ state: "proof_not_read", proof: null });
     expect(printed).not.toContain("Uninstall finished.");
   });
   it("resumes the failed proof with the immutable approval, targets, names and deadline", async () => {
@@ -272,12 +275,13 @@ describe("final signed removal with historical tag rows", () => {
         writeFileSync(target, file.text, { mode: file.mode });
       }
       const output: string[] = [];
+      const errors: string[] = [];
       let tagFailure = false;
       const call = () =>
         setupDispatch(["setup", "footprint", "--after-uninstall"], {
           env: { AWS_REGION: REGION, WARDEN_JOURNAL_DIR: dir },
           stdout: (s) => output.push(s),
-          stderr: (s) => output.push(s),
+          stderr: (s) => errors.push(s),
           isTTY: false,
           exists: () => false,
           loader: e.loader,
@@ -311,8 +315,9 @@ describe("final signed removal with historical tag rows", () => {
       tagFailure = true;
       output.length = 0;
       expect(await call()).toBe(1);
-      expect(output.join("")).toContain("warden footprint: stopped (AFTER_UNINSTALL_UNREAD): tag:GetResources failed");
-      expect(output.join("")).toContain("AWS caller:");
+      expect(errors.join("")).toContain("warden footprint: stopped (AFTER_UNINSTALL_UNREAD): tag:GetResources failed");
+      expect(errors.join("")).toContain("AWS caller:");
+      expect(output.join("")).not.toContain("stopped (");
       tagFailure = false;
       const approvalPath = join(dir, e.inventory.install_id, "uninstall-approval");
       const original = files.get(`/journal/${e.inventory.install_id}/uninstall-approval`)?.text ?? "";
@@ -325,9 +330,11 @@ describe("final signed removal with historical tag rows", () => {
         ),
       ]) {
         output.length = 0;
+        errors.length = 0;
         writeFileSync(approvalPath, value);
         expect(await call()).toBe(1);
-        expect(output.join("")).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_JOURNAL\): /);
+        expect(output).toEqual([]);
+        expect(errors.join("")).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_JOURNAL\): /);
       }
       writeFileSync(approvalPath, original);
       const targetPath = join(dir, e.inventory.install_id, "uninstall-targets");
@@ -345,9 +352,11 @@ describe("final signed removal with historical tag rows", () => {
       rmSync(approvalPath);
       // Without the journal, an exact owned access-log bucket can still be recognized by direct read.
       output.length = 0;
+      errors.length = 0;
       expect(await call()).toBe(1);
       const unjudged = output.join("").trim().split("\n");
-      expect(unjudged[0]).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_NO_JOURNAL\): /);
+      expect(output.join("")).not.toContain("stopped (");
+      expect(errors.join("")).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_NO_JOURNAL\): /);
       expect(unjudged).toContain(
         "After uninstall: 3 confirmed tagged resources left in this Region; 1 kept; 0 could not be checked; 3 are AWS's records of deleted resources.",
       );
@@ -361,14 +370,17 @@ describe("final signed removal with historical tag rows", () => {
     }
   });
   it("keeps the low-level command fail closed without a tag-search dependency", async () => {
-    const lines: string[] = [];
+    const out: string[] = [];
+    const err: string[] = [];
     expect(
       await setupFootprint({
         read: async () => estate().inventory,
         view: "after_uninstall",
-        stdout: (s) => lines.push(s),
+        stdout: (s) => out.push(s),
+        stderr: (s) => err.push(s),
       }),
     ).toBe(1);
-    expect(lines.join("")).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_UNREAD\): /);
+    expect(out).toEqual([]);
+    expect(err.join("")).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_UNREAD\): /);
   });
 });

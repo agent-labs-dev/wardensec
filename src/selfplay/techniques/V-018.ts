@@ -1,6 +1,6 @@
 // V-018: secret-store reconnaissance (catalog aws SC-01, SC-02, SC-03, CP-04).
 import { ACCOUNT, IDENTITY, REGION, trailRecord } from "../estate.js";
-import type { Technique } from "../play.js";
+import { MATURE_DAYS, type Technique } from "../play.js";
 
 const MIN = 60_000;
 const secretArn = (n: number): string => `arn:aws:secretsmanager:${REGION}:${ACCOUNT}:secret:prod/service-${n}-AbCdEf`;
@@ -32,7 +32,7 @@ export const technique: Technique = {
           );
         }
       },
-      expect: [{ rule: "V-018", title: "Secret reads refused in volume" }],
+      expect: [{ rule: "V-018", title: "Secret reads refused in volume", min: "high" }],
     },
     {
       id: "V-018.secret-sweep",
@@ -56,7 +56,14 @@ export const technique: Technique = {
           );
         }
       },
-      expect: [{ rule: "V-018", title: "Secrets or parameters read in a sweep by a principal that never read them" }],
+      expect: [
+        {
+          rule: "V-018",
+          title: "Secrets or parameters read in a sweep by a principal that never read them",
+          min: "high",
+        },
+      ],
+      prior_days: MATURE_DAYS,
     },
     {
       id: "V-018.parameter-path-decrypt",
@@ -75,7 +82,10 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-018", title: "Parameter path read with decryption by a principal that never did" }],
+      expect: [
+        { rule: "V-018", title: "Parameter path read with decryption by a principal that never did", min: "high" },
+      ],
+      prior_days: MATURE_DAYS,
     },
     {
       id: "V-018.instance-password-harvest",
@@ -96,7 +106,7 @@ export const technique: Technique = {
           );
         }
       },
-      expect: [{ rule: "V-018", title: "Instance passwords or launch data read in a burst" }],
+      expect: [{ rule: "V-018", title: "Instance passwords or launch data read in a burst", min: "high" }],
     },
   ],
 };

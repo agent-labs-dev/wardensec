@@ -3,6 +3,7 @@ import { inventory } from "../../../footprint/__fixtures__/uninstall.js";
 import { NO_MODEL_GRANTED_WORDS } from "../../../model/agents-result.js";
 import { agentLineOf } from "../../../run/live-snapshot.js";
 import { baseSnapshot } from "../../__fixtures__/harden.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness } from "../../__fixtures__/signing.js";
 import { readSnapshot } from "../../model/cases.js";
 import { bodiesOf, K1, Ledger, newKey, run } from "../__fixtures__/authority.js";
@@ -61,7 +62,7 @@ async function dayOne() {
 describe("the first day of an install", () => {
   it("Settings: the setting the install service set back in words, and agents off for want of a model", async () => {
     const h = await dayOne();
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
     expect(res.body).toContain(
       "A setting of this install was changed outside Warden, and the install service set it back to what approvers signed: the network sensor. Set back on 12 Nov 2026, 15:58 UTC. CloudTrail records who made the change.",

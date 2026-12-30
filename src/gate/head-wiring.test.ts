@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { evaluateConditions, parseTemplate } from "../../tools/cfn.js";
+import { UNREAD_RETURNS } from "../applier/__fixtures__/returns.js";
 import { deploymentApproval } from "../applier/approval.js";
 import { bootstrapCloseRecovery, readBootstrapCloseRefusal } from "../applier/bootstrap-close-refusal.js";
 import { applierStackPort } from "../applier/cfn-writer.js";
@@ -33,6 +34,7 @@ import {
 import { manifestJson } from "../authority/kernel/kinds/release-adopt.js";
 import type { Json } from "../authority/kernel/strictjson.js";
 import { emailHmac } from "../authority/people-hmac.js";
+import { AwsError } from "../awslite/http.js";
 import { cloudFormationClient } from "../awslite/svc/cloudformation.js";
 import { configSha16 } from "../chart/sha16.js";
 import { parseArgv } from "../cli/args.js";
@@ -52,6 +54,7 @@ import { computePolicyEffect } from "../console/authority/effect-draft.js";
 import { PARAMS_DRAFT_ACTION, PARAMS_FORM_FIELD, paramAnchor, paramRows } from "../console/authority/params-form.js";
 import { doorSealer } from "../console/door-seal.js";
 import { sealWords } from "../console/pages/ledger.js";
+import { offeredAdoptFields, returnOffer, stockedReader } from "../console/stocked-releases.js";
 import { ALERTS_WORDS } from "../console/words/alerts.js";
 import { LEDGER_WORDS } from "../console/words/ledger.js";
 import { PARAMS_FORM_WORDS } from "../console/words/params.js";
@@ -68,7 +71,7 @@ import {
   deploymentTemplateLocation,
   readDeploymentIntent,
 } from "../install/deployment-intent.js";
-import { buildDeploymentReview, readDeploymentReview } from "../install/deployment-review.js";
+import { buildDeploymentReview, deploymentReviewKey, readDeploymentReview } from "../install/deployment-review.js";
 import { parseRender } from "../install/kube/chart-records.js";
 import { CLUSTER_KEY, parseClusterRecord } from "../install/kube/cluster-record.js";
 import { esoNotReconcilingSentence, lbcNotReconcilingSentence, SETTLE_WAIT_MS } from "../install/kube/controllers.js";
@@ -128,6 +131,7 @@ import { rolloutController, rolloutListReply } from "./kube/__fixtures__/rollout
 import { ownershipObjectName } from "./kube/ownership-notice.js";
 import { sequenceKey } from "./lease.js";
 import { cacheRepositoryOf } from "./pullthrough.js";
+import { RUN_BUDGET_MS } from "./reconcile.js";
 import { gateDecision, refuseRecord } from "./record-refusal.js";
 import { releaseBundle, verifyStocked } from "./release-load.js";
 
@@ -319,6 +323,47 @@ describe("Cognito settings through the installed gate", () => {
     });
   });
 
+  /** The keeper signs one PasskeySignIn change, and its wait passes. */
+  const signSignIn = async (
+    w: HeadWorld,
+    review: Awaited<ReturnType<typeof wireIndependentSettings>>["reviewDeploymentSetting"],
+    before: string,
+    after: string,
+  ) => {
+    const fields = {
+      release_sha256: w.rel.sha,
+      changes: [
+        {
+          stack: "edge",
+          name: "PasskeySignIn",
+          before_sha256: sha(before),
+          after_sha256: sha(after),
+          shown: after,
+          effect: "widens",
+        },
+      ],
+      expires: null,
+    };
+    const proposal = readInstallParams(fields);
+    if (!proposal) throw new Error("missing sign-in proposal");
+    const intent = await review(proposal);
+    if (intent === null || !("target" in intent)) throw new Error("missing sign-in deployment intent");
+    const intent_hashes = [deploymentIntentSha256(intent)];
+    const change = w.L.put(
+      "install.params",
+      w.k.keeper,
+      {
+        ...fields,
+        deployment_intent: intent as unknown as Json,
+        deployment_intents_sha256: deploymentIntentSetSha256(intent_hashes),
+      },
+      { key: w.k },
+    );
+    w.L.wait(4 * DAY);
+    w.syncLedger();
+    return { op: "apply", intent: canon(intent), approval_sha256: change.body_sha256, intent_hashes };
+  };
+
   it("reports Cognito drift without writing and restores sign-in through signed changes", async () => {
     const { w, call } = await installed({ signInFoundation: true });
     const physical = w.signInSettings;
@@ -364,39 +409,10 @@ describe("Cognito settings through the installed gate", () => {
       ["on", "off"],
       ["off", "on"],
     ] as const) {
-      const fields = {
-        release_sha256: w.rel.sha,
-        changes: [
-          {
-            stack: "edge",
-            name: "PasskeySignIn",
-            before_sha256: sha(before),
-            after_sha256: sha(after),
-            shown: after,
-            effect: "widens",
-          },
-        ],
-        expires: null,
-      };
-      const proposal = readInstallParams(fields);
-      if (!proposal) throw new Error("missing sign-in proposal");
-      const intent = await reviewDeploymentSetting(proposal);
-      if (intent === null || !("target" in intent)) throw new Error("missing sign-in deployment intent");
-      const change = w.L.put(
-        "install.params",
-        w.k.keeper,
-        {
-          ...fields,
-          deployment_intent: intent as unknown as Json,
-          deployment_intents_sha256: deploymentIntentSetSha256([deploymentIntentSha256(intent)]),
-        },
-        { key: w.k },
-      );
-      w.L.wait(4 * DAY);
-      w.syncLedger();
+      const { approval_sha256 } = await signSignIn(w, reviewDeploymentSetting, before, after);
       expect(await call({ op: "reconcile" })).toMatchObject({ ok: true });
       expect(w.live("edge").PasskeySignIn).toBe(after);
-      expect(journalOf(w)?.records).toContainEqual({ record_sha256: change.body_sha256, outcome: "applied" });
+      expect(journalOf(w)?.records).toContainEqual({ record_sha256: approval_sha256, outcome: "applied" });
     }
     expect(w.signInSettings).toEqual(on);
     expect(await call({ op: "reconcile" })).toMatchObject({ ok: true });
@@ -406,6 +422,157 @@ describe("Cognito settings through the installed gate", () => {
       "UpdateUserPoolClient",
     ]);
   });
+
+  it("applies a signed sign-in change when the clock reads part of a second", async () => {
+    const { w, call } = await installed({ signInFoundation: true });
+    const at = () => w.L.t + MIN + 437;
+    expect(await call({ op: "reconcile" }, at())).toMatchObject({ ok: true });
+    const { reviewDeploymentSetting } = await wireIndependentSettings(w, () => w.L.t + MIN);
+    const { approval_sha256 } = await signSignIn(w, reviewDeploymentSetting, "on", "off");
+    expect(await call({ op: "reconcile" }, at())).toMatchObject({ ok: true });
+    expect(w.live("edge").PasskeySignIn).toBe("off");
+    expect(journalOf(w)?.records).toContainEqual({ record_sha256: approval_sha256, outcome: "applied" });
+  });
+
+  it("holds a signed sign-in change and logs only closed facts when its starting values cannot be read", async () => {
+    let refuse = false;
+    const { w, call } = await installed({
+      signInFoundation: true,
+      transport: (next) => (req) => {
+        const form = new URLSearchParams(req.body.toString());
+        if (
+          !refuse ||
+          !req.host.startsWith("cloudformation.") ||
+          form.get("Action") !== "GetTemplate" ||
+          !form.get("StackName")?.includes("wardensec-edge")
+        )
+          return next(req);
+        const detail = `private provider detail for ${form.get("StackName")} at https://private.example.test/`;
+        return Promise.resolve({
+          status: 403,
+          headers: {},
+          body: Buffer.from(
+            `<ErrorResponse><Error><Code>AccessDenied</Code><Message>${detail}</Message></Error></ErrorResponse>`,
+          ),
+        });
+      },
+    });
+    expect(await call({ op: "reconcile" })).toMatchObject({ ok: true });
+    const { reviewDeploymentSetting } = await wireIndependentSettings(w, () => w.L.t + MIN);
+    const request = await signSignIn(w, reviewDeploymentSetting, "on", "off");
+    const unread = () =>
+      lines
+        .flatMap((chunk) => chunk.split("\n"))
+        .filter((line) => line.includes('"GATE_PARAM_NOT_READ"') && line.includes('"stage"'))
+        .map((line) => JSON.parse(line));
+    const line = (op: string) => ({
+      level: "warn",
+      time: expect.any(String),
+      service: "wardensec",
+      component: "gate",
+      fn: "head",
+      op,
+      stack: "wardensec-edge",
+      code: "GATE_PARAM_NOT_READ",
+      stage: "operation",
+      error_class: "AwsError",
+      aws_service: "cloudformation",
+      aws_code: "AccessDenied",
+      http_status: 403,
+      variable: null,
+      msg: "install_gate.refused",
+    });
+    refuse = true;
+    lines = [];
+    await call({ op: "reconcile" });
+    expect(unread()).toEqual([line("reconcile")]);
+    expect(await call({ op: "deploy", request })).toMatchObject({
+      ok: false,
+      refusals: [{ code: "GATE_PARAM_NOT_READ", detail: "The approved sign-in configuration could not be read." }],
+    });
+    expect(unread()).toEqual([line("reconcile"), line("deploy")]);
+    expect(lines.join("")).not.toMatch(/private|arn:|https:/);
+    expect(w.live("edge").PasskeySignIn).toBe("on");
+    refuse = false;
+    expect(await call({ op: "reconcile" })).toMatchObject({ ok: true });
+    expect(w.live("edge").PasskeySignIn).toBe("off");
+  });
+
+  it.each([
+    [
+      "name",
+      "other",
+      null,
+      () => ({
+        get name(): string {
+          throw new Error("unreadable");
+        },
+      }),
+    ],
+    [
+      "message",
+      "Error",
+      null,
+      () =>
+        Object.defineProperty(new Error(), "message", {
+          get: () => {
+            throw new Error("unreadable");
+          },
+        }),
+    ],
+    [
+      "code",
+      "AwsError",
+      "other",
+      () =>
+        Object.defineProperty(
+          new AwsError("cloudformation", "GetTemplate", "denied", 403, "AccessDenied", null),
+          "code",
+          {
+            get: () => {
+              throw new Error("unreadable");
+            },
+          },
+        ),
+    ],
+  ] as const)(
+    "holds a signed sign-in change and logs it when the read fails with an unreadable %s",
+    async (_field, error_class, aws_code, fault) => {
+      let refuse = false;
+      const { w, call } = await installed({
+        signInFoundation: true,
+        transport: (next) => (req) => {
+          const form = new URLSearchParams(req.body.toString());
+          return refuse &&
+            req.host.startsWith("cloudformation.") &&
+            form.get("Action") === "GetTemplate" &&
+            form.get("StackName")?.includes("wardensec-edge")
+            ? Promise.reject(fault())
+            : next(req);
+        },
+      });
+      expect(await call({ op: "reconcile" })).toMatchObject({ ok: true });
+      const { reviewDeploymentSetting } = await wireIndependentSettings(w, () => w.L.t + MIN);
+      const request = await signSignIn(w, reviewDeploymentSetting, "on", "off");
+      refuse = true;
+      lines = [];
+      const reconciled = await call({ op: "reconcile" });
+      const deployed = await call({ op: "deploy", request });
+      expect(JSON.stringify([reconciled, deployed])).not.toContain("GATE_FOLD_DEGRADED");
+      expect(deployed).toMatchObject({ ok: false, refusals: [{ code: "GATE_PARAM_NOT_READ" }] });
+      const held = lines
+        .flatMap((chunk) => chunk.split("\n"))
+        .filter((line) => line.includes('"GATE_PARAM_NOT_READ"') && line.includes('"stage"'))
+        .map((line) => JSON.parse(line));
+      const facts = { stack: "wardensec-edge", stage: "operation", error_class, aws_code, variable: null };
+      expect(held).toMatchObject([
+        { op: "reconcile", ...facts },
+        { op: "deploy", ...facts },
+      ]);
+      expect(lines.join("")).not.toContain("unreadable");
+      expect(w.live("edge").PasskeySignIn).toBe("on");
+    },
+  );
 
   it("starts a new install with passkey sign-in active without an extra signed parameter change", async () => {
     const { w, call } = await installed({ signInFoundation: true });
@@ -1287,6 +1454,7 @@ async function wireIndependentSettings(
           return Promise.resolve(true);
         },
         readLedger: async () => ({ input: ledgerInput(), now: ledgerTime() }),
+        returns: UNREAD_RETURNS,
         verifiedRelease: async (digest) => (digest === w.rel.sha ? published : null),
         template(name, digest) {
           const held = pinned(name, digest);
@@ -1427,9 +1595,7 @@ async function wireIndependentSettings(
             intent,
             { file, canon: digest, bytes: held.body, version: held.versionId },
             (JSON.parse(Buffer.from(bytes).toString()).never_replace[template.file] ?? []) as string[],
-            undefined,
-            () => close(intent, "APPLIER_CHANGE_SET_REFUSED"),
-          );
+          ).then((done) => (done === "undeclared" ? close(intent, "APPLIER_CHANGE_SET_REFUSED") : done));
         },
       },
       request,
@@ -2258,17 +2424,12 @@ describe("the hourly sweep, wired", () => {
     expect(metric(GATE_SWEEP_REFUSED)).toBe(0);
   });
 
-  it("counts a stuck writer once after a bounded wait and leaves reconcile's queue immediate", async () => {
+  it("counts a stuck writer once after a bounded wait", async () => {
     const { w, call, at } = await busyWriter();
     let elapsed = 0;
     const sleep = (ms: number) => {
       elapsed += ms;
     };
-    expect(await call({ op: "reconcile" }, at, sleep)).toMatchObject({
-      ok: true,
-      notices: [{ code: "GATE_BELL_QUEUED" }],
-    });
-    expect(elapsed).toBe(0);
     expect(await call({ op: "sweep" }, at, sleep)).toMatchObject({
       ok: false,
       refusals: [{ code: "GATE_DEPLOY_WINDOW_BUSY" }],
@@ -2332,6 +2493,101 @@ describe("the hourly sweep, wired", () => {
     expect(sleep).toHaveBeenCalledTimes(1);
     expect(w.live("gate").GateBootstrap).toBe("yes");
     expect(metric(GATE_SWEEP_REFUSED)).toBe(2);
+  });
+
+  const queuedBehind = (k: number) => sequenceKey("gate/writer/queued/", k);
+  const QUEUED = { ok: true, op: "reconcile", seq: null, notices: [{ code: "GATE_BELL_QUEUED" }] };
+
+  it("runs a ring that met a busy writer within seconds of its release, once for every ring behind it", async () => {
+    const { w, call, at, release } = await busyWriter();
+    const runs = () => w.release.objects.map((o) => o.key).filter((key) => key.startsWith("gate/reconcile/")).length;
+    const before = runs();
+    let elapsed = 0;
+    let second: Promise<GateResponse> | undefined;
+    const secondSleep = vi.fn();
+    const result = await call({ op: "reconcile" }, at, (ms) => {
+      elapsed += ms;
+      second ??= call({ op: "reconcile" }, at, secondSleep);
+      if (elapsed >= 31_000 && elapsed - ms < 31_000) release();
+    });
+    expect(result).toMatchObject({ ok: true, op: "reconcile", seq: expect.any(Number) });
+    expect(elapsed).toBeGreaterThanOrEqual(31_000);
+    expect(elapsed).toBeLessThan(40_000);
+    expect(await second).toMatchObject(QUEUED);
+    expect(secondSleep).not.toHaveBeenCalled();
+    expect(runs()).toBe(before + 1);
+    expect(w.release.latest(queuedBehind(2))).toBeDefined();
+    expect(w.release.latest(sequenceKey("gate/writer/released/", 3))).toBeDefined();
+  });
+
+  it("leaves a ring behind a stuck writer to the schedule after a bounded wait", async () => {
+    const { w, call, at } = await busyWriter();
+    let elapsed = 0;
+    vi.spyOn(CONTEXT, "getRemainingTimeInMillis").mockImplementation(() => 890_000 - elapsed);
+    expect(
+      await call({ op: "reconcile" }, at, (ms) => {
+        elapsed += ms;
+      }),
+    ).toMatchObject(QUEUED);
+    expect(elapsed).toBeGreaterThan(500_000);
+    // A run started at the last moment still has its whole budget.
+    expect(890_000 - elapsed).toBeGreaterThanOrEqual(RUN_BUDGET_MS);
+    expect(w.release.latest(sequenceKey("gate/writer/lease/", 3))).toBeUndefined();
+  });
+
+  it("does not wait for the writer without the time for a run", async () => {
+    const { call, at } = await busyWriter();
+    vi.spyOn(CONTEXT, "getRemainingTimeInMillis").mockReturnValue(RUN_BUDGET_MS);
+    const sleep = vi.fn();
+    expect(await call({ op: "reconcile" }, at, sleep)).toMatchObject(QUEUED);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each(["frozen", "ambiguous"])("refuses a waiting ring when the deployment journal is left %s", async (held) => {
+    const { w, call, at, release } = await busyWriter();
+    const journals = () => w.release.objects.map((o) => o.key).filter((key) => key.startsWith("gate/reconcile/"));
+    const before = journals();
+    expect(
+      await call({ op: "reconcile" }, at, () => {
+        w.release.put(
+          "deploy-window.json",
+          JSON.stringify({
+            protocol: 1,
+            revision: "f40a582c-2967-4dc7-9c8b-61a024bb71c2",
+            frozen: held === "frozen" ? "8826eef6-864f-4c0f-9f1e-bf8a8a0c0888" : null,
+            pending: held === "ambiguous" ? { actor: "gate", action: "attach", at, target: "policy" } : null,
+            emptyAt: null,
+            lastWrite: at,
+          }),
+        );
+        release();
+      }),
+    ).toMatchObject({ ok: false, op: "reconcile", refusals: [{ code: "GATE_DEPLOY_WINDOW_BUSY" }] });
+    expect(journals()).toEqual(before);
+    // The lease it took is given back, so the next caller is not held by a run that never started.
+    expect(w.release.latest(sequenceKey("gate/writer/released/", 3))).toBeDefined();
+  });
+
+  it("does not run an old gate after the writer it waited for moved the live alias", async () => {
+    const { w, call, at, release } = await busyWriter();
+    // This invocation started as version 1.
+    const context = CONTEXT as typeof CONTEXT & { functionVersion?: string };
+    context.functionVersion = "1";
+    const journals = () => w.release.objects.map((o) => o.key).filter((key) => key.startsWith("gate/reconcile/"));
+    const before = journals();
+    const digest = Buffer.alloc(32, 1).toString("base64");
+    w.liveGate = { template: "", digest, version: "1" };
+    try {
+      const result = await call({ op: "reconcile" }, at, () => {
+        w.liveGate = { template: "", digest, version: "2" };
+        release();
+      });
+      expect(result).toMatchObject(QUEUED);
+    } finally {
+      delete context.functionVersion;
+    }
+    expect(journals()).toEqual(before);
+    expect(w.release.latest(sequenceKey("gate/writer/released/", 3))).toBeDefined();
   });
 
   function bootstrapSweepFixture(initialFault?: "read claim" | "read route" | "write claim" | "publish") {
@@ -4268,7 +4524,7 @@ describe("Defend through the bell, wired", () => {
       h.deps.gateJournal = async () => journalOf(w)?.records ?? null;
       async function draftReplacement(old: string, value: string) {
         h.clock.now = new Date(w.L.t + MIN);
-        const page = (await h.get(ALICE, "/settings")).body;
+        const page = (await h.get(ALICE, "/settings?tab=alerts")).body;
         const row = page.split(`id="s-ch-${old}"`)[1]?.split("</form>")[0];
         expect(row).toContain('value="restage"');
         const review = await h.post(
@@ -4329,7 +4585,7 @@ describe("Defend through the bell, wired", () => {
         return { record, added: seal.openings[0].channel_id };
       }
       h.clock.now = new Date(w.L.t);
-      const alertPanel = (await h.get(VIEWER, "/settings")).body
+      const alertPanel = (await h.get(VIEWER, "/settings?tab=alerts")).body
         .split('id="alert-recipient-refusal"')[1]
         ?.split("</div>")[0];
       expect(alertPanel).toContain(escHtml(LEDGER_WORDS.parameter_refusal("GATE_PAGER_RECIPIENT_REQUIRED")));
@@ -4351,7 +4607,7 @@ describe("Defend through the bell, wired", () => {
       const finish = await replace(keep.added, "slot-d@example.com");
       expect(live()).toBe(["slot-d@example.com", address, "slot-e@example.com", "slot-f@example.com"].join(","));
       h.clock.now = new Date(w.L.t);
-      expect((await h.get(ALICE, "/settings")).body).not.toContain('id="alert-recipient-refusal"');
+      expect((await h.get(ALICE, "/settings?tab=alerts")).body).not.toContain('id="alert-recipient-refusal"');
       const ledger = await h.get(VIEWER, "/ledger");
       expect(ledger.status).toBe(200);
       const [records, refusals] = ledger.body.split("<h2>Refused</h2>");
@@ -4721,6 +4977,105 @@ describe("release adoption on a real install", () => {
       expect(put.headers["x-amz-checksum-sha256"]).toBe(createHash("sha256").update(put.body).digest("base64"));
     }
     expect(w.release.latest(key)).toEqual(first);
+  });
+
+  it("accepts the Console's return to the founding release and requests its reviewed deployment", async () => {
+    const { w, call } = await installed();
+    // Both signed indexes are out: the second is issued a day after the first, and each lasts 30 days.
+    w.L.wait(Date.parse("2027-04-06T00:00:00Z") - w.L.t);
+    const next = w.addRelease({ seq: 16, release: "v1.4.3", salt: "next" });
+    const kernel = (r: typeof next) => r.m.files["authority-kernel.js"]?.sha256 ?? "";
+    const state = () =>
+      fold(
+        w.L.input({
+          trust: {
+            models: [],
+            release: { release_sha256: next.sha, kernel_sha256: kernel(next), guards: next.m.guards },
+          },
+        }),
+        w.L.now(),
+      );
+    const sign = (fields: Record<string, Json>) => {
+      const record = w.L.put("release.adopt", w.k.keeper, fields, { key: w.k });
+      w.L.wait(3 * DAY + 10 * MIN);
+      w.syncLedger();
+      return record;
+    };
+    sign({
+      version: "1.4.3",
+      release_sha256: next.sha,
+      kernel_sha256: kernel(next),
+      guards: { ...next.m.guards } as Json,
+      trust: { ...state().trust.own } as Json,
+    });
+    const back = { op: "rollback", release_sha256: w.rel.sha, phase: "plan" };
+    expect(await call(back)).toMatchObject({ ok: false, refusals: [{ code: "GATE_NEEDS_ADOPTION" }] });
+
+    // The Console judges the same bucket and ledger the install service reads.
+    const stocked = await stockedReader({
+      objects: () => ({
+        get: (key) => Promise.resolve(w.release.latest(key)?.body ?? null),
+        list: (prefix) =>
+          Promise.resolve(
+            [...new Set(w.release.objects.map(({ key }) => key))]
+              .filter((key) => key.startsWith(prefix))
+              .map((key) => ({ key, lm: 0 })),
+          ),
+      }),
+      builtInRoot: FIXTURE_ROOT_1,
+      allowTestRoots: true,
+      nowMs: () => w.L.t,
+      ttlMs: 1,
+    })(next.sha);
+    if (stocked === null) throw new Error("unread release bucket");
+    const offer = returnOffer(state(), stocked, "usable");
+    if (typeof offer?.fields !== "string") throw new Error(`no return: ${offer?.blocked}`);
+    expect(offeredAdoptFields(state(), null, stocked, "usable")).toContain(offer.fields);
+
+    const review = buildDeploymentReview([
+      {
+        v: 2,
+        account: ACCOUNT,
+        region: REGION,
+        install_id: INSTALL,
+        release_sha256: w.rel.sha,
+        target: { kind: "stack", name: "wardensec-hub" },
+        template_sha256: sha("founding hub"),
+        before_sha256: sha("upgraded hub"),
+        code: {},
+        nonce: sha("return"),
+        parameters: { ...w.live("hub"), Release: w.rel.m.release },
+      },
+    ]);
+    if (review === null) throw new Error("missing return review");
+    w.putBytes(w.release, deploymentReviewKey(review, w.L.t), Buffer.from(canon(review.intents)));
+    const signed = sign({ ...JSON.parse(offer.fields), deployment_intents_sha256: review.commitment });
+    expect(await call(back)).toMatchObject({
+      ok: true,
+      op: "rollback",
+      release: { release_sha256: w.rel.sha, version: w.rel.m.release, seq: 15 },
+    });
+    const sent: unknown[] = [];
+    w.functions.set("wardensec-applier", (request) => {
+      sent.push(request);
+      return Promise.resolve({ ok: true });
+    });
+    await call({ op: "reconcile" }, w.L.t + 2 * MIN);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        op: "apply",
+        approval_sha256: signed.body_sha256,
+        intent: canon(review.intents[0]),
+        intent_hashes: review.intents.map(deploymentIntentSha256),
+      }),
+    ]);
+    // Signed again, it is still the return from the newer release, and still not a return to that one.
+    sign({ ...JSON.parse(offer.fields), deployment_intents_sha256: review.commitment });
+    expect(await call(back)).toMatchObject({ ok: true, release: { release_sha256: w.rel.sha, seq: 15 } });
+    expect(await call({ ...back, release_sha256: next.sha })).toMatchObject({
+      ok: false,
+      refusals: [{ code: "GATE_NEEDS_ADOPTION" }],
+    });
   });
 
   it("writes the cluster record and leaves a release without digest evidence unproven", async () => {
@@ -6149,6 +6504,7 @@ describe("Parameters changes through the installed writer", () => {
       keeperOf: (identity) => (identity.email === ALICE ? w.k.keeper : null),
       invoke: () => Promise.reject(new Error("unexpected console invocation")),
       outcomes: new SignOutcomes(),
+      release: { version: w.rel.m.release, release_sha256: w.rel.sha, kernel_sha256: "b".repeat(64) },
       paramsManifest: (sha) => readParamsOf({ get }, sha),
       reviewDeploymentSetting,
     };

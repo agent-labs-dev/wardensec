@@ -463,7 +463,10 @@ describe("applyShadow", () => {
     const out = applyShadow(
       [
         finding("V-017a", "NEW"),
-        finding("V-017a", "CHANGED", { change: [{ path: "a", from_hash: "1", to_hash: "2" }] } as Partial<Finding>),
+        finding("V-017a", "CHANGED", {
+          change: [{ path: "a", from_hash: "1", to_hash: "2" }],
+          change_elided: 4,
+        } as Partial<Finding>),
         finding("V-017a", "RESOLVED", { resolved_at: NOW }),
         finding("V-017a", "SUPPRESSED", { suppression: { id: "S-0001", expires: NOW } }),
         finding("V-017a", "UNOBSERVED"),
@@ -479,7 +482,7 @@ describe("applyShadow", () => {
       "V-017a:UNOBSERVED",
       "V-041:NEW",
     ]);
-    expect(out.every((f) => f.change === undefined)).toBe(true);
+    expect(out.every((f) => f.change === undefined && f.change_elided === undefined)).toBe(true);
     expect(statuses["V-017a"]?.fired).toBe(2);
     expect(statuses["V-041"]?.fired).toBe(1);
   });

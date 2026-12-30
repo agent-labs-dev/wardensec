@@ -8,10 +8,11 @@ import {
   RETIRE_STACK_ORDER,
   VERIFY_CLUSTER,
 } from "../gate/retire/index.js";
-import { MAX_LIVE_LEASES, MAX_WINDOW_TAGS, type WindowCode } from "./deploy-window.js";
+import { MAX_LIVE_LEASES, MAX_WINDOW_TAGS, SERIAL_DEPLOY_ROLE_NAME, type WindowCode } from "./deploy-window.js";
 import { isEcsRemovalDetail } from "./ecs-removal-cause.js";
 import { RETRY_PENDING, RETRY_UNREAD } from "./ecs-retry-fence.js";
 import { kubeIdentity } from "./kube/identity.js";
+import { WINDOW_STATUS } from "./left-window-words.js";
 import { REMOVAL_STACK_MISMATCH } from "./removal-stack-binding.js";
 import { StackResourceId } from "./stack-resource-id.js";
 
@@ -51,7 +52,7 @@ export const clusterProof = z.object({
  * install's own deploy role: Wardensec-DeployV2 on a fresh serial install, Wardensec-Deploy before it.
  */
 const retireWindowBusy = (role: string) =>
-  `The install service found the deploy window of role ${role} held by other work (${MAX_LIVE_LEASES} live leases or ${MAX_WINDOW_TAGS} window tags), so it deleted nothing at this step. Run \`warden uninstall\` again in a few minutes: it asks the install service again.`;
+  `The install service found the deploy window of role ${role} held by other work (${MAX_LIVE_LEASES} live leases or ${MAX_WINDOW_TAGS} window tags), so it deleted nothing at this step. Run \`warden uninstall\` again in a few minutes: it asks the install service again.${role === SERIAL_DEPLOY_ROLE_NAME ? ` ${WINDOW_STATUS}` : ""}`;
 
 export function readRetire(v: unknown, role: string): RetireAnswer | null {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return null;

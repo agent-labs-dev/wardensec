@@ -1,20 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { ulid } from "../../model/ulid.js";
+import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
 import { DASH_RUN_ID, dashboardInput } from "../../render/__fixtures__/dashboard.js";
 import { escHtml, sweepDashboardInput } from "../../render/dashboard.js";
 import { DashboardInput } from "../../render/dashboard-types.js";
 import { OPEN_STATES } from "../../run/digest.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
+import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { notReadLines } from "../now.js";
 import { manifestStub } from "../pages/__fixtures__/console.js";
 import { type HourlyRead, renderFindings, utcWords } from "../pages/findings.js";
-import { boardGroups, clockWords, stateSection } from "../pages/now.js";
+import { boardGroups, clockWords } from "../pages/now.js";
 import { renderRun, renderRuns } from "../pages/runs.js";
+import { stateLine } from "../pages/verdict-banner.js";
 import { BOOK_WORDS } from "../words/rules.js";
+import { dayClockWords } from "../words/verdict.js";
 import { sentenceText } from "./cases.js";
 import { rulesWithUncheckedFindings } from "./completeness.js";
 import { estateBoard, wholeBoard } from "./own-health.js";
 import { scanCountsOf } from "./scan-counts.js";
+import { verdictOf } from "./verdict.js";
 
 // One count and one name for a full scan on every page that states them. The run's summary counts every row it wrote,
 // Warden's checks on itself included; Findings, Now and Risks list the estate's rows alone. Runs and the run's page
@@ -185,7 +190,7 @@ describe("one story of the newest change check", () => {
 });
 
 describe("one name for a full scan", () => {
-  it("is when it started, on Runs, the run's page, Findings and Now; its finish is called its end", async () => {
+  it("is when it started, on Runs, the run's page, Findings and Now; its finish is called its end", () => {
     const { board, history, summary } = scan();
     const start = utcWords(board.run.started);
     const end = utcWords(board.run.finished);
@@ -199,14 +204,23 @@ describe("one name for a full scan", () => {
     const findings = renderFindings(board, new URLSearchParams()).body;
     expect(findings).toContain(`full scan of ${escHtml(start)}`);
     expect(findings).not.toContain(escHtml(end));
-    const s = await new DemoScenario("quiet").snapshot();
-    const now = stateSection({ ...s, cases: [] }, Date.parse(s.at), undefined, board.run.finished, undefined, board);
-    expect(now).toMatch(/Full scan of [^<]*06:00 UTC[^<]* \(ended <b/);
+    // Home's one line about Warden names it by its start too, and Health calls the other time its end.
+    const nowMs = Date.parse(board.run.finished) + 60 * 60_000;
+    const verdict = verdictOf({
+      nowMs,
+      firstScanDone: true,
+      lastFullScan: board.run.started,
+      lastFullScanEnded: board.run.finished,
+    });
+    const now = stateLine(verdict);
+    expect(now).toContain(`Last full scan ${dayClockWords(board.run.started, nowMs)}`);
+    expect(now).toContain("06:00 UTC");
     expect(now).not.toContain("06:04 UTC");
+    expect(verdict.parts.find((p) => p.key === "scan")?.when).toMatch(/^Ended .*06:04 UTC$/);
   });
 });
 
-describe("the change check Now names beside the full scan", () => {
+describe("the change check Health names beside the full scan", () => {
   // The record's gaps are the read of the run that wrote it: that run is named by its start, as Runs lists it, never
   // by the full scan's board time or the record's own read time.
   it("is the run that wrote the record, named by its start, and says when a newer check has started since", async () => {
@@ -221,14 +235,33 @@ describe("the change check Now names beside the full scan", () => {
       now: { ...s.now, last_full_read_at: board.run.finished, scope: { ...s.now.scope, not_visible: gap } },
     };
     const at = checkAt + 10 * 60_000;
-    const html = stateSection(own, at, undefined, board.run.finished, undefined, board).replace(/<[^>]*>/g, "");
+    const h = await consoleHarness([]);
+    h.deps.live = { version: () => Promise.resolve(own.version), snapshot: () => Promise.resolve(own) };
+    h.deps.store.dashboard = () => Promise.resolve(board);
+    h.deps.health = async () => ({
+      full: healthVerdict("full"),
+      integrity: healthVerdict("integrity"),
+      reads: { ok: 1, wanted: 1, unwatched: 0 },
+      defend_on: false,
+    });
+    const last = board.history.runs.at(-1);
+    if (last === undefined) throw new Error("a run in the history");
+    const health = async (nowMs: number, newest: string) => {
+      h.clock.now = new Date(nowMs);
+      const runs = [{ ...last, run_id: HOURLY_ID, started: newest, state: "COMPLETE" as const }];
+      h.deps.store.hourly = () => Promise.resolve({ history: { schema_version: 1, runs }, board: null });
+      return (await h.get(ALICE, "/install")).body.replace(/<[^>]*>/g, "");
+    };
+    const html = await health(at, new Date(checkAt).toISOString());
     expect(html).toContain(`The change check of ${clockWords(checkAt)} could not see: `);
-    expect(html).not.toContain(`The change check at ${clockWords(Date.parse(board.run.finished))}`);
+    expect(html).not.toContain(`The change check of ${clockWords(Date.parse(board.run.finished))}`);
     const newer = new Date(checkAt + 60 * 60_000).toISOString();
-    const later = stateSection(own, at + 60 * 60_000, undefined, board.run.finished, undefined, board, newer);
-    expect(later.replace(/<[^>]*>/g, "")).toContain(
-      `the one of ${clockWords(Date.parse(newer))} has not written its own), could not see: `,
+    expect(await health(at + 60 * 60_000, newer)).toContain(
+      `The change check of ${clockWords(Date.parse(newer))} has not saved its results yet. The one of ${clockWords(checkAt)} could not see: `,
     );
+    // The full scan's own record names no check.
+    own.version = `${board.run.run_id}.code`;
+    expect(await health(at + 60 * 60_000, newer)).toContain("Warden cannot see: ");
   });
 
   it("names a trail it knows only by its source id by its Region, never by the id", async () => {
@@ -299,10 +332,10 @@ describe("a row's age on Findings", () => {
     const b = { ...board, findings: [one] };
     const now = first + 3 * 60 * 60_000 + 5 * 60_000;
     const body = renderFindings(b, new URLSearchParams({ view: "all" }), null, null, now).body;
-    expect(body).toContain('<span class="c-age" role="gridcell">3h</span>');
-    expect(body).not.toContain("&lt;1h");
+    expect(body).toContain(" · found 3 hours ago</span>");
+    expect(body).not.toContain("less than an hour");
     const days = renderFindings(b, new URLSearchParams({ view: "all" }), null, null, first + 50 * 3_600_000).body;
-    expect(days).toContain('<span class="c-age" role="gridcell">2d</span>');
+    expect(days).toContain(" · found 2 days ago</span>");
   });
 });
 

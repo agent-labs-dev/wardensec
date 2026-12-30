@@ -2,7 +2,7 @@ import { AwsError, errorKind, httpsTransport, type Transport } from "../../awsli
 import { jsonClient } from "../../awslite/json.js";
 import { ProtocolInputError } from "../../awslite/protocol.js";
 import { queryClient } from "../../awslite/query.js";
-import { list, opt, str, struct } from "../../awslite/shape.js";
+import { list, map, opt, str, struct } from "../../awslite/shape.js";
 import { sign } from "../../awslite/sigv4.js";
 import { cloudFormationClient } from "../../awslite/svc/cloudformation.js";
 import { elbV2Client } from "../../awslite/svc/elbv2.js";
@@ -124,25 +124,93 @@ export function recoverS3(opts: ServiceOptions, names: RecoverNames) {
 export function recoverLogs(opts: ServiceOptions, names: RecoverNames) {
   const client = jsonClient({ ...clientOptions("logs", opts), version: "1.1", targetPrefix: "Logs_20140328" });
   const group = logGroupName(names);
+  const logGroup = async (name: string): ReturnType<RecoverReads["logGroup"]> => {
+    try {
+      const r = await client.call(
+        "DescribeLogStreams",
+        { logGroupName: held(name, group, "log groups"), limit: 1 },
+        struct({ logStreams: opt(list(struct({ logStreamName: opt(str({ maxLength: 512 })) }), { maxItems: 1 })) }),
+      );
+      return { streams: (r.value.logStreams ?? []).length };
+    } catch (e) {
+      if (notFound(e, "ResourceNotFoundException")) return null;
+      throw e;
+    }
+  };
+  const remove = async (name: string): Promise<void> => {
+    try {
+      await client.call("DeleteLogGroup", { logGroupName: held(name, group, "log groups") }, struct({}));
+    } catch (e) {
+      if (!notFound(e, "ResourceNotFoundException")) throw e;
+    }
+  };
+  const protect = (name: string, on: boolean) =>
+    client.call(
+      "PutLogGroupDeletionProtection",
+      { logGroupIdentifier: held(name, group, "log groups"), deletionProtectionEnabled: on },
+      struct({}),
+    );
+  /** Read before every step that removes something: the group carries this install's tag and holds no stream. */
+  const removable = async (name: string): Promise<boolean> => {
+    const arn = `arn:${names.partition ?? "aws"}:logs:${opts.region}:${names.account}:log-group:${held(name, group, "log groups")}`;
+    let owner: string | undefined;
+    try {
+      const r = await client.call(
+        "ListTagsForResource",
+        { resourceArn: arn },
+        struct({ tags: opt(map(str({ maxLength: 256 }))) }),
+      );
+      owner = r.value.tags?.["wardensec:install"];
+    } catch (e) {
+      if (notFound(e, "ResourceNotFoundException")) return false;
+      throw e;
+    }
+    if (owner !== names.installId)
+      throw new RecoveryStepFailed(
+        "ListTagsForResource",
+        name,
+        `the log group carries no wardensec:install tag of ${names.installId}`,
+      );
+    const read = await logGroup(name);
+    if (read === null) return false;
+    if (read.streams > 0) throw new RecoveryStepFailed("DescribeLogStreams", name, "the log group holds log streams");
+    return true;
+  };
   return {
-    async logGroup(name: string): ReturnType<RecoverReads["logGroup"]> {
-      try {
-        const r = await client.call(
-          "DescribeLogStreams",
-          { logGroupName: held(name, group, "log groups"), limit: 1 },
-          struct({ logStreams: opt(list(struct({ logStreamName: opt(str({ maxLength: 512 })) }), { maxItems: 1 })) }),
-        );
-        return { streams: (r.value.logStreams ?? []).length };
-      } catch (e) {
-        if (notFound(e, "ResourceNotFoundException")) return null;
-        throw e;
-      }
-    },
+    logGroup,
     async deleteLogGroup(name: string): Promise<void> {
+      if (!(await removable(name))) return;
       try {
-        await client.call("DeleteLogGroup", { logGroupName: held(name, group, "log groups") }, struct({}));
+        return await remove(name);
       } catch (e) {
-        if (!notFound(e, "ResourceNotFoundException")) throw e;
+        // A failed first create keeps the ledger group, empty and protected from deletion. CloudWatch Logs documents
+        // both codes for a refused delete.
+        if (!notFound(e, "InvalidParameterException", "ValidationException")) throw e;
+      }
+      let refused = false;
+      try {
+        await protect(name, false).catch((e: unknown) => {
+          // Refused outright, the protection never moved. Any other failure may hide a lift that landed.
+          if (e instanceof AwsError && e.status >= 400 && e.status < 500) refused = true;
+          throw e;
+        });
+        // A stream or another owner may have arrived since the first read.
+        if (await removable(name)) await remove(name);
+      } catch (e) {
+        if (notFound(e, "ResourceNotFoundException")) return;
+        if (refused) throw e;
+        // Whatever stopped the delete, a group that still exists is protected again.
+        try {
+          await protect(name, true);
+        } catch (again) {
+          if (notFound(again, "ResourceNotFoundException")) return;
+          throw new RecoveryStepFailed(
+            "PutLogGroupDeletionProtection",
+            name,
+            `the log group was not deleted (${whyOf(e)}) and its deletion protection could not be turned on again (${whyOf(again)}). Turn it on before anything else`,
+          );
+        }
+        throw e;
       }
     },
   };
@@ -273,6 +341,10 @@ export function recoverCfn(opts: ServiceOptions, names: RecoverNames) {
   };
 }
 
+/**
+ * Nothing in the product calls this yet (tools/cfn-sender-inventory.test.ts holds that). A caller needs its role to
+ * grant the log group's tag read and its deletion protection first.
+ */
 export function recoverPorts(
   opts: ServiceOptions,
   names: RecoverNames,

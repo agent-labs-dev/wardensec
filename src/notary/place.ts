@@ -16,6 +16,13 @@ import { type Link, type LinkTarget, MAX_SEQ } from "../authority/kernel/body.js
 import { type AuthorityRecord, RECORD_VERSION, seqOfKey } from "../authority/kernel/record.js";
 import type { HubVersion } from "../authority/kernel/walk.js";
 
+/**
+ * The least time a record must have left to its sign-by time when its write begins. S3 dates the object when the write
+ * lands, and every reader refuses one dated past `sign_by`. The setup terminal stops taking a confirmation at the same
+ * moment.
+ */
+export const MIN_SIGN_BY_LEFT_MS = 15_000;
+
 export type Placement =
   | { readonly ok: true; readonly seq: number }
   | { readonly ok: false; readonly reason: "re_sign" | "ledger_full" };

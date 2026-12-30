@@ -22,6 +22,7 @@ import {
   GetInventoryCommand,
 } from "@aws-sdk/client-ssm";
 import { mockClient } from "aws-sdk-client-mock";
+import { BudgetExhaustedError } from "../../aws/ratelimit.js";
 import { INSTANCE_ID } from "../../collectors/aws/__fixtures__/ec2.js";
 import { covered, finding, installWorld, status, world } from "../../collectors/aws/__fixtures__/inspector2.js";
 import type { Region } from "../../model/primitives.js";
@@ -75,6 +76,8 @@ export interface DepthEstate {
   lambdaVersion?: { version: string; modified: string };
   ecsCreatedAt?: string;
   ecsReach?: "direct" | "blocked" | "denied";
+  /** The Region whose registry read finds the account's call budget spent. */
+  budgetSpentIn?: string;
 }
 
 export const POD_DIGEST = `sha256:${"a".repeat(64)}`;
@@ -264,7 +267,10 @@ export function installVulnMocks(e: VulnEstate): void {
         () => ({ filters: [] }),
       ),
     );
-  ecr.on(DescribeRegistryCommand).resolves({ registryId: e.hub, replicationConfiguration: { rules: [] } });
+  ecr.on(DescribeRegistryCommand).callsFake(async (_input: unknown, getClient: RegionOf) => {
+    if ((await getClient().config.region()) === e.depth?.budgetSpentIn) throw new BudgetExhaustedError(e.hub, 1);
+    return { registryId: e.hub, replicationConfiguration: { rules: [] } };
+  });
   ecr.on(GetRegistryScanningConfigurationCommand).resolves({
     registryId: e.hub,
     scanningConfiguration: { scanType: d.images === true ? "BASIC" : "ENHANCED", rules: [] },

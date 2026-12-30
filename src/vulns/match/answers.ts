@@ -3,9 +3,10 @@
 import type { PlatformIdentityClass } from "../inventory.js";
 import type { Knowledge, NoneReason, ResourceReads } from "../knowledge.js";
 import { authoritativeFor } from "../knowledge.js";
-import { type Ecosystem, isEcosystem } from "../purl.js";
+import { type Ecosystem, isEcosystem, isOsEcosystem } from "../purl.js";
 import { type Basis, CONFIDENCES, type Confidence } from "./confidence.js";
 import { packageIdentity } from "./distro.js";
+import { osReleasesCovered } from "./distro-release.js";
 import { ENGINE_UPSTREAM, k8sIdentities } from "./engines.js";
 import type { ResourceInventory, VulnMatch } from "./index.js";
 import { UPSTREAM_KERNEL } from "./kernel.js";
@@ -72,6 +73,8 @@ export function presentIdentities(res: ResourceInventory): Map<string, Authority
   return out;
 }
 
+const packageRows = (res: ResourceInventory) => res.packages.filter((c) => c.kind === "package");
+
 /** The class an advisory identity belongs to when the resource does not hold it. */
 function classOf(identity: string): AuthorityClass | null {
   if (identity.startsWith("purl:pkg:")) {
@@ -85,9 +88,13 @@ function classOf(identity: string): AuthorityClass | null {
   return null;
 }
 
-function authoritative(k: Knowledge, c: AuthorityClass | null): boolean {
+function authoritative(k: Knowledge, res: ResourceInventory, c: AuthorityClass | null): boolean {
   if (c === null || c === "binary" || c === "declared") return false;
-  if (isEcosystem(c)) return authoritativeFor(k, c);
+  if (isEcosystem(c)) {
+    if (!authoritativeFor(k, c)) return false;
+    // A complete list says nothing about a flaw where the feed does not publish the host's release.
+    return !isOsEcosystem(c) || osReleasesCovered(packageRows(res).filter((p) => p.purl.ecosystem === c));
+  }
   return k.authoritative.platforms.includes(c);
 }
 
@@ -123,7 +130,7 @@ export function answerFor(id: string, input: AnswerInput): Answer {
       const key = matchKey(r.identity);
       if (byDistro.has(key)) continue;
       const held = present.get(key);
-      if (!authoritative(input.knowledge, held ?? classOf(key))) decided = false;
+      if (!authoritative(input.knowledge, input.resource, held ?? classOf(key))) decided = false;
       if (held !== undefined) byVersion = true;
     }
     if (decided) return notAffected(byDistro.size > 0 ? "distro" : byVersion ? "version" : "absence");

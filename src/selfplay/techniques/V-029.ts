@@ -39,7 +39,7 @@ export const technique: Technique = {
           ],
         });
       },
-      expect: [{ rule: "V-029", title: "Kubernetes RBAC written" }],
+      expect: [{ rule: "V-029", title: "Kubernetes RBAC written", min: "critical" }],
     },
   ],
 };

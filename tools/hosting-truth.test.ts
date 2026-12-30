@@ -78,7 +78,8 @@ it("every runbook route is safe to open on ECS", async () => {
     for (const match of (article ?? "").matchAll(/href="\/runbooks\/([a-z0-9-]+)"/gi)) {
       links.push([id, match[1] ?? ""]);
     }
-    const match = EKS_OPERATOR_STEPS.exec(article ?? "");
+    // EKS Pod Identity is an AWS API, so a page may name it on either hosting. A bare "pod" is still a cluster step.
+    const match = EKS_OPERATOR_STEPS.exec((article ?? "").replace(/\bpod[ -]identity\b/gi, ""));
     if (match !== null) leaks.push(`${id}: ${match[0]}`);
     expect(article, id).not.toMatch(/\.md\b|\$(?:ACCT|INSTALL_ID)\b/);
   }

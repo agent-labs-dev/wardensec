@@ -10,7 +10,14 @@
 // a keeper's signed decision may do that. A posting rule whose measured precision is under the bar stays live and is
 // named: RULE_PRECISION_LOW (precisionSignals) and one proposal row carrying the rule id and the measured precision,
 // nothing else (precisionProposals). A rule an earlier release demoted returns to live.
-import type { AccountId, Finding, IsoDateTime, Suppression, SuppressionReason } from "../model/index.js";
+import {
+  type AccountId,
+  type Finding,
+  type IsoDateTime,
+  type Suppression,
+  type SuppressionReason,
+  withoutChange,
+} from "../model/index.js";
 import type { RuleStatusRecord } from "../model/manifest.js";
 import type { SelfSignal } from "../rules/types.js";
 
@@ -286,8 +293,7 @@ export function applyShadow(
     if (s.status === "shadow") {
       if (f.state === "RESOLVED") continue;
       if (OPEN.has(f.state)) {
-        const { change: _change, ...rest } = f;
-        out.push({ ...rest, state: "SHADOW" });
+        out.push({ ...withoutChange(f), state: "SHADOW" });
         continue;
       }
       out.push(f);
@@ -295,8 +301,7 @@ export function applyShadow(
     }
     if (promoted.has(f.rule_id) && f.state === "RESOLVED") continue;
     if (promoted.has(f.rule_id) && (f.state === "PERSISTING" || f.state === "CHANGED" || f.state === "OPEN")) {
-      const { change: _change, ...rest } = f;
-      out.push({ ...rest, state: "NEW" });
+      out.push({ ...withoutChange(f), state: "NEW" });
       continue;
     }
     out.push(f);

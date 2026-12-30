@@ -9,11 +9,12 @@ import {
   playBenign,
   playVariant,
   type Technique,
+  type VariantFinding,
   type VariantResult,
 } from "./play.js";
 
 // Bumped whenever the harness, the estate or the scoring changes what a number means.
-export const GENERATOR = "wardensec-selfplay 1";
+export const GENERATOR = "wardensec-selfplay 2";
 export const LABEL =
   "Synthetic and offline: the build-time adversary and benign corpus replayed through the full pipeline over a synthetic estate. Not a measurement of any real estate.";
 
@@ -30,8 +31,10 @@ export interface Score {
   label: string;
   corpus: { attack: number; benign: number };
   techniques: Record<string, { variants: number; detected: number; recall: number }>;
-  // Every attack variant, with the (rule, title) findings that detected it on its own records; empty = missed.
+  // Every attack variant, with the (rule, title) findings that met one of its expectations on its own records.
   variants: Record<string, string[]>;
+  // The same findings with the state and severity each was filed at. Absent in a score older than severity scoring.
+  variant_findings?: Record<string, VariantFinding[]>;
   variant_check_codes?: Record<string, string[]>;
   // Every benign variant, with its false positives (rule, severity, title); empty = quiet.
   benign: Record<string, string[]>;
@@ -69,7 +72,7 @@ export async function play(ratchet: RatchetEntry[] = []): Promise<Played> {
     const detected = value.variants.filter((v) => attack.get(v.id)?.detected === true).length;
     per[value.rule] = { variants: value.variants.length, detected, recall: recall(detected, value.variants.length) };
   }
-  const sorted = <T>(m: Map<string, T>, f: (t: T) => string[]): Record<string, string[]> =>
+  const sorted = <T, R>(m: Map<string, T>, f: (t: T) => R[]): Record<string, R[]> =>
     Object.fromEntries([...m.keys()].sort().map((k) => [k, f(m.get(k) as T)]));
   const fps = sorted(quiet, (r) => r.false_positives);
   const score: Score = {
@@ -79,6 +82,7 @@ export async function play(ratchet: RatchetEntry[] = []): Promise<Played> {
     corpus: { attack: attack.size, benign: quiet.size },
     techniques: per,
     variants: sorted(attack, (r) => r.hits),
+    variant_findings: sorted(attack, (r) => r.findings),
     variant_check_codes: sorted(attack, (r) => r.check_codes),
     benign: fps,
     benign_false_positives: Object.values(fps).reduce((n, l) => n + l.length, 0),

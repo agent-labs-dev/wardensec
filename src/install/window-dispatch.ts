@@ -1,5 +1,6 @@
-import { AwsError } from "../awslite/http.js";
+import { AwsError, httpsTransport, type Transport } from "../awslite/http.js";
 import type { QueryInput } from "../awslite/query.js";
+import type { ServiceOptions } from "../awslite/svc/service.js";
 import { CFN_GUARDED_READS } from "./cfn-reconciliation-table.js";
 import {
   RenewalRefused,
@@ -13,6 +14,7 @@ import {
   heldDispatchCheck,
   serialStackRequest,
   serialStackRequestBytes,
+  stackDepartureContext,
   type WindowGuard,
   windowContext,
   windowGuardCheck,
@@ -56,6 +58,29 @@ export function withWindowDispatch<T>(
         : run(),
     );
   return (lease.journalPort ?? port).serialWindow ? serialStackRequest.run(null, guarded) : guarded();
+}
+
+let shared: Transport | undefined;
+
+/**
+ * The options of a CloudFormation client that writes inside the window: the dispatch that claims a request, and the
+ * transport that holds the claimed request to its send limit. Awslite signs before it calls its transport, so the
+ * limit is checked on the signed request itself, next to the wire.
+ */
+export function windowStackOptions<O extends ServiceOptions>(opts: O) {
+  shared ??= httpsTransport();
+  const send = opts.transport ?? shared;
+  const transport: Transport = (request) => {
+    const action = /^Action=([A-Za-z]+)&/.exec(request.body.toString("latin1"))?.[1];
+    // A read claims nothing, so only a write has a limit.
+    if (!action || !CFN_GUARDED_READS.has(action)) {
+      const departure = stackDepartureContext.getStore();
+      departure?.track();
+      departure?.leave(request.headers["x-amz-date"]);
+    }
+    return send(request);
+  };
+  return { ...opts, transport, dispatch: dispatchWindowQuery };
 }
 
 export function dispatchWindowQuery<T>(

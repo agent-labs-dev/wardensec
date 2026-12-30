@@ -26,7 +26,7 @@ Generated from the rule catalog; do not edit.
 | V-011 | Resource-policy and organization perimeter | Finds resource policies and shared documents that admit principals outside your organization. | core | state | medium–critical | - | R-12 |
 | V-013 | IMDS posture | Finds launch templates and node groups that start instances on the older instance metadata service or with a high hop limit. | core | state+diff | medium–high | - | R-12 |
 | V-014 | Edge bypass and exposure | Finds databases open to the internet, and origins that can be reached around the CDN meant to front them. | core | state+diff | high–critical | - | R-13 |
-| V-015 | S3 public exposure | Finds buckets that anyone can read, whose public access block is off, or whose policy trusts a Referer header. | core | state | info–critical | - | R-13 |
+| V-015 | S3 public exposure | Finds buckets that anyone can read, lack a full public access block or trust a Referer header, reading up to 200 per account a day. | core | state | info–critical | - | R-13 |
 | V-016 | Post-revocation success | Finds revoked credentials and identities that still succeed, or mint new credentials, after their revocation. | core | log | critical–critical | - | R-04 |
 | V-017 | Probing, unused regions and credential-use anomalies | Finds outbound traffic to listed peers and rapid sweeps across regions, while the companion rule checks sign-ins and credential use. | core | log+behavioral | high–critical | - | R-18 |
 | V-017a | Sign-in probing and stolen credential use | Checks sign-in probes, new networks and off-host credential use, while the companion rule checks outbound traffic and region sweeps. | core | log+behavioral | low–critical | - | R-18 |
@@ -91,10 +91,10 @@ Generated from the rule catalog; do not edit.
 ### V-022 · Root and console hygiene
 
 - Critical for a root access key, root credentials without MFA, or observed root activity other than calls made by a service.
-- High for an existing-user password, an MFA device removed, or a successful or five or more refused IAM user sign-in meeting federation or no-MFA.
+- High for an existing-user password, an MFA device taken off a user, or a successful or five or more refused IAM user sign-in meeting federation or no-MFA.
 - Medium for a console user with a password and no MFA, or two to four refused IAM user sign-ins meeting federation or no-MFA.
 - Low for one refused IAM user sign-in meeting the federation or missing MFA check.
-- Info when Warden could not check whether the root credentials are protected by MFA.
+- Info when Warden could not check the root account for MFA, or when a virtual MFA device is deleted with no matching deactivation in the events read.
 
 ### V-020a · User pool abuse
 

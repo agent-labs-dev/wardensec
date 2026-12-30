@@ -17,7 +17,6 @@ import {
   boardFailureRows,
   cappedCounterWarningHtml,
   checkSummary,
-  defendHealthLine,
   defendNeedRow,
   defendRefusalNote,
   evidenceGaps,
@@ -75,6 +74,7 @@ import { fmtInt, fmtUsd } from "../../render/layouts.js";
 import { ASSURANCE_ROWS } from "../../rules/selfcodes/core.js";
 import { isSelfCode } from "../../rules/selfcodes/index.js";
 import { STEP_LABELS, STEP_NAMES } from "../../run/budgets.js";
+import { ulidMs } from "../../run/gate.js";
 import type { UnrecordedRun } from "../../state/s3.js";
 import { VerdictReadError } from "../../state/verdict-read.js";
 import { type HealthState, healthPill, startingPill, waitingPill } from "../html.js";
@@ -139,6 +139,7 @@ import {
   TILE_DEST,
   VERDICT_WORDS,
 } from "../words/install.js";
+import { NOW_SCOPE_WORDS } from "../words/proactive.js";
 import { RAIL_WORDS } from "../words/rail.js";
 import { BOOK_WORDS } from "../words/rules.js";
 import { runFailureWords } from "../words/run-gaps.js";
@@ -148,6 +149,7 @@ import { SCAN_READ_WORDS } from "../words/scan-read.js";
 import { START_WORDS } from "../words/start.js";
 import { joined } from "../words/unread.js";
 import { UNRECORDED_WORDS } from "../words/unrecorded.js";
+import { PART_WORDS } from "../words/verdict.js";
 import { isoDateWords, isoDateTimeWords as whenIso } from "../words/when.js";
 import { type AssuranceRead, assuranceBlock, readAssurance } from "./assurance.js";
 import { findingsHref, NO_FILTERS, plural, type StateFilter } from "./findings.js";
@@ -447,6 +449,7 @@ export function namedCheckSentence(
   if (id === "self.critical") return selfCodeTitles(v, status)[0] ?? sentence;
   if (id === "alarms.pager" && status === "attention" && v.paging?.some((a) => dnsTrafficAlarm(a.alarm)))
     return HEALTH_ROW_WORDS.dns_traffic;
+  if (id === "alarms.pager" && status === "fail") return PART_WORDS.alarm_rang;
   const look = v.defend_sweep;
   if (id === "defend.sweep" && status === "attention" && (look === "window" || look === "late"))
     return HEALTH_ROW_WORDS.defend_sweep_look[look];
@@ -523,7 +526,7 @@ export async function readHealth(ctx: Pick<RequestContext, "deps">): Promise<Hea
     if (raw === null) return HEALTH_NONE;
     const read = validHealth(raw);
     if (read === null)
-      noteDisplayReadFailure("health", new StateError("STATE_OBJECT_INVALID", "Invalid health verdict"));
+      noteDisplayReadFailure("health", new StateError("STATE_OBJECT_INVALID", "Invalid health result"));
     return read;
   } catch (e) {
     if (e instanceof VerdictReadError) return e;
@@ -571,7 +574,7 @@ export function pillState(read: HealthReadResult): HealthState {
 export const HEALTH_NOT_READ = HEALTH_UNREAD_WORDS.short;
 /** The rail of an install whose first scan has not finished: not a failed read. */
 export const HEALTH_FIRST_SCAN = START_WORDS.no_scans;
-const HEALTH_NONE_WORDS = "There is no health verdict to judge yet. The first finished scan writes one.";
+const HEALTH_NONE_WORDS = "There is no health result to judge yet. The first finished scan writes one.";
 
 /** The rail's line: a healthy verdict in numbers, any other in the words the Health page uses. */
 function railHeadline(read: ConsoleHealthRead, elapsed: number, agoOf: (seconds: number) => string = ago): string {
@@ -603,9 +606,7 @@ export function healthChrome(
 ): {
   healthPill: string;
   healthHeadline: string;
-  healthHeadlineHtml?: string;
   healthScanHtml?: string;
-  railFailure?: string;
 } {
   const v = validHealth(read);
   const asOf = v === null ? Number.NaN : Date.parse(v.full.as_of);
@@ -626,43 +627,28 @@ export function healthChrome(
         nextFullScan === null ? HEALTH_FIRST_SCAN : `${HEALTH_FIRST_SCAN} · next full scan ${nextFullScan}`,
     };
   }
-  const overrun = v.overruns?.find((row) => row.step === "collect_aws" && row.cut);
-  const compact =
-    v.full.headline === "failing" && v.full.slots.check === "steps.budget" && overrun !== undefined
-      ? {
-          railFailure: RAIL_WORDS.read_stop(
-            needRows(v).map((r) => r.kind),
-            Math.round(overrun.duration_ms / 100) / 10,
-            Math.round(overrun.wall_ms / 100) / 10,
-            overrun.missing,
-            v.reads !== null && v.reads.wanted > 0 && v.reads.ok === 0,
-          ),
-        }
-      : {};
   const text = railHeadline(v, elapsed);
   const fullAgo = v.full.slots.full_ago_s;
   const scan =
     fullAgo === undefined
       ? {}
       : {
-          healthScanHtml: `· ${escHtml(RAIL_WORDS.scanned)} ${
+          healthScanHtml: `Last ${escHtml(RAIL_WORDS.scanned)} ${
             nowMs === undefined
               ? escHtml(ago(fullAgo + elapsed))
               : `<span data-ago="${escHtml(new Date(nowMs - (fullAgo + elapsed) * 1000).toISOString())}" data-coarse>${escHtml(ago(fullAgo + elapsed))}</span>`
           }`,
         };
-  if (nowMs === undefined) return { ...base, ...compact, ...scan, healthHeadline: text };
-  // Each age carries the instant it counts from, so it ages with Now's own. The ages are marked with private-use
-  // characters, which escaping keeps, and replaced after it.
-  const ages: number[] = [];
-  const marked = railHeadline(v, elapsed, (sec) => `\uE000${ages.push(sec) - 1}\uE001`);
-  const html = escHtml(marked).replace(/\uE000(\d+)\uE001/g, (_m, i: string) => {
-    const sec = ages[Number(i)] ?? 0;
-    const at = new Date(nowMs - Math.max(0, Math.floor(sec)) * 1000).toISOString();
-    return `<span data-ago="${escHtml(at)}">${escHtml(ago(sec))}</span>`;
-  });
-  return { ...base, ...compact, ...scan, healthHeadline: text, healthHeadlineHtml: html };
+  return { ...base, ...scan, healthHeadline: text };
 }
+
+/** No page folds a fold: what had folds of its own stands open, under a heading, inside the one around it. */
+const unfolded = (html: string): string =>
+  html
+    .replace(/<summary\b[^>]*>(<h\d[\s\S]*?)<\/summary>/g, "$1")
+    .replace(/<summary\b[^>]*>([\s\S]*?)<\/summary>/g, "<h3>$1</h3>")
+    .replace(/<details\b([^>]*)>/g, (_tag, rest: string) => `<div${rest.replace(/ open\b/, "")}>`)
+    .replace(/<\/details>/g, "</div>");
 
 const verdictFailureWords = (read: HealthReadResult, otherwise: string): string =>
   read instanceof VerdictReadError
@@ -715,6 +701,23 @@ export function verdictBand(read: HealthReadResult, blind: readonly Sentence[] =
   ].join("");
 }
 
+/**
+ * Who could not see what the live record lists: the run that wrote it. A change check is named by its start, as Runs
+ * lists it, with the newer one that has started since. The full scan of the board needs no name here.
+ */
+export function blindBy(
+  version: string | undefined,
+  fullScan: string | undefined,
+  newestCheck: string | undefined,
+  now: number,
+): string {
+  const writer = version?.split(".")[0] ?? "";
+  if (fullScan === undefined || writer === fullScan || !RunId.safeParse(writer).success) return "Warden cannot see";
+  const at = ulidMs(writer);
+  const newer = Date.parse(newestCheck ?? "");
+  return NOW_SCOPE_WORDS.check_unseen(clockOnWords(at, now), newer - at >= 60_000 ? clockOnWords(newer, now) : null);
+}
+
 /** What a status page or an alert outside the console carries: the one word, never what was seen. */
 export const outsideWords = (pill: HealthState): string => VERDICT_WORDS.outside(pill);
 
@@ -734,6 +737,7 @@ export function verdictLine(
   observed: readonly NeedRow[] = [],
   endpoints: ClusterGroups | null = null,
   panel?: ReturnType<typeof checkRows>,
+  blindTo = "Warden cannot see",
 ): string {
   const v = validHealth(read);
   const endpointRows = clusterEndpointRows(endpoints);
@@ -758,7 +762,7 @@ export function verdictLine(
           : VERDICT_WORDS.none);
     const alarm = read instanceof VerdictReadError ? `<p class="sub">${escHtml(VERDICT_WORDS.read_alarm)}</p>` : "";
     const listed = panel?.rows ?? [...observed, ...endpointRows];
-    return `<section class="verdict-band verdict-${panel?.grade === "Failing" ? "failing" : "unknown"} install-verdict" id="status" aria-label="Status"><p class="verdict-headline">${escHtml(head)}${retry}${failure === undefined ? "" : ' <a href="/install">Retry this page</a>'}</p>${listed.length === 0 ? "" : `<p><a href="#needs">${escHtml(panel?.line || countsWords(listed))}</a></p>`}${alarm}</section>`;
+    return `<section class="verdict-band verdict-${panel?.grade === "Failing" ? "failing" : "unknown"} install-verdict" id="check-summary" aria-label="Status"><p class="verdict-headline">${escHtml(head)}${retry}${failure === undefined ? "" : ' <a href="/install">Retry this page</a>'}</p>${listed.length === 0 ? "" : `<p><a href="#needs">${escHtml(panel?.line || countsWords(listed))}</a></p>`}${alarm}</section>`;
   }
   const f = v.full;
   const { rows, limits } = panel ?? checkRows(read, looks, noted, delivery, observed, endpoints, null);
@@ -786,11 +790,11 @@ export function verdictLine(
   const critical =
     firstGap === undefined
       ? ""
-      : `<p class="muted">Warden cannot see: ${sentenceHtml(joined(firstGap)).replace(/\.$/, "")}.</p>`;
+      : `<p class="muted">${escHtml(blindTo)}: ${sentenceHtml(joined(firstGap)).replace(/\.$/, "")}.</p>`;
   const doubts = noted.length > 0 || rows.some((r) => r.kind === "unknown" || r.kind === "fail");
   const driven = driverHtml(f.driver, blind, doubts);
   const extraAttention = rows.some((r) => r.kind !== "not_due");
-  return `<section class="verdict-band verdict-${rows.some((r) => r.kind === "fail") ? "failing" : f.verdict === "healthy" && extraAttention ? "attention" : f.verdict} install-verdict" id="status" aria-label="Status"><p class="verdict-headline">${head}</p>${first}${critical}<details class="fold"><summary>${INSTALL_PAGE.health_readback}</summary><p class="verdict-meta">${driven === "" ? "" : `${driven} `}Computed ${timeHtml(f.as_of)}.</p></details></section>`;
+  return `<section class="verdict-band verdict-${rows.some((r) => r.kind === "fail") ? "failing" : f.verdict === "healthy" && extraAttention ? "attention" : f.verdict} install-verdict" id="check-summary" aria-label="Status"><p class="verdict-headline">${head}</p>${first}${critical}<details class="fold"><summary>${INSTALL_PAGE.health_readback}</summary><p class="verdict-meta">${driven === "" ? "" : `${driven} `}Computed ${timeHtml(f.as_of)}.</p></details></section>`;
 }
 
 // ---- Block 2: the tile row ----
@@ -1690,7 +1694,8 @@ const levelOf = (r: Run | null, slo: Slo) => r?.slo.levels.find((l) => l.slo ===
 export function sloBlock(d: HealthDetail | null): string {
   const title = "Service levels, 30 days";
   const top = newest(d);
-  if (d === null || top === null) return noData("slo", title);
+  // A table of six empty rows says nothing. The block stands once a run carries a level.
+  if (d === null || top === null || LABEL_DOMAINS.slo.every((slo) => levelOf(top, slo) === null)) return "";
   const ds = days(d);
   const rows = LABEL_DOMAINS.slo.map((slo) => {
     const words = SLO_WORDS[slo];
@@ -1708,7 +1713,7 @@ export function sloBlock(d: HealthDetail | null): string {
       now.ratio_permille === null ? NO_DATA : `${pct(now.ratio_permille)} against ${pct(now.target_permille)}`;
     const budget = now.budget_left === null ? NO_DATA : `Budget left: ${escHtml(plural(now.budget_left, words.bad))}`;
     const points = ds.map((x) => levelOf(x.run, slo)?.ratio_permille ?? null);
-    return `<tr data-slo="${slo}">${head}<td>${met}<br>${ratio}</td><td>${budget}<br>${escHtml(plural(now.bad_events, "bad event"))}</td><td>${sparkline(points)}</td><td>${escHtml(SOURCE_WORDS[now.source])}</td></tr>`;
+    return `<tr data-slo="${slo}">${head}<td data-label="Met">${met}<br>${ratio}</td><td data-label="Budget">${budget}<br>${escHtml(plural(now.bad_events, "bad event"))}</td><td data-label="30 days">${sparkline(points)}</td><td data-label="Source">${escHtml(SOURCE_WORDS[now.source])}</td></tr>`;
   });
   // Each day's ratio for every level the newest run carries: the numbers behind the lines above, a day a row.
   const shown = LABEL_DOMAINS.slo.filter((slo) => levelOf(top, slo) !== null);
@@ -1752,16 +1757,14 @@ export function timingBlock(d: HealthDetail | null): string {
         ? ""
         : `<br>${ops.map((o) => `${escHtml(o.budget)} ${escHtml(fmtInt(o.used))} of ${escHtml(fmtInt(o.limit))}`).join(", ")}`;
     return [
-      `<tr data-step="${name}"><th scope="row">${escHtml(name)}</th>${timingCellsHtml(d.runs.length, p50, p95, secs)}<td>${wall === null ? "no wall" : `wall ${secs(wall)}`}${budgets}</td><td>${bar}</td></tr>`,
+      `<tr data-step="${name}"><th scope="row">${escHtml(name)}</th>${timingCellsHtml(d.runs.length, p50, p95, secs)}<td data-label="Wall">${wall === null ? "no wall" : `wall ${secs(wall)}`}${budgets}</td><td>${bar}</td></tr>`,
     ];
   });
   const heap = Math.max(...d.runs.map((r) => r.memory.heap_peak_mb));
   const rss = Math.max(...d.runs.map((r) => r.memory.rss_peak_mb));
   const m = top.memory;
   const request =
-    d.scannerMemoryRequest === undefined
-      ? ""
-      : ` Current scanner pod memory request ${escHtml(d.scannerMemoryRequest)}.`;
+    d.scannerMemoryRequest === undefined ? "" : ` Current scanner memory request ${escHtml(d.scannerMemoryRequest)}.`;
   const memory = `<p class="memory">Heap peak ${fmtInt(heap)} MB of ${fmtInt(m.heap_limit_mb)} MB. RSS peak ${fmtInt(rss)} MB of ${m.container_limit_mb === null ? "no container limit" : `${fmtInt(m.container_limit_mb)} MB`}. Over ${plural(d.runs.length, "full run")}.${request}</p>`;
   const body =
     rows.length === 0
@@ -2040,12 +2043,11 @@ function observedAlarmsBlock(read: AlarmRead): string {
     );
   }
   const source = `<p data-alarm-source="console">${escHtml(ALARM_SOURCE_WORDS.console)} ${timeHtml(read.at)}.</p>`;
-  const rows = read.alarms.map((a) => {
+  // The ones that ring stand first.
+  const ringing = read.alarms.filter((a) => a.state === "ALARM");
+  const rows = [...ringing, ...read.alarms.filter((a) => a.state !== "ALARM")].map((a) => {
     const since = a.since === null ? "" : ` since ${timeHtml(a.since)}`;
-    const condition =
-      a.condition === null
-        ? ""
-        : `<details><summary>Alarm definition</summary><p>${escHtml(a.condition)}</p></details>`;
+    const condition = a.condition === null ? "" : `<p class="muted">${escHtml(a.condition)}</p>`;
     return `<tr><th scope="row">${escHtml(a.name)}</th><td>${escHtml(ALARM_WORDS[a.state])}${since}${condition}</td></tr>`;
   });
   return section(
@@ -2506,8 +2508,10 @@ export async function healthParts(
   // A board that cannot be read, or whose coverage cannot be counted, leaves the Reads tile to the verdict's own count:
   // not read, never a 500.
   let scan: TileReads | null = null;
+  let fullScan: string | undefined;
   try {
     const board = await ctx.deps.store.dashboard();
+    fullScan = board?.run?.run_id;
     if (board !== null) {
       const c = completenessOf(board, {
         accountReads: await accountReadsOf(ctx, board),
@@ -2564,25 +2568,27 @@ export async function healthParts(
       Boolean(snapOf(live)?.label),
     ),
   );
+  const changes = await ctx.deps.store.hourly?.().catch(() => null);
+  const summary = verdictLine(
+    read,
+    snapOf(live)?.now.scope.not_visible ?? [],
+    since === null ? null : { since, now: ctx.now.getTime() },
+    notes.looks,
+    notes.notes,
+    snapOf(live)?.cases.some((c) => c.status === "active_attack") ?? false,
+    delivery,
+    ctx.now.getTime(),
+    observed,
+    notes.endpoints ?? null,
+    panel,
+    blindBy(snapOf(live)?.version, fullScan, changes?.history?.runs.at(-1)?.started, ctx.now.getTime()),
+  );
+  // Install draws the state, what is not checked and the four parts into the first section (pages/verdict-banner.ts),
+  // and lines of its own between the two halves of the rows. All that is older detail, so one fold holds it.
+  const ai = signed && !compact ? installedAiLine(modelFold, snapOf(live)) : "";
   return {
-    verdict: verdictLine(
-      read,
-      snapOf(live)?.now.scope.not_visible ?? [],
-      since === null ? null : { since, now: ctx.now.getTime() },
-      notes.looks,
-      notes.notes,
-      snapOf(live)?.cases.some((c) => c.status === "active_attack") ?? false,
-      delivery,
-      ctx.now.getTime(),
-      observed,
-      notes.endpoints ?? null,
-      panel,
-    ),
-    rows:
-      needs +
-      defendHealthLine(deployment) +
-      rest +
-      (signed && !compact ? installedAiLine(modelFold, snapOf(live)) : ""),
+    verdict: '<section class="install-status" id="status" aria-label="Status"></section>',
+    rows: `<details class="fold support" id="support"><summary>${escHtml(PART_WORDS.support)}</summary>${unfolded(`${summary}${needs}${rest}${ai}`)}</details>`,
   };
 }
 

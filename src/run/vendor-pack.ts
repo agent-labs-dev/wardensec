@@ -4,12 +4,12 @@ import type { PackOffer, PackUpdatesRead } from "../console/pages/rules-updates.
 import { verifyStocked } from "../gate/release-load.js";
 import { RULEPACK_FILE } from "../release/files.js";
 import {
+  extendStoredRun,
   type IndexFile,
   type IndexRulePack,
   packAdoptable,
   packStanding,
   type VerifiedIndex,
-  verifyIndexChain,
 } from "../release/index.js";
 import type { RootState } from "../release/root.js";
 import { RULEPACK_CODES, type RulePack, readRulePack } from "../release/rulepack.js";
@@ -82,8 +82,9 @@ export async function readStockedPacks(i: {
       if (b === null) return null;
       files.push({ bytes: b, sigs });
     }
-    // No clock: an index stocked with the release is judged by its signatures and its chain, not its freshness.
-    const r = verifyIndexChain(null, files, v.roots, null);
+    // No clock: the newest index stocked with the release is judged by its signatures, not its freshness. An older one
+    // is held by the hash the next names, as the gate holds it.
+    const r = extendStoredRun(null, files, v.roots, null);
     if (!r.ok) return null;
     index = r.index;
   }

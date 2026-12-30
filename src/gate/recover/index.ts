@@ -533,6 +533,7 @@ async function prove(
 
 /** The call AWS refused when it said so (a removal is more than one call for a user pool), else the one tried. */
 function callOf(e: unknown, tried: string): string {
+  if (e instanceof RecoveryStepFailed) return e.call;
   const op = (e as { operation?: unknown } | null)?.operation;
   return e instanceof Error && e.name === "AwsError" && typeof op === "string" && /^[A-Za-z]{1,64}$/.test(op)
     ? op

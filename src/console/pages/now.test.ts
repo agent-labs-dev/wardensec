@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { finding as sampleFinding } from "../../model/__fixtures__/samples.js";
-import type { Finding } from "../../model/index.js";
-import { alertDelivery, emailCheckFacts } from "../../notify/alert-delivery.js";
+import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
 import { RUN_LATE_GRACE_S } from "../../plane/constants.js";
-import { dashboardInput, emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
+import { dashboardInput, dashFid, emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
 import { escHtml } from "../../render/dashboard.js";
+import type { DashboardInput } from "../../render/dashboard-types.js";
 import { startCpuTimer } from "../../testing/__fixtures__/cpu-time.js";
 import { demoChatResponder } from "../__fixtures__/demo-chat.js";
 import { unchip } from "../__fixtures__/names.js";
@@ -21,6 +20,7 @@ import {
   sentenceText,
 } from "../model/cases.js";
 import { readRouteGaps } from "../model/scan-read.js";
+import { verdictOf } from "../model/verdict.js";
 import {
   bandsOf,
   changeCheckLine,
@@ -33,19 +33,9 @@ import {
   type WatchFacts,
   watchVerdict,
 } from "../now.js";
-import { openHighGuardDuty } from "../routes/now.js";
 import { handleConsoleRequest } from "../server.js";
 import { defendSetupHtml } from "../terminal-command.js";
-import {
-  agentsSection,
-  bandOrder,
-  criticalOf,
-  homeRailQuiet,
-  liveSections,
-  spanWords,
-  stateSection,
-  whoWords,
-} from "./now.js";
+import { agentsSection, bandOrder, FIX_ROWS, HOME_WORDS, liveSections, spanWords, whoWords } from "./now.js";
 import { planSignPath } from "./plan.js";
 import { confidenceWhy, severityHtml } from "./severity.js";
 
@@ -90,19 +80,20 @@ const signed = (s: LiveSnapshot, planId: string): SignedPlanRecord => ({
 // Footprint left the companion pages for Install › Footprint (the live costs are drawn there).
 const PAGES = ["/", "/cases", "/posture", "/agents"] as const;
 
-describe("Now with no live source (production today)", () => {
-  it("says the full scan finished, never that the agent is not running, claims no quiet, and keeps the risks below", async () => {
+/** The page's one title, as a person reads it. */
+const titleOf = (html: string): string | undefined => /<h1[^>]*>(.*?)<\/h1>/s.exec(html)?.[1]?.replace(/<[^>]*>/g, "");
+const fixesOf = (html: string): number => (html.match(/<li class="item fix"/g) ?? []).length;
+
+describe("Home with no live source", () => {
+  it("leads with the problems of the last full scan, says nothing of a missing record, and claims no quiet", async () => {
     const h = await harness();
-    // This test's clock changed: the fixture's run finished 2026-09-10T06:04, and two days later, past 2 x the 24 h
-    // tick, Now says Not watching (tested below). Here the run is an hour old, so the watch reads on time.
+    // The fixture's run finished 2026-09-10T06:04, an hour before this test's clock.
     h.clock.now = new Date("2026-09-10T07:04:10Z");
     const res = await h.get(ALICE, "/");
     expect(res.status).toBe(200);
-    expect(res.body).toContain("Live cases have not been read.");
-    expect(res.body).not.toContain("Agent not running");
-    expect(res.body).toContain("<h2>Top risks</h2>");
-    expect(res.body).not.toContain("now-ember");
-    expect(res.body).not.toContain("No active or suspected case");
+    expect(titleOf(res.body)).toBe("1 critical problem is open.");
+    expect(fixesOf(res.body)).toBe(1);
+    expect(res.body).not.toMatch(/Live cases|Agent not running|No active or suspected case|now-ember/);
     // The rail leads with Now, and Now is the page.
     expect(res.body).toContain('<a href="/" aria-current="page">Home');
   });
@@ -128,13 +119,16 @@ describe("Now with no live source (production today)", () => {
       version: () => sc.version(),
       snapshot: async () => ({ ...(await sc.snapshot()), verdict: "all clear" }) as unknown as LiveSnapshot,
     };
-    const res = await (await harness(broken)).get(ALICE, "/");
-    expect(res.status).toBe(200);
     // A source that is wired and failed is not an agent that is not running: during an attack big enough to break a
-    // cap, "not running, no cases" would read as quiet.
-    expect(res.body).toContain(escHtml(UNREAD_WORDS));
-    expect(res.body).not.toContain(NOT_PUBLISHED);
-    expect(res.body).not.toContain("all clear");
+    // cap, "not running, no cases" would read as quiet. Home says what that means for its reader.
+    for (const source of [broken, { version: broken.version, snapshot: () => Promise.reject(new Error("down")) }]) {
+      const res = await (await harness(source)).get(ALICE, "/");
+      expect(res.status).toBe(200);
+      expect(res.body).toContain(HOME_WORDS.cases_unread);
+      expect(res.body).toContain('data-warden-state="unknown"');
+      expect(res.body).not.toContain(NOT_PUBLISHED);
+      expect(res.body).not.toContain("all clear");
+    }
     const throwing = { version: () => sc.version(), snapshot: () => Promise.reject(new Error("down")) };
     const h = await harness(throwing);
     h.deps.chat = demoChatResponder;
@@ -243,8 +237,7 @@ describe("Now under attack", () => {
     const c = s.cases[0];
     if (c === undefined) throw new Error("no case");
     const body = res.body;
-    const band = body.slice(body.indexOf('class="now-ember attack"'), body.indexOf('data-sect="needs"'));
-    expect(band).toContain("Attack in progress");
+    const band = body.slice(body.indexOf('class="now-ember attack"'), body.indexOf('data-sect="fix-first"'));
     // The case's own sentence is not said again under the headline: three numbers stand there.
     expect(band).toContain("<dt>Contained</dt>");
     expect(band).toContain('<span class="segs-n" aria-hidden="true">0 of 7</span>');
@@ -260,13 +253,11 @@ describe("Now under attack", () => {
     expect(detail.body).toContain(
       "A role or user they created that has made no call is on the timeline, not in this count.",
     );
-    // One headline, said once, as the page's h1, under the eyebrow that says it is an attack and for how long.
-    expect(band).toMatch(
-      /<span class="band-word">Attack in progress<\/span><span class="chip-live">since \d\d:\d\d UTC, for <b class="tick" data-for="[^"]+">/,
-    );
-    expect(band).toContain("<h1>A leaked key ending V2KD is breaking in.</h1>");
-    expect(band.match(/Attack in progress/g)).toHaveLength(1);
-    expect(body).not.toContain("1 attack in progress");
+    // One headline, said once, as the page's h1, under the line that says for how long.
+    expect(band).toMatch(/<span class="chip-live">Since \d\d:\d\d UTC, for <b class="tick" data-for="[^"]+">/);
+    expect(titleOf(body)).toBe("Under attack: a leaked key ending V2KD is breaking in.");
+    expect(body.match(/<h1/g)).toHaveLength(1);
+    expect(body.slice(body.indexOf("<main"), body.indexOf("</main>"))).not.toMatch(/attacks? in progress/i);
     // No shouted mono labels and no wave squares on Now.
     expect(band).not.toContain('class="label');
     expect(band).not.toContain('class="swarm"');
@@ -279,15 +270,16 @@ describe("Now under attack", () => {
     expect(band).toContain('<span class="sev sev-critical">Critical</span>');
     expect(detail.body).toContain("Leaked key spreading; can reach customer data");
     expect(detail.body).toContain("High confidence");
-    expect(body.indexOf('data-sect="needs"')).toBeGreaterThan(body.indexOf("now-ember"));
-    expect(body.indexOf('data-sect="proactive"')).toBeGreaterThan(body.indexOf('data-sect="needs"'));
+    // The case before Warden's own state, and both before the problems of the last scan.
+    const order = ["now-ember attack", "data-warden-state=", 'data-sect="fix-first"'].map((mark) => body.indexOf(mark));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(body).not.toMatch(/What Warden costs|Make Warden better/);
     expect(body).not.toContain("Sign the plan to stop the attack");
-    // The live header: the clock and the last AWS event; the demo label once, in the page head.
-    expect(body).toContain("data-clock");
-    expect(body).toContain('data-hb="event"');
-    expect(body).toContain("<span>Last AWS event <b data-ago=");
-    expect(body).not.toContain("Last full scan");
+    // The page head holds the clock and the demo label once.
+    const head = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+    expect(head).toContain("data-clock");
+    expect(head).not.toMatch(/Last AWS event|Reader cycle|Queue wait|Health/);
     expect(body.match(/Demo accounts/g)).toHaveLength(1);
     expect(body).toContain('<span class="pill demo-tag">Demo accounts</span>');
     // One live root the client polls.
@@ -307,7 +299,7 @@ describe("Now under attack", () => {
     // The step that cuts off sessions holds no actor of its own, so the count says why it is one more.
     expect(later).toMatch(/\d+ steps \(1 cuts off sessions already issued\) · <b data-left="[^"]+">[^<]+<\/b> to sign/);
     expect(later).toContain(">Review and sign</a>");
-    expect(later).not.toContain("Sign in ");
+    expect(later.replace(/<script\b[\s\S]*?<\/script>/g, "")).not.toContain("Sign in ");
     expect(later).not.toBe(early);
     const s = await sc.snapshot();
     const plan = s.plans[0];
@@ -340,21 +332,20 @@ describe("Now under attack", () => {
     s.now.cause = say`A key in the case called StopLogging.`;
     s.now.fix = say`Start the trail again.`;
     const html = liveSections({ page: "now", snapshot: s, board: null, boardNotice: "", now: new Date(START) });
-    expect(html.indexOf("Blinded")).toBeGreaterThan(-1);
-    expect(html.indexOf("Blinded")).toBeGreaterThan(html.indexOf("Attack in progress"));
+    expect(html.indexOf("Blinded")).toBeGreaterThan(html.indexOf("Under attack:"));
+    expect(html.indexOf("Under attack:")).toBeGreaterThan(-1);
     expect(unchip(html)).toContain("‹org-trail›");
+    expect(html).toContain("A key in the case called StopLogging.");
     expect(html).toContain("Start the trail again.");
   });
 });
 
 describe("Now when nothing is active", () => {
-  it("watching: one quiet line and what it cannot see, never 'safe' and never Ember", async () => {
+  it("watching: the title counts the critical problems the rows below it list, never 'safe' and never Ember", async () => {
     const { sc } = scenario("quiet", 30);
     const body = (await (await harness(sc)).get(ALICE, "/")).body;
-    // The quiet scenario holds rows that need a person, so the sentence counts them and never says quiet.
-    expect(body).toMatch(/<h1>\d+ things need you\.<\/h1>/);
-    // Beside the full scan's read, the newer check's gaps are named as that check's.
-    expect(body).toMatch(/(Warden cannot see|The change check at [^<]* could not see):/);
+    expect(titleOf(body)).toBe("1 critical problem is open.");
+    expect(fixesOf(body)).toBe(1);
     expect(body).not.toContain("now-ember");
     expect(body).not.toMatch(/\b(safe|clean|all clear)\b/i);
   });
@@ -458,7 +449,7 @@ describe("the command center's routes", () => {
     const href = home.match(/href="(\/c\/[a-f0-9]{64})"/)?.[1];
     expect(href).toBeDefined();
     expect((await h.get(ALICE, href ?? "/cases")).body).toContain(
-      `href="/chat?case=${href?.split("/").at(-1)}">Ask</a>`,
+      `href="/chat?case=${href?.split("/").at(-1)}">Ask about this case</a>`,
     );
     expect(home).not.toContain('class="chat chat-dock');
     expect((await h.get(ALICE, "/now/live?page=now")).body).not.toContain('class="chat chat-dock');
@@ -473,7 +464,7 @@ describe("the command center's routes", () => {
     expect(risks).toContain("<h1>Risks</h1>");
     expect(risks).toContain("Show every row");
     // the Footprint companion page is Install › Footprint now; /footprint redirects there.
-    expect((await h.get(ALICE, "/footprint")).headers.location).toBe("/install#footprint");
+    expect((await h.get(ALICE, "/footprint")).headers.location).toBe("/install/reference/footprint");
     const fp = (await h.get(ALICE, "/install")).body;
     expect(fp).toContain("Hub interface endpoints");
     expect(fp).toContain("a month, estimated");
@@ -686,7 +677,7 @@ describe("the five states in precedence, computed by code", () => {
       "Warden is not watching changes: the newest read of changes ended 11:40 UTC (1 h 31 min ago). Until it reads again, it cannot tell you whether anything is happening. No usable current check. Review Runs.",
     );
     expect(sentenceText(n?.cause ?? [])).toBe(
-      "The change check of 12:30 UTC did not make its reads: the run stopped waiting for its rules step at 20 s, past its 15 s budget, so its rules were not evaluated.",
+      "The change check of 12:30 UTC did not make its reads: the run stopped waiting for its rules step at 20 s, past its 15 s budget, so its rules were not checked.",
     );
     // Inverted: no newer check on record, the words of a read that is simply old.
     expect(sentenceText(notWatchingAlone(facts())?.cause ?? [])).toBe(
@@ -742,12 +733,12 @@ describe("the five states in precedence, computed by code", () => {
     });
     expect(more).toEqual([]);
     expect(sentenceText(deploying ?? [])).toBe(
-      "Defend is still being set up: when Warden read it at 16:20 UTC, its dead-man alarm wardensec-defend-deadman was in alarm (since 16:19 UTC), as it is until Defend's first self-check reports, due a minute after its stack stands; read still in alarm after 18:19 UTC, it counts as failing.",
+      "Defend is still being set up: when Warden read it at 16:20 UTC, its alarm wardensec-defend-deadman was on (since 16:19 UTC). It clears after Defend's first check. Still on after 18:19 UTC, it counts as failing.",
     );
     const [owed] = pagingLines({ at, alarms: [{ ...alarm, setup: { kind: "owed", due: "2026-11-13T18:19:00Z" } }] });
     const owedText = sentenceText(owed ?? []);
     expect(owedText).toBe(
-      "Defend was chosen at setup and its set-up step has not been run, so its dead-man alarm wardensec-defend-deadman was in alarm when Warden read it at 16:20 UTC (since 16:19 UTC): run warden defend on in your terminal; Defend's first self-check is due a minute after its stack stands.",
+      "Defend is not deployed yet: run warden defend on in your terminal; Defend's alarm wardensec-defend-deadman stays on until then (read at 16:20 UTC, on since 16:19 UTC).",
     );
     expect(owedText).not.toContain("`");
     const owedHtml = defendSetupHtml(escHtml(owedText));
@@ -757,11 +748,11 @@ describe("the five states in precedence, computed by code", () => {
     expect(owedHtml).not.toContain("`");
     // No alarm in alarm: the set-up is said on its own.
     expect(pagingLines({ at, alarms: [], defendSetup: "deploying" }).map(sentenceText)).toEqual([
-      "Defend is still being set up: its first self-check is due a minute after its stack stands.",
+      "Defend is still being set up. Its first check runs about a minute after the deployment finishes.",
     ]);
     const owedLines = pagingLines({ at, defendSetup: "owed" }).map(sentenceText);
     expect(owedLines).toEqual([
-      "Defend was chosen at setup and its set-up step has not been run: run warden defend on in your terminal; Defend's first self-check is due a minute after its stack stands.",
+      "Defend is not deployed yet: run warden defend on in your terminal; Warden alerts and takes no action until then.",
     ]);
     expect(owedLines[0]).not.toContain("`");
     const standaloneOwedHtml = defendSetupHtml(escHtml(owedLines[0] ?? ""));
@@ -769,9 +760,9 @@ describe("the five states in precedence, computed by code", () => {
       '<code class="mono">warden defend on</code> <button type="button" data-copy>Copy</button>',
     );
     expect(standaloneOwedHtml).not.toContain("`");
-    expect(standaloneOwedHtml).toContain('stack stands.<span class="copyrow">');
+    expect(standaloneOwedHtml).toContain('until then.<span class="copyrow">');
     expect(standaloneOwedHtml).not.toContain("</span>;");
-    expect(owedHtml).toContain('stack stands.<span class="copyrow">');
+    expect(owedHtml).toContain('on since 16:19 UTC).<span class="copyrow">');
     expect(pagingLines({ at, alarms: [] })).toEqual([]);
   });
 
@@ -805,8 +796,8 @@ describe("the five states in precedence, computed by code", () => {
       watch: facts(snap),
     });
     const word = html.indexOf(">Blinded<");
-    expect(word).toBeGreaterThan(-1);
-    expect(word).toBeGreaterThan(html.indexOf("Attack in progress"));
+    expect(html.indexOf("Under attack:")).toBeGreaterThan(-1);
+    expect(word).toBeGreaterThan(html.indexOf("Under attack:"));
     expect(html).toContain('class="now-ember attack"');
     // The case is named by its headline, the words its band carries, never by a code.
     expect(unchip(html).replace(/&#39;/g, "'")).toContain(
@@ -839,7 +830,9 @@ describe("the five states in precedence, computed by code", () => {
     expect(n.attention.map((b) => sentenceText(b.sentence))).toEqual([
       `Your CloudTrail trail ‹trail:us-east-1› was not read in full by this check. Coverage is incomplete. Review Runs. Warden cannot vouch for what the actors in ${ref} did in the part it did not read.`,
     ]);
-    const html = stateSection(snap, Date.parse(s.at), facts(s), null, n).replace(/<[^>]*>/g, "");
+    const at = new Date(s.at);
+    const page = { page: "now" as const, snapshot: snap, board: null, boardNotice: "", now: at, watch: facts(s) };
+    const html = liveSections(page).replace(/<[^>]*>/g, "");
     expect(html).not.toContain("Blinded");
     expect(html).toContain("was not read in full by this check");
     // Nothing was turned off, so there is no Fix to name.
@@ -914,7 +907,7 @@ describe("the five states in precedence, computed by code", () => {
     expect(line).toContain("5 attacks in progress in 4 groups of related cases; the one that can reach ");
     const snap = { ...s, cases: [shallow, other, related, deeper, c] };
     const html = liveSections({ page: "now", snapshot: snap, board: null, boardNotice: "", now: new Date(START) });
-    expect(html).toContain("<h1>A leaked key ending V2KD is breaking in.</h1>");
+    expect(titleOf(html)).toBe("Under attack: a leaked key ending V2KD is breaking in.");
     expect(html).toContain("2 related cases: they share an actor");
     expect(html).toContain(`href="/c/${related.case_id}"`);
     // Three bands drawn; the fourth band's one case is counted, not dropped.
@@ -946,38 +939,7 @@ describe("the five states in precedence, computed by code", () => {
     expect(html).toContain('class="now-ember attack"');
   });
 
-  it("says All quiet only when nothing needs the person and no critical problem is open", async () => {
-    const { sc } = scenario("quiet", 30);
-    const s = structuredClone(await sc.snapshot());
-    const h1 = (html: string) => /<h1>([^<]*)<\/h1>/.exec(html)?.[1];
-    const at = new Date(START);
-    expect(h1(liveSections({ page: "now", snapshot: s, board: null, boardNotice: "", now: at }))).toBe(
-      "2 things need you.",
-    );
-    const none = { ...s, needs_you: [], plans: [] };
-    const critical = criticalOf(none, null);
-    expect(critical.count).toBeGreaterThan(0);
-    expect(h1(liveSections({ page: "now", snapshot: none, board: null, boardNotice: "", now: at }))).toBe(
-      `${critical.count === 1 ? "1 critical problem" : `${critical.count} critical problems`}. Start with: ${critical.first?.replace(/[.!?]+$/, "")}.`,
-    );
-    // The first row of Top risks is the problem the sentence starts with.
-    const page = liveSections({ page: "now", snapshot: none, board: null, boardNotice: "", now: at });
-    const top = /<ol class="home-risks"><li>(.*?)<\/li>/.exec(page)?.[1] ?? "";
-    expect(top).toContain("Critical");
-    const calm = { ...none, posture: [] };
-    expect(h1(liveSections({ page: "now", snapshot: calm, board: null, boardNotice: "", now: at }))).toBe("All quiet.");
-    // Each notice that needs the person is counted, and stays in sight, never in a fold.
-    for (const extra of [{ deniedAccounts: [1, 3] as const }, { feedFailing: true }, { health: "Failing" as const }]) {
-      const html = liveSections({ page: "now", snapshot: calm, board: null, boardNotice: "", now: at, ...extra });
-      expect(h1(html), JSON.stringify(extra)).toBe("1 thing needs you.");
-      const needs = html.slice(html.indexOf('data-sect="needs"'));
-      expect(needs, JSON.stringify(extra)).not.toMatch(
-        /<details[^>]*>(?:(?!<\/details>).)*(denied access|advisory|Health check)/s,
-      );
-    }
-  });
-
-  it("counts every contested action displayed under Needs you", async () => {
+  it("shows every contested action", async () => {
     const { sc } = scenario("quiet", 30);
     const s = await sc.snapshot();
     const contested = ["<p>First contested action</p>", "<p>Second contested action</p>"];
@@ -989,53 +951,7 @@ describe("the five states in precedence, computed by code", () => {
       now: new Date(s.at),
       contested,
     });
-    expect(html).toContain("<h1>2 things need you.</h1>");
-    expect(html).toContain('data-count="needs_you">2</span>');
-    for (const row of contested) expect(html.slice(html.indexOf('data-sect="needs"'))).toContain(row);
-  });
-
-  it("counts an observed missing Pager recipient before the first scan", () => {
-    const check = {
-      at: new Date(START).toISOString(),
-      facts: emailCheckFacts({
-        items: [
-          { subject: "wardensec-pager", reason: "no_email_subscription" },
-          { subject: "wardensec-notice", reason: "sub_pending", detail: "1" },
-        ],
-      }),
-    };
-    const html = liveSections({
-      page: "now",
-      snapshot: null,
-      board: null,
-      boardNotice: "",
-      now: new Date(START),
-      delivery: alertDelivery({ scan: null, defendWaiting: false, check }),
-    });
-    expect(html).toContain("Pager topic: no email subscriptions were found.");
-    expect(html).toContain('data-count="needs_you">1</span>');
-    expect(html).not.toContain("Pager subscriptions not read");
-  });
-
-  it("keeps a paging alarm out of the quiet headline and calm chip", async () => {
-    const { sc } = scenario("quiet", 30);
-    const s = await sc.snapshot();
-    const at = Date.parse(s.at);
-    const input = {
-      page: "now" as const,
-      snapshot: { ...s, needs_you: [], posture: [], plans: [] },
-      board: null,
-      boardNotice: "",
-      now: new Date(at),
-      watch: {
-        at,
-        tickMs: Number.POSITIVE_INFINITY,
-        lastCompleteAt: s.now.last_full_read_at,
-        alarms: [{ name: "Watch", readAt: s.at, since: s.at, starting: false }],
-      },
-    };
-    expect(liveSections(input)).toContain("<h1>Watch needs attention.</h1>");
-    expect(homeRailQuiet(input)).toBe(false);
+    for (const row of contested) expect(html).toContain(row);
   });
 
   it("quiet never says safe: Watching and Suspected draw code words, whatever the source's headline says", async () => {
@@ -1043,18 +959,12 @@ describe("the five states in precedence, computed by code", () => {
     const s = structuredClone(await sc.snapshot());
     s.now.headline = say`All clear: you are safe and clean.`;
     const watching = liveSections({ page: "now", snapshot: s, board: null, boardNotice: "", now: new Date(START) });
-    expect(watching).toContain("<h1>2 things need you.</h1>");
-    // With no scheduled run to name, the live record's own read is all the cells say.
-    expect(watching).toContain("Last read");
-    expect(watching).toMatch(/across \d+ accounts?/);
-    expect(watching).toContain('data-tour="watch"');
+    expect(titleOf(watching)).toBe(HOME_WORDS.no_scan);
     const { c } = await attackSnap();
     const sus = { ...s, cases: [{ ...c, status: "suspected" as const }] };
     const suspected = liveSections({ page: "now", snapshot: sus, board: null, boardNotice: "", now: new Date(START) });
-    expect(suspected).toContain(
-      `1 suspected case, rated ${c.severity.word}. Not yet confirmed: look at it ${c.severity.word === "critical" || c.severity.word === "high" ? "now" : "today"}.`,
-    );
-    expect(suspected).not.toContain("No active case");
+    expect(titleOf(suspected)).toMatch(/^Suspicious: a leaked /);
+    expect(suspected).toContain('class="case-card suspected"');
     for (const html of [watching, suspected]) {
       const text = html.replace(/<[^>]*>/g, " ");
       expect(text).not.toMatch(/\b(safe|clean|all clear|secure)\b/i);
@@ -1063,36 +973,153 @@ describe("the five states in precedence, computed by code", () => {
   });
 });
 
-describe("the scope line names one full scan", () => {
-  it("names the scheduled full scan the rail names, then the later change check, never the change check as a full scan", async () => {
-    const { sc } = scenario("quiet", 30);
-    const s = structuredClone(await sc.snapshot());
-    const read = Date.parse(s.now.last_full_read_at ?? "");
-    const full = new Date(read - 4 * HOUR).toISOString();
-    const html = stateSection(s, read + 6 * 60_000, undefined, full);
-    const text = html.replace(/<[^>]*>/g, "");
-    expect(text).toMatch(/Full scan ended \d\d:\d\d UTC \(4 h 6 min ago\)/);
-    expect(text).toContain("Last change check");
-    expect(text).toMatch(/\d\d:\d\d UTC \(6 min ago\)/);
-    expect(text).toMatch(/across \d+ accounts?,/);
-    // A full scan at or after the live read is the whole story.
-    const same = stateSection(s, read + 60_000, undefined, s.now.last_full_read_at).replace(/<[^>]*>/g, "");
-    expect(same).toContain("Full scan");
-    expect(same).toContain("No change check since the full scan");
+describe("the title and the rows below it say one number", () => {
+  const at = Date.parse("2026-12-07T12:00:00Z");
+  const good = {
+    nowMs: at,
+    firstScanDone: true,
+    lane: { state: "ok" as const, lastCycleAt: new Date(at).toISOString() },
+    forwarding: { receiving: 1, total: 1 },
+    alerts: "confirmed" as const,
+    lastFullScan: "2026-12-07T06:00:00Z",
+    allRead: true,
+  };
+  const gap = (words: string) => ({ key: "kind", words: [words], impact: words, href: "/f/1", actionLabel: "See why" });
+  const input = (over: Partial<Parameters<typeof liveSections>[0]>) => ({
+    page: "now" as const,
+    snapshot: null,
+    board: null,
+    boardNotice: "",
+    now: new Date(at),
+    verdict: verdictOf(good),
+    ...over,
+  });
+
+  it("while the first scan runs: the title and the state, and nothing else", () => {
+    const running = new Date(at - 4 * 60_000).toISOString();
+    const html = liveSections(
+      input({
+        notWatching: notWatchingAlone({
+          at,
+          tickMs: 24 * HOUR,
+          lastCompleteAt: null,
+          runs: 1,
+          first: { running, read: null },
+        }),
+        verdict: verdictOf({ ...good, firstScanDone: false, firstScanStarted: running }),
+      }),
+    );
+    expect(titleOf(html)).toBe("Your first scan is running. Results come when it ends.");
+    expect(html).toContain('data-warden-state="starting"');
+    expect(html.match(/data-sect="/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<button|class="[^"]*button/);
+  });
+
+  it("nothing found: a clean zero only after a finished scan without gaps", () => {
+    const board = emptyDashboardInput();
+    expect(titleOf(liveSections(input({ board })))).toBe("No problems found.");
+    const one = verdictOf({ ...good, found: [gap("Warden could not check one thing.")] });
+    const less = "No critical problems in what Warden could read.";
+    expect(titleOf(liveSections(input({ board, verdict: one })))).toBe(less);
+    // One gap is said in full by the state line. From two on, they are listed.
+    expect(liveSections(input({ board, verdict: one }))).not.toContain('id="not-checked"');
+    const two = verdictOf({ ...good, found: [gap("Warden could not check one thing."), gap("Nor another.")] });
+    const listed = liveSections(input({ board, verdict: two }));
+    expect(listed.slice(listed.indexOf('id="not-checked"')).match(/<li>/g)).toHaveLength(2);
+    // Warden does not watch, or cannot tell: its last word is not the word of today.
+    for (const verdict of [
+      verdictOf({ ...good, storeReadFailed: true }),
+      verdictOf({ ...good, lane: { state: "stalled", lastCycleAt: new Date(at - HOUR).toISOString() } }),
+    ])
+      expect(titleOf(liveSections(input({ board, verdict }))), verdict.state).toBe(less);
+    expect(titleOf(liveSections(input({ board: { ...board, run: { ...board.run, state: "DEGRADED" } } })))).toBe(less);
+    expect(titleOf(liveSections(input({ board: null })))).toBe(HOME_WORDS.no_scan);
+    expect(titleOf(liveSections(input({ board: null, boardUnread: true })))).toBe(HOME_WORDS.unread);
+  });
+
+  type Row = DashboardInput["findings"][number];
+  async function board(make: (row: Row) => Row[], first = false) {
+    const h = await consoleHarness();
+    const read = await h.deps.store.dashboard();
+    const row = read?.findings.find((f) => f.severity === "critical");
+    const [run] = read?.history.runs ?? [];
+    if (read === null || row === undefined || run === undefined) throw new Error("board with a critical row required");
+    // The harness's history holds an earlier run. A first scan's holds that scan alone.
+    const history = first ? { ...read.history, runs: [{ ...run, run_id: read.run.run_id }] } : read.history;
+    h.deps.store.dashboard = async () => ({ ...read, history, findings: make({ ...row, parked: undefined }) });
+    return h;
+  }
+  const alert = (row: Row, i: number, severity: Row["severity"]): Row => ({
+    ...row,
+    fid: dashFid(i),
+    severity,
+    rule_id: "V-019",
+    title: `GuardDuty finding of high or critical severity to triage · Backdoor:EC2/C&CActivity.B (a1b2c3d${i % 9})`,
+  });
+
+  it("more than 10 critical: 10 rows, then a link with the number of the page it opens", async () => {
+    const h = await board((row) => [
+      ...Array.from({ length: 12 }, (_, i) => ({ ...row, fid: dashFid(i + 1) })),
+      alert(row, 21, "critical"),
+      alert(row, 22, "critical"),
+    ]);
+    const { body } = await h.get(ALICE, "/");
+    expect(titleOf(body)).toBe("12 critical problems are open. AWS reports 2 critical alerts.");
+    expect(fixesOf(body)).toBe(FIX_ROWS);
+    const link = /<a href="([^"]+)">See all 12 critical problems and 2 AWS alerts<\/a>/.exec(body)?.[1] ?? "";
+    const list = (await h.get(ALICE, link.replaceAll("&amp;", "&"))).body;
+    expect(/<p class="sub">(.*?)<\/p>/.exec(list)?.[1]).toMatch(/^14 open · 12 critical .* 2 GuardDuty alerts/);
+    expect(body).toContain('Needs you<span class="count">14</span>');
+  });
+
+  it("only AWS alerts: they are AWS's word, in the title and on each row", async () => {
+    const h = await board((row) => [alert(row, 1, "critical"), alert(row, 2, "critical"), alert(row, 3, "high")]);
+    const { body } = await h.get(ALICE, "/");
+    expect(titleOf(body)).toBe("AWS reports 2 critical alerts.");
+    expect(fixesOf(body)).toBe(2);
+    expect(body.match(/From GuardDuty, not confirmed by Warden/g)).toHaveLength(2);
+  });
+
+  it("no critical one: what can wait is counted, Warden's own problems apart from AWS's alerts", async () => {
+    const h = await board((row) => [
+      ...Array.from({ length: 3 }, (_, i): Row => ({ ...row, fid: dashFid(i + 1), severity: "high" })),
+      alert(row, 5, "high"),
+    ]);
+    const { body } = await h.get(ALICE, "/");
+    expect(titleOf(body)).toMatch(
+      /^No critical problems.*\. AWS reports 1 high alert\. 3 high problems can wait until this week\.$/,
+    );
+    expect(fixesOf(body)).toBe(0);
+    expect(body).not.toContain('id="fix-first"');
+    expect(body).toContain("All 4 findings");
+  });
+
+  it("the first scan is named as the first, and only until the second", async () => {
+    const make = (row: Row) => [{ ...row, state: "BASELINE" as const }];
+    expect(titleOf((await (await board(make, true)).get(ALICE, "/")).body)).toBe(
+      "Your first scan found 1 critical problem.",
+    );
+    expect(titleOf((await (await board(make)).get(ALICE, "/")).body)).toBe("1 critical problem is open.");
   });
 });
 
 describe("Not watching, /api/now and the refresh with scripts off", () => {
-  it("says Not watching from the scheduled run alone when its last complete read is older than 2 x tick", async () => {
+  it("says that nothing scans when the last full scan is two days old, once and below the account's problems", async () => {
     const h = await harness();
+    const full = healthVerdict("full");
+    const late = (c: (typeof full.checks)[number]) =>
+      c.id === "cadence.full" ? { ...c, status: "fail" as const, value: 2 * 86_400 } : c;
+    h.deps.health = async () => ({
+      full: { ...full, verdict: "failing", headline: "failing", checks: full.checks.map(late) },
+      integrity: healthVerdict("integrity"),
+      reads: { ok: 900, wanted: 900, unwatched: 0 },
+      defend_on: false,
+    });
     const body = (await h.get(ALICE, "/")).body;
-    const band = body.slice(body.indexOf('class="now-ember alert"'));
-    expect(band).toContain(">Not watching<");
-    expect(band).toContain("Warden is not watching: last full read 06:04 UTC (2 days ago).");
-    expect(band).toContain("Nothing below claims quiet.");
-    // The not-running words stay under it: a missing agent is still said.
-    expect(body).toContain(NOT_PUBLISHED);
-    expect(body.indexOf('class="now-ember alert"')).toBeLessThan(body.indexOf('class="now-off"'));
+    expect(titleOf(body)).toBe("1 critical problem is open.");
+    expect(body.match(/data-warden-state="not-watching"/g)).toHaveLength(1);
+    expect(body.indexOf("data-warden-state=")).toBeGreaterThan(body.indexOf("<h1>"));
+    expect(body).not.toContain("now-ember");
   });
 
   it("answers /api/now in closed words and counts only, from the same computation as the page", async () => {
@@ -1183,133 +1210,34 @@ describe("Not watching names scans that ran but could not be recorded", () => {
   });
 });
 
-// The words a person reads in a block: tags out, entities back, spaces folded.
-const text = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, "")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&amp;", "&")
-    .replace(/\s+/g, " ")
-    .trim();
-
-it.each([
-  ["case 1", true],
-  ["case 2", false],
-] as const)("%s keeps event gaps and observed severe GuardDuty findings in the first block", async (_, guardDuty) => {
-  const { sc } = scenario("quiet", 30);
-  const s = await sc.snapshot();
-  const board = emptyDashboardInput();
-  board.run = dashboardInput().run;
-  board.coverage.receipts = Array.from({ length: 17 }, (_, i) => ({
+it("never says a clean zero when most of the event history was not read, and links to the reads", async () => {
+  const h = await consoleHarness();
+  const read = await h.deps.store.dashboard();
+  if (read === null) throw new Error("board required");
+  const receipts = Array.from({ length: 17 }, (_, i) => ({
     collector: "cloudtrail-events",
     account: "111122223333",
     region: `us-east-${i + 1}`,
     status: i < 16 ? "FAILED" : "OK",
     ...(i < 16 ? { reason: "ReadFailed" } : {}),
-  })) as typeof board.coverage.receipts;
-  const html = liveSections({
-    page: "now",
-    snapshot: { ...s, cases: [], needs_you: [], posture: [], plans: [] },
-    board,
-    boardNotice: "",
-    now: new Date(s.at),
-    openSevereGuardDuty: guardDuty,
-  });
-  const first = /<section[^>]+data-sect="state"[^>]*>(.*?)<\/section>/s.exec(html)?.[1] ?? "";
-  const said = text(first);
-  // The first block keeps the affected count and the dated scan; the run lists every Region.
-  expect(said).toContain("Event history did not complete in 16 of 17 account and Region reads");
-  expect(said).toContain("13 more) in the full scan of");
-  expect(said).not.toContain("us-east-16");
-  expect(first).toMatch(/<a href="\/runs\/[^"]+">See each read and what to do<\/a>/);
-  expect(said.includes("observed open high or critical GuardDuty findings")).toBe(guardDuty);
-  expect(first).not.toContain("All quiet");
+  })) as DashboardInput["coverage"]["receipts"];
+  h.deps.store.dashboard = async () => ({ ...read, findings: [], coverage: { ...read.coverage, receipts } });
+  const { body } = await h.get(ALICE, "/");
+  expect(titleOf(body)).toBe("No critical problems in what Warden could read.");
+  expect(body).toContain('data-warden-state="gaps"');
+  const line = /<p class="state-line"[\s\S]*?<\/p>/.exec(body)?.[0] ?? "";
+  expect(line).toContain(`href="/runs/${read.run.run_id}"`);
+  // It says how many, it does not list sixteen Regions, and it never calls the scan's reads by their number.
+  expect(line).not.toContain("us-east-16");
+  expect(line).not.toMatch(/\d+ of \d+/);
 });
 
-it("keeps measured lag through failover until a fresh cycle is within 60 seconds", async () => {
-  const { sc } = scenario("quiet", 30);
-  const snapshot = await sc.snapshot();
-  const now = new Date("2026-09-12T10:30:00Z");
-  const render = (ended: string, seconds: number) =>
-    liveSections({
-      page: "now",
-      snapshot,
-      now,
-      board: null,
-      boardNotice: "",
-      readerCycle: { ended, oldest_age_s: seconds },
-    });
-  const missing = liveSections({ page: "now", snapshot, now, board: null, boardNotice: "", readerCycle: null });
-  expect(missing).toContain("Reader delay unavailable");
-  expect(missing).not.toContain(">Live<");
-  const overdue = render("2026-09-12T10:22:00Z", 7);
-  expect(overdue).toContain(
-    "Catching up. Waiting for the next reader report. Oldest message waited 7 s in the cycle ending 12 Sep 2026, 10:22 UTC",
-  );
-  expect(overdue).not.toContain(">Live<");
-  const recovering = render(now.toISOString(), 672);
-  expect(recovering).toContain("Catching up. Oldest message waited 672 s (11 minutes)");
-  expect(recovering).not.toContain(">Live<");
-  expect(render(now.toISOString(), 61)).toContain("Catching up");
-  expect(render(now.toISOString(), 60)).not.toContain("Catching up");
-});
-
-describe("Home names Regions whose live-event forwarding failed, from their dated records", () => {
-  async function home(routes: Parameters<typeof liveSections>[0]["routes"]) {
-    const { sc } = scenario("quiet", 30);
-    const s = await sc.snapshot();
-    const board = dashboardInput();
-    board.coverage.receipts = [];
-    const html = liveSections({
-      page: "now",
-      snapshot: { ...s, cases: [], needs_you: [], posture: [], plans: [] },
-      board,
-      boardNotice: "",
-      now: new Date(s.at),
-      ...(routes === undefined ? {} : { routes }),
-    });
-    return text(/<section[^>]+data-sect="state"[^>]*>(.*?)<\/section>/s.exec(html)?.[1] ?? "");
-  }
-
-  it("says nothing about forwarding where the records are not available yet", async () => {
-    const said = await home({ kind: "not_available" });
-    expect(said).not.toMatch(/forward/i);
-    expect(said).toBe(await home(undefined));
-  });
-
-  it("names each failed Region, since when, and the next step", async () => {
-    const said = await home({
-      kind: "read",
-      failed: ["eu-west-1", "us-west-2"],
-      since: "2026-09-10T05:12:00Z",
-      deployed: [],
-    });
-    expect(said).toContain(
-      "Live events from eu-west-1, us-west-2 are not forwarded since 10 Sep 2026, 05:12 UTC: setting up forwarding there failed. Open that Region's Warden stack in CloudFormation and inspect its events.",
-    );
-    expect(said).not.toContain("All quiet");
-  });
-
-  it("says an unread record is unread, never calm", async () => {
-    const said = await home({ kind: "unread" });
-    expect(said).toContain("could not be read");
-    expect(said).not.toContain("All quiet");
-  });
-
-  it("does not point absent Regions at CloudFormation stacks and names warden refresh", async () => {
-    const said = await home({
-      kind: "read",
-      failed: [],
-      since: null,
-      deployed: ["us-west-2"],
-      absent: ["ap-south-1", "eu-west-1"],
-    });
-    expect(said).toContain("No live-event forwarding stack is deployed in ap-south-1, eu-west-1.");
-    expect(said).toContain("warden refresh");
-    expect(said).not.toContain("CloudFormation");
-    expect(said).not.toContain("All quiet");
-  });
+it("says that it cannot tell when the Region records cannot be read, never that all is well", async () => {
+  const h = await consoleHarness();
+  h.deps.regionalAudit = () => Promise.reject(new Error("denied"));
+  const { body } = await h.get(ALICE, "/");
+  expect(body).toContain('data-warden-state="unknown"');
+  expect(body).not.toContain('data-warden-state="working"');
 });
 
 describe("readRouteGaps", () => {
@@ -1392,21 +1320,6 @@ it("dates a partly read change check separately from the full scan on Risks", ()
   expect(page).toContain("Change check started 10 Sep 2026, 06:42 UTC, ended 10 Sep 2026, 06:46 UTC.");
   expect(page).toContain("10 of 79 reads did not complete");
   expect(page).toMatch(/open from the full scan of [^<]*06:00 UTC/);
-});
-
-it("counts every open GuardDuty finding V-019 filed, high at 7.4 as much as critical", () => {
-  const base = sampleFinding();
-  const gd = (severity: number, open: boolean, state: Finding["state"] = "OPEN"): Finding => ({
-    ...base,
-    rule_id: "V-019",
-    state,
-    facts: { gd_severity: severity, native_provider: "guardduty", native_open: open },
-  });
-  expect(openHighGuardDuty([gd(7.4, true)])).toBe(true);
-  expect(openHighGuardDuty([gd(9.2, true)])).toBe(true);
-  expect(openHighGuardDuty([gd(7.4, false)])).toBe(false);
-  expect(openHighGuardDuty([gd(8.8, true, "RESOLVED")])).toBe(false);
-  expect(openHighGuardDuty([{ ...base, rule_id: "V-002" }])).toBe(false);
 });
 
 it("keeps the model preview wording off an unlabelled Agents page", async () => {

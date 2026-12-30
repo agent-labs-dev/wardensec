@@ -1,8 +1,13 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+// biome-ignore lint/style/noRestrictedImports: test only, the health checks are lines ECS starts as a node process.
+import { execFile } from "node:child_process";
+import { readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { EGRESS_LISTEN_PORT } from "../src/egress/config.js";
 import { s3EndpointPolicy } from "../src/install/s3-endpoint-policy.js";
 import { judgeS3EndpointPolicy } from "../src/install/s3-path.js";
+import { ECS_HEALTH_BEAT_MS, ECS_HEALTH_FILE, ECS_HEALTH_STALE_MS } from "../src/runtime/ecs-paths.js";
 import {
   ECS_BOOT_GRANTS,
   ECS_ENDPOINT_IDS,
@@ -20,6 +25,7 @@ import {
   ecsWorkloadResources,
   fargateSize,
 } from "../src/runtime/ecs-workload-render.js";
+import { makeTempDir } from "../src/testing/__fixtures__/temp.js";
 import { constrainedFields, fieldIssues } from "./aws-constraints.js";
 import {
   type CfnObject,
@@ -188,7 +194,7 @@ describe("the generator", () => {
       "NO_PROXY: the task credential and metadata address, the endpoint-served hosts and S3 through its gateway",
       "paths: /etc/wardensec* and /var/run/secrets move under /tmp",
       "egress: read and write access to the start's own directory under /tmp, in place of its config mount's read",
-      "preview: retain the 384 MiB heap in the 1,024 MiB task",
+      "preview: a 768 MiB heap in a 0.5 vCPU, 2,048 MiB task",
       "install values: AWS_REGION, genesis, log switch and egress digest from stack parameters",
       "dropped: the case-notice writer pins, which need Kubernetes",
       "added: WARDEN_RUNTIME=ecs and WARDEN_INSTALL_ID, which names the release bucket the start reads",
@@ -198,7 +204,9 @@ describe("the generator", () => {
       "staged push values: injected only into the scanner and written separately from the fingerprint keys",
       "service account token: none, ECS has no Kubernetes API",
       "/tmp: every task gets a task-local bind mount on its read-only root, in place of any emptyDir",
-      "probes: none in the task; the console's target group checks it",
+      "health checks: the egress proxy accepts a connection, the lane and preview touched their health file; the console's target group checks it, and the scanner has none",
+      "rollout: the console and egress start the new tasks before they stop the old ones; the lane and preview never overlap",
+      "console: 110 seconds to finish open answers after a stop",
       "Job deadline: the start's own one-hour exit, which must equal the Job's",
       "CronJob schedule: one schedule with no retries",
     ]);
@@ -230,7 +238,7 @@ describe("the generator", () => {
         if (name === "wardensec-console") expect(signedArgs).toContain("--max-old-space-size=640");
         if (name === "wardensec-preview") {
           expect(signedArgs).toContain("--max-old-space-size=320");
-          signedArgs[signedArgs.indexOf("--max-old-space-size=320")] = "--max-old-space-size=384";
+          signedArgs[signedArgs.indexOf("--max-old-space-size=320")] = "--max-old-space-size=768";
         }
         expect(
           name === "wardensec-egress"
@@ -310,7 +318,7 @@ describe("the generator", () => {
     expect(ecsTaskSizes(manifest)).toEqual({
       scanner: { cpu: 1024, memory: 3072, tasks: 1 },
       lane: { cpu: 512, memory: 1024, tasks: 1 },
-      preview: { cpu: 512, memory: 1024, tasks: 1 },
+      preview: { cpu: 512, memory: 2048, tasks: 1 },
       console: { cpu: 512, memory: 1024, tasks: 2 },
       egress: { cpu: 256, memory: 512, tasks: 2 },
     });
@@ -465,20 +473,92 @@ describe("the template", () => {
     }
   });
 
+  const containerOf = (id: string) =>
+    (props(`${id}TaskDefinition`).ContainerDefinitions as CfnObject[])[0] as CfnObject;
+
+  it("checks the health of exactly the egress, lane and preview tasks, with the image's own node and no shell", () => {
+    const checks = Object.fromEntries(
+      ["Scanner", "Lane", "Preview", "Console", "Egress"].flatMap((id) => {
+        const check = containerOf(id).HealthCheck as (CfnObject & { Command: string[] }) | undefined;
+        return check === undefined ? [] : [[id, check] as const];
+      }),
+    );
+    expect(Object.keys(checks).sort()).toEqual(["Egress", "Lane", "Preview"]);
+    for (const [id, { Command, ...timing }] of Object.entries(checks)) {
+      expect(timing, id).toEqual({ Interval: 30, Timeout: 10, Retries: 3, StartPeriod: 60 });
+      expect(Command.slice(0, -1), id).toEqual(["CMD", "/nodejs/bin/node", "--max-old-space-size=32", "-e"]);
+      expect(Command.at(-1), id).not.toContain("\n");
+    }
+    // The node path is the one the image is built to run.
+    expect(readFileSync(resolve(ROOT, "Dockerfile"), "utf8")).toContain('RUN ["/nodejs/bin/node", ');
+    expect(checks.Lane).toEqual(checks.Preview);
+  });
+
+  /** The exit code of one check's line, run as ECS runs it: node in a 32 MiB heap. */
+  const exitOf = (script: string) =>
+    new Promise<number>((done) => {
+      execFile(process.execPath, ["--max-old-space-size=32", "-e", script]).once("close", (code) => done(code ?? -1));
+    });
+  const scriptOf = (id: string) => ((containerOf(id).HealthCheck as CfnObject).Command as string[]).at(-1) as string;
+
+  it("passes a worker whose health file is fresh, and fails one whose file is old or missing", async () => {
+    const dir = makeTempDir("wd-health-");
+    const file = join(dir, "health");
+    expect(scriptOf("Lane").split(ECS_HEALTH_FILE)).toHaveLength(2);
+    const script = scriptOf("Lane").replace(ECS_HEALTH_FILE, file);
+    expect(await exitOf(script)).toBe(1);
+    writeFileSync(file, "");
+    expect(await exitOf(script)).toBe(0);
+    const old = new Date(Date.now() - ECS_HEALTH_STALE_MS - 1_000);
+    utimesSync(file, old, old);
+    expect(await exitOf(script)).toBe(1);
+    // Six beats fit inside the limit, so one slow write never fails the check.
+    expect(ECS_HEALTH_STALE_MS / ECS_HEALTH_BEAT_MS).toBe(6);
+  });
+
+  it("passes an egress proxy that accepts a connection, and fails one that does not", async () => {
+    const server = createServer((socket) => socket.destroy());
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const { port } = server.address() as AddressInfo;
+    expect(scriptOf("Egress").split(`connect(${EGRESS_LISTEN_PORT},`)).toHaveLength(2);
+    const script = scriptOf("Egress").replace(`connect(${EGRESS_LISTEN_PORT},`, `connect(${port},`);
+    expect(await exitOf(script)).toBe(0);
+    await new Promise<void>((closed) => server.close(() => closed()));
+    expect(await exitOf(script)).toBe(1);
+  });
+
+  it("gives the console 110 seconds to stop, and refuses a manifest that asks for more", () => {
+    expect(containerOf("Console").StopTimeout).toBe(110);
+    const asking = (seconds: number) => {
+      const d = JSON.parse(manifest);
+      for (const v of d.variants)
+        v.workloads.find(
+          (w: { name: string }) => w.name === "wardensec-console",
+        ).sourcePod.terminationGracePeriodSeconds = seconds;
+      return () => ecsWorkloadResources(JSON.stringify(d));
+    };
+    expect(asking(110)).not.toThrow();
+    expect(asking(111)).toThrow(/wardensec-console asks for 111 seconds to stop/);
+  });
+
   it("runs the console, egress, preview and lane as the plan says, rolled back when a version does not start", () => {
     const count = (id: string, size: string) => render(props(id).DesiredCount as CfnValue, { FootprintSize: size });
     expect([count("ConsoleService", "standard"), count("ConsoleService", "small")]).toEqual([2, 1]);
     expect([count("EgressService", "standard"), count("EgressService", "small")]).toEqual([2, 1]);
     expect([count("LaneService", "standard"), count("LaneService", "small")]).toEqual([1, 1]);
     expect([count("PreviewService", "standard"), count("PreviewService", "small")]).toEqual([1, 1]);
-    expect(props("PreviewService").DeploymentConfiguration).toMatchObject({
-      MinimumHealthyPercent: 0,
-      MaximumPercent: 100,
-    });
-    expect(props("LaneService").DeploymentConfiguration).toMatchObject({
-      MinimumHealthyPercent: 0,
-      MaximumPercent: 100,
-    });
+    // The console and egress never lose a serving task to a deploy; the lane and preview never run twice.
+    for (const [id, min, max] of [
+      ["ConsoleService", 100, 200],
+      ["EgressService", 100, 200],
+      ["LaneService", 0, 100],
+      ["PreviewService", 0, 100],
+    ] as const)
+      for (const FootprintSize of ["standard", "small"])
+        expect(
+          render(props(id).DeploymentConfiguration as CfnValue, { FootprintSize }),
+          `${id} (${FootprintSize})`,
+        ).toMatchObject({ MinimumHealthyPercent: min, MaximumPercent: max });
     for (const [id] of ofType("AWS::ECS::Service"))
       expect((props(id).DeploymentConfiguration as CfnObject).DeploymentCircuitBreaker).toEqual({
         Enable: true,

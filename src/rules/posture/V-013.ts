@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type {
   AccountId,
   Eid,
@@ -164,6 +165,25 @@ function noteOf(policy: Policy): { coverage_note: string } | Record<string, neve
   return policy.decidable ? {} : { coverage_note: NOTES.allowlist_undecided };
 }
 
+// IMDSv2 required and a hop limit of exactly two: what a managed node group sets by default.
+function hopTwoNode(view: InstanceView): boolean {
+  return view.httpTokens === "required" && view.hopLimit === 2;
+}
+
+const PublicInterfaces = z.looseObject({
+  NetworkInterfaces: z
+    .array(z.looseObject({ Association: z.looseObject({ PublicIp_h: z.string().optional() }).optional() }))
+    .optional(),
+});
+
+// An address of its own on the internet, on any interface: then a proxy or a request it can be made to send matters
+// more. Interfaces that do not parse prove no absence.
+function publiclyAddressed(record: EvidenceRecord): boolean {
+  if (record.material.PublicIpAddress_h !== undefined || record.material.has_public_ipv6 === true) return true;
+  const v = PublicInterfaces.safeParse(record.volatile);
+  return !v.success || (v.data.NetworkInterfaces ?? []).some((i) => i.Association?.PublicIp_h !== undefined);
+}
+
 function evaluateTemplate(ctx: RuleCtx, t: Template, exempt: ReadonlySet<Eid>, policy: Policy): Finding[] {
   const cohort = cohortOf(t);
   const cls = classOf(t, cohort);
@@ -186,8 +206,7 @@ function evaluateTemplate(ctx: RuleCtx, t: Template, exempt: ReadonlySet<Eid>, p
     cohort.map((m) => m.view.record),
     t.nodegroup,
   );
-  const hopTwoOnly =
-    cls === "node_hop" && cohort.every(({ view }) => view.httpTokens === "required" && view.hopLimit === 2);
+  const hopTwoOnly = cls === "node_hop" && cohort.every(({ view }) => hopTwoNode(view));
   const hopTwoFact = verified("environment", "node_hop_two_only", hopTwoOnly, {
     source: "ec2.instance",
     kind: "evidence",
@@ -239,12 +258,20 @@ function evaluateTemplate(ctx: RuleCtx, t: Template, exempt: ReadonlySet<Eid>, p
   const growth = citations(grown.length === 0 ? outside.map((m) => m.view.record) : grown, undefined);
   // A grown set larger than the citation cap is keyed on the count, as the fingerprint can only see what is cited.
   const keyed = grown.length > 0 && grown.length <= CITED_MAX ? grown.map((r) => r.eid) : [];
+  // Growth is no worse than what grew: a node on the required token with the managed node group's own hop limit of two
+  // is graded as its template is. One old-protocol, higher-hop, undecided or publicly addressed instance is High.
+  // Where the instances seen to join or weaken explain only part of the growth, all are judged.
+  const added =
+    grown.length < outside.length - before ? outside : outside.filter((m) => grownIds.has(m.view.record.eid));
+  const plainNodes = eksNode && added.every(({ view }) => hopTwoNode(view) && !publiclyAddressed(view.record));
+  const growthGrade = plainNodes ? "medium" : "high";
   const growthGraded = ctx.facts.grade({
     ruleId: V013.id,
-    base: "high",
-    ceiling: V013.band[1],
+    base: growthGrade,
+    ceiling: growthGrade,
     band: V013.band,
     basis: [
+      hopTwoFact,
       verified("use", "weak_imds_template_grew", true, {
         source: "ec2.instance",
         kind: "evidence",

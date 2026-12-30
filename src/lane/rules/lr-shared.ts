@@ -92,7 +92,7 @@ export interface LaneRuleContext {
    * (LR-11). Absent: none is the install's deployment.
    */
   readonly installDeploy?: InstallDeploy;
-  /** Resource ARNs Warden owns (the inventory), beside its `wardensec` naming and tag keys (LR-11). */
+  /** Resource ARNs, network ids and DNS names Warden owns (the inventory), beside its naming and tag keys (LR-11). */
   readonly ownResourceArns: ReadonlySet<string>;
   /** The signed ember salt and watched set (reconcileEmbers); null when nothing is registered. */
   readonly embers: {
@@ -102,6 +102,8 @@ export interface LaneRuleContext {
     readonly controls?: EmberControls;
     readonly registered?: ReadonlySet<string>;
   } | null;
+  /** The event's VPC endpoint is one the last scan listed in the estate (LR-12). */
+  readonly ownEndpoint?: boolean;
   readonly baselineGaps?: readonly ("first_network_write" | "first_bedrock_use")[];
   /** The full sweep's network baseline, read by version: has this principal called from this /24 or /48 before? */
   readonly networkBaseline?: (principal: string, network: string, event: TrailEvent) => "seen" | "new" | "unknown";
@@ -211,6 +213,14 @@ export function keysOf(arns: ReadonlySet<string>): ReadonlySet<string> {
 export function callerIn(e: TrailEvent, arns: ReadonlySet<string>): boolean {
   const p = principalOf(e);
   return p !== null && keysOf(arns).has(p);
+}
+
+const CLOUDFORMATION = "cloudformation.amazonaws.com";
+
+// CloudFormation's own session of the install's deploy role: the install's deployment (normalise/events.ts
+// isInstallDeploy). The same role's session used directly is judged.
+export function attested(e: TrailEvent, d: InstallDeploy): boolean {
+  return e.userIdentity.type === "AssumedRole" && e.userIdentity.invokedBy === CLOUDFORMATION && callerIn(e, d.role);
 }
 
 /** An AWS service acting on its own (not for a principal). */

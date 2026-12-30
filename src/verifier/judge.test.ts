@@ -254,7 +254,7 @@ describe("the solo holds through judgeAct", () => {
           return "written";
         },
       },
-      mail: { console_origin: "https://console.wd.example.test" },
+      mail: {},
     };
     const ann = await announceHold(ports, {
       body_c14n: canon(body),

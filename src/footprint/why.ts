@@ -432,6 +432,8 @@ const TEMPLATE_WHY = {
       "Pages if the install service attaches or detaches a policy outside the expected deployment sets.",
     IamRoleWatcherRule: "Pages on any change to Warden's IAM roles or Warden's StackSets administration role.",
     IamPolicyWatcherRule: "Pages on any change to Warden's IAM policies.",
+    IamServiceRoleWatcherRule: "Pages on any change to the roles of the install service, setup, Defend and the rest.",
+    IamBoundaryWatcherRule: "Pages on any change to the permission boundaries that limit Warden's roles.",
     DeployFuseWatcherRule: "Pages on any non-window change or deletion of the deploy window's fuse policies.",
     GlobalInstallerNoticeRule: "Sends a notice when an installer session makes global IAM calls.",
     EdgeZoneWatcherRule: "Pages on any change to the console's DNS records.",
@@ -723,8 +725,9 @@ const TEMPLATE_WHY = {
       "Pages when anybody, Warden's own schedule included, starts a task of Warden's with its command, environment or roles overridden.",
     SecretPolicyWatcherRule: "Pages on any change to the policies on Warden's secrets.",
     EndpointWatcherRule: "Pages on any change to the private endpoints Warden created.",
+    EndpointDeletionWatcherRule: "Pages when one of the private endpoints Warden uses is deleted.",
     ReusedS3EndpointNoticeRule:
-      "Sends a notice when the reused S3 gateway endpoint is changed; its policy is also checked again every run.",
+      "Sends a notice when the reused S3 gateway endpoint is changed or deleted; its policy is also checked again every run.",
     AuthorityBucketWatcherRule: "Pages on any reconfiguration of the ledger bucket.",
     NotaryWatcherRule: "Pages on any change to the ledger writer function, its versions or who may call it.",
     AdmissionChangedFilter: "Counts changes to the cluster's admission policies in the audit log.",
@@ -739,7 +742,7 @@ const TEMPLATE_WHY = {
     ReleaseWatcherRule: "Pages on any change to the release store or to replication into Warden's buckets.",
     InstallWatcherRule: "Pages on changes to the install's own levers, such as cluster access and audit log settings.",
     LedgerProtectionRule:
-      "Pages when someone attempts to delete the ledger log group or change its deletion protection.",
+      "Pages when the ledger log group's protection stops a deletion, or when someone deletes it or changes that protection.",
     InstallerNoticeRule: "Sends a notice whenever an installer session starts, naming who started it.",
     StackSetWatcherRule:
       "The watch-stacksets notice pages on StackSet changes in Warden's account by anyone but the install service, even for StackSets outside Warden.",
@@ -945,13 +948,14 @@ const ECS_WHY: ReadonlyMap<string, string> = new Map<string, string>([
   ["edge/ConsoleUnhealthyTargetsAlarm", "Pages when a console task behind the load balancer is unhealthy."],
 ]);
 
-/** What Defend creates on demand and records in its ledger (expected rows). */
+/** What Defend's acts put in an account or a cluster. No inventory row is made for them yet. */
 const ACTS_WHY = {
-  IsolationGroup: "A security group Defend made to isolate an instance, removed once no interface uses it.",
+  IsolationGroup:
+    "The wardensec-isolation security group Defend made in a VPC to isolate an instance, which stays until an administrator deletes it.",
   QuarantinePolicy:
-    "The wd-quarantine network policy Defend made to cut a pod off, removed once no pod carries its label.",
-  FencePolicy: "A policy Defend attached to block a principal for a time-boxed act, removed when the act ends.",
-  BlockSetAddress: "An address set Defend made to block traffic at the web firewall, removed once it is empty.",
+    "A wardensec-quarantine network policy Defend made to cut a pod off, deleted when the act is undone or with its pod.",
+  FencePolicy: "A policy Defend attached to block a principal for a time-boxed act, detached when the act ends.",
+  BlockSetAddress: "An address Defend added to its web firewall block set, taken out when the act ends.",
 } as const satisfies Record<string, string>;
 
 type TemplateWhy = typeof TEMPLATE_WHY;
@@ -975,6 +979,13 @@ const SENTENCES: ReadonlyMap<string, string> = new Map<string, string>([
 export function whyIds(): WhyId[] {
   return [...SENTENCES.keys()] as WhyId[];
 }
+
+/** The ids v0.1.0 does not know. record.ts never saves one: v0.1.0 would refuse the whole inventory. */
+export const WHY_SINCE_V010: readonly WhyId[] = Object.freeze([
+  "hub-global/IamServiceRoleWatcherRule",
+  "hub-global/IamBoundaryWatcherRule",
+  "hub/EndpointDeletionWatcherRule",
+] as const);
 
 /** The ids that read differently on ECS. */
 export function ecsWhyIds(): WhyId[] {

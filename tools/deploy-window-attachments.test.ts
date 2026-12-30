@@ -275,6 +275,8 @@ const exactInventoryUses: Readonly<Record<string, readonly string[]>> = {
     // Each write reconciles the exact policy named by its reservation.
     "(await port.attachedPolicies()).includes(arn)",
     "(await raw.attachedPolicies()).includes(payload.arn)",
+    // Recovery attaches the hosting's missing fuse. Another hosting's fuse is an unrecognized grant and was refused above.
+    "attached.some(isFusePolicy)",
   ],
   "src/install/deploy-window-caller.ts": [
     // Removal must distinguish the attached fuse from an already completed fuse detach.

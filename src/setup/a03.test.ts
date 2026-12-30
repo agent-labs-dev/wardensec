@@ -4,7 +4,7 @@ import { AwsCallError } from "../install/aws-call.js";
 import { BUILT_IN_ROOT_SHA256 } from "../release/root-pin.js";
 import { stockKey } from "../release/stock.js";
 import { recordingAws, verifiedWith } from "./__fixtures__/verified.js";
-import { a03Gap, a03Plan, readStockRow, readStoredIndex, walkA03 } from "./a03.js";
+import { a03Gap, a03Indexes, a03Plan, indexNames, readStockRow, readStoredIndex, walkA03 } from "./a03.js";
 import { isStockedFile } from "./stock.js";
 
 // Setup's own A03: the release stocked into the base's bucket on the typed act id, R0c reading the stock manifest.
@@ -227,6 +227,15 @@ describe("A03 loads the root chain the release directory carries", () => {
     expect(again?.ok === true && again.stocked.every((s) => s.state === "present")).toBe(true);
   });
 
+  it("gives an index offered on its own the roots that prove its signers", () => {
+    expect(a03Indexes(carrying, 2)).toEqual({
+      indexes: carrying.bytes.indexes,
+      roots: carrying.bytes.roots,
+      sigs: carrying.bytes.sigs,
+    });
+    expect(a03Indexes(dir, 2).roots).toEqual([]);
+  });
+
   it("stops with RELEASE_OBJECT_TAMPERED when an object at a root's address is not that root", async () => {
     const b = bucket();
     b.objects.set(`sha256/${hex(enc("root 2 bytes"))}`, "AAAA");
@@ -273,20 +282,35 @@ describe("A03 and the index the gate stored", () => {
   };
 
   it("names every missing serial and the bundle that carries them", () => {
-    expect(a03Gap(at40, { serial: 27, sha256: null })).toBe(
+    expect(a03Gap(at40, { serial: 27, sha256: null, root: null })).toBe(
       `this install stored index 27; the release directory carries indexes back to 40; indexes 28 to 39 are missing. Run warden --root-sha256=${BUILT_IN_ROOT_SHA256} bundle fetch --to ${verified.text.release} to get the whole index log, then follow the pinned setup command printed by the fetch and run A03`,
     );
-    expect(a03Gap(at40, { serial: 39, sha256: null })).toBeNull();
+    expect(a03Gap(at40, { serial: 39, sha256: null, root: null })).toBeNull();
     expect(a03Gap(at40, null)).toBeNull();
-    expect(a03Plan(at40, BUCKET, { serial: 38, sha256: null })).toMatchObject({
+    expect(a03Plan(at40, BUCKET, { serial: 38, sha256: null, root: null })).toMatchObject({
       ok: false,
       unread: expect.stringContaining("index 39 is missing"),
     });
   });
 
-  it("reads the newest stored serial by key name and its hash, and a base without the read still finds the gap", async () => {
+  it.each<[number[], string]>([
+    [[7], "index 7"],
+    [[2, 3], "indexes 2 and 3"],
+    [[1, 65], "indexes 1 and 65"],
+    [[1, 65, 130], "indexes 1, 65 and 130"],
+    [[130, 1, 65], "indexes 1, 65 and 130"],
+    [[1, 65, 66], "indexes 1, 65 and 66"],
+    [[1, 65, 66, 67], "index 1 and indexes 65 to 67"],
+    [[3, 4, 5, 6], "indexes 3 to 6"],
+    [[1, 65, 66, 67, 130], "index 1, indexes 65 to 67 and index 130"],
+    [[], ""],
+  ])("names exactly the serials it stocks: %j", (serials, words) => {
+    expect(indexNames(serials)).toBe(words);
+  });
+
+  it("reads the newest stored serial by key name, its hash and its root, and a base without the read still finds the gap", async () => {
     const stored = new Map([
-      ["index/00000027.txt", enc("index 27")],
+      ["index/00000027.txt", enc("index 27\nroot 3\n")],
       ["index/00000026.txt", enc("index 26")],
       ["index/00000027.sigs", enc("[]")],
     ]);
@@ -299,14 +323,14 @@ describe("A03 and the index the gate stored", () => {
           return { Body: { transformToByteArray: async () => bytes } };
         },
       });
-    const sha = createHash("sha256").update(enc("index 27")).digest("hex");
+    const sha = createHash("sha256").update(enc("index 27\nroot 3\n")).digest("hex");
     expect(await readStoredIndex(aws(false), BUCKET, ACCOUNT)).toEqual({
       ok: true,
-      stored: { serial: 27, sha256: sha },
+      stored: { serial: 27, sha256: sha, root: 3 },
     });
     expect(await readStoredIndex(aws(true), BUCKET, ACCOUNT)).toEqual({
       ok: true,
-      stored: { serial: 27, sha256: null },
+      stored: { serial: 27, sha256: null, root: null },
     });
     expect(await readStoredIndex(recordingAws({}), BUCKET, ACCOUNT)).toEqual({
       ok: false,

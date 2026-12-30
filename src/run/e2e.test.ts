@@ -828,13 +828,12 @@ describe("warden run, twelve days on one environment", () => {
         title: "Account public access block not observed",
         facts: { check: "account_pab", collector: "s3" },
       });
-      // V-015 cannot decide the estate's buckets without the account block either: one UNOBSERVED for the account.
-      const buckets = r.result.artifacts.findings.find((f) => f.rule_id === "V-015");
-      expect(buckets).toMatchObject({
-        state: "UNOBSERVED",
-        facts: { check: "bucket_detail_unread", account_block_unread: true, collector: "s3" },
-      });
-      expect(unobservedRules(r.result.artifacts.findings)).toEqual([...DECLARED_UNOBSERVED, "V-015", "V-015a"].sort());
+      // V-015 needs no account block here: the daily scan read each bucket's own, and each holds all four settings.
+      const buckets = r.result.artifacts.evidence.filter((e) => e.kind === "s3.bucket");
+      expect(buckets).toHaveLength(2);
+      for (const b of buckets) expect(b.material).toMatchObject({ Reads: { public_access_block: true } });
+      expect(r.result.artifacts.findings.filter((f) => f.rule_id === "V-015")).toEqual([]);
+      expect(unobservedRules(r.result.artifacts.findings)).toEqual([...DECLARED_UNOBSERVED, "V-015a"].sort());
       // The one number a quiet day owes a reader: what is still open, and how long the worst of it has been.
       expect(r.text).toContain(
         "Nothing new since the last run. Still open: 1 critical, 2 high — the oldest critical has been sitting 4 days.",
@@ -861,10 +860,10 @@ describe("warden run, twelve days on one environment", () => {
       expect(r.result.artifacts.evidence.filter((e) => e.kind === "s3.account_pab")).toHaveLength(1);
 
       const lines = r.text.split("\n");
-      expect(lines[0]).toBe("22 findings need a look: 8 critical, 14 high");
+      expect(lines[0]).toBe("21 findings need a look: 8 critical, 13 high");
       // One line of counts, in the order a reader asks for them: what is new, what is open, what was not read. the two
       // V-019 GuardDuty triage rows stay open beside today's.
-      expect(lines[1]).toBe("*25 new today* · open: 9 critical, 16 high");
+      expect(lines[1]).toBe("*24 new today* · open: 9 critical, 15 high");
       expect(lines[2]).toBe("*What needs a look*");
       expect(r.text).toContain(
         "Warden read 1 account, 17 regions and 1 cluster (1 of 1 watched from AWS · Warden runs inside 1 of 1), every self-check passed, and nothing was left unread.",
@@ -889,13 +888,13 @@ describe("warden run, twelve days on one environment", () => {
       // planted group and the weak instance's public address).
       const findings = r.result.artifacts.findings;
       const fresh = findings.filter((f) => f.state === "NEW");
-      expect(fresh).toHaveLength(25);
+      expect(fresh).toHaveLength(24);
       for (const id of WEEK3_RULES)
         expect(
           fresh.map((f) => f.rule_id),
           id,
         ).toContain(id);
-      expect(r.ledger.counts.new).toBe(25);
+      expect(r.ledger.counts.new).toBe(24);
       // The eight planted CRITICALs plus V-001's inline key, still in the pod env.
       expect(r.ledger.counts.open_critical).toBe(9);
       // V-035 counts both active administrator keys on the tagged svc-api user.
@@ -904,10 +903,13 @@ describe("warden run, twelve days on one environment", () => {
           .filter((f) => f.rule_id === "V-035" && f.facts.administrator_key === true)
           .map((f) => f.severity.assigned),
       ).toEqual(["high", "high"]);
-      expect(r.ledger.counts.open_high).toBe(16);
-      // V-015a's plant opens the account block, so the estate's plain bucket, listed but never read in detail, is
-      // undecided: V-015 counts it as its own declared gap rather than calling it private (I9).
-      expect(unobservedRules(findings)).toEqual(["V-002", "V-015"]);
+      // The planted key is hours old: V-004 owns it, and two keys count as shared only once the newer is 14 days old.
+      expect(findings.filter((f) => f.rule_id === "V-035" && f.facts.check === "key_shared")).toEqual([]);
+      expect(r.ledger.counts.open_high).toBe(15);
+      // V-015a's plant opens the account block, so the daily scan reads the estate's plain bucket: its own block holds
+      // all four settings, and V-015 has nothing to report or to leave undecided.
+      expect(unobservedRules(findings)).toEqual(["V-002"]);
+      expect(findings.filter((f) => f.rule_id === "V-015")).toEqual([]);
       // The cached credential report lists one active slot. The current key listings show two.
       expect(findings.find((f) => f.facts.code === ADMIN_KEY_MFA)).toMatchObject({
         state: "NEW",
@@ -1035,8 +1037,12 @@ describe("warden run, twelve days on one environment", () => {
       }
       // Three planted CRITICALs stand (V-004 multi-active, V-008, V-009) beside V-001's inline key.
       expect(r.ledger.counts.open_critical).toBe(4);
-      // The two V-035 administrator-key findings persist beside the shared-identity finding.
-      expect(r.ledger.counts.open_high).toBe(13);
+      // Both V-035 administrator-key findings persist, and a day-old second key is still no shared identity.
+      expect(byRule("V-035").map((f) => [f.facts.check, f.state])).toEqual([
+        ["key_unmapped", "PERSISTING"],
+        ["key_unmapped", "PERSISTING"],
+      ]);
+      expect(r.ledger.counts.open_high).toBe(12);
       // acceptance: a run with a NEW CRITICAL has its NEW set posted once more by its successor.
       expect(r.text).toContain("an outside account can assume a role with no shared secret");
       expect(r.manifest.repost_next).toBe(false);
@@ -1138,18 +1144,12 @@ describe("warden run, twelve days on one environment", () => {
         false,
       );
       // Only the refused key is held: the board's standing findings are exactly yesterday's, none of them frozen.
-      // V-015's own declared gap stands beside it: since the plant day the account block leaves policies open, and
-      // the estate's plain bucket was listed but its detail never read, so it is counted rather than cleared (I9).
-      expect(unobservedRules(r.result.artifacts.findings)).toEqual(["V-002", "V-015"]);
+      expect(unobservedRules(r.result.artifacts.findings)).toEqual(["V-002"]);
       expect(r.result.artifacts.findings.find((f) => f.facts.code === ADMIN_KEY_MFA)).toMatchObject({
         state: "PERSISTING",
         facts: { grant_observed: true, key_posture: "unknown", posture_gap: "key_inventory", observed_active_keys: 2 },
       });
-      expect(r.result.artifacts.findings.find((f) => f.rule_id === "V-015")?.facts).toMatchObject({
-        check: "bucket_detail_unread",
-        reason: "DetailNotRead",
-        buckets: 1,
-      });
+      expect(r.result.artifacts.findings.filter((f) => f.rule_id === "V-015")).toEqual([]);
       expect(r.result.artifacts.findings.filter((f) => f.facts.code === "COVERAGE_GAP")).toEqual([]);
       expect(r.text).not.toContain(SIGNING_KEY_ID);
       expect(r.text).toMatchSnapshot();

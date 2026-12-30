@@ -8,7 +8,7 @@ interface ParsedIp {
   n: bigint;
 }
 
-interface Cidr extends ParsedIp {
+export interface Cidr extends ParsedIp {
   bits: number;
 }
 
@@ -117,6 +117,12 @@ export function netPrefix(sourceIpAddress: string): string | null {
   }
   const n = ip.n >> 80n;
   return `${(n >> 32n).toString(16)}:${((n >> 16n) & 0xffffn).toString(16)}:${(n & 0xffffn).toString(16)}::/48`;
+}
+
+// The network of an address behind a VPC endpoint no watched account owns. Its owner picks the addresses, so the endpoint
+// is part of the name: a range copied there must not answer to, or teach, the history of the real one.
+export function networkBehind(vpcEndpointId: string, prefix: string): string {
+  return `${vpcEndpointId}|${prefix}`;
 }
 
 // CloudTrail sourceIPAddress values that are not addresses: a service principal or the console's internal path.
@@ -250,6 +256,11 @@ export class IpClassifier {
     return this.#endpoints.size;
   }
 
+  // Whether an endpoint is the estate's own: listed, or owned by a watched account, which is CloudTrail's word.
+  ownsEndpoint(id: string, owner: string | undefined): boolean {
+    return this.#endpoints.has(id.trim()) || (owner !== undefined && this.#scoped.has(owner));
+  }
+
   add(entry: string): boolean {
     const cidr = parseCidr(entry.trim());
     if (cidr === null) {
@@ -264,8 +275,26 @@ export class IpClassifier {
     return this.#orgEgress.size + this.#policyEgress.size;
   }
 
-  // A private source address on its own says only "through some VPC endpoint" — the estate's, or an attacker's own VPC
-  // with stolen credentials, whose private range may overlap ours.
+  // Whether an endpoint's owner is a watched account. The owner is CloudTrail's word, which no caller can set, and only a
+  // watched account's own people create an endpoint there. A record that names no owner leaves the endpoint unplaced.
+  watchesOwner(vpcEndpointAccountId: string | undefined): boolean {
+    return (
+      vpcEndpointAccountId !== undefined &&
+      ACCOUNT_ID.test(vpcEndpointAccountId) &&
+      this.#scoped.has(vpcEndpointAccountId)
+    );
+  }
+
+  // Whether a call came through a VPC endpoint that is not the estate's own, by its id or its owner.
+  foreignEndpoint(vpcEndpointId: string | undefined, vpcEndpointAccountId: string | undefined): boolean {
+    const endpoint = vpcEndpointId?.trim() ?? "";
+    return endpoint !== "" && !this.#endpoints.has(endpoint) && !this.watchesOwner(vpcEndpointAccountId);
+  }
+
+  // A call through a VPC endpoint carries the caller's address inside that VPC, which whoever owns the VPC picks: a
+  // private range that overlaps ours, or the very public range we egress from. So an endpoint is placed by its id or its
+  // owner first, and only an address that came over the internet, or through the estate's own endpoint, is compared with
+  // the estate's egress.
   classify(
     sourceIpAddress: string,
     invokedBy?: string,
@@ -276,24 +305,17 @@ export class IpClassifier {
     const src = sourceIpAddress.trim();
     if (invokedBy !== undefined && invokedBy !== "" && !parseIp(src)) return "aws_service";
     if (SERVICE_SOURCE.test(src) || INTERNAL_SOURCE.has(src)) return "aws_service";
-    if (vpcEndpointId !== undefined && this.#endpoints.has(vpcEndpointId.trim())) return "org_egress";
+    const endpoint = vpcEndpointId?.trim() ?? "";
+    if (this.#endpoints.has(endpoint)) return "org_egress";
     const ip = parseIp(src);
     if (ip === null) return "unknown";
-    if (this.#orgEgress.has(ip) || (includePolicy && this.#policyEgress.has(ip))) return "org_egress";
+    const foreign = this.foreignEndpoint(vpcEndpointId, vpcEndpointAccountId);
+    if (!foreign && (this.#orgEgress.has(ip) || (includePolicy && this.#policyEgress.has(ip)))) return "org_egress";
     // The feeds before AWS's ranges: a compromised host on EC2 is on the lists and is not "AWS-hosted compute".
     if (this.#torExits.has(ip)) return "tor_exit";
     if (this.#knownBad.has(ip)) return "known_bad";
-    // A private address through an endpoint CloudTrail names a watched account as owning: the owner is CloudTrail's
-    // word, which no caller can set, and only a watched account's own people create an endpoint there.
-    if (
-      vpcEndpointId !== undefined &&
-      vpcEndpointId.length > 0 &&
-      vpcEndpointAccountId !== undefined &&
-      ACCOUNT_ID.test(vpcEndpointAccountId) &&
-      this.#scoped.has(vpcEndpointAccountId) &&
-      isPrivateAddress(src)
-    )
-      return "org_egress";
+    if (foreign) return "unknown";
+    if (endpoint !== "") return "org_egress";
     // Inside AWS's published ranges but not the estate's own egress: AWS-hosted compute somewhere — a function, a node
     // booting from its auto-assigned address, or someone else's instance. Not a person somewhere.
     return this.#awsCloud.has(ip) ? "aws_cloud" : "unknown";
@@ -329,9 +351,10 @@ function startsStack(e: EventRecord): boolean {
 // Whether stack-starting call `s` could have started CloudFormation's write `e`: same account, before it within
 // ORIGIN_WINDOW_MS, and either passed the write's session role or, with no role passed, made by the same principal.
 function mayStart(s: EventRecord, e: EventRecord): boolean {
+  if (s.account !== e.account || s.tid === e.tid) return false;
   const sms = Date.parse(s.time);
   const ms = Date.parse(e.time);
-  if (s.account !== e.account || sms > ms || ms - sms > ORIGIN_WINDOW_MS || s.tid === e.tid) return false;
+  if (sms > ms || ms - sms > ORIGIN_WINDOW_MS) return false;
   const role = s.request.roleARN_h;
   return role !== undefined ? role === e.principal.session_issuer_h : s.principal.arn_h === e.principal.arn_h;
 }
@@ -352,10 +375,18 @@ export function inheritOrigins(events: readonly EventRecord[]): EventRecord[] {
     .map((e) => ({ e, ms: Date.parse(e.time) }))
     .sort((a, b) => b.ms - a.ms);
   if (starts.length === 0) return [...events];
+  // Only a start in the write's own account can match, so a write never reads the other accounts' starts. Each list
+  // keeps the order above: latest first.
+  const byAccount = new Map<string, EventRecord[]>();
+  for (const { e } of starts) {
+    const held = byAccount.get(e.account);
+    if (held === undefined) byAccount.set(e.account, [e]);
+    else held.push(e);
+  }
   return events.map((e) => {
     if (e.invoked_by !== STACK_SOURCE) return e;
-    const origin = starts.find(({ e: s }) => mayStart(s, e));
+    const origin = byAccount.get(e.account)?.find((s) => mayStart(s, e));
     if (origin === undefined) return e;
-    return { ...e, src: { ...e.src, origin_class: originClass(origin.e), origin_tid: origin.e.tid } };
+    return { ...e, src: { ...e.src, origin_class: originClass(origin), origin_tid: origin.tid } };
   });
 }

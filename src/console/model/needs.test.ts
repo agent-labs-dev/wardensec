@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DemoScenario, type ScenarioName } from "../__fixtures__/scenarios.js";
-import { liveSections } from "../pages/now.js";
+import { liveNeedRows, liveSections } from "../pages/now.js";
 import { type Case, type LiveSnapshot, sentenceText } from "./cases.js";
 import { needsShown } from "./needs.js";
 
@@ -23,7 +23,11 @@ const text = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, " ");
 
-/** Now's Needs you section as text. */
+/** Every row of the live record that waits, as the Needs you page lists them. */
+const allNeeds = (s: LiveSnapshot): string =>
+  liveNeedRows({ ...s, needs_you: needsShown(s) }, Date.parse(s.at)).join("");
+
+/** Home's Needs you section as text. A row about a case whose card stands on Home is not in it. */
 function needsText(s: LiveSnapshot): string {
   const page = liveSections({ page: "now", snapshot: s, board: null, boardNotice: "", now: new Date(s.at) });
   const at = page.indexOf('data-sect="needs"');
@@ -38,7 +42,8 @@ describe("a plan waiting for a signature", () => {
     const row = needsShown(s).find((n) => n.kind === "sign_plan");
     expect(row?.since).toBe(plan?.plan.created);
     expect(row?.since).not.toBe(s.at);
-    expect(needsText(s)).not.toMatch(/Waiting 0 s/);
+    expect(text(allNeeds(s))).toContain("response plan");
+    expect(text(allNeeds(s))).not.toMatch(/Waiting 0 s/);
   });
 
   it("on a suspected case, comes after the case's own row, as urgent as the case and never before it", async () => {
@@ -49,9 +54,15 @@ describe("a plan waiting for a signature", () => {
     expect(look).toBeGreaterThanOrEqual(0);
     expect(sign).toBeGreaterThan(look);
     expect(rows[sign]?.urgency).toBe(rows[look]?.urgency);
-    const shown = needsText(s);
+    const shown = text(allNeeds(s));
+    expect(shown.indexOf("Look at")).toBeGreaterThanOrEqual(0);
     expect(shown.indexOf("Look at")).toBeLessThan(shown.indexOf("response plan"));
-    expect(shown).not.toMatch(/Now A response plan/);
+    // The case and its plan carry one urgency on the page too, and Home leaves both to the card of the case.
+    const urgent = new RegExp(`class="item need urgency-${rows[look]?.urgency}" data-key="([^"]+)"`, "g");
+    expect([...allNeeds(s).matchAll(urgent)].map((m) => m[1])).toEqual(
+      expect.arrayContaining([rows[look]?.id, rows[sign]?.id]),
+    );
+    expect(needsText(s)).not.toMatch(/Look at|response plan/);
   });
 
   it("takes the urgency of its case's own row: Now when the case asks to be looked at now", async () => {
@@ -86,7 +97,9 @@ describe("a step outside AWS that containment does not take", () => {
     expect(row?.since).toBe(c.opened_at);
     const home = liveSections({ page: "now", snapshot: s, board: null, boardNotice: "", now: new Date(s.at) });
     const card = /<article class="band".*?<\/article>/s.exec(home)?.[0] ?? "";
-    expect(text(card)).toMatch(/Now Access key ending V2KD still works/);
+    expect(card).toMatch(
+      /<li class="item need urgency-now" data-manual="n\/exposed-[^"]+"[^>]*><div class="what"><p>Access key ending V2KD still works/,
+    );
     expect(needsText(s)).not.toContain("Access key ending V2KD still works");
   });
 

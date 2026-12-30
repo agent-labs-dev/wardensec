@@ -2,11 +2,17 @@ import { describe, expect, it } from "vitest";
 import { PLAN_READY_S } from "../src/console/__fixtures__/scenarios.js";
 import { ALICE, consoleHarness, NOW } from "../src/console/__fixtures__/signing.js";
 import { SignOutcomes } from "../src/console/authority/decide.js";
-import { CONSOLE_CSS_PATH } from "../src/console/html.js";
+import { CONSOLE_CSS_PATH, CONSOLE_STYLESHEET } from "../src/console/html.js";
 import { K1, Ledger, run } from "../src/console/pages/__fixtures__/authority.js";
 import { freshConsole } from "./console-fresh.js";
 import { ECS, FIRST_SCAN, localConsole } from "./console-local.js";
-import { auditReadability, auditRenderedPages, auditVisualSystem, type RenderedPage } from "./visual-system.js";
+import {
+  auditReadability,
+  auditRenderedPages,
+  auditVisualSystem,
+  lightSheet,
+  type RenderedPage,
+} from "./visual-system.js";
 
 function stripClosedDetails(html: string): string {
   let out = html;
@@ -126,7 +132,8 @@ function assertPageReadability(pages: readonly RenderedPage[]) {
 describe("one visual system across console, signer and sign-in branding", () => {
   it("keeps one token palette, four type sizes, one radius, two weights and shared components", () => {
     const report = auditVisualSystem();
-    expect(report.paletteTokenCount).toBe(16);
+    // The brand kit's sixteen and three signals: critical, medium and good.
+    expect(report.paletteTokenCount).toBe(19);
     expect(report.typeSizeTokens).toEqual(["--t-13:13px", "--t-15:15px", "--t-20:20px", "--t-28:28px"]);
     expect(report.radiusTokens).toEqual(["--r:6px"]);
     expect(report.weightTokens).toEqual(["--w-regular:400", "--w-semibold:600"]);
@@ -152,6 +159,15 @@ describe("one visual system across console, signer and sign-in branding", () => 
     expect(report.tableScrollViolations).toEqual([]);
     expect(report.cutoffCssViolations).toEqual([]);
     expect(report.ok).toBe(true);
+  });
+
+  it("holds the same contrast in the light theme, and finds a light text that is too pale", () => {
+    const light = lightSheet(CONSOLE_STYLESHEET);
+    expect(light).not.toBe(CONSOLE_STYLESHEET);
+    expect(auditReadability(light).contrastViolations).toEqual([]);
+    const pale = light.replace("--wd-text-muted:#4C5364", "--wd-text-muted:#9AA0AC");
+    expect(pale).not.toBe(light);
+    expect(auditReadability(pale).contrastViolations.length).toBeGreaterThan(0);
   });
 
   it("serves one shared stylesheet and at most one visible primary button on each primary console route", async () => {

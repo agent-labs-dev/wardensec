@@ -5,6 +5,7 @@ import { DAY, hex, keeperId, Ledger, MIN, newKey, type Placed } from "../testing
 import {
   derivedBytes,
   FIXTURE_GUARDS,
+  FIXTURE_KERNEL,
   FIXTURE_PARAMS,
   FIXTURE_PARAMS_SHA,
   fixtureLedger,
@@ -15,11 +16,21 @@ import {
 } from "./__fixtures__/trust-release.js";
 import { evidenceOf, foldEvidence } from "./evidence.js";
 import { lockRow } from "./kernel/classes.js";
+import { HISTORY_RELEASES } from "./kernel/data/history/index.js";
 import { type FoldState, type FoldTrust, fold } from "./kernel/fold.js";
 import { TRUST_PATH_FILES } from "./kernel/kinds/release-adopt.js";
 import type { Json } from "./kernel/strictjson.js";
 import { ownTrust, trustHashes } from "./kernel/trust.js";
-import { baseTrust, DERIVED_PREFIX, MAX_DERIVED, readTrustFacts } from "./trust-facts.js";
+import {
+  baseTrust,
+  DERIVED_PREFIX,
+  MAX_DERIVED,
+  MAX_RECORDED,
+  needsReleaseFacts,
+  readTrustFacts,
+  recordReleaseObjects,
+  replayReleaseObjects,
+} from "./trust-facts.js";
 
 // one reader returns, for the release a folder runs, the derived manifests the gate caches, its params.json hash and
 // its release.json guards; a fact that is not held is left out, never defaulted.
@@ -210,7 +221,58 @@ describe("readTrustFacts", () => {
     const again = await readTrustFacts(store, running, cache);
     expect(again.trust).toEqual(r.trust);
     expect(again.report.gaps).toEqual(r.report.gaps);
-    expect(store.gets - before).toBe(3 * MAX_DERIVED + 2);
+    // One look for each archived release, which this bucket does not hold.
+    expect(store.gets - before).toBe(3 * MAX_DERIVED + 2 + Object.keys(HISTORY_RELEASES).length);
+  });
+});
+
+describe("release files carried with an export", () => {
+  it("replays a recorded read to the same trust, with nothing else to read from", async () => {
+    const pack = Buffer.from('{"v":1,"ctx":"wardensec.rulepack.v1","serial":1,"rules":[]}');
+    const { store, running } = fixtureObjects({ pack });
+    const recorded = recordReleaseObjects(store);
+    const live = await readTrustFacts(recorded.objects, running);
+    expect([...recorded.held.keys()].sort()).toEqual([...store.objects.keys()].sort());
+    const again = await readTrustFacts(replayReleaseObjects(recorded.held), running);
+    expect(again.trust).toEqual(live.trust);
+    expect(again.report).toEqual(live.report);
+  });
+
+  it("keeps a bounded number of files, and passes on what the bucket said", async () => {
+    const small = Uint8Array.of(1);
+    const over = new Uint8Array(1_048_577);
+    const { objects, held } = recordReleaseObjects({
+      get: (key) =>
+        key === "fail"
+          ? Promise.reject(new Error("AccessDenied"))
+          : Promise.resolve(key === "none" ? null : key === "over" ? over : small),
+    });
+    await expect(objects.get("fail")).rejects.toThrow("AccessDenied");
+    expect(await objects.get("none")).toBeNull();
+    expect(await objects.get("over")).toBe(over);
+    expect(held.size).toBe(0);
+    for (let i = 0; i < MAX_RECORDED + 5; i++) expect(await objects.get(`k${i}`)).toBe(small);
+    expect(held.size).toBe(MAX_RECORDED);
+    expect(objects.list).toBeUndefined();
+  });
+
+  it("says which ledgers are judged by release files", () => {
+    const { L: settings } = fixtureLedger();
+    expect(needsReleaseFacts(settings.input())).toBe(true);
+    const of = (put: (L: Ledger, key: ReturnType<typeof newKey>) => void) => {
+      const L = new Ledger();
+      const key = newKey(keeperId(1));
+      L.genesis([key]);
+      put(L, key);
+      return needsReleaseFacts(L.input());
+    };
+    const policy = (key: string) => (L: Ledger, k: ReturnType<typeof newKey>) =>
+      void L.put("policy.change", keeperId(1), { change: { key, op: "set", value: 1 }, effect: {} }, { key: k });
+    expect(of(() => undefined)).toBe(false);
+    expect(of(policy("rules.vendor_pack"))).toBe(true);
+    expect(of(policy("digest.max_items"))).toBe(false);
+    expect(of((L, key) => void L.put("release.adopt", keeperId(1), { version: "1.0.1" }, { key }))).toBe(true);
+    expect(needsReleaseFacts({ ...settings.input(), hub: null })).toBe(false);
   });
 });
 
@@ -309,11 +371,78 @@ describe("release.adopt with the reader's manifests", () => {
     return { s: foldWith(L, await read()), p };
   }
 
-  it("waits 24 hours when the gate's derivation is held, 72 when it is not", async () => {
+  it("waits 24 hours when the gate's derivation is held, the root.long lock when it is not", async () => {
     const held = await adoptTwice(true);
     expect(decisionOf(held.s, held.p)?.lock_s).toBe(lockRow("root").solo_lock_s);
     const blind = await adoptTwice(false);
     expect(decisionOf(blind.s, blind.p)?.lock_s).toBe(lockRow("root.long").solo_lock_s);
     expect(blind.s.install_records.adopt_widens[blind.p.body_sha256]).toEqual(["not_comparable"]);
+  });
+
+  it("still reads a setting signed on the founding release after a later release runs", async () => {
+    const { L, key, params } = fixtureLedger();
+    const first = fixtureRelease();
+    L.wait(3 * DAY + 10 * MIN); // the setting takes effect
+    const nextText = new TextEncoder().encode(
+      Buffer.from(first.text)
+        .toString("latin1")
+        .replace(/(\nfile [^\n]*)(\ncanon )/, `$1\nfile zz-later.json sha256:${"1".repeat(64)} 10$2`),
+    );
+    const next = hex(nextText);
+    const { store } = fixtureObjects();
+    store.put(`sha256/${next}`, nextText);
+    store.put(`gate/derived/${next}.json`, derivedBytes(next), 5);
+    L.put(
+      "release.adopt",
+      K1,
+      body(next, hex(derivedBytes(next)), {
+        version: "1.4.3",
+        seq: 16,
+        params_sha256: FIXTURE_PARAMS_SHA,
+        from: { version: "1.4.2", seq: 15, release_sha256: first.release_sha256 },
+      }),
+      { key },
+    );
+    L.wait(3 * DAY + 10 * MIN); // the adoption takes effect
+    const running = { release_sha256: next, kernel_sha256: FIXTURE_KERNEL };
+    const { trust } = await readTrustFacts(store, running, undefined, [first.release_sha256]);
+    const state = foldEvidence(L.input({ trust }), L.now());
+    expect(evidenceOf(state)).toEqual([]);
+    expect(state.degraded).toBeNull();
+    expect(state.trust.adopted?.release_sha256).toBe(next);
+    expect(trustOutcome(state, params).refused).toBeNull();
+  });
+
+  it("keeps the founding setting refused when that release's text or params.json cannot be read", async () => {
+    for (const lost of ["text", "params"] as const) {
+      const { L, params } = fixtureLedger();
+      const { store, release } = fixtureObjects({ derived: false });
+      const running = { release_sha256: h("2"), kernel_sha256: FIXTURE_KERNEL };
+      store.objects.delete(`sha256/${lost === "text" ? release.release_sha256 : FIXTURE_PARAMS_SHA}`);
+      const read = await readTrustFacts(store, running, undefined, [release.release_sha256]);
+      expect(read.report.gaps?.some((g) => g.key.includes(release.release_sha256)) ?? false).toBe(false);
+      expect(trustOutcome(foldWith(L, read.trust), params).refused).toBe("params_unknown");
+      expect(foldEvidence(L.input({ trust: read.trust }), L.now()).degraded).toBe("unread");
+    }
+  });
+
+  it("looks for every archived release when no ledger was read, and one the bucket lacks is no gap", async () => {
+    const { store, running } = fixtureObjects();
+    const asked: string[] = [];
+    const { report } = await readTrustFacts(
+      {
+        list: (prefix) => store.list(prefix),
+        get: (key) => {
+          asked.push(key);
+          return store.objects.has(key) ? store.get(key) : Promise.reject(new Error("AccessDenied"));
+        },
+      },
+      running,
+    );
+    const archive = Object.keys(HISTORY_RELEASES);
+    expect(archive.length).toBeGreaterThan(0);
+    for (const sha of archive) expect(asked).toContain(`sha256/${sha}`);
+    expect(report.unread).toBe(0);
+    expect(report.gaps).toBeUndefined();
   });
 });

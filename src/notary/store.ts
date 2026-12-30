@@ -2,9 +2,10 @@
 //
 // Every invocation lists the authority bucket afresh. The bytes of each record are kept in memory by key and version
 // id, so a warm function fetches only what is new; the cache is a speed-up and never trusted, because the listing that
-// decides what exists is always fresh. The mailbox is listed and read the same way (cache by key and ETag), the hub
-// role's two commitment tags are read with iam:ListRoleTags, and the newest Witness checkpoint is read when a
-// checkpoint location is configured.
+// decides what exists is always fresh. It is bounded: a record it has dropped is read again, never left out.
+// Records are read several at a time and answered in list order, so the fold sees the same input whatever order they
+// arrive in. The mailbox is listed and read the same way (cache by key and ETag), the hub role's two commitment tags
+// are read with iam:ListRoleTags, and the newest Witness checkpoint is read when a checkpoint location is configured.
 //
 // A read that fails is not an error here: it is `null` (or "unread" for the tags), which the fold turns into a
 // degraded state, so the notary refuses rather than writes on a partial view. Each failed read is also kept as a miss:
@@ -31,7 +32,7 @@ import {
 } from "../authority/kernel/walk.js";
 import type { CounterMark } from "../authority/kernel/webauthn.js";
 import type { SignedCheckpoint } from "../authority/kernel/witness.js";
-import { RUN_FACTS_PAGE_SIZE, type RunLedgerPort, readRunFactsOrNone } from "../authority/run-facts.js";
+import { firstRunEvent, RUN_FACTS_PAGE_SIZE, type RunLedgerPort, readRunFactsOrNone } from "../authority/run-facts.js";
 import { collectPages } from "../awslite/protocol.js";
 import type { DeleteMarker, ListedObject, ObjectVersion, S3Client } from "../awslite/s3.js";
 import type { retirementS3 } from "../awslite/s3-retirement.js";
@@ -46,6 +47,12 @@ export const RECOVERY_COMMITMENT_TAG = "wardensec:recovery-commitment";
 const LIST_PAGE = 1000;
 const MULTIPART_ETAG = /-\d+"?$/;
 const CHECKPOINT_MAX_BYTES = 64 * 1024;
+// As many reads at once as the HTTP client keeps sockets for (src/awslite/http.ts maxSockets).
+const READ_WORKERS = 16;
+// The most each of the two record caches holds.
+const CACHE_MAX_BYTES = 64 * 1024 * 1024;
+// A cached entry's own cost beside its key and its bytes: the version id, the ETag and the map's slot.
+const CACHE_ENTRY_BYTES = 512;
 
 export const READ_MISSES = Object.freeze([
   "hub_list",
@@ -72,7 +79,8 @@ export interface LedgerRead {
   readonly mailbox: readonly MailboxObject[] | null;
   readonly commitments: Commitments;
   readonly checkpoint: SignedCheckpoint | null;
-  /** The run facts read from the run ledger, as every folder reads them; null or absent when not read. */
+  /** The run facts read from the run ledger, as every folder reads them: null when they could not be read, absent when
+   *  this notary reads none. */
   readonly run_facts?: RunFacts | null;
   /** Optional cross-ledger counter floors (e.g. Defend's per-credential maximums). */
   readonly counter_floors?: ReadonlyMap<string, CounterMark>;
@@ -82,18 +90,24 @@ export interface LedgerRead {
   readonly checkpoint_key?: string;
 }
 
-/** "written": the key was free and now holds the record. "taken": another object got the key first (412 or 409). */
-export type PutOutcome = "written" | "taken";
+/**
+ * "written": the key was free and now holds the record. "taken": another object got the key first (412 or 409).
+ * "late": too little of the signing window was left, so the record was not written.
+ */
+export type PutOutcome = "written" | "taken" | "late";
 
 export interface NotaryStore {
   read(): Promise<LedgerRead>;
-  /** Throws when S3 answers anything but a write or a lost race. */
-  put(key: string, bytes: Uint8Array): Promise<PutOutcome>;
+  /**
+   * Asks `inTime` right before the record's own write, after any claim that write needs. Throws when S3 answers
+   * anything but a write or a lost race.
+   */
+  put(key: string, bytes: Uint8Array, inTime: () => boolean): Promise<PutOutcome>;
   /**
    * A door address, write-once under `door/` of the release bucket (src/notary/door-address.ts). Absent when the
    * notary is given no door bucket. Throws as `put` does.
    */
-  putDoor?(key: string, bytes: Uint8Array): Promise<PutOutcome>;
+  putDoor?(key: string, bytes: Uint8Array): Promise<"written" | "taken">;
 }
 
 export interface StoreConfig {
@@ -126,16 +140,61 @@ export function notaryRunLedger(
       );
       return { names: page.items.map((x) => x.logStreamName), next: page.next };
     },
-    async first(stream) {
-      const page = await logs.getLogEvents(group, stream, { startFromHead: true, limit: 1 }, null);
-      const ev = page.events[0];
-      return ev === undefined ? null : { message: ev.message, ingested_at: ev.ingestionTime };
+    first(stream) {
+      return firstRunEvent((token) => logs.getLogEvents(group, stream, { startFromHead: true, limit: 1 }, token));
     },
   };
 }
 
 function fetchable(o: { etag: string; storageClass: string; size: number }): boolean {
   return o.storageClass === "STANDARD" && !MULTIPART_ETAG.test(o.etag) && o.size <= MAX_GENESIS_RECORD_BYTES;
+}
+
+/** Runs `read` over `items`, at most READ_WORKERS at a time. The results are in the order of `items`. */
+async function readEach<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await read(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(READ_WORKERS, items.length) }, worker));
+  return out;
+}
+
+/** Record bytes kept between invocations, at most CACHE_MAX_BYTES of them. The oldest entry is dropped first. */
+class RecordCache<V extends { readonly bytes: Uint8Array }> {
+  readonly #entries = new Map<string, V>();
+  #held = 0;
+
+  get(key: string): V | undefined {
+    return this.#entries.get(key);
+  }
+
+  set(key: string, value: V): void {
+    this.#drop(key);
+    this.#entries.set(key, value);
+    this.#held += RecordCache.#cost(key, value);
+    for (const oldest of this.#entries.keys()) {
+      if (this.#held <= CACHE_MAX_BYTES) break;
+      this.#drop(oldest);
+    }
+  }
+
+  #drop(key: string): void {
+    const value = this.#entries.get(key);
+    if (value === undefined) return;
+    this.#entries.delete(key);
+    this.#held -= RecordCache.#cost(key, value);
+  }
+
+  // The key counts, two bytes a character, so a stream of empty objects under long names is bounded too.
+  static #cost(key: string, value: { readonly bytes: Uint8Array }): number {
+    return value.bytes.byteLength + 2 * key.length + CACHE_ENTRY_BYTES;
+  }
 }
 
 export function awsStore(
@@ -151,21 +210,24 @@ export function awsStore(
     logs === undefined || group === null || cfg.instance_id === undefined
       ? null
       : { port: notaryRunLedger(logs, group), instance_id: cfg.instance_id };
-  const hubCache = new Map<string, { readonly version_id: string; readonly bytes: Uint8Array }>();
-  const mailCache = new Map<
-    string,
-    { readonly etag: string; readonly version_id: string; readonly bytes: Uint8Array }
-  >();
+  const hubCache = new RecordCache<{ readonly version_id: string; readonly bytes: Uint8Array }>();
+  const mailCache = new RecordCache<{
+    readonly etag: string;
+    readonly version_id: string;
+    readonly bytes: Uint8Array;
+  }>();
 
   type Miss = (read: ReadMissRead, e: unknown) => void;
 
-  async function bytesOf(bucket: string, key: string, onError: (e: unknown) => void, versionId?: string) {
+  type Got = { readonly bytes: Uint8Array; readonly version_id: string } | { readonly error: unknown };
+
+  // A failed read is an answer here: the caller names the misses after every read, in list order.
+  async function bytesOf(bucket: string, key: string, versionId?: string): Promise<Got> {
     try {
       const o = await s3.getObject(bucket, key, { versionId, maxBytes: MAX_GENESIS_RECORD_BYTES });
       return { bytes: new Uint8Array(o.body), version_id: o.versionId ?? "null" };
-    } catch (e) {
-      onError(e);
-      return null;
+    } catch (error) {
+      return { error };
     }
   }
 
@@ -188,6 +250,23 @@ export function awsStore(
       const prior = oldest.get(e.key);
       if (prior === undefined || byLmThenId(order(e), order(prior)) < 0) oldest.set(e.key, e);
     }
+    const bytesFor = new Map<ObjectVersion, Uint8Array>();
+    const wanted: ObjectVersion[] = [];
+    for (const e of entries) {
+      if (e.kind !== "version" || oldest.get(e.key) !== e || seqOfKey(e.key) === null || !fetchable(e)) continue;
+      const hit = hubCache.get(e.key);
+      if (hit !== undefined && hit.version_id === e.versionId) bytesFor.set(e, hit.bytes);
+      else wanted.push(e);
+    }
+    const read = await readEach(wanted, async (e) => ({ e, got: await bytesOf(cfg.bucket, e.key, e.versionId) }));
+    for (const { e, got } of read) {
+      if ("error" in got) {
+        miss("hub_get", got.error);
+        continue;
+      }
+      bytesFor.set(e, got.bytes);
+      hubCache.set(e.key, { version_id: e.versionId, bytes: got.bytes });
+    }
     const out: HubVersion[] = [];
     for (const e of entries) {
       if (e.kind === "delete_marker") {
@@ -203,18 +282,6 @@ export function awsStore(
         });
         continue;
       }
-      let bytes: Uint8Array | null = null;
-      if (oldest.get(e.key) === e && seqOfKey(e.key) !== null && fetchable(e)) {
-        const hit = hubCache.get(e.key);
-        if (hit !== undefined && hit.version_id === e.versionId) bytes = hit.bytes;
-        else {
-          const got = await bytesOf(cfg.bucket, e.key, (x) => miss("hub_get", x), e.versionId);
-          if (got !== null) {
-            bytes = got.bytes;
-            hubCache.set(e.key, { version_id: e.versionId, bytes });
-          }
-        }
-      }
       out.push({
         key: e.key,
         version_id: e.versionId,
@@ -223,7 +290,7 @@ export function awsStore(
         size: e.size,
         etag: e.etag,
         storage_class: e.storageClass,
-        bytes,
+        bytes: bytesFor.get(e) ?? null,
       });
     }
     return out;
@@ -259,24 +326,27 @@ export function awsStore(
     if (listed.length > MAX_MAILBOX_OBJECTS) {
       return listed.map((o) => ({ ...mailboxEntry(o, "null"), bytes: null }));
     }
-    const out: MailboxObject[] = [];
+    const held = new Map<ListedObject, { readonly bytes: Uint8Array; readonly version_id: string }>();
+    const wanted: ListedObject[] = [];
     for (const o of listed) {
-      let bytes: Uint8Array | null = null;
-      let versionId = "null";
-      if (fetchable(o)) {
-        const hit = mailCache.get(o.key);
-        if (hit !== undefined && hit.etag === o.etag) ({ bytes, version_id: versionId } = hit);
-        else {
-          const got = await bytesOf(bucket, o.key, (x) => miss("mailbox_get", x));
-          if (got !== null) {
-            ({ bytes, version_id: versionId } = got);
-            mailCache.set(o.key, { etag: o.etag, version_id: versionId, bytes: got.bytes });
-          }
-        }
-      }
-      out.push({ ...mailboxEntry(o, versionId), bytes });
+      if (!fetchable(o)) continue;
+      const hit = mailCache.get(o.key);
+      if (hit !== undefined && hit.etag === o.etag) held.set(o, hit);
+      else wanted.push(o);
     }
-    return out;
+    const read = await readEach(wanted, async (o) => ({ o, got: await bytesOf(bucket, o.key) }));
+    for (const { o, got } of read) {
+      if ("error" in got) {
+        miss("mailbox_get", got.error);
+        continue;
+      }
+      held.set(o, got);
+      mailCache.set(o.key, { etag: o.etag, version_id: got.version_id, bytes: got.bytes });
+    }
+    return listed.map((o) => {
+      const at = held.get(o);
+      return { ...mailboxEntry(o, at?.version_id ?? "null"), bytes: at?.bytes ?? null };
+    });
   }
 
   async function readCommitments(miss: Miss): Promise<Commitments> {
@@ -333,7 +403,8 @@ export function awsStore(
 
   return {
     async read() {
-      // The run facts are read beside the ledger and never fail the read (run-facts.ts).
+      // The run facts are read beside the ledger and never fail the read (run-facts.ts). Unread, they are null and no
+      // evidence gap: the fold then judges every change by its normal wait, and the line of a landing says `unread`.
       const facts = runs === null ? null : readRunFactsOrNone(runs.port, runs.instance_id);
       const misses: ReadMiss[] = [];
       const miss: Miss = (read, e) => {
@@ -346,8 +417,7 @@ export function awsStore(
       const invalid = [...(hub ?? []), ...(mailbox ?? [])].find((row) => !Number.isSafeInteger(row.lm) || row.lm < 0);
       if (invalid) evidence.push(evidenceGap("record listing", invalid.key));
       const checkpoint = await readCheckpoint(miss, evidence);
-      const run_facts = facts === null ? null : await facts;
-      if (facts !== null && run_facts === null && group !== null) evidence.push(evidenceGap("run history", group));
+      const run_facts = facts === null ? {} : { run_facts: await facts };
       return {
         hub,
         mailbox,
@@ -355,14 +425,17 @@ export function awsStore(
         checkpoint: checkpoint.value,
         ...(checkpoint.key === undefined ? {} : { checkpoint_key: checkpoint.key }),
         ...(evidence.length === 0 ? {} : { evidence_gaps: evidence }),
-        ...(run_facts === null ? {} : { run_facts }),
+        ...run_facts,
         ...(misses.length === 0 ? {} : { misses }),
       };
     },
-    async put(key, bytes) {
+    async put(key, bytes, inTime) {
+      if (!inTime()) return "late";
       if (key === recordKey(0)) {
         if (genesisWriter === undefined) throw new Error("the genesis writer is unavailable");
         if ((await claimGenesis(s3, cfg.bucket, "genesis")) !== "genesis") return "taken";
+        // The claim took time of its own. It names the choice and not the record, so a fresh signature can still land.
+        if (!inTime()) return "late";
         // The bucket refuses position zero from a previous notary version that did not acquire the claim.
         return genesisWriter.putGenesis(cfg.bucket, key, bytes);
       }
@@ -372,7 +445,7 @@ export function awsStore(
     ...(doorBucket === null
       ? {}
       : {
-          async putDoor(key: string, bytes: Uint8Array): Promise<PutOutcome> {
+          async putDoor(key: string, bytes: Uint8Array): Promise<"written" | "taken"> {
             if (doorRecordOf(key) === null) throw new RangeError("a sign-in is written under door/ only");
             const r = await s3.putObjectIfAbsent(doorBucket, key, bytes, { contentType: "application/json" });
             return r.ok ? "written" : "taken";

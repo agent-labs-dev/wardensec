@@ -130,8 +130,14 @@ describe("A06c/A11 through a real V2 serial journal", () => {
     const created = { parameters: [] as readonly { ParameterKey: string; ParameterValue: string }[] };
     const { serial, ops, changeSetId, name } = await serialOps(world, executed, created);
     const aws = awsFor(executed, changeSetId, name, created);
+    const mayHaveLeft: boolean[] = [];
     const result = await applyBootstrapStackChange(
-      { aws, sleep: () => Promise.resolve(), pollMs: 1 },
+      {
+        aws,
+        sleep: () => Promise.resolve(),
+        pollMs: 1,
+        onPrepared: (request) => queueMicrotask(() => void mayHaveLeft.push(!request.stop())),
+      },
       {
         url: "https://example.invalid/template.yaml",
         region: REGION,
@@ -145,9 +151,35 @@ describe("A06c/A11 through a real V2 serial journal", () => {
     ).catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
     expect(result).toBe("done");
     expect(executed.value).toBe(true);
+    expect(mayHaveLeft).toEqual([true]);
     expect(seenMarkers.at(-1)).toMatchObject({ stack: STACK, exact: { stackId: STACK_ID, owner: INSTALL } });
     expect(serial.markers()).toEqual([]);
     expect((await serial.journal.read())?.state.phase).toBe("released");
+  });
+
+  it("sends no recovery execute once Ctrl-C has stopped it", async () => {
+    const world = new WindowWorld(ACCOUNT);
+    world.stack(REGION, STACK, "CREATE_COMPLETE");
+    const live = { InstallId: INSTALL, AuthorityBucket: "" };
+    const executed = { value: false, parameters: () => live };
+    const created = { parameters: [] as readonly { ParameterKey: string; ParameterValue: string }[] };
+    const { ops, changeSetId, name } = await serialOps(world, executed, created);
+    let unsent = false;
+    const out = await runA06c({
+      aws: awsFor(executed, changeSetId, name, created),
+      gate: null,
+      releaseSha256: "a".repeat(64),
+      recovery: { ops, region: REGION, nonce: () => "testnonce123" },
+      confirm: () => Promise.resolve(true),
+      sleep: () => Promise.resolve(),
+      pollMs: 1,
+      onPrepared: (request) => {
+        unsent = request.stop();
+      },
+    });
+    expect(unsent).toBe(true);
+    expect(executed.value).toBe(false);
+    expect(out).toMatchObject({ state: "refused", steps: [] });
   });
 
   it("completes the A06c recovery execute bound to the exact stack ARN", async () => {

@@ -12,7 +12,7 @@ export const SEQ_MINUTES = 15;
 export type Anchor = {
   seq: number;
   sha256: string;
-  /** When the install accepted it (ms), for the seq bound; for a reset, the reset head's own issue time. */
+  /** When it was issued (ms), never later than its acceptance: the seq bound follows the feed's pace from there. */
   at: number;
   /** The feed keys whose signatures put it there; empty for the release baseline. */
   signers: readonly string[];
@@ -67,7 +67,13 @@ export function advance(state: ChainState, v: VerifiedHead, opts: { now: Date; m
     ok: true,
     state: {
       ...from,
-      last: { seq: head.seq, sha256: v.sha256, at: now, signers: v.signers, from: "head" },
+      last: {
+        seq: head.seq,
+        sha256: v.sha256,
+        at: Math.min(now, Date.parse(head.issued)),
+        signers: v.signers,
+        from: "head",
+      },
       snapshotSerial: Math.max(from.snapshotSerial, head.snapshot.serial),
       lastIssued: head.issued,
     },

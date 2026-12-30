@@ -23,7 +23,7 @@ import {
 import { controllerVerdict, irsaControllers, LBC, podIdentityControllers, type RoleTrust } from "./controller-match.js";
 import { askAuthoritative, askResolvers, type DnsEnv, normaliseName, parentZone, recordsAt } from "./dns.js";
 import type { LaunchLog } from "./log.js";
-import { defaultNatGateway, freeEdgeCidrs, type RouteTableFact, routeTableFor } from "./network.js";
+import { defaultNatGateway, freeEdgeCidrs, moreEdgeRoom, type RouteTableFact, routeTableFor } from "./network.js";
 import { Refusal, refuse } from "./respond.js";
 
 // Launch 1's check, in order: the name, the domain's public DNS, the zone mode, then the cluster network Launch 2
@@ -131,6 +131,8 @@ export interface CutReadResult {
   readonly cut: ClosestPublicZoneCut;
   readonly error?: unknown;
   readonly accountZones?: readonly PublicZoneRead[];
+  /** Every private zone the account listed, whichever zone the approval is bound to. */
+  readonly privateZones?: readonly PublicZoneRead[];
 }
 
 /**
@@ -156,6 +158,7 @@ export async function readAccountZoneCut(
     const why = error instanceof AwsCallError ? error.message : error instanceof Error ? error.message : String(error);
     return { cut: resolveClosestPublicZoneCut(target, { ok: false, why }, new Map()), error };
   }
+  const privateZones = rawZones.filter((z) => z.privateZone);
   const approved = opts?.approvedZone;
   if (approved) {
     // ListHostedZones is available account-wide. Record reads are granted only on A02's zone.
@@ -254,7 +257,7 @@ export async function readAccountZoneCut(
     enriched.push(z);
   }
   const cut = resolveClosestPublicZoneCut(target, { ok: true, zones: enriched, truncated: false }, reads);
-  return { cut, ...(firstError === undefined ? {} : { error: firstError }), accountZones: rawZones };
+  return { cut, ...(firstError === undefined ? {} : { error: firstError }), accountZones: rawZones, privateZones };
 }
 
 // Closest public Route 53 hosted zone serving `zone` after checking intermediate NS delegation cuts.
@@ -328,7 +331,13 @@ const Tags = z.array(z.object({ Key: z.string(), Value: z.string() })).optional(
 
 const Subnets = z.object({
   Subnets: z.array(
-    z.object({ SubnetId: z.string(), CidrBlock: z.string(), AvailabilityZoneId: z.string().optional(), Tags }),
+    z.object({
+      SubnetId: z.string(),
+      CidrBlock: z.string(),
+      AvailabilityZoneId: z.string().optional(),
+      AvailableIpAddressCount: z.number().optional(),
+      Tags,
+    }),
   ),
   NextToken: z.string().optional(),
 });
@@ -338,27 +347,21 @@ export interface SubnetFact {
   cidr: string;
   azId: string;
   tags: Readonly<Record<string, string>>;
+  /** Free addresses, when EC2 said. */
+  free?: number;
 }
 
+/** Every subnet of the VPC. A listing AWS does not finish is refused, never judged as if it were the whole network. */
 export async function vpcSubnets(aws: AwsCaller, vpcId: string): Promise<SubnetFact[]> {
-  const out: SubnetFact[] = [];
-  let token: string | undefined;
-  for (let page = 0; page < PAGE_CAP; page++) {
-    const input: Record<string, unknown> = { Filters: [{ Name: "vpc-id", Values: [vpcId] }] };
-    if (token !== undefined) input.NextToken = token;
-    const res = await aws.call("ec2", "DescribeSubnets", input, Subnets);
-    for (const s of res.Subnets) {
-      out.push({
-        id: s.SubnetId,
-        cidr: s.CidrBlock,
-        azId: s.AvailabilityZoneId ?? "",
-        tags: Object.fromEntries((s.Tags ?? []).map((t) => [t.Key, t.Value])),
-      });
-    }
-    if (res.NextToken === undefined) break;
-    token = res.NextToken;
-  }
-  return out;
+  const input = { Filters: [{ Name: "vpc-id", Values: [vpcId] }] };
+  const listed = await callAllListed(aws, "ec2", "DescribeSubnets", input, Subnets, "Subnets", { maxPages: PAGE_CAP });
+  return listed.Subnets.map((s) => ({
+    id: s.SubnetId,
+    cidr: s.CidrBlock,
+    azId: s.AvailabilityZoneId ?? "",
+    tags: Object.fromEntries((s.Tags ?? []).map((t) => [t.Key, t.Value])),
+    ...(s.AvailableIpAddressCount === undefined ? {} : { free: s.AvailableIpAddressCount }),
+  }));
 }
 
 const RouteTables = z.object({
@@ -922,7 +925,7 @@ export async function discoverNetwork(
     );
     if (free.length < 2) {
       refuse(
-        `${vpcId} has no two free /26 ranges left in its private CIDR blocks (${cidrs.join(", ")}). Add a secondary CIDR block to the VPC, then launch again.`,
+        `${vpcId} has no two free /26 ranges left in its private CIDR blocks (${cidrs.join(", ")}). ${moreEdgeRoom(cidrs)}`,
       );
     }
     edge = free.map((cidr, i) => ({ cidr, azId: azs[i] ?? "" }));

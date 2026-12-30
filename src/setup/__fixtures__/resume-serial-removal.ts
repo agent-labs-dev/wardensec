@@ -30,7 +30,13 @@ import { WINDOW_CLOSE_GAP_MS } from "../../install/window-close-wire.js";
 import { Bucket, etagOf } from "../../testing/__fixtures__/awslite-bucket.js";
 import { jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import { setupAws } from "../aws.js";
-import { type StepRun, serialAdminRemovalWindow, settleRetirementWindow, uninstallEntry } from "../uninstall-entry.js";
+import {
+  type StepRun,
+  serialAdminRemovalWindow,
+  settleRetirementWindow,
+  signedRetirement,
+  uninstallEntry,
+} from "../uninstall-entry.js";
 import { memoryRemovalApproval } from "./retained-estate.js";
 import { missingStackError, SdkError, type SdkHandler, sdkLoader } from "./sdk.js";
 
@@ -50,7 +56,8 @@ export async function resumeSerialRemoval(
   attempt: string,
   retry?: {
     invoke: () => Promise<unknown>;
-    check: (run: () => Promise<StepRun>) => Promise<void>;
+    /** `unsigned` runs the same step from a window that was not given the signed removal. */
+    check: (run: () => Promise<StepRun>, unsigned: () => Promise<StepRun>) => Promise<void>;
   },
 ) {
   const { w, clock, hosting } = x;
@@ -168,6 +175,8 @@ export async function resumeSerialRemoval(
   const { loader, calls } = sdkLoader(
     {
       ...handlers,
+      // The management account has taken its policies off this account.
+      "organizations:ListPoliciesForTarget": () => ({ Policies: [] }),
       "iam:GetRole": (i) => {
         if (i.RoleName !== "Wardensec-DeployV2" || !w.stacks.has(STACK_NAMES.base))
           throw new SdkError("NoSuchEntity", 404);
@@ -401,15 +410,16 @@ export async function resumeSerialRemoval(
     };
     const raw = callerWindowPort({ ...scope, aws: admin, roleGeneration: "2", now, sleep });
     const ref = record.body_sha256;
-    const window = serialAdminRemovalWindow(
-      raw,
-      admin,
-      scope,
-      { sessionEnds: new Date(clock.t + 8 * 3600_000), credentials: { sessionToken: ENV.AWS_SESSION_TOKEN } },
-      () => run,
-      () => undefined,
-      { ref, until: record.until_ms },
-    );
+    const windowOf = (retirement: Parameters<typeof serialAdminRemovalWindow>[6]) =>
+      serialAdminRemovalWindow(
+        raw,
+        admin,
+        scope,
+        { sessionEnds: new Date(clock.t + 8 * 3600_000), credentials: { sessionToken: ENV.AWS_SESSION_TOKEN } },
+        () => run,
+        () => undefined,
+        retirement,
+      );
     const tokenRef = signedRunRef(record);
     const signed = {
       targets,
@@ -424,33 +434,39 @@ export async function resumeSerialRemoval(
     };
     const step = plan.steps.find((s) => s.action === "delete_stack" && s.by === "retire");
     if (!step) throw new Error("no retirement step");
-    const ports = uninstallPortsOf({
-      ...scope,
-      admin,
-      window,
-      now,
-      sleep,
-      inventory,
-      targets,
-      decommissionRef: ref,
-      removalRef: tokenRef,
-      removalEvidence: () => evidence,
-      credentials: () => Promise.reject(new Error("unexpected signed call")),
-      hub: { outputs: {}, parameters: {} },
-      settleRetirement: () =>
-        settleRetirementWindow(
-          admin,
-          scope,
-          window,
-          ref,
-          null,
-          () => Promise.resolve(),
-          (lines) => printed.push(...lines),
-          signed,
-        ),
-      retire: retry.invoke,
-    });
-    await retry.check(() => ports.run(step));
+    const portsOf = (window: ReturnType<typeof windowOf>) =>
+      uninstallPortsOf({
+        ...scope,
+        admin,
+        window,
+        now,
+        sleep,
+        inventory,
+        targets,
+        decommissionRef: ref,
+        removalRef: tokenRef,
+        removalEvidence: () => evidence,
+        credentials: () => Promise.reject(new Error("unexpected signed call")),
+        hub: { outputs: {}, parameters: {} },
+        settleRetirement: () =>
+          settleRetirementWindow(
+            admin,
+            scope,
+            window,
+            ref,
+            null,
+            () => Promise.resolve(),
+            (lines) => printed.push(...lines),
+            signed,
+          ),
+        retire: retry.invoke,
+      });
+    const ports = portsOf(windowOf(() => signedRetirement(record)));
+    const unsigned = portsOf(windowOf(null));
+    await retry.check(
+      () => ports.run(step),
+      () => unsigned.run(step),
+    );
     if (initial.phase === "sample1" && firstWriteAt < initial.lease.until) {
       expect(phases[0]).toBe("finalizing");
       expect(firstWriteAt - initial.sample.first).toBeGreaterThanOrEqual(WINDOW_CLOSE_GAP_MS);

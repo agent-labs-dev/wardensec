@@ -12,6 +12,7 @@ import { CLUSTER_LOG_OFF, RESULT_CAP } from "../../model/receipt.js";
 import {
   agentClassOf,
   auditTargetField,
+  credentialTypeOf,
   nodeNameAddress,
   nodeNameInstance,
   tokenSubject,
@@ -28,6 +29,7 @@ import {
   foldRow,
   HOURLY_CLASS,
   HOURLY_QUERIES,
+  INSIGHTS_ENDED,
   isSelfAdmission,
   NodeIdentityRow,
   ProbeRow,
@@ -47,11 +49,13 @@ import { jsonReady, pageBytes, pageDigest } from "./json.js";
 import {
   absorbSingle,
   callOnce,
-  outsideAllowSet,
+  noteDenied,
+  pollQuery,
   SCOPE_HALTING,
   STOP_REASON,
   type StopReason,
   sendOnce,
+  stopQuery,
 } from "./paginate.js";
 import type { CollectorResult, PageSink, ScopeContext } from "./types.js";
 
@@ -224,6 +228,7 @@ function classRowBody(
     impersonated: r.impersonated,
     aws_auth: r.aws_auth,
     agent_class: agentClassOf(r),
+    credential_type: credentialTypeOf(r),
     iam_mapped: r.iam_mapped,
     pod_bound: r.pod_bound,
     ...field("iam_arn", r.iam_arn),
@@ -482,59 +487,57 @@ export async function collectEksAudit(
           ),
         ),
     });
-    if (!started.ok) return started;
+    if (!started.ok) {
+      noteDenied(receipt, started, "logs:StartQuery");
+      return started;
+    }
     const queryId = started.out.queryId;
     if (queryId === undefined) {
       receipt.error("logs:StartQuery", "QueryIdMissing");
       return { ok: false, stop: "Error", code: "QueryIdMissing" };
     }
     const wall = ctx.clock.now() + QUERY_WALL_MS;
-    const stopQuery = async (): Promise<void> => {
-      await sendOnce(ctx, receipt, bucket, {
-        api: "logs:StopQuery",
-        send: () => client.send(new StopQueryCommand({ queryId })),
-        exemptFromDeadline: true,
-      });
-    };
-    for (;;) {
-      await ctx.clock.sleep(POLL_MS);
-      const now = ctx.clock.now();
-      if (ctx.budget.deadline_ms !== undefined && now >= ctx.budget.deadline_ms) {
-        await stopQuery();
-        receipt.error("logs:GetQueryResults", "StepDeadline");
-        return { ok: false, stop: "SecondsBudget", code: "StepDeadline" };
+    // The most any poll has reported, billed however the polling ends: an answer may leave the counts out.
+    const most: QueryStatistics = { bytes_scanned: 0, records_matched: 0, records_scanned: 0 };
+    // CloudWatch Logs bills the query until it ends, so a poll that leaves before a terminal status stops it, whatever
+    // ended the poll.
+    let running = true;
+    try {
+      for (;;) {
+        const r = await pollQuery<z.infer<typeof ResultsOut>>(ctx, receipt, bucket, {
+          api: "logs:GetQueryResults",
+          wait_ms: POLL_MS,
+          wall_ms: wall,
+          send: async (abortSignal) =>
+            ResultsOut.parse(await client.send(new GetQueryResultsCommand({ queryId }), { abortSignal })),
+        });
+        if (!r.ok) return r;
+        const status = r.out.status ?? "Unknown";
+        const stats = r.out.statistics;
+        most.bytes_scanned = Math.max(most.bytes_scanned, Math.round(stats?.bytesScanned ?? 0));
+        most.records_matched = Math.max(most.records_matched, Math.round(stats?.recordsMatched ?? 0));
+        most.records_scanned = Math.max(most.records_scanned, Math.round(stats?.recordsScanned ?? 0));
+        if (status === "Scheduled" || status === "Running") continue;
+        running = !INSIGHTS_ENDED.has(status);
+        if (status === "Complete") return { ok: true, rows: (r.out.results ?? []).map(foldRow), statistics: most };
+        const code: Token = `Query${status}`;
+        receipt.error("logs:GetQueryResults", code);
+        return { ok: false, stop: status === "Timeout" ? "Timeout" : "Error", code };
       }
-      if (now >= wall) {
-        await stopQuery();
-        receipt.error("logs:GetQueryResults", "QueryWall");
-        return { ok: false, stop: "Timeout", code: "QueryWall" };
-      }
-      const r = await sendOnce<z.infer<typeof ResultsOut>>(ctx, receipt, bucket, {
-        api: "logs:GetQueryResults",
-        send: async () => ResultsOut.parse(await client.send(new GetQueryResultsCommand({ queryId }))),
-      });
-      if (!r.ok) return r;
-      const status = r.out.status ?? "Unknown";
-      if (status === "Scheduled" || status === "Running") continue;
-      const stats = r.out.statistics;
-      const statistics: QueryStatistics = {
-        bytes_scanned: Math.round(stats?.bytesScanned ?? 0),
-        records_matched: Math.round(stats?.recordsMatched ?? 0),
-        records_scanned: Math.round(stats?.recordsScanned ?? 0),
-      };
-      bytesScanned += statistics.bytes_scanned;
-      if (status === "Complete") return { ok: true, rows: (r.out.results ?? []).map(foldRow), statistics };
-      const code: Token = `Query${status}`;
-      receipt.error("logs:GetQueryResults", code);
-      return { ok: false, stop: status === "Timeout" ? "Timeout" : "Error", code };
+    } finally {
+      bytesScanned += most.bytes_scanned;
+      if (running)
+        await stopQuery(ctx, receipt, bucket, {
+          api: "logs:StopQuery",
+          send: async (abortSignal) =>
+            (await client.send(new StopQueryCommand({ queryId }), { abortSignal })).success === true,
+        });
     }
   };
 
-  // A failed query folds into the receipt like a failed page: the denial names its layer, and a denial Warden's own
-  // allow set could lift names the action.
+  // A failed query folds into the receipt like a failed page.
   const settle = (name: QueryName, r: Exclude<QueryOutcome, { ok: true }>, primary: boolean): void => {
     const reason = STOP_REASON[r.stop];
-    if (r.stop === "AccessDenied" && !outsideAllowSet(r)) receipt.deniedAction("logs:StartQuery");
     if (primary) receipt.fail(reason);
     else receipt.partial(reason);
     ctx.log.debug("collect.eks_audit.incomplete", {
@@ -603,12 +606,22 @@ export async function collectEksAudit(
       group_bytes_per_hour: groupBytesPerHour,
     });
   }
+  if (hours < 1 && planned.length > 0) receipt.pagesSkipped(planned.length);
   if (hours < 1 || planned.length === 0) return finish();
   const from = hoursBefore(opts.now, hours);
   window = { from, to: opts.now, hours };
 
-  // 4. The main queries, in order; a halt (the budget, the step deadline) leaves the rest counted as skipped.
+  // 4. The main queries, in order; a halt (either budget, the step deadline) leaves the rest counted as skipped.
   for (const [i, q] of planned.entries()) {
+    // The window was bought at the probe's estimate. What the queries really scanned decides whether another starts, and
+    // a query never sent leaves the probe's hour as all that every query covers.
+    if (bytesScanned >= opts.scan_budget_bytes) {
+      narrowed = true;
+      receipt.partial("HighVolumeSkipped");
+      receipt.reachedFrom(probeFrom);
+      receipt.pagesSkipped(planned.length - i);
+      break;
+    }
     if (ctx.budget.api_calls.remaining === 0) {
       receipt.partial("BudgetExhausted");
       receipt.pagesSkipped(planned.length - i);

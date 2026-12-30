@@ -1,19 +1,22 @@
 import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseTemplate } from "../../tools/cfn.js";
 import { whySentence } from "../footprint/why.js";
 import { ecsReleaseCatalogue } from "./__fixtures__/ecs-catalogue.js";
 import { recordingAws } from "./__fixtures__/verified.js";
+import { shadowZoneAdvice } from "./address.js";
 import { Answers } from "./answers.js";
 import { regionalAuditIntent } from "./audit-regions.js";
 import { BOOTSTRAP_STACKS } from "./bootstrap/door.js";
 import { renderCard } from "./card.js";
 import { bindCatalogue, CatalogueFile } from "./catalogue.js";
-import { buildWholePlan, GO_UNDONE_WORDS, goSummaryLines, wholePlanLines, wholePlanSha256 } from "./go.js";
+import { type EarlierRetainedRead, priceEarlierResource } from "./earlier-retained.js";
+import { buildWholePlan, GO_UNDONE_WORDS, goSummaryLines, showGoPlan, wholePlanLines, wholePlanSha256 } from "./go.js";
 import { A02_DERIVED } from "./go-commits.js";
+import type { SummaryFacts } from "./go-summary.js";
 import { catalogueFor, type HostingKind } from "./hosting-view.js";
 import { readLogPolicyQuota } from "./log-policy.js";
-import { renderApprovalScreen } from "./plan-summary.js";
+import { approvalAdvice, approvalScreens, renderApprovalScreen } from "./plan-summary.js";
 import { templateParameterDefaults, templateResources } from "./template-intent.js";
 
 const account = "123456789012";
@@ -518,6 +521,422 @@ it("discloses both preapproved users, the MFA requirement and ECS capacity befor
   expect(words).toContain("To take over, use your own fresh MFA session");
   expect(words).toContain("Setup cannot verify permission to assume the role");
   expect(words).toContain("ECS capacity: small");
+});
+
+it.each(["ecs", "eks"] as const)("keeps the %s approval on one screen however much there is to check", (hosting) => {
+  const plan = fixture(hosting);
+  const zones = Array.from({ length: 40 }, (_, n) => `example.com (ZPRIVATE${n})`);
+  const named = (n: number) => ({
+    brief: `Private DNS may hide the console's names: ${zones.slice(0, n).join(", ")}.`,
+    short: `Private DNS may hide the console's names (${n} zones).`,
+    sentence: "how to check",
+  });
+  const said = (advice: readonly { brief: string; short?: string; sentence: string }[]) =>
+    renderApprovalScreen(plan, hosting, {
+      facts: { columns: 80, management: true },
+      filePath: "plan.txt",
+      window: "If you approve now, you can continue this plan until 2026-01-01T00:00:00.000Z.",
+      advice,
+    });
+  const kept = said([]).filter((line) => /^(What cannot| {2}- |Approve: type|AWS account|Cost |Kept after)/.test(line));
+  expect(kept.length).toBeGreaterThanOrEqual(6);
+  for (const n of [3, 40]) {
+    const screen = said([named(n), named(n)]);
+    expect(screen.length, screen.join("\n")).toBeLessThanOrEqual(50);
+    expect(screen.join(" ")).toContain("Check before you approve (see the full plan) · Private DNS");
+    // Reference rows give way, never what cannot be undone, the cost or what stays.
+    expect(screen).toEqual(expect.arrayContaining(kept));
+  }
+});
+
+/** State buckets earlier installs kept, as the plan reads and prices them. */
+const earlierBuckets = (n: number): EarlierRetainedRead => ({
+  region,
+  items: Array.from({ length: n }, (_, i) => {
+    const installId = `old2345${"abcdefgh"[i]}`;
+    const arn = `arn:aws:s3:::wardensec-state-${account}-${installId}`;
+    const lock = "locked until 2036-01-01T00:00:00.000Z";
+    return { arn, installId, matchedTags: ["wardensec:install"], ...priceEarlierResource(arn, region), lock };
+  }),
+});
+const privateDns = () => {
+  const zone = { id: "Z0PRIVATE000001", name: "security.example.com", privateZone: true, nameservers: [] };
+  return approvalAdvice([
+    { id: "PRIVATE_ZONE_SHADOW", status: "warn", ...shadowZoneAdvice("security.example.com", [zone]) },
+  ]);
+};
+
+/** The rows an 80-column terminal draws, a word wider than the screen running on. */
+const drawn = (lines: readonly string[]) => lines.reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 80)), 0);
+
+/** What go shows, and the plan it saves beside it. */
+async function shownPlan(
+  plan: ReturnType<typeof fixture>,
+  facts: SummaryFacts,
+  { advice = privateDns(), hostDir = "/plan" }: { advice?: ReturnType<typeof approvalAdvice>; hostDir?: string } = {},
+) {
+  const written: string[] = [];
+  const files = {
+    exists: () => false,
+    mkdir: () => undefined,
+    write: (_path: string, text: string) => void written.push(text),
+    rename: () => undefined,
+  };
+  const out: string[] = [];
+  await showGoPlan(
+    { files, stdout: (text: string) => void out.push(text) } as unknown as Parameters<typeof showGoPlan>[0],
+    { full: false, verbose: false } as Parameters<typeof showGoPlan>[1],
+    plan,
+    { facts },
+    {
+      dir: "/plan",
+      hostDir,
+      short: "0123abcd",
+      terminal: true,
+      approvalEnd: Date.parse("2026-01-01T00:00:00Z"),
+      advice,
+      diagnostics: [],
+    },
+  );
+  return { saved: written.join("\n").replace(/\s+/g, " "), out: out.join("") };
+}
+
+describe.each(["ecs", "eks"] as const)("a %s reinstall beside what earlier installs kept", (hosting) => {
+  const facts = (n: number) => ({ columns: 80, management: true, earlierRetained: earlierBuckets(n) });
+  const window = "If you approve now, you can continue this plan until 2026-01-01T00:00:00.000Z.";
+  const filePath = "/data/warden/setup/wardensec-us-east-1/plan-0123abcd.txt";
+
+  it.each([1, 6])("approves on one 80-column screen with %s kept state bucket(s) and the DNS warning", (n) => {
+    const view = { facts: facts(n), filePath, window, advice: privateDns() };
+    const plan = fixture(hosting);
+    const shown = renderApprovalScreen(plan, hosting, view);
+    const text = shown.join(" ").replace(/\s+/g, " ");
+    expect(shown.length, shown.join("\n")).toBeLessThanOrEqual(50);
+    expect(Math.max(...shown.map((line) => line.length))).toBeLessThanOrEqual(80);
+    expect(text).toContain("Check before you approve (see the full plan) · Private DNS may hide the console's names");
+    expect(text).toContain(
+      `Earlier installation resources: ${n} still ${n === 1 ? "stands" : "stand"}, no fixed monthly charge plus usage. Names, prices and locks are in the full plan.`,
+    );
+    expect(text).toContain(window);
+    // The form a plan falls back to when nothing fuller fits keeps the same budget and still says what to check.
+    const last = approvalScreens(plan, hosting, view).at(-1) ?? [];
+    expect(last.length, last.join("\n")).toBeLessThanOrEqual(50);
+    expect(last.join(" ").replace(/\s+/g, " ")).toContain(
+      "Check before you approve (see the full plan) · private DNS.",
+    );
+    expect(last.join(" ")).not.toMatch(/\d+ warnings?\./);
+  });
+
+  const at = Date.parse("2026-01-01T00:00:00Z");
+  const checkpoints = Array.from({ length: 12 }, () => 600_000);
+  const partly = (): EarlierRetainedRead => {
+    const read = earlierBuckets(6);
+    const items = read.items.map((item, i) =>
+      i < 2 ? item : { ...item, usd_month: null, priceLine: "cost not known", stateUnread: true as const },
+    );
+    return { ...read, items, unread: "tag:GetResources failed (us-east-2: AccessDenied)" };
+  };
+  const mfa = { mode: "iam_user_mfa", checkpoints, renewalMs: 900_000, expiry: at + 600_000, now: at } as const;
+  const role = { ...mfa, mode: "role", renewalMs: 3_600_000 } as unknown as typeof mfa;
+  const user = (name: string) => `arn:aws:iam::${account}:user/${name}`;
+  /** The plan with every row it can add: two install users, a license, a trail or none, and a signing address range. */
+  const crowded = (whereDnsLives: "elsewhere" | "route53-here", trailGroup?: string) => {
+    const plan = fixture(hosting);
+    const by: Record<string, object> = {
+      A02: {
+        "wardensec-base DefendProduct": "watch",
+        "wardensec-base InstallerTrust": "iam-user-mfa",
+        "wardensec-base InstallerPrincipals": [user("first"), user("second")].join(","),
+        "wardensec-base InstallerMfaWindow": "900",
+        "wardensec-base OperatorRoles": "create",
+        "wardensec-gate S3PrefixListId": "pl-63a5400a",
+        "wardensec-gate BootstrapObjectUIDs": "Namespace/wardensec=0f8fad5b",
+      },
+      A05e: { ZoneA: "us-east-1a", ZoneB: "us-east-1b" },
+      A06: { TrailLogGroupName: trailGroup ?? "none", TrailLogGroupInAccount: trailGroup ? "true" : "false" },
+      A09: { whereDnsLives },
+      A10: { SignerIngressCidrs: "203.0.113.0/24", AlertEmail: "security-alerts@example.com" },
+    };
+    return {
+      ...plan,
+      setup_license: { sha256: "b".repeat(64) } as NonNullable<typeof plan.setup_license>,
+      acts: plan.acts.map((act) => ({
+        ...act,
+        committed: { ...act.committed, ...by[act.id] },
+        ...(act.id !== "A06" || trailGroup === undefined
+          ? {}
+          : {
+              creation: [
+                ...(act.creation ?? []),
+                ...["wardensec-trail-changes", "wardensec-key-changes"].map((FilterName) => ({
+                  logicalId: FilterName,
+                  type: "AWS::Logs::MetricFilter",
+                  targets: { LogGroupName: trailGroup, FilterName },
+                })),
+              ] as NonNullable<typeof act.creation>,
+            }),
+      })),
+    };
+  };
+
+  it.each([
+    ["an MFA user's codes", mfa, "12 MFA codes of 15 min each"],
+    ["a role's sign-ins", role, "yours ends 00:10 UTC, then setup pauses"],
+  ] as const)(
+    "fits one 80-column screen with a partial search, the DNS warning and %s",
+    async (_name, sessionWork, renewal) => {
+      const trail = "aws-cloudtrail-logs-123456789012-organization-security-audit";
+      const screens = [
+        fixture(hosting),
+        crowded("elsewhere"),
+        crowded("route53-here"),
+        crowded("elsewhere", trail),
+      ].map((plan) => {
+        const view = {
+          facts: {
+            ...facts(0),
+            earlierRetained: partly(),
+            mfaWindowMinutes: 15,
+            analyzerPrincipals: { roles: 1200, users: 340 },
+            sessionWork,
+          },
+          filePath,
+          window,
+          advice: privateDns(),
+        };
+        return {
+          plan,
+          facts: view.facts,
+          forms: [renderApprovalScreen(plan, hosting, view), approvalScreens(plan, hosting, view).at(-1) ?? []],
+        };
+      });
+      for (const { forms } of screens)
+        for (const lines of forms) {
+          expect(lines.length, lines.join("\n")).toBeLessThanOrEqual(50);
+          expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(80);
+        }
+      for (const { plan, facts: known, forms } of screens) {
+        // What a person must know before approving is on the screen in its shortest form too.
+        for (const said of forms.map((lines) => lines.join(" ").replace(/\s+/g, " "))) {
+          for (const fact of [
+            "What cannot be undone · The release and installer stacks can only ever be updated or deleted through Warden's deploy role.",
+            "Findings stay locked for 30 days. You pay. No one can shorten the lock.",
+            "AuthorityBucket keeps signed records under Object Lock for ten years",
+            "No organization policy can guard Warden here.",
+            "After first signature, changing the signing address voids all decisions.",
+            "Approve: type ",
+            "Check before you approve (see the full plan) · private DNS.",
+            "to the internet behind sign-in (0.0.0.0/0)",
+            "Cost · about $",
+            "2 still stand, no fixed monthly charge plus usage; 4 could not be checked",
+            "did not finish",
+            "Kept after warden uninstall: ",
+            renewal,
+            window,
+            `Full plan: ${filePath}`,
+          ])
+            expect(said).toContain(fact);
+        }
+        if (!("setup_license" in plan)) continue;
+        // The two people are named on the screen. What they do to hand over, and later prices, are in the saved plan.
+        for (const lines of forms)
+          expect(lines.join(" ").replace(/\s+/g, " ")).toContain(
+            `Installer trusts only ${user("first")} and ${user("second")} within 15 minutes of MFA, as do the new operator roles.`,
+          );
+        const { saved } = await shownPlan(plan, known);
+        for (const detail of [
+          "To take over, use your own fresh MFA session",
+          "1 GiB for 10 years costs",
+          "warden defend on",
+          "min needs a live AWS sign-in",
+          ...(plan.acts.some((act) => act.committed.whereDnsLives === "route53-here")
+            ? ["CNAME records in your existing Route 53 zone for console.security.example.com and sign."]
+            : []),
+        ])
+          expect(saved).toContain(detail);
+      }
+    },
+  );
+
+  // The longest zone the console's certificate allows, and addresses the template takes.
+  const longZone = "identity-security.platform-operation.eu.example-corp.com";
+  const contacts = [
+    "platform-security-operations-lead@identity-security.example-corp.com",
+    "platform-security-incident-response-oncall@identity-security.example-corp.com",
+    "platform-security-compliance-notices@identity-security.example-corp.com",
+  ] as const;
+  const longest = ["owner", "alert", "notice"].map(
+    (who) => `${who.padEnd(64, "-security")}@${`${"a".repeat(60)}.`.repeat(2)}${"b".repeat(60)}.example`,
+  );
+
+  const trail = "aws-cloudtrail-logs-123456789012-organization-security-audit";
+  const withNames = (plan: ReturnType<typeof fixture>, zone: string, mails: readonly string[]) => {
+    const [owner = "", alert = "", notice = ""] = mails;
+    return {
+      ...plan,
+      acts: plan.acts.map((act) => ({
+        ...act,
+        committed: {
+          ...Object.fromEntries(
+            Object.entries(act.committed).map(([key, value]) => [
+              key,
+              /PagerEmail|PagerEndpoint|AlertEmail/.test(key)
+                ? alert
+                : value.replaceAll("security.example.com", zone).replaceAll("owner@example.com", owner),
+            ]),
+          ),
+          ...(act.id === "A06" ? { NoticeEmail: notice } : {}),
+        },
+      })),
+    };
+  };
+
+  it.each([
+    ["long names", longZone, contacts],
+    ["the longest names", `${"a".repeat(48)}.example`, longest],
+  ] as const)("fits one 80-column screen with %s, which the saved plan has whole", async (_name, zone, mails) => {
+    expect(zone.length).toBe(56);
+    const [owner = "", alert = "", notice = ""] = mails;
+    for (const sessionWork of [mfa, role])
+      for (const plan of [crowded("elsewhere"), crowded("route53-here"), crowded("elsewhere", trail)]) {
+        const withNotice = withNames(plan, zone, mails);
+        const known = {
+          ...facts(0),
+          earlierRetained: partly(),
+          mfaWindowMinutes: 15,
+          analyzerPrincipals: { roles: 1200, users: 340 },
+          sessionWork,
+        };
+        const view = { facts: known, filePath, window, advice: privateDns() };
+        // Without the cut the shortest form is too long: this is the plan the bound is for.
+        const uncut = approvalScreens(withNotice, hosting, view).at(-1) ?? [];
+        expect(drawn(uncut)).toBeGreaterThan(50);
+        const shown = renderApprovalScreen(withNotice, hosting, view);
+        expect(drawn(shown), shown.join("\n")).toBeLessThanOrEqual(50);
+        const text = shown.join(" ").replace(/\s+/g, " ");
+        for (const said of [
+          `Full plan: ${filePath}`,
+          "First approver: ",
+          "Your part: confirm 4 AWS mails",
+          "What cannot be undone · ",
+          "Cost · about $",
+          "$1.00 per million events",
+          window,
+        ])
+          expect(text).toContain(said);
+        // Names are cut only where they have to be, and the screen says so. The three addresses stay three on it,
+        // however alike the cut leaves them.
+        const people = [...text.matchAll(/\(us-east-1\): (\S+)/g)].map(([, address]) => address);
+        expect(new Set(people).size).toBe(3);
+        const [names, ...note] = text.split("Names cut with … are whole in the full plan.");
+        expect(note).toHaveLength(names?.includes("…") ? 1 : 0);
+        if (zone !== longZone) expect(note).toHaveLength(1);
+        if (note.length === 0) for (const whole of [zone, ...mails]) expect(text).toContain(whole);
+        const { saved, out } = await shownPlan(withNotice, known);
+        expect(drawn(out.trimEnd().split("\n"))).toBeLessThanOrEqual(50);
+        for (const whole of [`console.${zone}`, `sign.${zone}`, owner, alert, notice, user("first"), user("second")])
+          expect(saved).toContain(whole);
+        expect(saved).not.toContain("…");
+      }
+  });
+
+  const threeWarnings = () => {
+    const subnets = "2 of the 3 subnets for Warden's nodes have fewer than 16 free addresses.";
+    const apis = "What the cluster serves for External Secrets v1 was not read.";
+    return [
+      ...privateDns(),
+      ...approvalAdvice([
+        { id: "SUBNET_ADDRESSES_LOW", status: "posture", sentence: subnets },
+        { id: "CLUSTER_APIS", status: "unread", sentence: apis, brief: "Kubernetes APIs were not read." },
+      ]),
+    ];
+  };
+  const file = "plan-0123abcd.txt";
+  const longDir = `/${"operations/".repeat(9)}`.slice(0, 99 - file.length);
+  const organization = (plan: ReturnType<typeof fixture>) => ({
+    ...plan,
+    watch_scope: "organization" as const,
+    regional_audit: {
+      ...(plan.regional_audit as NonNullable<typeof plan.regional_audit>),
+      opted_out: ["af-south-1", "ap-east-1"],
+    },
+  });
+
+  it.each([
+    ["three warnings", "/plan", threeWarnings, false],
+    ["a 100-character plan path", longDir, privateDns, false],
+    ["three warnings, that path and the longest names", longDir, threeWarnings, true],
+  ] as const)("prints one 80-column screen in all with %s", async (_name, hostDir, advice, long) => {
+    const path = `${hostDir}/${file}`;
+    if (hostDir === longDir) expect(path).toHaveLength(100);
+    const zone = `${"a".repeat(48)}.example`;
+    const known = { ...facts(0), earlierRetained: partly(), mfaWindowMinutes: 15, sessionWork: mfa };
+    const counts = { analyzerPrincipals: { roles: 1200, users: 340 }, logPoliciesAfterInstall: 9 };
+    const plans = [fixture(hosting), crowded("elsewhere"), crowded("route53-here"), crowded("elsewhere", trail)];
+    for (const given of [...plans, ...plans.map(organization)])
+      for (const seen of [facts(0), known, { ...known, ...counts, sessionWork: role }]) {
+        const plan = long ? withNames(given, zone, longest) : given;
+        const { saved, out } = await shownPlan(plan, seen, { advice: advice(), hostDir });
+        const lines = out.replace(/\n$/, "").split("\n");
+        expect.soft(drawn(lines), out).toBeLessThanOrEqual(50);
+        const text = lines.join(" ").replace(/\s+/g, " ");
+        for (const said of ["What cannot be undone · ", "Approve: type 0123abcd", "Cost · ", "private DNS", window])
+          expect.soft(text.toLowerCase()).toContain(said.toLowerCase());
+        // Every check is named, and a path the screen cuts still says how to read the plan and which file it is.
+        if (advice === threeWarnings)
+          expect.soft(text).toMatch(/private DNS, free subnet addresses, cluster API access|APIs were not read/);
+        const place = lines.find((line) => line.startsWith("Full plan:")) ?? "";
+        if (place.includes("…"))
+          expect.soft(place).toMatch(/^Full plan: \/operations\/.*…\/plan-0123abcd\.txt \(--full shows it here\)$/);
+        else expect.soft(text).toContain(`Full plan: ${path}`);
+        for (const { sentence } of advice()) expect(saved).toContain(sentence);
+        if (long) for (const whole of [`console.${zone}`, `sign.${zone}`, ...longest]) expect(saved).toContain(whole);
+        if (given.watch_scope === "organization") {
+          expect(text).toContain("Watching the organization: ");
+          expect(text).toContain("No live detection in ");
+          expect(saved).toContain("No live detection in af-south-1, ap-east-1");
+          expect(saved).toContain("this install cannot be upgraded in place");
+        }
+        // Rows the shortest screen leaves out are in the saved plan, which cuts nothing.
+        for (const row of ["MiB", "shares six permissions policies", "Remove Warden later: `warden uninstall`."])
+          expect.soft(saved).toContain(row);
+        expect(saved).not.toContain("…");
+      }
+  });
+
+  it("saves in full what any form of the screen shortens or leaves out", async () => {
+    const known = { ...facts(0), earlierRetained: partly(), mfaWindowMinutes: 15, sessionWork: mfa };
+    for (const plan of [fixture(hosting), crowded("elsewhere"), crowded("route53-here")]) {
+      const { saved, out } = await shownPlan(plan, known);
+      const shortest = approvalScreens(plan, hosting, { facts: known, filePath, window, advice: privateDns() }).at(-1);
+      const screen = ("setup_license" in plan ? out : (shortest ?? []).join(" ")).replace(/\s+/g, " ");
+      expect(screen).toContain("16 Regions, 1 stack each, $1.00 per million events plus usage.");
+      expect(screen).not.toContain("Event delivery:");
+      for (const detail of [
+        "Regional forwarding: 16 Regions, 1 stack and 3 EventBridge rules per Region.",
+        "Event delivery: $1.00 per million events, plus transfer, queue and storage usage.",
+        "AWS list prices, us-east-1, schedule generated",
+        "AWS MFA session: 15 minutes.",
+        "HubTrailStackSetAdmin matches read-only sts:AssumeRole",
+        "Warden's deploy role shares six permissions policies across stack steps for up to 60 minutes.",
+        plan.acts.some((act) => act.committed.whereDnsLives === "route53-here")
+          ? "ACM writes two validation CNAME records in your existing Route 53 zone"
+          : "setup assigns four NS records for security.example.com (TTL 300s); add once at your external DNS.",
+      ])
+        expect(saved).toContain(detail);
+    }
+  });
+
+  it("keeps each kept bucket, its price and its lock in the saved plan", async () => {
+    const { saved, out } = await shownPlan(fixture(hosting), facts(6));
+    for (const { arn, priceLine, lock } of earlierBuckets(6).items) {
+      expect(saved).toContain(arn);
+      expect(saved).toContain(priceLine.replace(/\s+/g, " "));
+      expect(saved).toContain(`Object Lock: ${lock}`);
+    }
+    expect(saved).toContain("look up each covered name from such a network");
+    expect(out.trimEnd().split("\n").length).toBeLessThanOrEqual(50);
+  });
 });
 
 it.each(["ecs", "eks"] as const)(

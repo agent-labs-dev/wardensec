@@ -2,7 +2,7 @@ import { type ConfigNeeds, loadConfig } from "../config/index.js";
 import { type ConfigPaths, resolvePaths } from "../config/paths.js";
 import { bootLicense, LICENSE_BOOT_TIMEOUT_MS, type LicenseSource } from "../license/boot.js";
 import { foldLicenseSource } from "../license/source.js";
-import { obs as rootLog } from "../log.js";
+import { createObsLogger, obs as rootLog } from "../log.js";
 import { ConfigInvalidError, UsageError, WardenError } from "../model/errors.js";
 import { ExitCode, exitCodeForRun, type RunOutcome } from "../model/exit.js";
 import { refuseDebugVariables } from "../obs/env-guard.js";
@@ -20,23 +20,25 @@ import {
   verifyEcsScannerStartup,
 } from "../runtime/ecs-scanner.js";
 import { VERSION } from "../version.js";
-import { type Command, type CommandName, parseArgv, USAGE } from "./args.js";
+import { type Command, type CommandName, parseArgv } from "./args.js";
 import { type AuthorityCliDeps, readLedger } from "./authority.js";
 import { COMMANDS } from "./commands.js";
+import { helpText } from "./help.js";
 import { readRefusalMessage } from "./read-refusal.js";
-import { formatStop, writeCommandFailure } from "./stop-format.js";
+import { configIssueLines, formatStop, hasOwnWords, operatorCause, writeCommandFailure } from "./stop-format.js";
 import type { CommandTable } from "./types.js";
 import {
   CLI_FAILURE_CAUSES,
   ECS_SCANNER_NO_KUBERNETES,
   ECS_START_WORDS,
-  LAUNCHER_SETUP_GUIDANCE,
   READER_COMMAND_HELP,
   UNEXPECTED_CLI_FAILURE,
 } from "./words.js";
 
 /** The record reads whose own answer, or refusal, leads; the licence line follows a report that succeeded. */
 const REPORT_FIRST: ReadonlySet<CommandName> = new Set(["show", "cluster"]);
+/** Started by the platform. Their failures are read in a log, so they keep fixed sentences and one fatal record. */
+const WORKERS: ReadonlySet<CommandName> = new Set(["run", "console", "lane", "preview", "egress"]);
 /** Commands that fold the ledger themselves when `main.ts` wires `fromLedger`. */
 const LEDGER_OWNED: ReadonlySet<CommandName> = new Set(["license", "authority"]);
 
@@ -134,7 +136,6 @@ export async function dispatch(argv: readonly string[], deps: DispatchDeps = {})
   // line that is not a log record.
   const stdout = deps.stdout ?? ownStdout;
   const stderr = deps.stderr ?? ownStderr;
-  const log = deps.log ?? rootLog;
   const env = deps.env ?? process.env;
 
   // Debug variables, before anything else: one fixed line and the configuration exit code. Boot has already refused the
@@ -162,13 +163,21 @@ export async function dispatch(argv: readonly string[], deps: DispatchDeps = {})
     throw e;
   }
   if (command.name === "help") {
-    stdout(command.topic === "setup" ? LAUNCHER_SETUP_GUIDANCE : USAGE);
+    stdout(helpText(command.topic));
     return ExitCode.OK;
   }
   if (command.name === "version") {
     stdout(`warden ${VERSION}\n`);
     return ExitCode.OK;
   }
+
+  const worker = WORKERS.has(command.name);
+  // The platform collects a worker's stdout. A person pipes a report from theirs, so its log goes to stderr.
+  const log =
+    deps.log ??
+    (worker
+      ? rootLog
+      : createObsLogger({ level: env.WARDEN_LOG_LEVEL ?? "error", destination: { write: (line) => stderr(line) } }));
 
   if (command.name === "run" && ecsScannerRequested(env) && deps.ecs === undefined) {
     // A deployed reader requires the gate to publish the active, applied ECS installation under independent access.
@@ -222,7 +231,11 @@ export async function dispatch(argv: readonly string[], deps: DispatchDeps = {})
         command.name === "egress" && deps.ecs?.webhookAllowed ? { webhookAllowed: deps.ecs.webhookAllowed } : {};
       const writer =
         lease?.status === "held" && deps.ecs?.workload === "scanner"
-          ? { ecsWriter: { task: deps.ecs.task, stillHeld: lease.stillHeld } }
+          ? {
+              ecsWriter: { task: deps.ecs.task, stillHeld: lease.stillHeld },
+              signal: deps.ecs.signal,
+              undrained: deps.ecs.undrained,
+            }
           : {};
       const result = await commands[command.name]({
         command,
@@ -231,6 +244,7 @@ export async function dispatch(argv: readonly string[], deps: DispatchDeps = {})
         paths,
         env,
         stdout,
+        stderr,
         ...ecsTask,
         ...egress,
         ...writer,
@@ -250,14 +264,15 @@ export async function dispatch(argv: readonly string[], deps: DispatchDeps = {})
       ? shortCommand("help", command.name)
       : shortCommand("help");
     if (e instanceof WardenError) {
-      const cause =
-        (command.name === "post-quantum" || command.name === "try") &&
-        (e.code === "AWS_CREDENTIALS_MISSING" || e.code === "USAGE")
-          ? e.message
-          : CLI_FAILURE_CAUSES[e.code];
-      clog.fatal("process.failed", { code: e.code, exit_code: e.exitCode, error: errorInfo(e) });
-      if (config === undefined && e instanceof ConfigInvalidError) return e.exitCode;
-      return writeCommandFailure(stderr, { code: e.code, cause, next }, e.exitCode);
+      const detail = e instanceof ConfigInvalidError ? configIssueLines(e) : [];
+      // The stop tells a person everything the record would, unless it can only give the code's fixed sentence.
+      const told = !worker && (e instanceof ConfigInvalidError || hasOwnWords(e));
+      if (!told) clog.fatal("process.failed", { code: e.code, exit_code: e.exitCode, error: errorInfo(e) });
+      const fixed = CLI_FAILURE_CAUSES[e.code];
+      // The local report's own sentences are printed as they are written.
+      const local = command.name === "post-quantum" && (e.code === "AWS_CREDENTIALS_MISSING" || e.code === "USAGE");
+      const cause = worker ? fixed : local ? e.message : operatorCause(e, fixed);
+      return writeCommandFailure(stderr, { code: e.code, cause, detail, next }, e.exitCode);
     }
     clog.fatal("process.unhandled", { error: errorInfo(e) });
     return writeCommandFailure(

@@ -7,6 +7,7 @@ import { type EvidenceKind, EvidenceRecord, eidFor } from "../model/evidence.js"
 import type { ApiName, IsoDateTime, JsonValue, RunId } from "../model/index.js";
 import { Eid } from "../model/primitives.js";
 import type { CollectorId } from "../model/receipt.js";
+import { ahashFor } from "../normalise/canonical.js";
 import { kindSpec, type NormaliseContext, normaliseEvidence } from "../normalise/evidence.js";
 import { CHANGE_RECORD_MARK } from "../rules/change-records.js";
 import { canonicalOrder } from "./pages/order.js";
@@ -127,7 +128,8 @@ export async function readTickRecords(store: TickRecordsStore, fromMs: number, t
 /**
  * The held snapshot with the ticks' records laid over it: a record replaces the held one of the same identity (or
  * joins), a `gone` identity leaves. Only what a tick observed after the held run finished counts: an older answer is
- * the held run's to have superseded.
+ * the held run's to have superseded. A bucket keeps the Region the held run read: the tick does not ask, and a bucket
+ * never moves.
  */
 export function overlayEvidence(
   base: readonly EvidenceRecord[],
@@ -154,7 +156,21 @@ export function overlayEvidence(
   }
   if (latest.size === 0) return { evidence: [...base], eids: new Set(), records, gone };
   const evidence = base.filter((r) => !latest.has(r.eid));
-  for (const r of latest.values()) if (r !== null) evidence.push(r);
+  const located = new Map(
+    base.flatMap((r) =>
+      r.kind === "s3.bucket" && r.material.Location !== undefined ? [[r.eid, r.material.Location]] : [],
+    ),
+  );
+  for (const r of latest.values()) {
+    if (r === null) continue;
+    const Location = r.material.Location === undefined ? located.get(r.eid) : undefined;
+    if (Location === undefined) {
+      evidence.push(r);
+      continue;
+    }
+    const material = { ...r.material, Location };
+    evidence.push({ ...r, material, ahash: ahashFor(material, r.fingerprints) });
+  }
   return { evidence, eids: new Set(latest.keys()), records, gone };
 }
 

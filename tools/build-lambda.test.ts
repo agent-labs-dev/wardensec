@@ -225,7 +225,7 @@ describe("the administrator applier archive", () => {
     const second = await buildLambda("applier", { root: ROOT });
     expect(second.archive.equals(first.archive)).toBe(true);
     expect(zipEntry(first.archive, "index.js").toString("utf8")).toBe(
-      'export { handler, handlerEcs, handlerEks, fuseHandlerEcs, fuseHandlerEks } from "./applier/handler.js";\n',
+      'export { handler, handlerEcs, handlerEks, fuseHandlerEcs, fuseHandlerEks } from "./applier/entry.js";\n',
     );
     expect(first.files.filter((name) => /^(?:llm|intel|run|kube)\//.test(name))).toEqual([]);
     expect(first.files.filter((name) => /^awslite\/svc\/(?:eks|ecs|logs)\.js$/.test(name))).toEqual([]);

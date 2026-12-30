@@ -15,7 +15,7 @@ const fmt = (n: number): string => (Number.isFinite(n) ? Math.max(0, Math.trunc(
 
 export const VULN_PAGE_WORDS = Object.freeze({
   title: "Vulnerabilities",
-  lede: "Known flaws in the software your accounts and clusters run, ranked by code: what is being used against others, what could be reached, and what a flaw could do here.",
+  lede: "Known software vulnerabilities, prioritized by active exploitation, reachability, and impact.",
   first_run: `${START_WORDS.noSoftware}, so there is nothing to rank. ${START_WORDS.nextReadsSoftware}, and this page fills in then.`,
   first_running: (since: string): string =>
     `${START_WORDS.noSoftware}, so there is nothing to rank. The first full scan, running since ${since}, reads it, and this page fills in when it ends.`,
@@ -45,7 +45,7 @@ export const BAND_NAME: Readonly<Record<Band, string>> = Object.freeze({
 export const SECTION_WORDS = Object.freeze({
   fix_now: "Fix now",
   fix_now_lede:
-    "One card for each change that closes the most. Each change is a single step, such as moving an image or updating a package.",
+    "One card for each change, such as moving an image or updating a package. The change that closes the most is first.",
   new_today: "New today",
   new_today_lede:
     "Advisories that reached the feed in the last 24 hours and match something you run. Each one's page says what else was checked.",
@@ -56,7 +56,7 @@ export const SECTION_WORDS = Object.freeze({
   plan: "Plan",
   tables_none: "Nothing in this band.",
   long_tail: "Lower priority",
-  long_tail_lede: "Everything else that matches, grouped by what it runs on. Filter it, or download it.",
+  long_tail_lede: "Everything else that matches, grouped by the resource it is on.",
   long_tail_none: "Nothing in the lower-priority list matches these filters.",
   accepted: "Accepted",
   accepted_lede:
@@ -91,13 +91,14 @@ export const CARD_WORDS = Object.freeze({
       : `released ${fmt(Math.floor(hours / 24))} days ago`,
   fix_young: "A fix this young may not have been tried widely.",
   closes_line: (adv: number, res: number): string =>
-    `${plural(adv, "advisory", "advisories")} on ${plural(res, "running image, function or machine", "running images, functions and machines")}`,
+    `${plural(adv, "advisory", "advisories")} on ${plural(res, "resource", "resources")}`,
   signs_none: "No check for signs of use has run for this one.",
   matches: "Matches",
   full_name: "Full name",
   accept_note: "Accepting asks for a passkey, ends on a date, and the item stays listed under Accepted.",
   name_only_note: "Matched by name only. Check which registry yours came from.",
   finding_unread: failureCopy`Finding link unavailable. The findings read for this scan is incomplete. Open Runs to check the latest full scan, then reload Vulnerabilities.`,
+  finding_next_scan: "The next full scan files this match as a finding. You can accept it then.",
   no_finding: "This match is below the finding line, so there is nothing to accept.",
 });
 
@@ -137,6 +138,9 @@ const EXPOSURE_UNKNOWN = Object.freeze({
   targets_unread: failureCopy`Could not tell exposure: what the load balancers point at was not read. Exposure evidence is incomplete. Check network coverage in Runs.`,
 } as const);
 
+/** Beside an internet path: the function is public, and the version that answers there may not be the one matched. */
+export const VERSION_UNREAD = failureCopy`Its API may run a published version of the function, directly or through an alias. Warden did not confirm which packages that version holds, so the function counts as reachable. Check the version its route calls in API Gateway.`;
+
 /** One why-fact as `[before, handle, after]`: the page draws `handle` through the fenced renderer when present. */
 export function whyWords(f: WhyFact): readonly [string, string | null, string] {
   switch (f.kind) {
@@ -152,7 +156,8 @@ export function whyWords(f: WhyFact): readonly [string, string | null, string] {
     case "malicious_artefact":
       return ["The package is proven malicious by its own file.", null, ""];
     case "internet":
-      if (!f.via.trim()) return ["Reachable from the internet.", null, ""];
+      if (!f.via.trim())
+        return [`Reachable from the internet.${f.version_unread === true ? ` ${VERSION_UNREAD}` : ""}`, null, ""];
       return ["Reachable from the internet through ", f.via, "."];
     case "admin_steps":
       return [`Its role can become an administrator in ${f.steps} ${f.steps === 1 ? "step" : "steps"}.`, null, ""];
@@ -163,7 +168,6 @@ export function whyWords(f: WhyFact): readonly [string, string | null, string] {
 
 export const FILTER_WORDS = Object.freeze({
   legend: "Filter the lower-priority list",
-  band: "Band",
   source: "Source",
   account: "Account",
   region: "Region",
@@ -182,8 +186,17 @@ export const FILTER_WORDS = Object.freeze({
   raw: "Include the names exactly as written (the file then holds text from your accounts)",
   handles_note: "Downloads name each thing by its handle unless you choose the names.",
   shown: (n: number, total: number): string => `${fmt(n)} of ${fmt(total)} shown`,
-  split: (n: number, first: number): string =>
-    `${fmt(n)} match; the first ${fmt(first)} are listed here, the other ${fmt(n - first)} below.`,
+  matched: (n: number, total: number, resources: number): string =>
+    `${n === total ? plural(n, "match", "matches") : `${fmt(n)} of ${plural(total, "match", "matches")}`} on ${plural(resources, "resource", "resources")}`,
+  usual:
+    "Unless a line says otherwise, a match is confirmed, has no known exploit, is not open to the internet and has a fix.",
+  advisories: (n: number): string => plural(n, "advisory", "advisories"),
+  note_internet: "open to the internet",
+  note_no_fix: "no fix yet",
+  pages: "Lower-priority pages",
+  previous: "Previous",
+  next: "Next",
+  page: (n: number, of: number): string => `Page ${fmt(n)} of ${fmt(of)}`,
   rest: (n: number): string => `Show the other ${fmt(n)}`,
   // An instance an agent reported by its id alone carries no region; it has one, so the cell never says "global".
   no_account: "Account not recorded",
@@ -252,7 +265,7 @@ export const SOURCE_READ_WORDS = Object.freeze({
   title: "Software sources",
   source: "Source",
   result: "Last answer",
-  unread: failureCopy`Unread — no scan receipt was recorded for this source.`,
+  unread: failureCopy`Not checked — this scan did not record results for this source.`,
   summary_read: (resources: number, regions: number, extra: string) =>
     `${fmt(resources)} ${resources === 1 ? "resource" : "resources"} across ${fmt(regions)} ${regions === 1 ? "Region" : "Regions"}${extra}`,
   breakdown: (count: number) => `Per-Region breakdown (${fmt(count)})`,
@@ -270,7 +283,7 @@ export const SOURCE_READ_WORDS = Object.freeze({
     denied: "Refused",
     partial: STATUS_WORDS.partly,
     budget: "Stopped at the read limit",
-    unread: failureCopy`Unread — no scan receipt was recorded for this source.`,
+    unread: failureCopy`Not checked — this scan did not record results for this source.`,
     summary_read: (resources: number, regions: number, extra: string) =>
       `${fmt(resources)} ${resources === 1 ? "resource" : "resources"} across ${fmt(regions)} ${regions === 1 ? "Region" : "Regions"}${extra}`,
     breakdown: (count: number) => `Per-Region breakdown (${fmt(count)})`,

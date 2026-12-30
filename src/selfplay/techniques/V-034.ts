@@ -22,7 +22,9 @@ export const technique: Technique = {
           ],
         });
       },
-      expect: [{ rule: "V-034", title: "AI or agent tooling reachable from the internet without authentication" }],
+      expect: [
+        { rule: "V-034", title: "AI or agent tooling reachable from the internet without authentication", min: "high" },
+      ],
     },
     {
       id: "V-034.coding-agent-admin",
@@ -45,7 +47,9 @@ export const technique: Technique = {
           InstanceProfileList: [],
         });
       },
-      expect: [{ rule: "V-034", title: "AI coding agent identity with administrative or escalation access" }],
+      expect: [
+        { rule: "V-034", title: "AI coding agent identity with administrative or escalation access", min: "high" },
+      ],
     },
   ],
 };

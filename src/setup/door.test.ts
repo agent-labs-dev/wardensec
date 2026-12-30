@@ -220,7 +220,7 @@ describe("warden door reissue <e-mail>", () => {
     });
     const out = await reissueDoor(aws, "keeper@example.com", roster(r));
     expect(out.ok).toBe(false);
-    expect(out.lines.join("\n")).toContain("No effective approver or people.set record names the sign-in");
+    expect(out.lines.join("\n")).toContain("is no longer listed as an approver, an invited person or a viewer");
     expect(calls.map((c) => c.pair)).not.toContain("cognito-idp:AdminCreateUser");
   });
 
@@ -245,7 +245,7 @@ describe("warden door reissue <e-mail>", () => {
     });
     const out = await reissueDoor(foreign.aws, "x@example.com", roster(folded()));
     expect(out.ok).toBe(false);
-    expect(out.lines.join("\n")).toContain("not a sign-in the install service keeps");
+    expect(out.lines.join("\n")).toContain("Warden did not create the user someone-else");
     expect(foreign.calls.map((c) => c.pair)).not.toContain("cognito-idp:AdminCreateUser");
 
     const none = fakeAws({

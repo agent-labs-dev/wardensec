@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { componentSha256 } from "../exceptions.js";
 import { advisory, affect, deb, lang, rec, res } from "./__fixtures__/feed.js";
 import { underDistroPath } from "./distro-paths.js";
 import { indexFeed, matchAll, type VulnMatch } from "./index.js";
@@ -41,6 +42,11 @@ describe("distro packages", () => {
       fixed: "3.0.13-0ubuntu3.4",
       reported_by: "instance",
     });
+  });
+
+  it("an exception accepted on the source package's own name still names the same component", () => {
+    const [m] = run([res("i-1", { packages: [deb("openssl", "3.0.13-0ubuntu3.1")] })], [rec(U, usn)]);
+    expect(componentSha256(m as VulnMatch)).toBe(componentSha256({ identity: U, installed: "3.0.13-0ubuntu3.1" }));
   });
 
   it("a backported fix is not affected, and the upstream range is never applied to the distro package", () => {
@@ -118,9 +124,192 @@ describe("distro packages", () => {
   });
 });
 
+const rpm = (name: string, version: string, distro: string) => ({
+  kind: "package" as const,
+  purl: { ecosystem: "rpm" as const, distro, name, version },
+  source: "ssm" as const,
+  reported_by: "instance" as const,
+});
+const brief = (m: readonly VulnMatch[]) =>
+  m.map((x) => [x.advisory, x.status, x.basis, x.confidence, x.fixed ?? null] as const);
+
+describe("binary packages against advisories published by source", () => {
+  const fixedIn = (purl: string, fixed: string) =>
+    rec(
+      `purl:${purl}`,
+      advisory({ id: "CVE-2026-4000", source: "ubuntu", affects: [affect({ purl }, [{ introduced: "0", fixed }])] }),
+    );
+  const cases = [
+    ["libssl3", "ubuntu-22.04", "3.0.2-0ubuntu1.10", "pkg:deb/ubuntu/openssl?distro=ubuntu-22.04", "3.0.2-0ubuntu1.20"],
+    ["libc6", "ubuntu-22.04", "2.35-0ubuntu3.1", "pkg:deb/ubuntu/glibc?distro=ubuntu-22.04", "2.35-0ubuntu3.8"],
+    ["libcurl4", "ubuntu-22.04", "7.81.0-1ubuntu1.10", "pkg:deb/ubuntu/curl?distro=ubuntu-22.04", "7.81.0-1ubuntu1.20"],
+    [
+      "libssl3t64",
+      "ubuntu-24.04",
+      "3.0.13-0ubuntu3.1",
+      "pkg:deb/ubuntu/openssl?distro=ubuntu-24.04",
+      "3.0.13-0ubuntu3.4",
+    ],
+    ["libssl3", "debian-12.5", "3.0.11-1~deb12u1", "pkg:deb/debian/openssl?distro=debian-12", "3.0.15-1~deb12u1"],
+  ] as const;
+  it.each(cases)("%s on %s", (name, distro, installed, purl, fixed) => {
+    const records = [fixedIn(purl, fixed)];
+    expect(brief(run([res("i-1", { packages: [deb(name, installed, distro)] })], records))).toEqual([
+      ["CVE-2026-4000", "affected", "distro_advisory", "confirmed", fixed],
+    ]);
+    expect(run([res("i-1", { packages: [deb(name, fixed, distro)] })], records)).toEqual([]);
+  });
+
+  it("libssl3 on Alpine", () => {
+    const at = (version: string) => ({
+      kind: "package" as const,
+      purl: { ecosystem: "apk" as const, distro: "alpine-3.22.1", name: "libssl3", version },
+      source: "ssm" as const,
+      reported_by: "instance" as const,
+    });
+    const records = [fixedIn("pkg:apk/alpine/openssl?distro=alpine-3.22", "3.5.4-r0")];
+    expect(run([res("i-1", { packages: [at("3.5.1-r0")] })], records)).toHaveLength(1);
+    expect(run([res("i-1", { packages: [at("3.5.4-r0")] })], records)).toEqual([]);
+  });
+
+  it("two binaries of one source are both reported", () => {
+    const m = run(
+      [
+        res("i-1", {
+          packages: [
+            deb("libssl3", "3.0.2-0ubuntu1.10", "ubuntu-22.04"),
+            deb("openssl", "3.0.2-0ubuntu1.9", "ubuntu-22.04"),
+          ],
+        }),
+      ],
+      [fixedIn("pkg:deb/ubuntu/openssl?distro=ubuntu-22.04", "3.0.2-0ubuntu1.20")],
+    );
+    expect(m.map((x) => x.installed).sort()).toEqual(["3.0.2-0ubuntu1.10", "3.0.2-0ubuntu1.9"]);
+  });
+});
+
+describe("Red Hat Enterprise Linux and its rebuilds", () => {
+  const purl = (name: string, major: number) => `pkg:rpm/redhat/${name}?distro=rhel-${major}`;
+  type Statement = "pending" | "not_affected" | "will_not_fix";
+  const fixed = (id: string, name: string, major: number, version: string, cve?: string) =>
+    rec(
+      `purl:${purl(name, major)}`,
+      advisory({
+        id,
+        source: "redhat",
+        aliases: cve === undefined ? [] : [{ id: cve, edge: "distro_feed" }],
+        affects: [affect({ purl: purl(name, major) }, [{ introduced: "0", fixed: version }])],
+      }),
+    );
+  const says = (id: string, name: string, major: number, distro_status: Statement) =>
+    rec(
+      `purl:${purl(name, major)}`,
+      advisory({
+        id,
+        source: "redhat",
+        affects: [affect({ purl: purl(name, major) }, [{ introduced: "0" }], { distro_status })],
+      }),
+    );
+  const on = (distro: string, version: string, records: Parameters<typeof indexFeed>[0], name = "openssh") =>
+    brief(run([res("i-1", { packages: [rpm(name, version, distro)] })], records));
+
+  it("a minor release matches its major's advisories, confirmed", () => {
+    const nine = [fixed("RHSA-2024:4312", "openssh", 9, "8.7p1-38.el9_4.1")];
+    const hit = [["RHSA-2024:4312", "affected", "distro_advisory", "confirmed", "8.7p1-38.el9_4.1"]];
+    expect(on("rhel-9.3", "8.7p1-34.el9_3.3", nine)).toEqual(hit);
+    expect(on("rhel-9", "8.7p1-34.el9_3.3", nine)).toEqual(hit);
+    expect(on("rhel-9.4", "8.7p1-38.el9_4.1", nine)).toEqual([]);
+    const eight = [fixed("RHSA-2024:0606", "openssh", 8, "8.0p1-19.el8_9.2")];
+    expect(on("rhel-8.9", "8.0p1-17.el8_7", eight)).toHaveLength(1);
+    expect(on("rhel-8.10", "8.0p1-19.el8_9.2", eight)).toEqual([]);
+    expect(on("rhel-8.9", "8.0p1-17.el8_7", nine)).toEqual([]);
+  });
+
+  it("a build from an extended update stream is unconfirmed, since its fix has a lower version than the main stream's", () => {
+    const records = [fixed("RHSA-2024:4312", "openssh", 9, "8.7p1-38.el9_4.1")];
+    const unsure = [["RHSA-2024:4312", "affected", "owned_upstream_only", "unconfirmed", null]];
+    expect(on("rhel-9.2", "8.7p1-30.el9_2.4", records)).toEqual(unsure);
+    // Not built for that stream, on the same host.
+    expect(on("rhel-9.2", "8.7p1-29.el9", records)[0]?.[3]).toBe("confirmed");
+    // A release that never had one.
+    expect(on("rhel-9.3", "8.7p1-34.el9_3.3", records)[0]?.[3]).toBe("confirmed");
+  });
+
+  it("drops a pending statement once the same flaw has a fix, by its id or an alias", () => {
+    const pending = says("CVE-2024-6387", "openssh", 9, "pending");
+    const alone = [["CVE-2024-6387", "affected", "owned_upstream_only", "unconfirmed", null]];
+    expect(on("rhel-9.3", "8.7p1-34.el9_3.3", [pending])).toEqual(alone);
+    const records = [pending, fixed("RHSA-2024:4312", "openssh", 9, "8.7p1-38.el9_4.1", "CVE-2024-6387")];
+    expect(on("rhel-9.3", "8.7p1-34.el9_3.3", records)).toEqual([
+      ["RHSA-2024:4312", "affected", "distro_advisory", "confirmed", "8.7p1-38.el9_4.1"],
+    ]);
+    expect(on("rhel-9.4", "8.7p1-38.el9_4.1", records)).toEqual([]);
+    // A fix for another flaw retires nothing.
+    const other = [pending, fixed("RHSA-2024:0001", "openssh", 9, "8.7p1-30.el9", "CVE-2024-1111")];
+    expect(on("rhel-9.3", "8.7p1-34.el9_3.3", other)).toEqual(alone);
+  });
+
+  it("keeps Red Hat's own not_affected and will_not_fix as its word", () => {
+    const records = [
+      says("CVE-2026-1001", "openssh", 9, "not_affected"),
+      says("CVE-2026-1002", "openssh", 9, "will_not_fix"),
+    ];
+    expect(on("rhel-9.3", "8.7p1-34.el9_3.3", records).map((x) => x.slice(0, 3))).toEqual([
+      ["CVE-2026-1001", "not_affected", "distro_advisory"],
+      ["CVE-2026-1002", "will_not_fix", "distro_advisory"],
+    ]);
+  });
+
+  it("Rocky and Alma take Red Hat's advisory as evidence: unconfirmed, no fix shown, and no not_affected", () => {
+    const records = [
+      fixed("RHSA-2024:4312", "openssh", 9, "8.7p1-38.el9_4.1"),
+      says("CVE-2026-1001", "openssh", 9, "not_affected"),
+    ];
+    for (const distro of ["rocky-9.3", "almalinux-9"]) {
+      expect(on(distro, "8.7p1-34.el9_3.3", records), distro).toEqual([
+        ["RHSA-2024:4312", "affected", "owned_upstream_only", "unconfirmed", null],
+      ]);
+      expect(on(distro, "8.7p1-38.el9_4.1", records), distro).toEqual([]);
+    }
+  });
+
+  it("a release the feed does not publish matches nothing", () => {
+    const records = [7, 8, 9].map((major) => fixed("RHSA-2024:4312", "openssh", major, "9.9p1-99.el9"));
+    for (const distro of ["rhel-7.9", "rocky-7", "centos-9", "ol-9"]) {
+      expect(on(distro, "7.4p1-21.el7", records), distro).toEqual([]);
+    }
+  });
+});
+
+describe("Bottlerocket", () => {
+  const record = (id: string, name: string, fixed: string) => {
+    const purl = `pkg:rpm/bottlerocket/${name}?distro=bottlerocket`;
+    return rec(
+      `purl:${purl}`,
+      advisory({ id, source: "bottlerocket", affects: [affect({ purl }, [{ introduced: "0", fixed }])] }),
+    );
+  };
+  const host = (name: string, version: string) => [
+    res("i-1", { packages: [rpm(name, version, "bottlerocket-1.20.0")] }),
+  ];
+
+  it("never compares a package with an advisory that states the version of the whole OS", () => {
+    const records = [record("GHSA-cfgh-2345-mpqr", "runc", "1.17.0"), record("BRSA-abcdefghijkl", "runc", "1.2.8")];
+    expect(run(host("runc", "1.2.7"), records).map((m) => [m.advisory, m.fixed])).toEqual([
+      ["BRSA-abcdefghijkl", "1.2.8"],
+    ]);
+  });
+
+  it("does not match its kernels as packages", () => {
+    for (const name of ["bottlerocket-kernel-6.1", "kmod-6.1-nvidia"]) {
+      expect(run(host(name, "6.1.10"), [record("BRSA-abcdefghijkl", name, "6.1.99")]), name).toEqual([]);
+    }
+  });
+});
+
 describe("language packages a distro package owns (python3-urllib3)", () => {
   const PY = "purl:pkg:pypi/urllib3";
-  const DEB = "purl:pkg:deb/ubuntu/python3-urllib3?distro=ubuntu-24.04";
+  const DEB = "purl:pkg:deb/ubuntu/python-urllib3?distro=ubuntu-24.04";
   const ghsa = advisory({
     id: "GHSA-v845-jxx5-vc9f",
     aliases: [{ id: "CVE-2023-43804", edge: "github_reviewed" }],
@@ -131,7 +320,7 @@ describe("language packages a distro package owns (python3-urllib3)", () => {
     aliases: [{ id: "CVE-2023-43804", edge: "distro_feed" }],
     source: "ubuntu",
     affects: [
-      affect({ purl: "pkg:deb/ubuntu/python3-urllib3?distro=ubuntu-24.04" }, [
+      affect({ purl: "pkg:deb/ubuntu/python-urllib3?distro=ubuntu-24.04" }, [
         { introduced: "0", fixed: "1.26.5-1~exp1ubuntu0.1" },
       ]),
     ],

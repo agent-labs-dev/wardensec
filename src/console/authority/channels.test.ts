@@ -8,16 +8,18 @@ import type { Json } from "../../authority/kernel/strictjson.js";
 import { Clock, notaryDeps } from "../../notary/__fixtures__/notary.js";
 import { createNotary } from "../../notary/handler.js";
 import { alertDraftCases } from "../../signer/__fixtures__/draft-form-cases.js";
-import { checkDraft, fillDraftForm } from "../../signer/__fixtures__/draft-roundtrip.js";
+import { checkDraft, fillDraftForm, fillPostForm } from "../../signer/__fixtures__/draft-roundtrip.js";
 import { assertion, DAY, keeperId, Ledger, MIN, newKey, RP_ID, SETUP_CODE } from "../../testing/authority-ledger.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { doorSealer } from "../door-seal.js";
 import { alertsSection } from "../pages/settings/alerts.js";
 import type { AuthorityConsoleDeps } from "../types.js";
+import { CHANNEL_FORM_WORDS, channelWarrantWords } from "../words/alerts.js";
 import {
   CHANNEL_FORM_REFUSALS,
   type ChannelRandom,
   channelForm,
+  channelsAdded,
   isChannelForm,
   ownerChannel,
   proveSeal,
@@ -35,6 +37,7 @@ const K1 = keeperId(1);
 const SLACK = "https://hooks.slack.com/services/T0ABC123/B0ABC123/abcdefghijklmnopqrstuvwx";
 const SLACK2 = "https://hooks.slack.com/services/T0A1B2C3/B0A1B2C3/zyxwvutsrqponmlkjihgfedc";
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 let n = 0;
 const RANDOM: ChannelRandom = {
@@ -310,6 +313,107 @@ describe("channel classes as AM1 4.2 and 6.2, from the kernel", () => {
   });
 });
 
+describe("a form for one address asks, and never guesses", () => {
+  const ask = (s: FoldState, o: Record<string, string>) => channelForm(s, form(o), RANDOM);
+  const typed = { channel_id: "C-0000000a", address: "oncall2@example.com" };
+
+  function twoAlarms() {
+    const w = world();
+    const add = draftOf(w.state(), { op: "add_email", role: "alarm", address: "night@example.com" });
+    w.put(add.kind, add.fields);
+    return w.state();
+  }
+
+  it("asks for a choice when none came", () => {
+    expect(ask(twoAlarms(), typed)).toEqual({ ok: false, refusal: "no_choice" });
+    expect(ask(twoAlarms(), { channel_id: "C-0000000a", address: "" })).toEqual({ ok: false, refusal: "no_choice" });
+  });
+
+  it("asks about a confirmation tick on an address that gets no notices, instead of dropping it", () => {
+    const add = { op: "add_email", role: "alarm", address: "night@example.com" };
+    expect(ask(world().state(), { ...add, confirm: "on" })).toEqual({ ok: false, refusal: "not_notice" });
+    expect(ask(world().state(), add).ok).toBe(true);
+  });
+
+  it("asks again when a new address was typed beside another choice", () => {
+    expect(ask(twoAlarms(), { op: "remove", ...typed })).toEqual({ ok: false, refusal: "remove_or_replace" });
+    // An empty field is no address: the removal is what the person asked for.
+    expect(ask(twoAlarms(), { op: "remove", ...typed, address: " " }).ok).toBe(true);
+    const w = world();
+    const b = confirmSecond(w);
+    for (const address of ["second@example.com", "spare@example.com"]) {
+      const d = draftOf(w.state(), { op: "add_email", role: "notice", keeper: b.keeper, address });
+      const placed = w.put(d.kind, d.fields);
+      w.L.put("approve", b.keeper, Ledger.ref(placed.p), { key: b });
+      w.L.wait(3 * DAY + 10 * MIN);
+    }
+    const spare = w.state().witness_records.channels?.filter((c) => c.keeper_id === b.keeper)[1]?.channel_id ?? "";
+    expect(ask(w.state(), { op: "confirm", ...typed, channel_id: spare })).toEqual({
+      ok: false,
+      refusal: "confirm_or_replace",
+    });
+    expect(ask(w.state(), { op: "confirm", channel_id: spare, address: "" }).ok).toBe(true);
+  });
+
+  it.each([
+    [{ op: "add_email", role: "alarm", address: "Oncall@Example.com" }, "Add oncall@example.com. It gets alarms."],
+    [{ op: "add_email", role: "report", address: "audit@example.com" }, "Add audit@example.com. It gets reports."],
+    [{ op: "restage", ...typed }, "Replace the alarm address with oncall2@example.com."],
+  ])("says in open text what %j does", (o, sentence) => {
+    expect(channelWarrantWords(draftOf(world().state(), o))).toContain(sentence);
+  });
+
+  it("names the one address of several by the day it was added, and says who is left", () => {
+    const s = twoAlarms();
+    const added = new Map([["C-0000000a", Date.parse("2026-10-03T09:00:00Z")]]);
+    const removal = draftOf(s, { op: "remove", channel_id: "C-0000000a" });
+    const words = (confirmed: number | null) => channelWarrantWords(removal, { confirmed, added });
+    const named = "Remove the alarm address added on 3 Oct 2026.";
+    expect(words(2)).toContain(`${named} 1 address still gets alarms.`);
+    expect(words(null)).toContain(`${named} 1 address is left for alarms.`);
+    expect(words(0)).toContain(`${named} After this, alerts reach nobody: no alarm address is confirmed.`);
+    // One confirmed address and no way to tell which: the install service refuses the removal if it is this one.
+    expect(words(1)).toContain(`${named} Only one alarm address is confirmed. If it is this one,`);
+    const other = s.witness_records.channels?.find((c) => c.role === "alarm" && c.channel_id !== "C-0000000a");
+    const replacement = (days: ReadonlyMap<string, number>) =>
+      channelWarrantWords(draftOf(s, { op: "restage", ...typed }), { confirmed: 2, added: days });
+    expect(replacement(added)).toContain(
+      "Replace the alarm address added on 3 Oct 2026 with oncall2@example.com. AWS sends it a mail first.",
+    );
+    // Only where the day does not tell two apart is the id named too.
+    expect(replacement(new Map([...added, [other?.channel_id ?? "", Date.parse("2026-10-03T21:00:00Z")]]))).toContain(
+      "Replace the alarm address C-0000000a (added on 3 Oct 2026) with oncall2@example.com.",
+    );
+    expect(replacement(new Map())).toContain("Replace the alarm address C-0000000a with oncall2@example.com.");
+  });
+
+  it("says that nobody is left when the only report address goes", () => {
+    const w = world({
+      channels: [...GENESIS, { channel_id: "C-0000000c", role: "report", kind: "email", fp: "3".repeat(64) }],
+    });
+    const removal = draftOf(w.state(), { op: "remove", channel_id: "C-0000000c" });
+    expect(channelWarrantWords(removal)).toContain("Remove the report address. After this, nobody gets reports.");
+  });
+
+  it("dates every address by the record that added it, and those of setup by the first signature", async () => {
+    const w = world();
+    const setup = w.state().install?.genesis_lm;
+    w.L.wait(DAY);
+    const add = draftOf(w.state(), { op: "add_email", role: "alarm", address: "night@example.com" });
+    const { p } = w.put(add.kind, add.fields);
+    const s = w.state();
+    const night = s.witness_records.channels?.find((c) => c.role === "alarm" && c.channel_id !== "C-0000000a");
+    const dates = await channelsAdded(s, (sha256) => Promise.resolve(sha256 === p.body_sha256 ? p.body_c14n : null));
+    expect(dates.get("C-0000000a")).toBe(setup);
+    expect(dates.get(night?.channel_id ?? "")).toBe(
+      s.decisions.find((d) => d.kind === "witness.channels")?.effective_at,
+    );
+    // A record that does not load dates nothing, and breaks nothing.
+    const unread = await channelsAdded(s, () => Promise.reject(new Error("no")));
+    expect([...unread.keys()].sort()).toEqual(["C-0000000a", "C-0000000b"]);
+  });
+});
+
 describe("staged values are fingerprinted, access 1 h, and never shown back", () => {
   it("stages a Slack URL as secret.stage notify_address: access, 1 h, the URL's sha256, the host named", () => {
     const w = world();
@@ -338,6 +442,24 @@ describe("staged values are fingerprinted, access 1 h, and never shown back", ()
     const w = world({ channels: hooked, egress: { hosts: ["hooks.slack.com"] } });
     const d = draftOf(w.state(), { op: "stage", secret: "notify_address", format: "chat", value: SLACK });
     expect(d.egress).toEqual({ host: "hooks.slack.com", missing: false });
+  });
+
+  it("names a Slack workflow address, and says which Slack address Warden takes instead", () => {
+    const w = world();
+    const workflow = "https://hooks.slack.com/workflows/T0ABC123/A0ABCDEF2/123456789012345678/abcdefghijklmnopqrstuvwx";
+    const stage = { op: "stage", secret: "notify_address", format: "chat" };
+    const long = `${workflow}${"a".repeat(80)}`;
+    expect(long.length).toBeGreaterThan(160);
+    for (const value of [workflow, long, "https://hooks.slack.com/triggers/T0ABC123/1234567890123/abcdef"])
+      expect(channelForm(w.state(), form({ ...stage, value }), RANDOM), value).toEqual({
+        ok: false,
+        refusal: "slack_workflow",
+      });
+    const words = CHANNEL_FORM_WORDS.slack_workflow;
+    expect(words).toContain("Slack workflow address");
+    expect(words).toContain("incoming-webhook address");
+    expect(words).toContain("https://hooks.slack.com/services/");
+    expect(words).not.toBe(CHANNEL_FORM_WORDS.bad_value);
   });
 
   it("refuses a Slack URL that is not one, and a signing key of the wrong shape", () => {
@@ -568,7 +690,7 @@ describe("through the console's draft and decide routes", () => {
     const t = await routes();
     const res = await t.draft("witness.channels", { op: "add_email", role: "alarm", address: "pager@example.com" });
     expect(res.status).toBe(200);
-    expect(res.body).toContain("Makes Warden louder");
+    expect(res.body).toContain("Add pager@example.com. It gets alarms.");
     const link = linkOf(res.body);
     expect(link.body).not.toContain("pager@example.com");
     expect(JSON.stringify(link)).not.toContain("pager@example.com");
@@ -612,6 +734,99 @@ describe("through the console's draft and decide routes", () => {
       value: SLACK,
     });
     expect(none.status).toBe(503);
+  });
+
+  const field = (html: string, id: string) => new RegExp(`<input [^>]*id="${id}"[^>]*>`).exec(html)?.[0] ?? "";
+
+  it("a form with no choice comes back open, with the question answered in place and everything typed", async () => {
+    const fixture = world();
+    const add = draftOf(fixture.state(), { op: "add_email", role: "alarm", address: "night@example.com" });
+    fixture.put(add.kind, add.fields);
+    const t = await routes({ fixture });
+    const typed = { channel_id: "C-0000000a", address: "oncall2@example.com", note: "New <pager> rota" };
+    for (const [posted, sentence] of [
+      [typed, "Choose one: replace the address or remove it. Nothing was saved."],
+      [
+        { ...typed, op: "remove" },
+        "Do you want to remove the old address or replace it? Nothing was saved. To remove it, clear the new address.",
+      ],
+    ] as const) {
+      const res = await t.draft("witness.channels", posted);
+      expect(res.status).toBe(422);
+      expect(res.body).not.toContain("/warrant#");
+      const at = res.body.indexOf('<details class="setting-change" id="s-ch-C-0000000a" open>');
+      expect(at).toBeGreaterThan(0);
+      const form = res.body.slice(at, res.body.indexOf("</form>", at));
+      expect(form).toMatch(
+        new RegExp(`</legend><p class="banner warn" id="([^"]+)" role="alert">${escapeRe(sentence)}</p>`),
+      );
+      expect(field(form, "s-ch-C-0000000a-address")).toContain('value="oncall2@example.com"');
+      expect(field(form, "s-ch-C-0000000a-note")).toContain('value="New &lt;pager&gt; rota"');
+      // The question is open again: nothing is ticked, whatever was ticked before.
+      expect(form).not.toContain(" checked");
+      // The focus lands on the question, so a browser scrolls to it, and a reader hears the reason with it.
+      expect(form).toMatch(
+        /type="radio" name="op" value="restage"[^>]* aria-describedby="s-ch-C-0000000a-error" autofocus>/,
+      );
+      // The same form can be sent at once: the person chooses, and the typed address is drafted.
+      const again = await t.h.post(
+        ALICE,
+        "/authority/witness.channels/draft",
+        fillPostForm(form.concat("</form>"), "/authority/witness.channels/draft", { op: "restage" }),
+      );
+      expect(again.status).toBe(200);
+      expect(again.body).toContain("with oncall2@example.com.");
+    }
+    expect(t.sent).toEqual([]);
+  });
+
+  it("an address that is none stands under its field, in the form it was typed in", async () => {
+    const t = await routes();
+    const res = await t.draft("witness.channels", {
+      op: "add_email",
+      role: "report",
+      keeper: K1,
+      address: "ops at work",
+    });
+    expect(res.status).toBe(422);
+    const at = res.body.indexOf('<details class="setting-change" id="s-add-email" open>');
+    const form = res.body.slice(at, res.body.indexOf("</form>", at));
+    expect(form).toMatch(
+      /id="s-add-email-address"[^>]* value="ops at work" aria-invalid="true" aria-describedby="s-add-email-error" autofocus><p class="banner warn" id="s-add-email-error" role="alert">That is not one plain email address\. Nothing was saved\.<\/p>/,
+    );
+    expect(form).toContain('<option value="report" selected>');
+  });
+
+  it("a confirmation tick on an alarm address stays ticked, with the reason under it", async () => {
+    const t = await routes();
+    const add = { op: "add_email", role: "alarm", address: "night@example.com", confirm: "on" };
+    const res = await t.draft("witness.channels", add);
+    expect(res.status).toBe(422);
+    expect(res.body).toMatch(
+      /name="confirm" value="on" checked aria-invalid="true" aria-describedby="s-add-email-error" autofocus>[^<]+<\/label><p class="banner warn" id="s-add-email-error" role="alert">Only a notice address can be an approver&#39;s confirmation address\. Nothing was saved\.<\/p>/,
+    );
+    expect(field(res.body, "s-add-email-address")).toContain('value="night@example.com"');
+  });
+
+  it("a refused webhook address is asked for again and never sent back", async () => {
+    const t = await routes();
+    const secret = "https://hooks.slack.com/services/wrong";
+    const res = await t.draft("secret.stage", { op: "stage", secret: "notify_address", format: "chat", value: secret });
+    expect(res.status).toBe(422);
+    expect(res.body).toContain('<details class="setting-change" id="s-stage-slack" open>');
+    expect(res.body).toContain("Paste it again. Nothing was saved.");
+    expect(res.body).not.toContain(secret);
+  });
+
+  it("an address that is gone meanwhile still gets its reason", async () => {
+    const t = await routes();
+    const res = await t.draft("witness.channels", {
+      op: "restage",
+      channel_id: "C-ffffffff",
+      address: "a@example.com",
+    });
+    expect(res.status).toBe(422);
+    expect(res.body).toContain("That place is not one Warden sends to now.");
   });
 
   it("refuses a form posted to the other kind's route", async () => {

@@ -15,6 +15,7 @@ import {
   type Fingerprint,
   type IsoDateTime,
   type JsonValue,
+  type KeyedHash,
   type RegionOrGlobal,
   type RunId,
   type Sha256Hex,
@@ -24,8 +25,24 @@ import {
 import { AssetClassifier, type Tag } from "./assets.js";
 import { ahashFor, canonicalHash, canonicalJson, invalidLeafPaths, vhashFor } from "./canonical.js";
 import { clusterAttributionOf } from "./cluster.js";
+import {
+  callingUserOf,
+  completeArn,
+  everyResourceOf,
+  MINOR_KINDS,
+  RESOURCE_KINDS,
+  SPARED_KINDS,
+  someResourceOf,
+} from "./every-resource.js";
 import { type GlobRegistries, isPatternText } from "./globs.js";
 import { displayNameOf, type HandleTable, type KeyedHasher } from "./handles.js";
+import {
+  keepUnreadMembers,
+  markLostPolicies,
+  markPolicyEntries,
+  POLICY_ACTION,
+  policyDocumentsComplete,
+} from "./iam-posture-fields.js";
 import { parseCidr } from "./ipclass.js";
 import { type FieldSpec, KIND_SPECS, type KindSpec, type TrustedSpec } from "./kinds.js";
 import { oidcIssuerKind } from "./oidc.js";
@@ -134,7 +151,6 @@ class FieldPolicyError extends Error {}
 
 const ACCOUNT_RE = /^[0-9]{12}$/;
 const AWS_OWNED_ARN = /^arn:[a-z-]+:[a-z0-9-]+:[a-z0-9-]*:aws:/;
-const ACTION_RE = /^(\*|[a-zA-Z0-9*?.-]+:[A-Za-z0-9*?]+)$/;
 const PRINCIPAL_ID_RE = /^(AIDA|AROA)[A-Z0-9]{16,}$/;
 const SERVICE_PRINCIPAL_RE = /^[a-z0-9.-]+\.(amazonaws\.com|amazon\.com|facebook\.com|google\.com)$/;
 // The non-OIDC web-identity federations: a fixed vocabulary, so the host stays literal and is also the join key
@@ -385,22 +401,36 @@ function patternEntry(v: string, keyed: KeyedHasher, onPattern?: PatternHook): s
   return entry;
 }
 
+const PRINCIPAL_TYPES: ReadonlySet<string> = new Set(["aws", "service", "federated", "canonicaluser"]);
+
 function normalisePrincipal(p: unknown, at: string, keyed: KeyedHasher, dropped: string[]): Tree | undefined {
   if (p === "*") return { Any: true };
   if (!isObject(p)) return undefined;
   const out: Tree = {};
-  const aws = asList(pick(p, "AWS"));
+  // A rule reads what is left as the whole list, so an entry that is refused is recorded as lost.
+  const strings = (type: string): string[] => {
+    const input = pick(p, type);
+    if (input === undefined) return [];
+    const raw = asList(input);
+    const ok = raw.filter((x): x is string => typeof x === "string" && x !== "");
+    if (raw.length === 0 || ok.length !== raw.length) dropped.push(`${at}.Principal.${type}`);
+    return ok;
+  };
+  const types = Object.keys(p).map((t) => t.toLowerCase());
+  if (types.length === 0 || new Set(types).size !== types.length || types.some((t) => !PRINCIPAL_TYPES.has(t)))
+    dropped.push(`${at}.Principal`);
+  const aws = strings("AWS");
   if (aws.includes("*")) out.Any = true;
   const awsEntries = aws
-    .filter((x): x is string => typeof x === "string" && x !== "*")
+    .filter((x) => x !== "*")
     .map((x) => principalEntry(x, keyed))
     .sort(byPrincipalKey);
   if (awsEntries.length > 0) out.AWS = awsEntries;
-  const services = asList(pick(p, "Service")).filter((x): x is string => typeof x === "string");
+  const services = strings("Service");
   const serviceTokens = services.filter(isToken).sort();
   if (serviceTokens.length !== services.length) dropped.push(`${at}.Principal.Service`);
   if (serviceTokens.length > 0) out.Service = serviceTokens;
-  const federated = asList(pick(p, "Federated")).filter((x): x is string => typeof x === "string");
+  const federated = strings("Federated");
   if (federated.length > 0) {
     out.Federated = federated
       .map((f): Tree => {
@@ -418,7 +448,7 @@ function normalisePrincipal(p: unknown, at: string, keyed: KeyedHasher, dropped:
       })
       .sort(byPrincipalKey);
   }
-  const canonical = asList(pick(p, "CanonicalUser")).filter((x): x is string => typeof x === "string");
+  const canonical = strings("CanonicalUser");
   if (canonical.length > 0) out.CanonicalUser = canonical.map((c): Tree => ({ h: keyed(c) })).sort(byPrincipalKey);
   return out;
 }
@@ -459,6 +489,18 @@ function arnScope(op: string, key: string, values: unknown[]): string | undefine
   return scope;
 }
 
+// GitHub writes a workflow token's subject as `repo:<owner>/<repo>:<what ran>`. A pattern that spells out the owner and
+// the repository admits that repository alone, which its hash cannot say.
+const GITHUB_SUBJECT = "token.actions.githubusercontent.com:sub";
+const ONE_REPOSITORY = /^repo:[^/:*?$]+\/[^/:*?$]+:/;
+function subjectScope(key: string, values: unknown[]): "repo" | undefined {
+  return key.toLowerCase() === GITHUB_SUBJECT &&
+    values.length > 0 &&
+    values.every((v) => typeof v === "string" && ONE_REPOSITORY.test(v))
+    ? "repo"
+    : undefined;
+}
+
 function normaliseCondition(
   c: unknown,
   at: string,
@@ -466,8 +508,14 @@ function normaliseCondition(
   dropped: string[],
   onPattern?: PatternHook,
 ): JsonValue[] {
-  const entries: Array<{ op: string; key: string; values: JsonValue[]; key_prefix_h?: string; arn_scope?: string }> =
-    [];
+  const entries: Array<{
+    op: string;
+    key: string;
+    values: JsonValue[];
+    key_prefix_h?: string;
+    arn_scope?: string;
+    sub_scope?: string;
+  }> = [];
   if (!isObject(c)) {
     dropped.push(`${at}.Condition`);
     return [];
@@ -485,6 +533,7 @@ function normaliseCondition(
       }
       const values: JsonValue[] = [];
       const alternatives = asList(raw);
+      if (alternatives.length === 0) dropped.push(`${at}.Condition.${op}.${key}`);
       for (const v of alternatives) {
         const cv =
           key.toLowerCase() === "lambda:functionurlauthtype" && (v === "NONE" || v === "AWS_IAM")
@@ -496,12 +545,14 @@ function normaliseCondition(
       // The key's host, keyed, so a rule can require it to be the federated provider's (V-009 web identity).
       const host = conditionKeyHost(key);
       const scope = arnScope(op, key, alternatives);
+      const subject = subjectScope(key, alternatives);
       entries.push({
         op,
         key,
         values: values.sort(),
         ...(host === undefined ? {} : { key_prefix_h: keyed(host) }),
         ...(scope === undefined ? {} : { arn_scope: scope }),
+        ...(subject === undefined ? {} : { sub_scope: subject }),
       });
     }
   }
@@ -510,12 +561,23 @@ function normaliseCondition(
     .map((e) => e as unknown as JsonValue);
 }
 
+// A role's trust policy and a repository's policy are about the resource they sit on, and name none.
+// AWS completes a short ARN in the policies of an identity and an organisation, and not in those of a resource.
+type PolicyUse = "identity" | "resource" | "resourceless";
+const policyUse = (kind: EvidenceKind, at: string): PolicyUse =>
+  kind === "ecr.repository" || at === "AssumeRolePolicyDocument"
+    ? "resourceless"
+    : /^(?:iam|orgs)\./.test(kind)
+      ? "identity"
+      : "resource";
+
 // IAM/S3/KMS/VPC-endpoint/SCP policy document (object, JSON string or URL-encoded JSON string) → trusted structure.
 export function normalisePolicyDocument(
   doc: unknown,
   at: string,
   keyed: KeyedHasher,
   onPattern?: PatternHook,
+  use: PolicyUse = "identity",
 ): PolicyOut | null {
   let parsed: unknown = doc;
   if (typeof doc === "string") {
@@ -550,23 +612,43 @@ export function normalisePolicyDocument(
       const input = pick(s, field);
       if (input === undefined) continue;
       const raw = asList(input);
-      const ok = raw.filter((a): a is string => typeof a === "string" && ACTION_RE.test(a));
+      const ok = raw.filter((a): a is string => typeof a === "string" && POLICY_ACTION.test(a));
       if (raw.length === 0 || ok.length !== raw.length) dropped.push(`${sat}.${field}`);
       st[field] = ok.sort();
     }
     for (const field of ["Resource", "NotResource"] as const) {
-      const raw = asList(pick(s, field));
+      const input = pick(s, field);
+      if (input === undefined) continue;
+      const raw = asList(input);
+      const ok = raw.filter((r): r is string => typeof r === "string" && r.trim() !== "");
+      if (raw.length === 0 || ok.length !== raw.length) dropped.push(`${sat}.${field}`);
+      // Kept as an empty list, the lost member would hide the one beside it: an Allow on everything would grant nothing.
       if (raw.length === 0) continue;
-      const ok = raw.filter((r): r is string => typeof r === "string");
-      if (ok.length !== raw.length) dropped.push(`${sat}.${field}`);
-      st[field] = ok.map((r) => patternEntry(r, keyed, onPattern)).sort();
+      // All that is said of the entries is said of them as AWS reads them.
+      const read = use === "identity" ? ok.map(completeArn) : ok;
+      st[field] = read.map((r) => patternEntry(r, keyed, onPattern)).sort();
       const shapes: Tree[] = [];
-      for (const r of ok) {
+      for (const r of read) {
         const shape = s3ResourceShape(r, resourceEntry(r, keyed), keyed);
         if (shape !== null) shapes.push(shape);
       }
       if (shapes.length > 0)
         st[`${field}Shape`] = shapes.sort((a, b) => String(a.s3_entry).localeCompare(String(b.s3_entry)));
+      const calling = read.flatMap(callingUserOf);
+      if (calling.length > 0) st[`${field}Self`] = calling;
+      // What a NotResource leaves out, said even where that is every one of no kind: a record without it was not asked.
+      if (field === "NotResource") {
+        st.NotResourceEvery = read.flatMap((r) => everyResourceOf(r, SPARED_KINDS));
+        const some = read.flatMap(someResourceOf);
+        if (some.length > 0) st.NotResourceSome = some;
+        continue;
+      }
+      const kinds = effect === "Deny" ? [...RESOURCE_KINDS, ...MINOR_KINDS] : RESOURCE_KINDS;
+      const every = read.flatMap((r) => everyResourceOf(r, kinds));
+      if (every.length > 0) st.ResourceEvery = every;
+      // What the patterns of a grant may name, said even where that is nothing: a record without it was not asked.
+      if (use === "identity" && effect === "Allow" && read.some((r) => r !== "*" && /[*?]/.test(r)))
+        st.ResourceSome = read.flatMap(someResourceOf);
     }
     for (const field of ["Principal", "NotPrincipal"] as const) {
       const raw = pick(s, field);
@@ -577,8 +659,10 @@ export function normalisePolicyDocument(
     }
     const cond = pick(s, "Condition");
     if (cond !== undefined) st.Condition = normaliseCondition(cond, sat, keyed, dropped, onPattern);
-    // Losing even one exclusion from NotAction can broaden a Deny. Never use a partial statement as proof.
-    if (effect === "Deny" && dropped.length !== dropsBefore) st.incomplete = true;
+    // Losing even one exclusion from NotAction can broaden a Deny, and one that names no resource does not say what it
+    // covers. Never use a partial statement as proof.
+    const unscoped = use !== "resourceless" && st.Resource === undefined && st.NotResource === undefined;
+    if (effect === "Deny" && (unscoped || dropped.length !== dropsBefore)) st.incomplete = true;
     statements.push(st);
   });
   policy.Statement = statements;
@@ -614,7 +698,11 @@ function applySpec(
   const drop = (): void => {
     sink.dropped.push(`${cls}.${at}`);
   };
-  const hashed = (v: string): void => setPath(target, suffixLast(at, "_h"), ctx.keyed(v));
+  const hashed = (v: string): KeyedHash => {
+    const h = ctx.keyed(v);
+    setPath(target, suffixLast(at, "_h"), h);
+    return h;
+  };
   const named = (v: string): void => {
     hashed(v);
     sink.untrusted[`${cls}.${at}`] = ctx.handles.string(auditDisplay(kind, v, at, ctx));
@@ -698,7 +786,7 @@ function applySpec(
       return;
     }
     case "arn": {
-      if (typeof value !== "string" || value === "") {
+      if (typeof value !== "string" || value === "" || spec.re?.test(value) === false) {
         drop();
         return;
       }
@@ -720,7 +808,10 @@ function applySpec(
         const half = cidr.v === 4 ? (cidr.n === 0n ? "0.0.0.0/1" : "128.0.0.0/1") : cidr.n === 0n ? "::/1" : "8000::/1";
         setPath(target, at, half);
       } else if (value === "0.0.0.0/0" || value === "::/0") setPath(target, at, value);
-      else hashed(value);
+      else {
+        const h = hashed(value);
+        ctx.globs?.networks.add(h, cidr);
+      }
       // The prefix length is a trusted int beside the hash: a rule can bound how much address space a hashed list
       // covers (V-014a) without ever reading the address.
       setPath(target, suffixLast(at, cidr.v === 4 ? "_v4prefixlen" : "_v6prefixlen"), cidr.bits);
@@ -741,7 +832,13 @@ function applySpec(
       return;
     }
     case "policy": {
-      const out = normalisePolicyDocument(value, at, ctx.keyed, (seen) => sink.patterns.push(seen));
+      const out = normalisePolicyDocument(
+        value,
+        at,
+        ctx.keyed,
+        (seen) => sink.patterns.push(seen),
+        policyUse(kind, at),
+      );
       if (out === null) {
         drop();
         return;
@@ -853,6 +950,10 @@ export function normaliseEvidence(kind: EvidenceKind, raw: unknown, ctx: Normali
       if (hash) sink.volatile.default_document_h = hash;
     }
   }
+  keepUnreadMembers(kind, raw, sink.material);
+  markLostPolicies(kind, sink.volatile, sink.dropped);
+  markPolicyEntries(kind, sink.volatile);
+  if (policyDocumentsComplete(kind, raw, sink.material, sink.dropped)) sink.volatile.PolicyDocumentsComplete = true;
   if (kind === "cloudtrail.trail") {
     const read = trailRead(raw, ctx.account, ctx.region, ctx.observed_at, ctx.keyed);
     if (read) sink.volatile.delivery = read;

@@ -19,7 +19,7 @@ export const technique: Technique = {
           reason: "AccessDenied",
         });
       },
-      expect: [{ rule: "V-025", title: "Coverage gap: collector receipt not OK", self: true }],
+      expect: [{ rule: "V-025", title: "Coverage gap: collector receipt not OK", min: "high", self: true }],
     },
   ],
 };

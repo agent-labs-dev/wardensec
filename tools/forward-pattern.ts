@@ -1,6 +1,7 @@
 // The one hub-bound event forwarder's pattern, generated.
 
 import { LANE_UNCARRIED_NAMES, NOISE_NAMES } from "../src/lane/noise.js";
+import { MANAGEMENT_ONLY } from "../src/model/lane-forward.js";
 import { CLAUSE_DELIVERY, type ClauseDelivery, type DeliveryField } from "../src/rules/clauses/delivery.js";
 import { type RegistryEntry, TEMPLATE_REGISTRY, type TemplateEvent } from "../src/verifier/standing/templates.js";
 
@@ -84,7 +85,7 @@ function branch(c: ClauseDelivery): Record<string, unknown> {
 
 /**
  * One lane's hub rule in the Defend stack: API calls from an AWS source on which a fast-path clause of that lane can
- * hold, writes only (the forwarder carries nothing else).
+ * hold, writes only (the forwarder carries nothing else) and no data events.
  */
 export function defendOrderPattern(lane: OrderLane, clauses: readonly ClauseDelivery[] = CLAUSE_DELIVERY): Pattern {
   const branches = fast(clauses)
@@ -94,7 +95,7 @@ export function defendOrderPattern(lane: OrderLane, clauses: readonly ClauseDeli
   return {
     source: [{ prefix: "aws." }],
     "detail-type": [API_CALL],
-    detail: branches.length === 1 ? branches[0] : { $or: branches },
+    detail: { eventCategory: MANAGEMENT_ONLY, ...(branches.length === 1 ? branches[0] : { $or: branches }) },
   };
 }
 

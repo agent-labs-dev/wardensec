@@ -12,7 +12,7 @@ export type TrustedSpec =
   | { t: "id"; re?: RegExp }
   // ARN: AWS-owned (`::aws:`) ARNs are a fixed vocabulary and stay literal; every other ARN is keyed-hashed at
   // <path>_h. ARN path parts are never stored.
-  | { t: "arn" }
+  | { t: "arn"; re?: RegExp }
   // World ranges and security-group half ranges stay literal. Other addresses are keyed at <path>_h.
   | { t: "cidr" }
   // Literal when the value is in the reserved vocabulary (system:masters, default, cluster-admin), otherwise a keyed

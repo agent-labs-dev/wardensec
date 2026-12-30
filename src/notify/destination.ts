@@ -248,9 +248,32 @@ export const RunWebhookV2 = z.strictObject({
 });
 export type RunWebhookV2 = z.infer<typeof RunWebhookV2>;
 
+// One case alert, for a signed webhook that receives alarms. A sibling of wardensec.alarm, which names a self-check.
+// `delivery_id` is new on every try, so a receiver matches repeats on `notice_id` and `since` together.
+const CaseWebhook = z.strictObject({
+  text: z.string().min(1).max(WEBHOOK_TEXT_MAX_CHARS).regex(PLAIN_TEXT, "expected one line of text"),
+  wardensec: z.strictObject({
+    v: z.literal(2),
+    type: z.literal("wardensec.case"),
+    delivery_id: z.string().regex(COURIER_ID, "expected a notifier id"),
+    target_id: z.string().regex(COURIER_ID, "expected a notifier id"),
+    install: z.strictObject({ mark: z.string().regex(words(4), "expected four check words") }),
+    case: z.strictObject({
+      state: z.enum(["under_attack", "blinded"]),
+      ref: z.string().regex(/^k-[0-9a-f]{8}$/),
+      path: z.string().regex(/^\/c\/k-[0-9a-f]{8}$/),
+      severity: Sev,
+      since: IsoDateTime.max(WEBHOOK_TIME_MAX_CHARS),
+      detected_at: IsoDateTime.max(WEBHOOK_TIME_MAX_CHARS),
+      notice_id: z.string().regex(/^n(?:-[0-9a-f]{8}){4}$/),
+    }),
+  }),
+});
+
 // A test identifies the delivery without reporting a run, an alarm or any estate data.
 export const WebhookBody = z.union([
   RunWebhookV2,
+  CaseWebhook,
   z.strictObject({
     text: z.literal(SEND_TEST_DRAFT.subject),
     wardensec: z.strictObject({

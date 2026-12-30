@@ -357,7 +357,7 @@ describe("warden setup plan", () => {
     const text = h.text();
     expect(text).toContain("0 of 2 steps are done, read from your environment just now.");
     expect(text).toMatch(/A01 +Your address/);
-    expect(text).toContain("NOW");
+    expect(text).toContain("running");
     expect(text).toMatch(/A02 +Delegate your domain/);
     expect(text).toContain("hand-off");
     expect(text).toContain("Hand-off A02 — Delegate your domain");

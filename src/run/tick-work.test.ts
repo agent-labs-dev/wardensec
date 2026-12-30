@@ -208,6 +208,11 @@ describe("the tick's work", () => {
       CALL,
     );
     expect(unread).toMatchObject({ outcome: "partial", reasons: ["vulns_unread"] });
+    const unwritten = await runTickWork(
+      deps({ eventContext: ectx, vulns: () => Promise.resolve({ ...answer, published: "unwritten" }) }).d,
+      CALL,
+    );
+    expect(unwritten).toMatchObject({ outcome: "partial", reasons: ["vulns_unrecorded"] });
     const threw = await runTickWork(deps({ eventContext: ectx, vulns: () => Promise.reject(new Error("x")) }).d, CALL);
     expect(threw).toMatchObject({ outcome: "partial", reasons: ["vulns_unread"], vulns: null });
   });

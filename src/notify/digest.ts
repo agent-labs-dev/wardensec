@@ -2,7 +2,7 @@
 
 import { type ReadResult, readFailureSentence } from "../console/model/read-model.js";
 import { canonicalOpenFindings, type HourlyRead, OPEN_FINDING_STATES } from "../console/model/scan-counts.js";
-import { dateTimeWords } from "../console/words/when.js";
+import { dateTimeWords, isoSecondWords } from "../console/words/when.js";
 import { MODEL_FOUND_CASE_WORDS } from "../model/case-index.js";
 import type { Sha256Hex } from "../model/primitives.js";
 import { SCAN_KIND_WORDS } from "../obs/words.js";
@@ -139,6 +139,10 @@ export function caseDigestDraft(d: CaseDigestInput | null, run?: NewSuspectedCas
     ...(opened && parts.length > 0 ? [`In the last hour: ${parts.join(", ")}.`] : []),
     ...details,
     ...(findings === 0 ? [] : [DIGEST_WORDS.findings_counts]),
+    // A second try sends the same text again. Both kinds of scan can send a digest in one hour, so the ID names the scan.
+    ...(run === undefined
+      ? []
+      : [DIGEST_WORDS.id(isoSecondWords(run.finished), SCAN_KIND_WORDS[run.profile === "log" ? "change" : "full"])]),
   ];
   return { counts_only: true, subject, lines: lines.flatMap((line) => wrapWords(line)) };
 }

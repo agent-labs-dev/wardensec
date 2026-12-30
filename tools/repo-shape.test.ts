@@ -47,9 +47,16 @@ function text(path: string): string {
 // Require both generated publication files. A missing private document cannot select the public layout.
 const publicSnapshot = existsSync(join(ROOT, "ee/PATHS.txt")) && existsSync(join(ROOT, "LICENSE-EE"));
 
-const DOCS: readonly string[] = ["INDEX.md", "architecture.md", "development.md", "operations.md", "security-model.md"];
+const DOCS: readonly string[] = [
+  "INDEX.md",
+  "architecture.md",
+  "benchmarks.md",
+  "development.md",
+  "operations.md",
+  "security-model.md",
+];
 
-const MOVED_IN: readonly string[] = publicSnapshot ? [] : ["release-ceremony.md"];
+const MOVED_IN: readonly string[] = publicSnapshot ? [] : ["bad-release.md", "release-ceremony.md"];
 
 const LEDGERED: Readonly<Record<string, string>> = {
   "DECOYS.md": "Decoy registration and detection limits",
@@ -146,11 +153,12 @@ describe("the README", () => {
   it("has the sections of the table of contents in order", () => {
     const headings = [...README.matchAll(/^## (.*)$/gm)].map((m) => m[1] as string);
     expect(headings).toEqual([
-      "Verified numbers and proof",
       "Quick start",
       "Watch vs Defend",
       "Architecture",
+      "Proof you can check",
       "Security and verification",
+      "How this repo is published",
       "Repository layout",
       "Developing and operating",
       "Reporting a vulnerability",
@@ -182,22 +190,25 @@ describe("the README", () => {
     }
   });
 
-  it("separates the simulated response, local account read and continuous deployment", () => {
+  it("separates the recorded response, local account read and continuous deployment", () => {
     expect([...start.matchAll(/^### \d\. (.+)$/gm)].map(([, heading]) => heading)).toEqual([
       "Explore a recorded intrusion right now (zero signup)",
-      "Inspect your endpoints locally in under a minute (`warden try`)",
+      "Check your load balancers and CloudFront locally (`warden try`)",
+      "Replay the detection cases offline",
       "Deploy continuous Watch inside your AWS account (ECS/Fargate or EKS)",
     ]);
-    expect(start).toContain("after simulated passkey signing (sample accounts, human review excluded)");
+    expect(start).toContain(
+      "after passkey signing (recorded replay on a fixed clock with a simulated passkey schedule, human review excluded; not a live measurement of an install)",
+    );
     expect(start).toContain("It runs on Linux with standard Docker");
     expect(start).toContain("Preview every stack and itemized AWS cost");
     expect(README).not.toMatch(/curl[^\n]*\|\s*(?:ba)?sh|Explore a recorded case/i);
   });
 
   it("gives a checked install path, hosting limits and verification links", () => {
-    expect(start).toContain(`sh install.sh --root-sha256=${BUILT_IN_ROOT_SHA256} --to=v0.1.0\n`);
+    expect(start).toContain(`sh install.sh --root-sha256=${BUILT_IN_ROOT_SHA256} --to=v0.1.1\n`);
     expect(README).toContain(
-      "Watch and Defend both run on **ECS/Fargate** and **EKS (Kubernetes 1.32–1.37)** in `v0.1.0`",
+      "Watch and Defend both run on **ECS/Fargate** and **EKS (Kubernetes 1.32–1.37)** in `v0.1.1`",
     );
     expect(README).not.toContain("Defend requires ECS/Fargate hosting");
     expect(README).not.toContain("With EKS hosting, Watch runs on its own.");
@@ -210,7 +221,7 @@ describe("the README", () => {
 
   it("explains the default release wait and how to install sooner", () => {
     expect(start).toContain("72 hours from the later of release signing and publication");
-    expect(start).toContain("add `--now` after `--to=v0.1.0` to install sooner");
+    expect(start).toContain("add `--now` after `--to=v0.1.1` to install sooner");
   });
 
   it("leaves room to follow the installer’s PATH instructions before the local trial", () => {
@@ -239,14 +250,14 @@ describe("the README", () => {
 
   it("introduces the release, its local first look and both source licences", () => {
     for (const term of [
-      "v0.1.0",
+      "v0.1.1",
       "warden try",
       "every 5 minutes",
       "daily full scan",
       "ECS/Fargate",
       "EKS",
       "standing order",
-      "Ed25519 + ML-DSA (parameter 87)",
+      "Ed25519 + ML-DSA-87",
       "FSL-1.1-ALv2",
       "LicenseRef-Warden-Commercial",
     ])
@@ -337,7 +348,9 @@ describe("the root and the Markdown outside docs/", () => {
 
   // Everything tracked at the top of the repository, files and directories. A new entry here is a decision.
   const ROOT_ENTRIES: readonly string[] = [
-    ...(publicSnapshot ? ["ee", "LICENSE-EE"] : [".agents", ".claude", ".github", "vitest.wall-time.config.ts"]),
+    ...(publicSnapshot
+      ? [".github", "ee", "LICENSE-EE"]
+      : [".agents", ".claude", ".github", "vitest.wall-time.config.ts"]),
     ".dockerignore",
     ".gitattributes",
     ".gitignore",
@@ -377,7 +390,10 @@ describe("the root and the Markdown outside docs/", () => {
   // Markdown that is neither under docs/ or runbooks/ nor a root document: each is here for a reason.
   const MARKDOWN_ELSEWHERE: Readonly<Record<string, string>> = {
     ...(publicSnapshot
-      ? { "ee/README.md": "commercial source and licensing" }
+      ? {
+          "ee/README.md": "commercial source and licensing",
+          ".github/pull_request_template.md": "GitHub reads it from here",
+        }
       : {
           ".claude/skills/warden-install/SKILL.md": "the install skill an agent loads; read by the install tooling",
           ".github/pull_request_template.md": "GitHub reads it from here",

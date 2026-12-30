@@ -409,7 +409,8 @@ export function draftedPolicyChange(bodySha256: string): DraftedPolicyChange | u
 
 /**
  * The signer's version 2 link: the body, the console's facts and passkeys, the return page and its intent. A test
- * run's seal or publication carries the statement's text too, which the signer hashes and shows.
+ * run's seal or publication carries the statement's text too, and a review or an end of a standing order the order's;
+ * the signer hashes each and shows it.
  */
 export function signLink(
   signingHostname: string,
@@ -418,6 +419,7 @@ export function signLink(
   door?: string,
   context?: string,
   proof?: { readonly statement?: string; readonly proofRecords?: readonly string[] },
+  order?: string,
 ): string {
   rememberDraftedPolicyChange(draft);
   // The signer echoes `door`, which can carry a sealed address or a case review proof.
@@ -429,6 +431,7 @@ export function signLink(
       ...(door === undefined ? {} : { door }),
       ...(context === undefined ? {} : { context }),
       ...(proof?.statement === undefined ? {} : { statement: proof.statement, proofRecords: proof.proofRecords }),
+      ...(order === undefined ? {} : { order }),
     },
     draft.text,
     draft.kind,
@@ -464,4 +467,20 @@ export function enrolLink(
 /** Every passkey id the fold has seen, in roster order: what an enrolment excludes. */
 export function seenCredentialIds(state: FoldState): readonly string[] {
   return state.roster.keepers.flatMap((k) => k.credentials.map((c) => c.credential_id));
+}
+
+/** What a finished link carries after its address. */
+export const linkFields = (link: string): Record<string, unknown> =>
+  JSON.parse(Buffer.from(link.slice(link.indexOf("#") + 1), "base64url").toString("utf8"));
+
+/** The order that a review or an end names, as signed; undefined when it cannot be read or does not hash to its name. */
+export async function namedOrder(
+  d: AuthorityDraft,
+  read: ((sha256: string) => Promise<string | null>) | undefined,
+): Promise<string | undefined> {
+  if (d.kind !== "defend.order_review" && d.kind !== "defend.order_end") return undefined;
+  const sha = (JSON.parse(d.text) as { ref?: { body_sha256?: unknown } }).ref?.body_sha256;
+  if (typeof sha !== "string") return undefined;
+  const text = (await read?.(sha).catch(() => null)) ?? null;
+  return text !== null && sha256Hex(text) === sha ? text : undefined;
 }

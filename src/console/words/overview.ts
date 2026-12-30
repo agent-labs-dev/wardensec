@@ -39,6 +39,9 @@ export const OVERVIEW_WORDS = Object.freeze({
   own: (k: number, by: readonly string[]): string =>
     `Scan findings about Warden: ${n(k, "row", "rows")} open (${by.join(", ")}). Excluded from account findings. Live install checks are counted separately.`,
   own_link: "See them on Install",
+  partial: "It did not read everything.",
+  /** Home and the menu say the state of Warden; Overview only leads to its checks. */
+  checks_link: "See what Warden checks about itself",
   caps: (run: string, day: string, all: string | null): string =>
     `Caps: ${run} a run and ${day} a day for the agents' work.${all === null ? "" : ` With Chat and the reserve kept for the most urgent cases, the most the agents can spend is ${all} a day, as Settings › Agents says.`}`,
   footprint_link: "Footprint",

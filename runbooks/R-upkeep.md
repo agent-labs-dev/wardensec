@@ -1,6 +1,8 @@
 # R-upkeep — first-week checks, maintenance and release upgrades
 
-Start at [Install, Health](/install#health) to check which components show "OK", "Needs you" or "Broken".
+Start at [Install, Health](/install#health). Its first line gives the overall verdict: whether Warden is working.
+Each check tile below shows "OK", "Look", "Failing" or "Not checked". A tile can also show "Not due yet", "Running",
+"No current list" or "no data".
 [Install, Version](/install#version) lists the installed release and available updates. If you use the
 **Expert commands** below, set `R=<home region>` once per shell.
 

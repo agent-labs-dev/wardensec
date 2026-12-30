@@ -29,6 +29,10 @@ export const CaseNoticeIntent = z.strictObject({
 export type CaseNoticeIntent = z.infer<typeof CaseNoticeIntent>;
 
 export const OUTBOX_MAX = 5000;
+// A cursor is the last id of one millisecond: every run up to it was listed after it had settled. It names no run, so no
+// run has to stay on record for it. An earlier release kept its place in an unfinished listing here, as the id of a run
+// that others may still come before: that one is not a cursor, and the listing starts over.
+export const CURSOR_END = "Z".repeat(16);
 export const CASE_OUTBOX_MAX_BYTES = 4 * 1024 * 1024;
 export const CASE_NOTICE_ACK_GRACE_MS = 5 * 60_000;
 // A reference is printed in grouped hex so it does not resemble a credential or account number.
@@ -107,3 +111,12 @@ export const CaseNoticeOutbox = z
   });
 export type CaseNoticeOutbox = z.infer<typeof CaseNoticeOutbox>;
 export type OutboxEntry = z.infer<typeof Entry>;
+
+/**
+ * When the provider took the fixed alert that stands in for held-back details. Undefined when the row records no such
+ * answer: nothing was sent, or an earlier release sent it and kept no record.
+ */
+export function fixedAlertAcceptedAt(r: Pick<OutboxEntry, "state" | "withheld_reason" | "tries">): string | undefined {
+  const last = r.state === "withheld" && r.withheld_reason === "delivery_gate" ? r.tries?.at(-1) : undefined;
+  return last?.outcome === "provider_accepted" ? last.at : undefined;
+}

@@ -46,8 +46,8 @@ import type { ResponsePlan } from "../plan/records.js";
 import { itemViews, runItem } from "../reconcile.js";
 import { type RevertContext, revertNow } from "../revert.js";
 import type { DefendStore } from "../store.js";
-import type { SweepContext } from "../sweep.js";
-import { actOnFiring, type FollowActPorts, type FollowActResult, type LiveFacts } from "./act.js";
+import { EFFECT_CUTOFF_MS, type SweepContext } from "../sweep.js";
+import { actOnFiring, eventSlotKey, type FollowActPorts, type FollowActResult, type LiveFacts } from "./act.js";
 import {
   admitEvents,
   confirmFirings,
@@ -63,9 +63,14 @@ type Obj = { readonly [key: string]: Json };
 
 /** Events judged against all clauses in one sweep, at most: a flood of matching calls cannot stall the sweep. */
 export const FOLLOW_EVENTS_PER_SWEEP = 50;
+/** Slot reads a sweep spends on events that another firing claimed, or that an ended clause left. */
+const SLOT_PASSES_PER_SWEEP = 200;
+/** How long after a clause ends its sweeps still look for an event it claimed and never recorded. */
+const CLOSING_MS = 15 * 60_000;
 /** The intake keeps six hours of index; a clause's window is at most that. */
 const WINDOW_MS = 6 * 3_600_000;
-const SLOT_TEXT = canon({ v: 1, kind: "slot" });
+/** The event's slot names the plan that claimed it, so a claim whose record was then lost is finished, never dropped. */
+const slotText = (plan_hash: string): string => canon({ v: 1, kind: "slot", plan: plan_hash });
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -91,6 +96,11 @@ export interface FollowStepPorts {
   readonly lookup: (f: FollowFiring) => Promise<LookupAnswer>;
   readonly now: () => number;
   readonly log: ObsLine;
+  /**
+   * The events each ended or shut clause's closing check has read, by plan hash: a warm process goes on from there, so
+   * a claim behind more events than one sweep reads is still reached. A full pass starts the next one over.
+   */
+  readonly closing: Map<string, Set<string>>;
 }
 
 /** What the fold of step 2 says this sweep: Defend's accounts, the signed crown-jewel accounts, the live caps. */
@@ -356,7 +366,14 @@ export function followSteps(p: FollowStepPorts) {
   ): FollowActPorts {
     const live = liveOf(s);
     return {
-      claimEvent: async (key) => ((await p.store.putOnce(key, SLOT_TEXT)) === "written" ? "claimed" : "taken"),
+      async claimEvent(key) {
+        if ((await p.store.putOnce(key, slotText(h))) === "written") return "claimed";
+        // Only an unrecorded event is claimed (`admitEvents`), so this plan's own slot has no record yet. Two sweeps that
+        // both read it still write one: the ledger takes a sequence number once.
+        const slot = await p.store.read(key);
+        if (slot.state !== "present") throw new RangeError("the event's slot is not readable");
+        return slot.text === slotText(h) ? "claimed" : "taken";
+      },
       resolveKeyOwner: (account, user) => p.reads.keyOwner(account, user),
       resolvePrincipal: (arn) => p.reads.principal(arn),
       async liveFacts(t: DefendTarget): Promise<LiveFacts | null> {
@@ -529,19 +546,38 @@ export function followSteps(p: FollowStepPorts) {
     };
   }
 
-  /** act_requests' part: every armed clause's new firings, recorded and run. */
-  async function follow(s: FollowSweep, ctx: SweepContext, facts: FollowFacts | null): Promise<FollowReport> {
+  /** A claimed event with no record of what it derived: held for a keeper, closed fields only, with a page. */
+  const unrecorded = (e: AuthenticEvent, n: number) =>
+    record({
+      outcome: "follow_held",
+      event: eventOf(e, { access_key_id: null, arn: null, issuer_arn: null }),
+      held: Math.min(MAX_FOLLOW_ITEMS, Math.max(1, n)),
+      page: true,
+    });
+
+  /** act_requests' part: every armed clause's new firings, recorded and run. Under a pause nothing starts. */
+  async function follow(
+    s: FollowSweep,
+    ctx: SweepContext,
+    facts: FollowFacts | null,
+    paused = false,
+  ): Promise<FollowReport> {
     const t = { armed: 0, events: 0, followed: 0, items: 0, held: 0, unread: 0, unrecorded: 0 };
     const report = (): FollowReport => Object.freeze({ ...t });
     let budget = FOLLOW_EVENTS_PER_SWEEP;
+    let passes = SLOT_PASSES_PER_SWEEP;
     for (const [h, plan] of s.plans) {
-      if (plan.drill || plan.follow === null || s.ledger.stopped || planUndoAccepted(s.entries(), h)) continue;
+      if (plan.drill || plan.follow === null || s.ledger.stopped) continue;
       if (!s.entries().some((e) => e.kind === "plan_accepted" && e.act_hash === h)) continue;
-      // Items a firing derived that have not started (the gate was shut, or a crash came between) start first.
       if (facts === null) continue;
-      t.items += await startItems(s, ctx, h, plan, facts);
-      if (p.now() > Date.parse(plan.follow.until)) continue;
-      t.armed++;
+      const shut = paused || planUndoAccepted(s.entries(), h);
+      // Items a firing derived that have not started (the gate was shut, or a crash came between) start first.
+      if (!shut) t.items += await startItems(s, ctx, h, plan, facts);
+      const over = shut || p.now() > Date.parse(plan.follow.until);
+      const closed = p.now() > Date.parse(plan.follow.until) + CLOSING_MS;
+      if (!over || closed) p.closing.delete(h);
+      if (closed) continue;
+      if (!over) t.armed++;
       const from = await fromMs(plan);
       const events = from === null ? null : await eventsSince(from, facts.estate_accounts);
       if (from === null || events === null) {
@@ -552,12 +588,34 @@ export function followSteps(p: FollowStepPorts) {
       const ordered = [...events].sort(
         (a, b) => Date.parse(a.event_time) - Date.parse(b.event_time) || (a.event_id < b.event_id ? -1 : 1),
       );
+      const read = p.closing.get(h) ?? new Set<string>();
+      if (over) p.closing.set(h, read);
+      let whole = true;
       for (const e of ordered) {
+        if (over && read.has(e.event_id)) continue;
         const state = followState(plan, h, s.entries(), view);
-        if (state === null || budget <= 0 || s.ledger.stopped) break;
+        if (state === null || budget <= 0 || s.ledger.stopped || (over && ctx.elapsed() >= EFFECT_CUTOFF_MS)) {
+          whole = false;
+          break;
+        }
         const a = admitEvents(state, [e]);
         const d = a.decisions[0];
         if (d === undefined) continue;
+        if (over) {
+          // The clause has ended, or is shut by an undo or a pause: nothing more is contained, and an event claimed in
+          // it with no record is paged.
+          const slot = passes-- > 0 ? await p.store.read(eventSlotKey(e.event_id)).catch(() => null) : null;
+          if (slot === null) {
+            whole = false;
+            continue;
+          }
+          read.add(e.event_id);
+          if (slot.state !== "present" || slot.text !== slotText(h)) continue;
+          if (!(await s.ledger.append({ kind: "follow_fired", act_hash: h, follow: unrecorded(e, 1) })).ok)
+            return report();
+          t.unrecorded++;
+          continue;
+        }
         budget--;
         t.events++;
         if (d.outcome === "follow_held" || d.outcome === "follow_cap") {
@@ -572,19 +630,18 @@ export function followSteps(p: FollowStepPorts) {
         if (d.outcome !== "followed") continue;
         const acted = await actOnFiring(a.state, e, actPorts(s, h, plan, facts, ctx), p.now());
         // A slot taken or unclaimable: nothing is recorded, so the event is judged again; it never counts as acted.
-        if (acted.result.outcome === "skipped") continue;
+        if (acted.result.outcome === "skipped") {
+          // An event another firing claimed costs this clause none of the sweep's events, so newer ones are reached.
+          if (acted.result.why === "slot_taken" && passes-- > 0) budget++;
+          continue;
+        }
         const { record: rec, held } = actedRecord(h, a.state, e, d.n, acted.result, acted.state, plan.instance_id);
         const r = await s.ledger.append({ kind: "follow_fired", act_hash: h, follow: rec });
         if (!r.ok) {
           // The event's slot is claimed: a record the ledger refuses must never strand it in silence. The firing is
           // recorded held (closed fields only, no identity) with a page, and nothing it derived starts.
           if (r.reason !== "invalid") return report();
-          const fallback = record({
-            outcome: "follow_held",
-            event: eventOf(e, { access_key_id: null, arn: null, issuer_arn: null }),
-            held: Math.min(MAX_FOLLOW_ITEMS, Math.max(1, acted.result.items.length + acted.result.held.length)),
-            page: true,
-          });
+          const fallback = unrecorded(e, acted.result.items.length + acted.result.held.length);
           if (!(await s.ledger.append({ kind: "follow_fired", act_hash: h, follow: fallback })).ok) return report();
           t.unrecorded++;
           continue;
@@ -593,8 +650,10 @@ export function followSteps(p: FollowStepPorts) {
         t.held += held;
         t.items += await startItems(s, ctx, h, plan, facts);
       }
+      if (whole) read.clear();
     }
-    if (t.events > 0 || t.unread > 0) p.log[t.unrecorded > 0 ? "warn" : "info"]("defend.follow.swept", { ...t });
+    if (t.events > 0 || t.unread > 0 || t.unrecorded > 0)
+      p.log[t.unrecorded > 0 ? "warn" : "info"]("defend.follow.swept", { ...t });
     return report();
   }
 

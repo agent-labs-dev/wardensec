@@ -8,6 +8,7 @@ import { PLAN_JS } from "../client-plan.js";
 import { PLAN_CSS } from "../css-plan.js";
 import { estate, type LiveSnapshot, type LiveSource, NOT_RUNNING_WORDS, say } from "../model/cases.js";
 import { planBlocks } from "../plan/words.js";
+import { stepGroups } from "./plan.js";
 
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
   (await import("../../testing/license-keys.js")).testLicenseKeyModule(),
@@ -49,6 +50,47 @@ async function signContain(s: Awaited<ReturnType<typeof setup>>) {
   expect(await s.sc.planFiled(p.plan_id, p.plan_sha256, ALICE)).toMatchObject({ ok: true });
   return p;
 }
+
+describe("the steps of a plan, grouped", () => {
+  type Pair = Parameters<typeof stepGroups>[0][number];
+  const step = (
+    n: number,
+    act: string,
+    more: { facts?: object; outcome?: string; caveats?: string[]; held?: boolean },
+  ) =>
+    [
+      {
+        n,
+        act,
+        facts: more.facts ?? {},
+        dry_run: { outcome: more.outcome ?? "would_succeed" },
+        caveats: more.caveats ?? [],
+      },
+      { held: more.held ?? false },
+    ] as unknown as Pair;
+  const sizes = (steps: Pair[]) => stepGroups(steps).map((g) => g.map(([s]) => s.n));
+
+  it("puts neighbours that do the same thing together and keeps the order they run in", () => {
+    expect(
+      sizes([step(1, "a", {}), step(2, "a", {}), step(3, "b", {}), step(4, "a", {}), step(5, "a", { held: true })]),
+    ).toEqual([[1, 2], [3], [4], [5]]);
+  });
+
+  it("leaves a step that needs its own reading by itself: a near-identical name, a failing test, the last way in", () => {
+    for (const own of [
+      { facts: { look_alike_of: "ops" } },
+      { outcome: "would_fail" },
+      { caveats: ["last_admin_path"] },
+    ]) {
+      expect(sizes([step(1, "a", {}), step(2, "a", own), step(3, "a", {}), step(4, "a", {})])).toEqual([
+        [1],
+        [2],
+        [3, 4],
+      ]);
+      expect(sizes([step(1, "a", own), step(2, "a", {})])).toEqual([[1], [2]]);
+    }
+  });
+});
 
 it("names confirmed stack absence on the case response", async () => {
   const { h, snap } = await setup();
@@ -119,12 +161,25 @@ describe("GET /plans/:id", () => {
       expect(res.body).toContain(line.replaceAll("&", "&amp;").replaceAll("'", "&#39;").replaceAll('"', "&quot;"));
     }
     expect(res.body.match(/<li class="step"/g)).toHaveLength(p.plan.steps.length);
-    // What each step does reads inline; only its dry run, time box and undo call sit in the step's technical details.
+    // What each step costs, how its target was used and when it ends read inline; how it works, its dry run and its undo
+    // call sit in the step's technical details.
     expect(res.body).toContain('<details class="step-more"><summary>Technical details</summary>');
     expect(res.body).not.toContain("What this step does");
     const shut = res.body.replace(/<details[\s\S]*?<\/details>/g, "");
-    expect(shut.match(/<p class="step-does" data-signed>[^<]+<\/p>/g)).toHaveLength(p.plan.steps.length);
-    expect(shut).toContain("including already-issued sessions and long-lived keys");
+    // Neighbours that do the same thing to different targets say its cost and its end once, above them.
+    const groups = stepGroups(p.plan.steps.map((step) => [step, planBlocks(p.plan).steps[step.n - 1]] as never));
+    const lines = (cls: string) => (shut.match(new RegExp(`<p class="${cls}"[^>]*>[^<]+`, "g")) ?? []).length;
+    expect(lines("step-use use")).toBe(p.plan.steps.length);
+    expect(lines("step-impact")).toBe(groups.length);
+    expect(lines("step-meta")).toBeGreaterThanOrEqual(groups.length);
+    expect(shut.match(/data-step-group/g) ?? []).toHaveLength(groups.filter((g) => g.length > 1).length);
+    expect(shut).not.toContain('class="step-does"');
+    expect(res.body.match(/<p class="step-does" data-signed>[^<]+<\/p>/g)).toHaveLength(p.plan.steps.length);
+    // The card stands above the button that signs, and says who can still administer from what the plan records.
+    expect(shut.match(/data-decision/g)).toHaveLength(1);
+    expect(shut.indexOf("data-decision")).toBeLessThan(shut.indexOf('data-plan-field="sign"'));
+    expect(shut).toContain('data-admin-row="not_confirmed"');
+    expect(shut).not.toContain("independent way back");
     // The title says the stage, so no eyebrow says it again; the title is within the headline budget.
     expect(res.body).not.toContain(">Now: stop the attack</p>");
     const title = /<h1 class="plan-title">([^<]*)<\/h1>/.exec(res.body)?.[1] ?? "";
@@ -137,11 +192,13 @@ describe("GET /plans/:id", () => {
     if (held === 0) expect(res.body).not.toContain("steps start when you sign");
     expect(res.body).not.toContain("none wait");
     // The tour's anchors: the step list (with the tasks) and the check-word row beside the button.
-    expect(res.body).toContain('<div class="plan-body" data-tour="plan"><ol class="steps"');
+    expect(res.body).toMatch(
+      /<div class="plan-body" data-tour="plan">(?:<section class="step-group"|<ol class="steps")/,
+    );
     expect(res.body).toMatch(
       /<div class="plan-sign" data-plan-field="sign" data-tour="words"><a class="button primary"/,
     );
-    // The six check words as chips, beside the button (W30).
+    // The six check words as chips, beside the button.
     const chips = /<ol class="check-words"[^>]*>([\s\S]*?)<\/ol>/.exec(res.body)?.[1] ?? "";
     expect(chips.match(/<li class="mono">[a-z]+<\/li>/g)).toHaveLength(6);
     expect(res.body).toContain(
@@ -156,10 +213,8 @@ describe("GET /plans/:id", () => {
     expect(rows).not.toMatch(/\ba\/[A-Za-z0-9_-]+/);
     expect(res.body).toContain("Tested: live re-read");
     expect(res.body).toContain("Lasts 4 h (its time box)");
-    // The step's reason is console-only and sits behind its own Why?; the signed step text stays beside it.
-    expect(res.body).toMatch(
-      /<p class="step-meta">Lasts [^<]+\.<\/p><details class="fold why"><summary>Why\?<\/summary><p>[A-Z][^<]+\.<\/p><\/details>/,
-    );
+    // Why it lasts that long is the console's own word; it stands with the box in the technical details.
+    expect(res.body).toMatch(/<li>Lasts 4 h \(its time box\)\. [A-Z][^<]+\. <span data-step-field="undo-until">/);
     expect(res.body).toContain("Undo: Detaches Warden&#39;s deny policy and removes its tag.");
     expect(res.body).toContain("‹ci-deploy-bot›");
     expect(res.body.match(/class="button primary"/g)).toHaveLength(1);
@@ -205,8 +260,8 @@ describe("GET /plans/:id", () => {
     expect(panel).toContain('<div class="plan-tasks"><h4>You do these yourself');
     expect(panel).not.toContain("ago by a/");
     expect(panel.match(/<pre data-signed>([\s\S]*?)<\/pre>/)?.[1]).not.toMatch(/ago by|a\/origin/);
-    expect(panel).toContain(
-      "Confirm a Warden approver can sign in and sign an undo, and an administrator can reach the account without these targets.",
+    expect(panel).toMatch(
+      /<p class="case-decision">Acts on [^<]+ in prod-acct \(1234…9012\)\. Everything undoes itself within \d+ h\.</,
     );
     expect(panel).not.toContain("Technical details");
     expect(panel.match(/class="button primary"/g)).toHaveLength(1);
@@ -398,7 +453,8 @@ describe("the panel's stylesheet and script", () => {
     expect(body).not.toMatch(/box-shadow|text-shadow|gradient\(|drop-shadow|backdrop-filter|filter:/);
     expect(body).not.toMatch(/\d+m?s\b/);
     const red = [...body.matchAll(/([^{}]+)\{[^}]*var\(--attack(?:-line)?\)[^}]*\}/g)].map((m) => m[1]?.trim());
-    expect(red).toEqual([".case-line.case-attack"]);
+    // The word in the band has the attack colour too, as on Home, so a second selector is red.
+    expect(red).toEqual([".case-line.case-attack", ".case-line.case-attack .label"]);
   });
 
   it("writes text only: no markup, no eval, no navigation but to a checked console path", () => {

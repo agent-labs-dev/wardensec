@@ -18,6 +18,8 @@ export interface ServiceOptions {
   // The clock that dates each signature. Trusted time comes from the Date header of a reply, never from here.
   readonly now?: (() => Date) | undefined;
   readonly deadlineMs?: number | undefined;
+  // False for a caller that paces and repeats its own reads: each is sent once, so the two never multiply (retry.ts).
+  readonly retryReads?: boolean | undefined;
   readonly dnsSuffix?: string | undefined;
   // A host to call instead of the regional one, such as an interface endpoint's DNS name. It is signed for the same
   // region and service.
@@ -54,6 +56,7 @@ export function clientOptionsAt(endpoint: Endpoint, opts: ServiceOptions): Clien
     transport: opts.transport,
     now: opts.now,
     deadlineMs: opts.deadlineMs,
+    retryReads: opts.retryReads,
   };
 }
 
@@ -68,13 +71,7 @@ export function malformedAnswer(
 }
 
 export function clientOptions(prefix: string, opts: ServiceOptions): ClientOptions {
-  return {
-    endpoint: serviceEndpoint(prefix, opts),
-    credentials: opts.credentials,
-    transport: opts.transport,
-    now: opts.now,
-    deadlineMs: opts.deadlineMs,
-  };
+  return clientOptionsAt(serviceEndpoint(prefix, opts), opts);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

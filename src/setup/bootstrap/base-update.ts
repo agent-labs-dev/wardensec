@@ -732,10 +732,6 @@ export async function runBaseUpdate(deps: BaseUpdateDeps, input: BaseUpdateInput
     if (applierCodeChanged || templateChanged || input.migrateApplier) {
       let version = values.ApplierZipVersion;
       if (applierCodeChanged) {
-        const legacyEcs =
-          baseParameters.some(
-            ({ ParameterKey, ParameterValue }) => ParameterKey === "Hosting" && ParameterValue === "ecs",
-          ) && applierHostingDiffers(app, "ecs");
         const bucket = `wardensec-templates-${account}-${deps.region}-${held.installId}`;
         const key = `code/${zip.sha256}`;
         const head = () =>
@@ -753,14 +749,26 @@ export async function runBaseUpdate(deps: BaseUpdateDeps, input: BaseUpdateInput
             (error.code === "NoSuchKey" || error.code === "NotFound");
           return null;
         });
-        if (missing && input.apply && (input.migrateApplier || legacyEcs)) {
+        // The change set and the plan's hash both name the archive's version, so --plan stores it too. The write is
+        // add-only at the archive's own hash, and nothing runs it before an approved change.
+        if (missing) {
           const archive = input.read(zip.name);
           if (!archive || !fileMatches(zip.name, archive, zip))
             return stop(
               raiseSetupRefusal("BASE_UPDATE_TEMPLATE_REFUSED", "APPROVED"),
               "The deployment applier archive differs from the verified release.",
             );
-          await putAt({ aws: deps.aws, account, bucket }, key, archive, "verified applier migration archive");
+          try {
+            await putAt({ aws: deps.aws, account, bucket }, key, archive, "verified applier archive");
+          } catch (e) {
+            if (!(e instanceof Error && "code" in e && typeof e.code === "string")) throw e;
+            const custodian = values.DeploymentCustodianArn;
+            return stop(
+              raiseSetupRefusal("BASE_UPDATE_FAILED", "APPROVED"),
+              `The verified applier archive could not be stored (${e.code}). Only the deployment custodian${custodian ? ` ${custodian}` : " recorded at setup"} can write to its bucket. No stack has changed. Run ${releaseCommand("base-update", undefined, [], release.text.release)} again, signed in as that administrator.`,
+            );
+          }
+          deps.showTarget?.(`Stored the verified applier archive ${zip.sha256}. No stack has changed.`);
           object = await head().catch(() => null);
         }
         if (!object || object.ChecksumSHA256 !== Buffer.from(zip.sha256, "hex").toString("base64")) {

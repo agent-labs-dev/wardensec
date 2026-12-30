@@ -2143,7 +2143,8 @@ describe("blast radius on a fixture run", () => {
       });
       expect(signal?.aborted).toBe(true);
       if (stalled === "snapshot") {
-        expect(afterBlast).toBe(true);
+        // The earlier view is read before the simulator can spend the time it needs.
+        expect(afterBlast).toBe(false);
         expect(fallback).toBeGreaterThan(0);
       }
       expect(unread).toBe(true);

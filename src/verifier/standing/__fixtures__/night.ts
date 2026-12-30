@@ -1,7 +1,6 @@
 // Night watch harness: an order, a context and the stores, as night-watch.test.ts builds them, plus the EventBridge
 // envelope the intake indexes for a record and the index it would write.
 
-import type { SlotStore } from "../../../authority/kernel/caps.js";
 import { fromLastModified } from "../../../authority/kernel/clock.js";
 import { type NightWatchOrder, readNightWatchOrder } from "../../../authority/kernel/kinds/order.js";
 import type { Json } from "../../../authority/kernel/strictjson.js";
@@ -10,7 +9,7 @@ import type { Inventory } from "../../../rules/clauses/trail-view.js";
 import { authenticEvent, type IntakeScope } from "../../intake/authentic.js";
 import { entryOf, type IndexEntry, refOf } from "../../intake/event-index.js";
 import { decisionDigest } from "../accept.js";
-import type { Delivered, JudgeFacts } from "../firing.js";
+import { type Delivered, DISCARDED, type FiringSlots, type JudgeFacts } from "../firing.js";
 import type { NightWatchContext } from "../night-watch.js";
 
 export const ORDER_HASH = "a".repeat(64);
@@ -42,12 +41,24 @@ export function order(over: Record<string, Json> = {}): NightWatchOrder {
   return o;
 }
 
-export class MemorySlots implements SlotStore {
+export class MemorySlots implements FiringSlots {
   readonly keys = new Set<string>();
-  putIfAbsent(key: string): Promise<boolean> {
+  readonly by = new Map<string, string>();
+  readonly discards = new Set<string>();
+  claimant(key: string): Promise<string | null> {
+    if (this.keys.has(key)) return Promise.resolve(this.by.get(key) ?? "");
+    return Promise.resolve(this.discards.has(key) ? DISCARDED : null);
+  }
+  discard(key: string): Promise<boolean> {
+    const wrote = !this.discards.has(key);
+    this.discards.add(key);
+    return Promise.resolve(wrote);
+  }
+  putIfAbsent(key: string, by = ""): Promise<boolean> {
     if (this.keys.has(key)) return Promise.resolve(false);
+    this.by.set(key, by);
     this.keys.add(key);
-    return Promise.resolve(true);
+    return Promise.resolve(!this.discards.has(key));
   }
 }
 

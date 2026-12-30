@@ -626,7 +626,8 @@ export interface ResidueBlock {
   failures: readonly ReadFailure[];
 }
 
-const FAILED = /(_FAILED|ROLLBACK_COMPLETE)$/;
+// Only a stack whose create or delete failed is in the way. One whose update was put back still works.
+const FAILED = /^(CREATE_FAILED|DELETE_FAILED|ROLLBACK_COMPLETE|ROLLBACK_FAILED)$/;
 
 // What each stack retains when it is deleted, from the DeletionPolicy: Retain resources in this release's templates.
 function retainedBy(stackName: string, installId: string, account: string): string[] {
@@ -728,7 +729,15 @@ export async function readResidue(ctx: InstallContext, s: ResponderSettings): Pr
       continue;
     }
     const stack = result.value.Stacks?.[0];
-    if (stack === undefined || !FAILED.test(stack.StackStatus)) continue;
+    if (stack === undefined) continue;
+    if (stack.StackStatus === "UPDATE_ROLLBACK_FAILED")
+      items.push({
+        what: name,
+        state: stack.StackStatus,
+        leaves: [],
+        command: `aws cloudformation continue-update-rollback --stack-name ${name} --region ${s.region}`,
+      });
+    if (!FAILED.test(stack.StackStatus)) continue;
     items.push({
       what: name,
       state: stack.StackStatus,

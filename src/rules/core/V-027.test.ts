@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "../../model/index.js";
+import { type Finding, type KeyedHash, sha256Hex } from "../../model/index.js";
 import { ACCOUNT, baseInput, healthyReceipts, OTHER_ACCOUNT, receipt } from "../__fixtures__/estate.js";
 import { flowEgressRecord } from "../__fixtures__/flow.js";
 import {
@@ -35,6 +35,7 @@ import type { RuleCtx } from "../types.js";
 import { TITLES, V027 } from "./V-027.js";
 
 const POLICY = { sensitive_buckets_h: [SENSITIVE_H] };
+const h32 = (s: string): KeyedHash => sha256Hex(s).slice(0, 32);
 
 function run(over: Partial<Input>): Finding[] {
   // The judged account's object data was read, unless a case says otherwise.
@@ -351,5 +352,83 @@ describe("V-027 contract", () => {
       expect(loaded.name).toBe(fixture.name);
       expect(runFixture(V027, loaded).failures).toEqual([]);
     }
+  });
+});
+
+describe("V-027 ordinary clean-up and ordinary traffic", () => {
+  const batch = (m: number, bucket = DATA_H, over: Parameters<typeof s3Call>[3] = {}) =>
+    s3Call("DeleteObjects", minutesAgo(m), bucket, over);
+
+  it("adds a role's uncounted batch deletes up across its sessions, and needs only one where it matters", () => {
+    const role = h32("role/worker");
+    const session = (m: number) =>
+      batch(m, DATA_H, { principal_h: h32(`session/${m}`), type: "AssumedRole", session_issuer_h: role });
+    expect(read([session(30), session(20)])).toEqual([]);
+    const [burst, ...rest] = read([session(30), session(20), session(10)]);
+    expect(rest).toEqual([]);
+    expect(burst?.facts).toMatchObject({ code: "DELETE_BURST", principal_h: role, bulk_delete_calls: 3 });
+    expect(burst?.severity.floor).toBe("high");
+    expect(V027.fingerprint(burst as Finding)).toBe(burst?.fingerprint);
+    expect(read([batch(5, SENSITIVE_H)])[0]?.severity.floor).toBe("high");
+    expect(read([batch(5, DATA_H, { ip_class: "tor_exit" })])[0]?.severity.floor).toBe("high");
+    expect(read([batch(5, DATA_H, { type: "Root" })])[0]?.severity.floor).toBe("critical");
+    const { bucketName_h: _, ...unnamed } = batch(5).request;
+    expect(read([{ ...batch(5), request: unnamed }])[0]?.severity.floor).toBe("high");
+  });
+
+  it("files nothing for one expiration past thirty days, and the row for a short or uncounted one", () => {
+    const expiry = (days: number, over: Parameters<typeof expireObjects>[3] = {}, bucket = DATA_H) =>
+      byCode(run({ events: [expireObjects(minutesAgo(5), bucket, days, over)] }), "LIFECYCLE_EXPIRY")[0]?.severity
+        .floor;
+    expect(expiry(90)).toBeUndefined();
+    expect(expiry(31)).toBeUndefined();
+    for (const days of [1, 14, 30]) expect(expiry(days), String(days)).toBe("high");
+    expect(expiry(90, { request: { "lifecycle.noncurrentExpirations": 1 } })).toBe("high");
+    expect(expiry(90, { request: { "lifecycle.expirations": 2 } })).toBe("high");
+    // A date in place of a day count.
+    const dated = s3Call("PutBucketLifecycle", minutesAgo(5), DATA_H, {
+      request: { "lifecycle.rules": 1, "lifecycle.expirations": 1 },
+    });
+    expect(byCode(run({ events: [dated] }), "LIFECYCLE_EXPIRY")[0]?.severity.floor).toBe("high");
+    expect(expiry(90, {}, SENSITIVE_H)).toBe("critical");
+    expect(expiry(90, { ip_class: "known_bad" })).toBe("high");
+    expect(expiry(90, { type: "Root" })).toBe("critical");
+  });
+
+  it("adds a session's single and uncounted deletes together, and a role's batches up over buckets", () => {
+    const by = { principal_h: h32("session/a"), type: "AssumedRole" as const, session_issuer_h: h32("role/worker") };
+    const singles = Array.from({ length: 999 }, (_, i) => s3Call("DeleteObject", minutesAgo(50 - i / 100), DATA_H, by));
+    // 999 single deletes and two batches of at least one object are over a thousand.
+    expect(read([...singles, batch(5, DATA_H, by), batch(4, DATA_H, by)])[0]?.severity.floor).toBe("high");
+    expect(read([...singles.slice(1), batch(5, DATA_H, by)])).toEqual([]);
+    const buckets = ["one", "two", "three"].map((b) => h32(`bucket/${b}`));
+    expect(read(buckets.slice(0, 2).map((b) => batch(5, b, by)))).toEqual([]);
+    expect(
+      read(buckets.map((b) => batch(5, b, by)))
+        .map((f) => f.facts.bucket_h)
+        .sort(),
+    ).toEqual([...buckets].sort());
+  });
+
+  it("adds up the federated sessions one user names, and names each session of a row", () => {
+    const user = h32("user/ci");
+    const named = (n: number) => {
+      const e = batch(10 + n, DATA_H, { type: "FederatedUser", principal_h: h32(`fed/${n}`), session_issuer_h: user });
+      return { ...e, principal: { ...e.principal, handle: `user-${70 + n}` } };
+    };
+    const [row, ...rest] = read([named(1), named(2), named(3)]);
+    expect(rest).toEqual([]);
+    expect(row?.facts.principal_h).toBe(user);
+    expect(row?.resources.map((r) => r.handle)).toEqual(expect.arrayContaining(["user-71", "user-72", "user-73"]));
+  });
+
+  it("excuses nothing for a caller whose organization was not read", () => {
+    const unread = (e: ReturnType<typeof batch>) => ({
+      ...e,
+      principal: { ...e.principal, account: OTHER_ACCOUNT, in_org: false, org_membership_unknown: true as const },
+    });
+    expect(read([unread(batch(5))])[0]?.severity.floor).toBe("high");
+    const [expiry] = run({ events: [unread(expireObjects(minutesAgo(5), DATA_H, 90))] });
+    expect(expiry?.severity.floor).toBe("high");
   });
 });
